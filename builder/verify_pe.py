@@ -73,7 +73,8 @@ def verify_pe(target_exe_path, vanilla_exe_path, binary_dir, is_lite=False):
         'zumatestingkit.dll',
         'zumadisplay.dll',
         'zumareshandler.dll',
-        'zumapriolayer.dll'
+        'zumapriolayer.dll',
+        'zumateleport.dll'
     ]
 
     for dll_name in check_dlls:
@@ -84,7 +85,7 @@ def verify_pe(target_exe_path, vanilla_exe_path, binary_dir, is_lite=False):
         if not os.path.exists(dll_path):
             dll_path = os.path.join(binary_dir, dll_name)
         if not os.path.exists(dll_path):
-            if dll_name in ("zumawebpbg.dll", "zumawebpsprite.dll"):
+            if dll_name in ("zumawebpbg.dll", "zumawebpsprite.dll", "zumateleport.dll"):
                 print(f"  [INFO] Optional sidecar {dll_name} not present (clean fallback).")
                 continue
             errors.append(f"Required sidecar DLL not found: {dll_path}")

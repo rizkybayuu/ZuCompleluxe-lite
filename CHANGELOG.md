@@ -1,9 +1,35 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to the **ZuCompleluxe** framework will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.6.2] - 2026-11-08
+
+### Added
+- **Dedicated Curve Engine & Portal Teleportation Driver Sidecar (`zumateleport.dll`)**:
+  - Implemented an optional 12th modular sidecar (`zumateleport.dll`) in Full Edition (8th sidecar in Lite Edition) designed to modernize Zuma's path engine, resolve native PopCap binary parsing defects, and empower seamless portal teleportation.
+  - **PopCap Curve Version 1 Memory Typo Fix**: Patched PopCap's in-memory version comparison typo where `CurveData::Load` mistakenly tested the global variable `[0x0052E0B8]` instead of `this->mVersion` (`[ebp-18h]+14h`), restoring native uncompressed float32 curve waypoint reading directly in memory without modifying on-disk executables.
+  - **Hybrid ZPV1 Unconstrained float32 Waypoint Trailer Reader**: Added high-fidelity trailer parsing (`ZPV1`) appended at EOF of CURV Version 2 containers, enabling full sub-pixel path fidelity without 8-bit integer delta truncation.
+  - **Explicit Teleport Snap Hook (`Hook_TeleportSnap`)**: Installed a zero-threshold teleport snap hook at `WayPointMgr::SetWayPoint` (`cmp byte ptr [edi+0x22], 0`) that instantly snaps balls across portal jump coordinates in a single frame, eliminating magic distance heuristics and preserving ultra-smooth loose motion.
+  - **Portal-Safe Perpendicular & Smoothed Rotation Pre-Computation**: Pre-computes `vPerp`, `mRotation`, and `mAvgRotation` across a clamped `[i-10 .. i+11]` window around every teleport jump point `(i, i+1)` with `mHavePerpendicular = 1` and `mHaveAvgRotation = 1`, strictly isolating cross-screen chord vectors and preventing ball orientation distortion or uninitialized 0.0 rad snaps on exit waypoints.
+  - **Anti-Stack-Garbage Memory Sanitizer**: Zero-initializes `pad[0..1]` across `CurveData`'s 12-byte waypoint buffers prior to parsing, guaranteeing vanilla curves never inherit uninitialized stack garbage as teleport flags.
+  - **Zero Hardcoded Virtual Addresses**: Resolves all hook locations, return addresses, and internal PopCap function pointers dynamically via unique semantic AOB pattern signatures (`FindPattern`) with automatic relative offset calculation.
+- **Diagnostic Gatekeeper Update (`src/zumadllchecker.dll.c`)**:
+  - Registered `zumateleport.dll` at index 9 within the Gameplay Feature Modules table (`GAMEPLAY_MODULE_COUNT = 10`, `RES_MODULE_START = 10`).
+  - Vertically expanded the dialog window client area to `646 x 539 px` to accommodate the new module with pixel-perfect spacing, checkbox controls, and Windows Light/Dark mode theming.
+- **PE Section & Loader Integration (`builder/patch_imports.py`)**:
+  - Injected dynamic loader support for `modules\zumateleport.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
+
+### Changed
+- **Patcher Build Scripts & PE Verification (`build_full.bat`, `build_lite.bat`, `builder/bootstrap.bat`)**:
+  - Aligned sidecar compilation counters to `[FILE 1/12] .. [FILE 12/12]` in `build_full.bat` and `[FILE 1/8] .. [FILE 8/8]` in `build_lite.bat`.
+  - Added `zumateleport.dll` to `:PrintBuildSummary` in `builder/bootstrap.bat`.
+  - Linked standard math runtime (`-lm`) to support portal rotation trigonometry.
+  - Synchronized and verified PE integrity checks across all 12 modules in Full and 8 modules in Lite via `builder/verify_pe.py`.
 
 ---
 

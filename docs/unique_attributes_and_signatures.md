@@ -179,3 +179,57 @@ The resolution handler (`modules/zumareshandler.dll`) is always linked into `Zum
    - The dynamic trampoline inside `.zres` reads the `P->slot` field.
    - If `zumareshandler.dll` is removed from `modules/`, the trampoline detects `P->slot == 0` and immediately falls back (`jmp orig`) to the original PopCap engine routines (DirectX Init, DirectDraw Init, Graphics ctor, Screen Draw).
    - The game runs normally at 640×480 with no crash whatsoever.
+---
+
+## 11. Curve Engine & Portal Teleportation Signatures (`zumateleport.dll`)
+
+`zumateleport.dll` resolves 100% of its hook sites, PopCap helper functions, and call targets via semantic AOB signature matching with zero hardcoded virtual addresses.
+
+### 11.1 Dynamic AOB Signatures
+
+| Site / Target | AOB Signature | Resolution & Purpose |
+| :--- | :--- | :--- |
+| **`pTypo` (CurveData::Load)** | `83 3D ?? ?? ?? ?? 02 7D 65 33 FF` | Locates PopCap's Curve Version 1 check bug. Patched in-place with `8B 45 E8 83 78 14 02` (`cmp dword ptr [eax+14h], 2`), restoring native float32 reader in memory. |
+| **`pLoadEnd` (CurveData::Load EOF)** | `8D 4D AC C7 45 FC FF FF FF FF E8 ?? ?? ?? ?? B0 01 E9` | Match `+10` is a `call` into PopCap cleanup. Hooked with `Hook_CurveLoadEnd` to parse hybrid `ZPV1` unconstrained float32 trailer. Callee resolved via `+5 + rel32`. |
+| **`pPostCopy` (Curve::Load)** | `8D 8D 54 FF FF FF C6 45 FC 00 E8 ?? ?? ?? ?? 83 7D E4 10` | Match `+10` is a `call` to `CurveData` destructor. Hooked with `Hook_CurvePostCopy` to transfer teleport flags to `WayPointMgr` and pre-compute portal-safe rotation. Callee resolved via `+5 + rel32`. |
+| **`pSetWp` (WayPointMgr::SetWayPoint)** | `D8 6D 0C D9 5D FC E8 ?? ?? ?? ?? 8B 45 F8 D9 40 04 8B 4D 08 D8 67 04 83 EC 08` | Match `+11` is waypoint interpolation and ball positioning. Hooked with `Hook_TeleportSnap` (42-byte JMP). `s_orig_setpos` resolved at `+37` (call `Ball::SetPos`), `s_snap_ret` resolved at `+42`. |
+| **`s_fnPush` (CurveData::PointList)** | Scanned `+0..+64` bytes after `pTypo`: `C6 45 CC 00 C6 45 CD 00 E8` | Match `+8` is `call ZumaVecPushFn`. Resolves internal PopCap vector push routine for 12-byte `ZumaPathPoint`. |
+| **`pFreadCall` (Buffer::ReadBytes)** | `50 56 6A 01 52 E8 ?? ?? ?? ??` | Match `+5` is `call fread`. Resolves PopCap runtime CRT file-read function pointer `s_fnFread`. |
+
+### 11.2 Memory Struct Layouts
+
+#### `ZumaPathPoint` (12 Bytes, `CurveData` Internal Buffer)
+| Offset | Type | Field | Description |
+| :--- | :--- | :--- | :--- |
+| `+0x00` | `float` | `x` | Sub-pixel X coordinate |
+| `+0x04` | `float` | `y` | Sub-pixel Y coordinate |
+| `+0x08` | `uint8_t` | `priority` | Path visual layer priority |
+| `+0x09` | `uint8_t` | `in_tunnel` | Tunnel bitflag (`bit 0` = tunnel) |
+| `+0x0A` | `uint16_t` | `pad` | Stored magic `0x5A50` (`ZTP_MAGIC_PAD`) when waypoint is an explicit departure portal |
+
+#### `ZumaWayPoint` (36 Bytes, `WayPointMgr` Runtime Buffer, `#pragma pack(push, 1)`)
+| Offset | Type | Field | Description |
+| :--- | :--- | :--- | :--- |
+| `+0x00` | `float` | `x` | Screen X coordinate |
+| `+0x04` | `float` | `y` | Screen Y coordinate |
+| `+0x08` | `uint8_t` | `have_perpendicular` | Perpendicular vector valid flag (`1` = computed) |
+| `+0x09` | `uint8_t` | `have_avg_rotation` | Smoothed average rotation valid flag (`1` = computed) |
+| `+0x0A` | `uint8_t[2]` | `_pad_a` | Alignment padding |
+| `+0x0C` | `float` | `perp_x` | Normalized perpendicular tangent vector X |
+| `+0x10` | `float` | `perp_y` | Normalized perpendicular tangent vector Y |
+| `+0x14` | `float` | `perp_z` | Normal Z (always `0.0f`) |
+| `+0x18` | `float` | `rotation` | Ball orientation angle (radians) |
+| `+0x1C` | `float` | `avg_rotation` | Clamped smoothed average rotation angle (radians) |
+| `+0x20` | `uint8_t` | `in_tunnel` | Tunnel occlusion flag |
+| `+0x21` | `uint8_t` | `priority` | Rendering priority |
+| `+0x22` | `uint8_t` | `is_teleport` | Explicit portal departure flag (`1` = teleport jump point) |
+| `+0x23` | `uint8_t` | `_pad_b` | Alignment padding |
+
+### 11.3 Portal-Safe Perpendicular & Smoothed Rotation Pre-Computation
+
+Zuma's native rotation smoothing algorithm averages ball rotation over a `±10` waypoint window. If a portal jumps across the screen, calculating tangent chords between `wp[i]` and `wp[i+1]` produces false rotation angles slicing diagonally across the playfield, while `wp[i+1]` can remain uninitialized (`0.0` rad).
+
+`zumateleport.dll` enforces portal isolation:
+1. When `wp[k].is_teleport == 1`, tangent `(vx, vy)` is computed strictly from the incoming vector `wp[k] - wp[k-1]`.
+2. For the arrival waypoint `wp[k+1]`, tangent is computed strictly from the forward vector `wp[k+2] - wp[k+1]`.
+3. The `±10` averaging window is clamped at `w0` and `w1` whenever `wp.is_teleport` is encountered, guaranteeing ball orientation never samples across portal jump boundaries.
