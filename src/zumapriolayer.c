@@ -871,7 +871,7 @@ void ZPL_API ZPL_DrawHigh(void *level, void *graphics)
         }
     }
 
-    void *sm = *(void **)((uint8_t *)level + 0x250);
+    void *sm = *(void **)((uint8_t *)level + 0x7C);
 
     /* Interleaved High-Priority Layer Drawing (10..20):
      * For each layer pri:

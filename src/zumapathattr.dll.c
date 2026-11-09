@@ -88,6 +88,7 @@ static void *s_orig_setpos            = NULL;
 static void *s_snap_ret               = NULL;
 static void *s_sparkle_add_ret        = NULL;
 static void *s_layer_buf_ret          = NULL;
+static void *s_sparkle_update_ret     = NULL;
 
 typedef size_t (__cdecl *ZumaFreadFn)(void *dst, size_t elem_size, size_t count, void *zuma_file);
 typedef void (THISCALL *ZumaVecPushFn)(void *vec, const void *proto);
@@ -102,6 +103,9 @@ typedef void (THISCALL *BallDrawFn)(void *this_ball, void *graphics);
 static DrawXmlFn s_fnXmlDraw                 = NULL;
 static DrawBallLayerFn s_fnCurveDrawBallLayer = NULL;
 static BallDrawShadowFn s_fnDrawShadow       = NULL;
+typedef void (THISCALL *GraphicsDrawImageCelFn)(void *g, void *img, int x, int y, int cel);
+static GraphicsDrawImageCelFn s_fnDrawImageCel = NULL;
+static void **s_pSparkleImg                  = NULL;
 
 /* Hook location pointers and backup bytes for safe unhooking */
 static unsigned char *s_pTypo         = NULL;
@@ -116,6 +120,8 @@ static unsigned char *s_pSparkleAdd   = NULL;
 static unsigned char *s_pLayerBuf     = NULL;
 static unsigned char *s_pLoopByte     = NULL;
 static unsigned char *s_pDrawHoles    = NULL;
+static unsigned char *s_pSparkleUpdate= NULL;
+static unsigned char *s_pS1LoopByte   = NULL;
 
 static unsigned char s_orig_typo[7];
 static unsigned char s_orig_snap[42];
@@ -128,7 +134,9 @@ static unsigned char s_orig_draw[5];
 static unsigned char s_orig_sparkleadd[11];
 static unsigned char s_orig_layerbuf[6];
 static unsigned char s_orig_drawholes[6];
+static unsigned char s_orig_sparkleupdate[6];
 static unsigned char s_orig_loop_byte = 0;
+static unsigned char s_orig_s1_loop_byte = 0;
 static void *s_pCurveHolesRealRet     = NULL;
 static bool s_hooks_installed         = false;
 
@@ -151,10 +159,133 @@ typedef struct {
 
 static ZPA_BallDrawerExt g_ext_drawer;
 
+#define ZPA_MAX_EXT_SPARKLES 1024
+
+typedef struct {
+    float x, y;
+    float vx, vy;
+    int timer;     /* counts up from -delay */
+    int life;      /* frames to live once active */
+    int color;     /* 0xRRGGBB or 0xAARRGGBB */
+    int cel;       /* image cel */
+    int active;    /* 1 if alive */
+} ExtSparkle;
+
+static ExtSparkle g_ext_sparkles[ZPA_NUM_LAYERS][ZPA_MAX_EXT_SPARKLES];
+static uint32_t   g_ext_sparkle_counts[ZPA_NUM_LAYERS];
+
+static void ClearExtSparkles(void) {
+    memset(g_ext_sparkle_counts, 0, sizeof(g_ext_sparkle_counts));
+    memset(g_ext_sparkles, 0, sizeof(g_ext_sparkles));
+}
+
 static void __cdecl ClearExtDrawer(ZPA_BallDrawerExt *drawer) {
     if (!drawer) return;
     memset(drawer->ball_counts, 0, sizeof(drawer->ball_counts));
     memset(drawer->shadow_counts, 0, sizeof(drawer->shadow_counts));
+    ClearExtSparkles();
+}
+
+static void __cdecl AddExtSparkle(float x, float y, float vx, float vy, int prio, int life, int delay, int color) {
+    if (prio < 0 || prio > ZPA_MAX_PRIO) return;
+    uint32_t cnt = g_ext_sparkle_counts[prio];
+    if (cnt >= ZPA_MAX_EXT_SPARKLES) return;
+
+    void *img = s_pSparkleImg ? *s_pSparkleImg : NULL;
+    int cols = (img && !IsBadReadPtr(img, 0x20)) ? *(int *)((char *)img + 0x10) : 15;
+    if (cols <= 0) cols = 15;
+
+    if (life <= 0) {
+        life = cols * 2;
+    }
+
+    if (img && !IsBadReadPtr(img, 0x20)) {
+        int w = *(int *)((char *)img + 4);
+        int h = *(int *)((char *)img + 8);
+        int cel_w = w / cols;
+        x -= (float)(cel_w / 2);
+        y -= (float)(h / 2);
+    }
+
+    ExtSparkle *s = &g_ext_sparkles[prio][cnt];
+    s->x = x;
+    s->y = y;
+    s->vx = vx;
+    s->vy = vy;
+    s->timer = -delay;
+    s->life = life;
+    s->color = color;
+    s->cel = 0;
+    s->active = 1;
+    g_ext_sparkle_counts[prio] = cnt + 1;
+}
+
+static void __cdecl UpdateExtSparkles(void) {
+    void *img = s_pSparkleImg ? *s_pSparkleImg : NULL;
+    int cols = (img && !IsBadReadPtr(img, 0x20)) ? *(int *)((char *)img + 0x10) : 15;
+    if (cols <= 0) cols = 15;
+
+    for (int pri = 5; pri <= ZPA_MAX_PRIO; pri++) {
+        uint32_t count = g_ext_sparkle_counts[pri];
+        if (count == 0) continue;
+        uint32_t write_idx = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            ExtSparkle *s = &g_ext_sparkles[pri][i];
+            if (!s->active) continue;
+            s->timer++;
+            if (s->timer < 0) {
+                g_ext_sparkles[pri][write_idx++] = *s;
+                continue;
+            }
+            if (s->timer >= s->life) {
+                continue;
+            }
+            s->cel = (s->timer / 2) % cols;
+            s->x += s->vx;
+            s->y += s->vy;
+            g_ext_sparkles[pri][write_idx++] = *s;
+        }
+        g_ext_sparkle_counts[pri] = write_idx;
+    }
+}
+
+static void __cdecl DrawExtSparkles(void *graphics, int prio) {
+    if (!graphics || prio < 5 || prio > ZPA_MAX_PRIO) return;
+    uint32_t count = g_ext_sparkle_counts[prio];
+    if (count == 0) return;
+
+    void *img = s_pSparkleImg ? *s_pSparkleImg : NULL;
+    if (!img || !s_fnDrawImageCel) return;
+
+    int prev_mode = *(int *)((char *)graphics + 0x44);
+    *(int *)((char *)graphics + 0x44) = 1;
+
+    uint8_t prev_colorize = *(uint8_t *)((char *)graphics + 0x48);
+    *(uint8_t *)((char *)graphics + 0x48) = 1;
+
+    uint32_t prev_color[4];
+    memcpy(prev_color, (char *)graphics + 0x20, 16);
+
+    for (uint32_t i = 0; i < count; i++) {
+        ExtSparkle *s = &g_ext_sparkles[prio][i];
+        if (!s->active || s->timer < 0) continue;
+
+        uint32_t c = (uint32_t)s->color;
+        uint32_t col[4];
+        col[0] = (c >> 16) & 0xFF;
+        col[1] = (c >> 8) & 0xFF;
+        col[2] = c & 0xFF;
+        col[3] = (c >> 24) ? ((c >> 24) & 0xFF) : 0xFF;
+        memcpy((char *)graphics + 0x20, col, 16);
+
+        int ix = (int)roundf(s->x);
+        int iy = (int)roundf(s->y);
+        s_fnDrawImageCel(graphics, img, ix, iy, s->cel);
+    }
+
+    memcpy((char *)graphics + 0x20, prev_color, 16);
+    *(uint8_t *)((char *)graphics + 0x48) = prev_colorize;
+    *(int *)((char *)graphics + 0x44) = prev_mode;
 }
 
 static void __cdecl AddExtBall(void *ball, int prio, void *vanilla_drawer) {
@@ -229,8 +360,10 @@ static void __cdecl DrawExtDrawer(void *graphics, void *holemgr, void *curvemgr)
         if (holemgr && s_fnXmlDraw) {
             s_fnXmlDraw(holemgr, graphics, pri);
         }
-        /* 2. CurveMgr ball layer (for 0..4 vanilla lists) */
-        if (curvemgr && s_fnCurveDrawBallLayer && pri < 5) {
+        /* 2. Sparkles for this layer (Hook 12 handles vanilla 0..4 and ext 5..9) */
+        if (pri >= 5) {
+            DrawExtSparkles(graphics, pri);
+        } else if (curvemgr && s_fnCurveDrawBallLayer) {
             s_fnCurveDrawBallLayer(curvemgr, graphics, pri);
         }
         /* 3. Shadows */
@@ -248,10 +381,16 @@ static void __cdecl DrawExtDrawer(void *graphics, void *holemgr, void *curvemgr)
 
 /* Interleaving Export: called by ZPL_DrawHigh in zumapriolayer.dll for layers 10..20 */
 __declspec(dllexport) void __stdcall ZPA_DrawLayerBalls(void *graphics, void *sparklemgr, int pri) {
-    (void)sparklemgr;
     if (!graphics || pri < 0 || pri > ZPA_MAX_PRIO) return;
 
-    /* 1. Shadows for layer pri */
+    /* 1. Sparkles for layer pri */
+    if (pri >= 5) {
+        DrawExtSparkles(graphics, pri);
+    } else if (sparklemgr && s_fnCurveDrawBallLayer) {
+        s_fnCurveDrawBallLayer(sparklemgr, graphics, pri);
+    }
+
+    /* 2. Shadows for layer pri */
     for (uint32_t i = 0; i < g_ext_drawer.shadow_counts[pri]; i++) {
         void *ball = g_ext_drawer.shadows[pri][i];
         DrawSingleShadow(ball, graphics);
@@ -319,10 +458,13 @@ static void *FindPattern(const char *pattern) {
     return NULL;
 }
 
-static void *s_fn_clear_ext   = (void *)ClearExtDrawer;
-static void *s_fn_add_ball    = (void *)AddExtBall;
-static void *s_fn_add_shadow  = (void *)AddExtShadow;
-static void *s_fn_draw_ext    = (void *)DrawExtDrawer;
+static void *s_fn_clear_ext         = (void *)ClearExtDrawer;
+static void *s_fn_add_ball          = (void *)AddExtBall;
+static void *s_fn_add_shadow        = (void *)AddExtShadow;
+static void *s_fn_draw_ext          = (void *)DrawExtDrawer;
+static void *s_fn_add_sparkle       = (void *)AddExtSparkle;
+static void *s_fn_update_sparkles   = (void *)UpdateExtSparkles;
+static void *s_fn_draw_ext_sparkles = (void *)DrawExtSparkles;
 
 /* -------------------------------------------------------------------------
  * Naked Assembly Hooks for BallDrawer, Sparkles, and Layer Buffers
@@ -441,17 +583,33 @@ __attribute__((naked)) static void Hook_SparkleAdd(void) {
     __asm__ __volatile__(
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
-        "subl $0x20, %%esp\n\t"
-        "movl 0x18(%%ebp), %%eax\n\t"
-        "cmpl $4, %%eax\n\t"
-        "jle 1f\n\t"
-        "movl $4, 0x18(%%ebp)\n\t" /* clamp to 4 to prevent heap corruption */
+        "movl 0x18(%%ebp), %%eax\n\t" /* prio */
+        "cmpl $5, %%eax\n\t"
+        "jl 1f\n\t"
+        /* prio >= 5: store in g_ext_sparkles without touching vanilla memory */
+        "pushl %%ecx\n\t"             /* save this */
+        "pushl 0x24(%%ebp)\n\t"       /* color */
+        "pushl 0x20(%%ebp)\n\t"       /* delay */
+        "pushl 0x1C(%%ebp)\n\t"       /* life */
+        "pushl 0x18(%%ebp)\n\t"       /* prio */
+        "pushl 0x14(%%ebp)\n\t"       /* vy */
+        "pushl 0x10(%%ebp)\n\t"       /* vx */
+        "pushl 0x0C(%%ebp)\n\t"       /* y */
+        "pushl 0x08(%%ebp)\n\t"       /* x */
+        "call *%[add_ext_sparkle]\n\t"
+        "addl $32, %%esp\n\t"
+        "popl %%ecx\n\t"              /* restore this */
+        "popl %%ebp\n\t"
+        "ret $0x20\n\t"
         "1:\n\t"
+        /* prio < 5: finish stolen bytes from 0x00411A20 */
+        "subl $0x20, %%esp\n\t"
         "pushl %%ebx\n\t"
         "pushl %%esi\n\t"
         "jmp *%[ret_addr]\n\t"
         :
-        : [ret_addr] "m" (s_sparkle_add_ret)
+        : [add_ext_sparkle] "m" (s_fn_add_sparkle),
+          [ret_addr] "m" (s_sparkle_add_ret)
         : "memory"
     );
 }
@@ -478,17 +636,47 @@ __attribute__((naked)) static void Hook_CurveMgrDrawHolesReal(void) {
         "testl %%eax, %%eax\n\t"
         "jl 1f\n\t"
         "cmpl $5, %%eax\n\t"
-        "jge 1f\n\t"
+        "jge 2f\n\t"
         /* In bounds (prio 0..4): stolen bytes (55 8B EC 83 EC 10) then jump back */
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "subl $0x10, %%esp\n\t"
         "jmp *%[ret_addr]\n\t"
+        "2:\n\t"
+        /* Extended bounds (prio 5..20): call DrawExtSparkles(graphics, prio) */
+        "cmpl $20, %%eax\n\t"
+        "jg 1f\n\t"
+        "pushl %%ecx\n\t"             /* save this */
+        "pushl %%eax\n\t"             /* arg2: prio */
+        "movl 0x0C(%%esp), %%edx\n\t" /* arg1: graphics */
+        "pushl %%edx\n\t"
+        "call *%[fn_draw_ext_sparkles]\n\t"
+        "addl $8, %%esp\n\t"
+        "popl %%ecx\n\t"              /* restore this */
+        "ret $8\n\t"
         "1:\n\t"
-        /* Out of bounds (prio >= 5 or < 0): return immediately cleaning 8 bytes of stack */
+        /* Out of bounds (< 0 or > 20): return immediately cleaning 8 bytes of stack */
         "ret $8\n\t"
         :
-        : [ret_addr] "m" (s_pCurveHolesRealRet)
+        : [ret_addr] "m" (s_pCurveHolesRealRet),
+          [fn_draw_ext_sparkles] "m" (s_fn_draw_ext_sparkles)
+        : "memory"
+    );
+}
+
+__attribute__((naked)) static void Hook_SparkleUpdate(void) {
+    __asm__ __volatile__(
+        "pushl %%ecx\n\t"             /* save this (SparkleMgr*) */
+        "call *%[fn_update]\n\t"      /* update g_ext_sparkles */
+        "popl %%ecx\n\t"              /* restore this */
+        /* Stolen bytes from 0x00406BC0 (55 8B EC 83 EC 08): */
+        "pushl %%ebp\n\t"
+        "movl %%esp, %%ebp\n\t"
+        "subl $8, %%esp\n\t"
+        "jmp *%[ret_addr]\n\t"
+        :
+        : [fn_update] "m" (s_fn_update_sparkles),
+          [ret_addr] "m" (s_sparkle_update_ret)
         : "memory"
     );
 }
@@ -1078,6 +1266,18 @@ static void InstallPathAttrHooks(void) {
     }
     if (pDrawHoles && memcmp(pDrawHoles, "\x55\x8B\xEC\x83\xEC\x10", 6) == 0) {
         s_pCurveHolesRealRet = (void *)(pDrawHoles + 6);
+        for (int i = 0; i < 140; i++) {
+            if (pDrawHoles[i] == 0x8B && pDrawHoles[i+1] == 0x0D) {
+                s_pSparkleImg = *(void ***)(pDrawHoles + i + 2);
+            }
+            if (pDrawHoles[i] == 0x8B && pDrawHoles[i+1] == 0xCF && pDrawHoles[i+2] == 0xE8 && s_pSparkleImg) {
+                int32_t rel = *(int32_t *)(pDrawHoles + i + 3);
+                s_fnDrawImageCel = (GraphicsDrawImageCelFn)(pDrawHoles + i + 7 + rel);
+                break;
+            }
+        }
+        LogF("[zumapathattr] Resolved sparkle drawer: img_ptr=%p fn_draw_cel=%p",
+             s_pSparkleImg, s_fnDrawImageCel);
         if (VirtualProtect(pDrawHoles, 6, PAGE_EXECUTE_READWRITE, &old)) {
             memcpy(s_orig_drawholes, pDrawHoles, 6);
             unsigned char jmp_bytes[6];
@@ -1089,6 +1289,34 @@ static void InstallPathAttrHooks(void) {
             VirtualProtect(pDrawHoles, 6, old, &old);
             s_pDrawHoles = pDrawHoles;
             LogF("[zumapathattr] Installed CurveMgr::DrawHoles clamp hook at %p", pDrawHoles);
+        }
+    }
+
+    /* 13. SparkleMgr::Update hook (updates ext sparkles 5..20 every frame) */
+    unsigned char *pSparkleUpdate = (unsigned char *)FindPattern("55 8B EC 83 EC 08 53 56 57 89 4D F8 8D 79 10 C7 45 FC 06 00 00 00");
+    if (pSparkleUpdate && VirtualProtect(pSparkleUpdate, 6, PAGE_EXECUTE_READWRITE, &old)) {
+        s_sparkle_update_ret = (void *)(pSparkleUpdate + 6);
+        memcpy(s_orig_sparkleupdate, pSparkleUpdate, 6);
+        unsigned char jmp_bytes[6];
+        jmp_bytes[0] = 0xE9;
+        DWORD rel = (DWORD)Hook_SparkleUpdate - ((DWORD)pSparkleUpdate + 5);
+        memcpy(&jmp_bytes[1], &rel, 4);
+        jmp_bytes[5] = 0x90;
+        memcpy(pSparkleUpdate, jmp_bytes, 6);
+        VirtualProtect(pSparkleUpdate, 6, old, &old);
+        s_pSparkleUpdate = pSparkleUpdate;
+        LogF("[zumapathattr] Installed SparkleMgr::Update hook at %p", pSparkleUpdate);
+    }
+
+    /* 14. State 1 Intro loop limit patch (5 -> 10) */
+    unsigned char *pS1Loop = (unsigned char *)FindPattern("8B 4F 04 8B 49 74 56 53 ?? ?? ?? ?? ?? 8B 57 04 8B 4A 7C 56 53 ?? ?? ?? ?? ?? 46 83 FE 05");
+    if (pS1Loop && pS1Loop[27] == 0x05) {
+        if (VirtualProtect(pS1Loop + 27, 1, PAGE_EXECUTE_READWRITE, &old)) {
+            s_orig_s1_loop_byte = pS1Loop[27];
+            pS1Loop[27] = 0x0A; /* cmp esi, 10 */
+            VirtualProtect(pS1Loop + 27, 1, old, &old);
+            s_pS1LoopByte = pS1Loop + 27;
+            LogF("[zumapathattr] Patched State 1 Intro loop limit from 5 to 10 at %p", pS1Loop + 27);
         }
     }
 
@@ -1147,6 +1375,14 @@ static void UninstallPathAttrHooks(void) {
     if (s_pDrawHoles && VirtualProtect(s_pDrawHoles, 6, PAGE_EXECUTE_READWRITE, &old)) {
         memcpy(s_pDrawHoles, s_orig_drawholes, 6);
         VirtualProtect(s_pDrawHoles, 6, old, &old);
+    }
+    if (s_pSparkleUpdate && VirtualProtect(s_pSparkleUpdate, 6, PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(s_pSparkleUpdate, s_orig_sparkleupdate, 6);
+        VirtualProtect(s_pSparkleUpdate, 6, old, &old);
+    }
+    if (s_pS1LoopByte && VirtualProtect(s_pS1LoopByte, 1, PAGE_EXECUTE_READWRITE, &old)) {
+        *s_pS1LoopByte = s_orig_s1_loop_byte;
+        VirtualProtect(s_pS1LoopByte, 1, old, &old);
     }
 
     s_hooks_installed = false;
