@@ -22,7 +22,7 @@ ZuCompleluxe injects twelve modular sidecar DLLs into Zuma Deluxe (v1.0.0.1) at 
 | `zumadisplay.dll` | `src/zumadisplay.dll.c` | `.zdata` (`.zldr`) | `ZDISP_IsActive`, `ZDISP_ScreenToGameCoords` | Display & window driver. DirectDraw windowed mode initialization (DDSCL_NORMAL), F11 & Alt+Enter borderless fullscreen toggle, 3D acceleration preservation (`mIs3D`), native 32-bit ARGB GPU Hardware Cursors (`HCURSOR`), PrimarySurface::Blt letterbox fit blit hook, ScreenToClient/ClientToScreen remapping, and outscreen stone border rendering. |
 | `zumareshandler.dll` | `src/zumareshandler.dll.c` | `.zres` (`[RX]`), `.zdata` (`[RW]`) | `ZRH_IsActive` | Resolution & UI layout patcher. Dynamically scales viewports to any resolution >= 480x320 via AOB memory scanning across 20+ screens, modal dialog universal centering (`SetupDialog`), board clip rect expansion, stone menubar HUD margin synchronization, and dynamic asset redirection (`imagescustomres/` with automatic fallback to `images/`). Mutable `ZTable` lives at `.zdata + 0x1800` while `.zres` is strictly `[RX]`. |
 | `zumapriolayer.dll` | `src/zumapriolayer.c` | `.zprio`, `.zdata` (`.zldr`) | `ZPL_DrawHigh`, `ZPL_DrawLow`, `ZPL_DrawBake`, `ZPL_DrawNode` | High-Priority Layer, Stage Completion Earthquake Bake Engine, and Complete 33 Affinity Blending Modes Engine. Manages high-priority sprites (pri 10..19), binds multi-layer cutouts across all gameplay states, coordinates whole-board earthquake crumbling, and executes pure 32-bit hardware backbuffer Lock/Unlock blending for all 33 Affinity blend modes. See `docs/blend_modes_specification.md`. |
-| `zumateleport.dll` | `src/zumateleport.dll.c` | `.zdata` (`.zldr`) | `ZTP_IsActive` | Curve engine & portal teleportation driver. Fixes PopCap Curve Version 1 float32 reader typo in memory (`[ebp-18h]+14h`), parses unconstrained float32 ZPV1 waypoint trailers, executes single-frame explicit portal snap (`cmp byte ptr [edi+0x22], 0`), and pre-computes portal-safe perpendiculars and smoothed ball rotations across `[i-10 .. i+11]` with zero hardcoded addresses. |
+| `zumapathattr.dll` | `src/zumapathattr.dll.c` | `.zdata` (`.zldr`) | `ZPA_IsActive` | Curve engine & portal teleportation driver. Fixes PopCap Curve Version 1 float32 reader typo in memory (`[ebp-18h]+14h`), parses unconstrained float32 ZPV1 waypoint trailers, executes single-frame explicit portal snap (`cmp byte ptr [edi+0x22], 0`), and pre-computes portal-safe perpendiculars and smoothed ball rotations across `[i-10 .. i+11]` with zero hardcoded addresses. |
 
 ---
 
@@ -33,8 +33,8 @@ In v0.5, resolution management is decoupled into two specialized modules:
 - **`zumadisplay.dll`**: Low-level window and DirectDraw interface driver. Manages window messages, fullscreen state, 3D hardware acceleration preservation, GPU hardware cursor handling, primary surface stretch blits, coordinate transformation mathematics, and outscreen brick border rendering.
 - **`zumareshandler.dll`**: Engine layout patcher and asset router. Modifies screen coordinates in engine memory via AOB scanning, expands clip rects, centers dialogs, repositions in-game HUD elements, and manages the dynamic `imagescustomres/` asset redirection with transparent fallback to `images/`.
 
-### Dedicated Curve Engine & Portal Teleportation Driver (`zumateleport.dll`)
-Curve loading, waypoint parsing, and portal jumping are handled by `zumateleport.dll`:
+### Dedicated Curve Engine & Portal Teleportation Driver (`zumapathattr.dll`)
+Curve loading, waypoint parsing, and portal jumping are handled by `zumapathattr.dll`:
 - **PopCap Curve Version 1 Memory Typo Fix**: Restores PopCap's native float32 curve waypoint reader directly in memory by patching the in-memory version comparison typo (`[ebp-18h]+14h` vs global `0x0052E0B8`).
 - **Hybrid ZPV1 Trailer Parser**: Reads unconstrained float32 waypoint trailers (`ZPV1`) appended to `CURV v2` containers, providing lossless sub-pixel precision and marking portal departure waypoints with `ZPV1_FLAG_TELEPORT` (0x80).
 - **Explicit Single-Frame Portal Snap**: Intercepts `WayPointMgr::SetWayPoint` via dynamic code hook (`cmp byte ptr [edi+0x22], 0`), snapping balls across teleport coordinates in 1 frame without heuristic distance thresholds.
@@ -49,7 +49,7 @@ WebP animation rendering is decoupled into:
 
 ### Build Variants
 - **`build_full.bat`** (Full Edition) — Compiles all 12 sidecars, applies all binary PE patches, generates assets, and verifies PE structural integrity.
-- **`build_lite.bat`** (Lite Edition) — Compiles 8 core sidecars (`zumadllchecker.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapriolayer.dll`, `zumateleport.dll`). Excludes the 4 content/heavy sidecars (`zumawebpbg.dll`, `zumawebpsprite.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`). Supports arbitrary custom resolution, borderless fullscreen, and portal teleportation.
+- **`build_lite.bat`** (Lite Edition) — Compiles 8 core sidecars (`zumadllchecker.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapriolayer.dll`, `zumapathattr.dll`). Excludes the 4 content/heavy sidecars (`zumawebpbg.dll`, `zumawebpsprite.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`). Supports arbitrary custom resolution, borderless fullscreen, and portal teleportation.
 
 ### Compiler Support
 - Primary: **MinGW32 GCC** (`gcc -m32 -O2 -s -shared -static-libgcc`)

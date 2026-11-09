@@ -374,7 +374,7 @@ def patch_imports(src_path, dst_path, is_lite=False):
     str_checker_func = zldr_va + len(raw_zldr); raw_zldr.extend(b"ZDC_RunChecker\x00")
     str_checker_err_title = zldr_va + len(raw_zldr); raw_zldr.extend(b"ZuCompleluxe Integrity Error\x00")
     str_checker_err_msg = zldr_va + len(raw_zldr); raw_zldr.extend(b"Fatal Error: modules\\zumadllchecker.dll is missing or corrupt!\nZuma Deluxe (ZuCompleluxe) cannot run without this required core module.\x00")
-    str_teleport_dll = zldr_va + len(raw_zldr); raw_zldr.extend(b"modules\\zumateleport.dll\x00")
+    str_teleport_dll = zldr_va + len(raw_zldr); raw_zldr.extend(b"modules\\zumapathattr.dll\x00")
 
     dll_str_vas = {}
     func_str_vas = {}
@@ -481,9 +481,9 @@ def patch_imports(src_path, dst_path, is_lite=False):
 
     # .done target
     code_b[jz_done + 1] = len(code_b) - (jz_done + 2)
-    # Dynamic optional sidecar: zumateleport.dll (no hard crash if missing)
+    # Dynamic optional sidecar: zumapathattr.dll (no hard crash if missing)
     code_b += b"\x68" + struct.pack("<I", str_teleport_dll)
-    code_b += b"\xFF\x15" + struct.pack("<I", iat_loadlib)  # call LoadLibraryA("modules\\zumateleport.dll")
+    code_b += b"\xFF\x15" + struct.pack("<I", iat_loadlib)  # call LoadLibraryA("modules\\zumapathattr.dll")
     code_b += b"\x9D"  # popfd
     code_b += b"\x61"  # popad
     code_b += disp_ep_bytes  # execute displaced instruction(s) from Entry Point

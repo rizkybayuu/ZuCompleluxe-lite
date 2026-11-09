@@ -41,31 +41,23 @@ def find_zpl_iat_entries(pe_raw):
         iat_map[fn] = zpl_dict.get(fn)
     return iat_map
 
-def assemble_cave_load(va, iat_glb, site_a_va):
+def assemble_cave_load(va, iat_glb, site_a_va, stolen_init_bytes):
     b = bytearray()
-    # 0x00: cmp eax, 10
-    b += b'\x83\xF8\x0A'
-    # 0x03: jge hi (to +20) -> rel8 = 20 - (3 + 2) = 15 = 0x0F
-    b += b'\x7D\x0F'
-    # 0x05: cmp eax, 5
+    # 0x00: cmp eax, 5
     b += b'\x83\xF8\x05'
-    # 0x08: jl lo (to +15) -> rel8 = 15 - (8 + 2) = 5 = 0x05
-    b += b'\x7C\x05'
-    # 0x0A: mov eax, 4
-    b += b'\xB8\x04\x00\x00\x00'
-    # 0x0F: lo: jmp site_a_va + 10
+    # 0x03: jge hi (to +10) -> rel8 = 5
+    b += b'\x7D\x05'
+    # 0x05: lo (0..4): jmp site_a_va + 10
     rel_lo = (site_a_va + 10) - (va + len(b) + 5)
     b += b'\xE9' + struct.pack('<i', rel_lo)
-    assert len(b) == 20
-    # 0x14: hi:
+    # 0x0A: hi (5..20):
     # cmp dword ptr [iat_glb], 0
     b += b'\x83\x3D' + struct.pack('<I', iat_glb) + b'\x00'
     jz_clamp_off = len(b)
     b += b'\x74\x00'                     # je .clamp (rel8 patched below)
-    b += b'\xC7\x45\xD0\xE8\xE3\x4F\x00' # mov dword ptr [ebp-0x30], 0x004FE3E8
-    b += b'\xC7\x45\xE4\x00\x00\x00\x00' # mov dword ptr [ebp-0x1C], 0
-    b += b'\x50'                         # push eax
-    b += b'\x53'                         # push ebx
+    b += stolen_init_bytes               # 14 bytes dynamically copied
+    b += b'\x50'                         # push eax (pri)
+    b += b'\x53'                         # push ebx (HoleMgr*)
     b += b'\xFF\x15' + struct.pack('<I', iat_glb) # call [iat_ZPL_GetListBase]
     b += b'\x8B\xD8'                     # mov ebx, eax
     rel_ret = (site_a_va + 30) - (va + len(b) + 5)
@@ -76,6 +68,36 @@ def assemble_cave_load(va, iat_glb, site_a_va):
     b += b'\xB8\x04\x00\x00\x00'     # mov eax, 4
     rel_clamp = (site_a_va + 10) - (va + len(b) + 5)
     b += b'\xE9' + struct.pack('<i', rel_clamp)
+    return bytes(b)
+
+def assemble_cave_xml_draw(va, iat_glb, site_xd_va):
+    b = bytearray()
+    # cmp eax, 5
+    b += b'\x83\xF8\x05'
+    jge_custom = len(b)
+    b += b'\x7D\x00'                     # jge .custom
+    # eax < 5 (vanilla 0..4): stolen 7 bytes
+    b += b'\x8D\x04\x40'                 # lea eax, [eax+eax*2]
+    b += b'\x8D\x54\x81\x04'             # lea edx, [ecx+eax*4+4]
+    rel_ret = (site_xd_va + 7) - (va + len(b) + 5)
+    b += b'\xE9' + struct.pack('<i', rel_ret)
+    # .custom (5..20):
+    b[jge_custom + 1] = len(b) - (jge_custom + 2)
+    b += b'\x83\x3D' + struct.pack('<I', iat_glb) + b'\x00' # cmp [iat_glb], 0
+    jz_skip = len(b); b += b'\x74\x00'
+    b += b'\x50'                         # push eax (pri)
+    b += b'\x51'                         # push ecx (HoleMgr*)
+    b += b'\xFF\x15' + struct.pack('<I', iat_glb) # call [iat_ZPL_GetListBase]
+    b += b'\x85\xC0'                     # test eax, eax
+    jz_skip2 = len(b); b += b'\x74\x00'
+    b += b'\x8D\x50\x04'                 # lea edx, [eax+4] (Slot.proxy / std::list*)
+    rel_ret2 = (site_xd_va + 7) - (va + len(b) + 5)
+    b += b'\xE9' + struct.pack('<i', rel_ret2)
+    # .skip:
+    skip_target = len(b)
+    b[jz_skip + 1] = skip_target - (jz_skip + 2)
+    b[jz_skip2 + 1] = skip_target - (jz_skip2 + 2)
+    b += b'\x5D\xC2\x08\x00'             # pop ebp ; ret 8
     return bytes(b)
 
 def assemble_cave_normal(va, iat_dh, site_b_va, orig_coins_va):
@@ -339,6 +361,7 @@ def patch_priolayer(src_path, dst_path):
     # Format: (name, sig_hex, hook_offset, patch_len)
     sig_definitions = [
         ("Site A (Load)", "83 F8 05 7C 05 B8 04 00 00 00", 0, 5),
+        ("Site XD (XML Draw Hook)", "8D 04 40 8D 54 81 04 8B 45 08 52 50", 0, 7),
         ("Site B (Normal Render)", "53 8B CE E8 BA C1 FF FF 5E 5B 8B E5 5D C2 04 00", 3, 5),
         ("Site C (State 6 Render)", "57 8B CE E8 8F FC FF FF 5F 5E 5B 8B E5 5D C2 04 00", 3, 5),
         ("Site D (Load-Begin)", "8B 43 6C 85 C0 8D 4B 68", 0, 5),
@@ -373,7 +396,7 @@ def patch_priolayer(src_path, dst_path):
     last_sec = max(pe.sections, key=lambda s: s.virtual_address)
     new_rva = align(last_sec.virtual_address + max(last_sec.virtual_size, last_sec.raw_size), pe.section_alignment)
     cave_base_va = pe.image_base + new_rva
-    section_size = 1024
+    section_size = 2048
 
     print(f"[INFO] Preparing .zprio section at VA 0x{cave_base_va:08X} (size {section_size} bytes)")
 
@@ -383,7 +406,9 @@ def patch_priolayer(src_path, dst_path):
     # Cave A: Load
     site_a_va = resolved_sites["Site A (Load)"]['va']
     va_cave_load = cave_base_va + len(cave_code)
-    code_load = assemble_cave_load(va_cave_load, iat_entries['ZPL_GetListBase'], site_a_va)
+    site_a_info = resolved_sites["Site A (Load)"]
+    stolen_init_bytes = bytes(pe.data[site_a_info['raw_off'] + 10 : site_a_info['raw_off'] + 24])
+    code_load = assemble_cave_load(va_cave_load, iat_entries['ZPL_GetListBase'], site_a_va, stolen_init_bytes)
     cave_code.extend(code_load)
 
     # Cave B: Normal Render
@@ -458,6 +483,12 @@ def patch_priolayer(src_path, dst_path):
     code_state_log = assemble_cave_state_log(va_cave_state_log, iat_entries['ZPL_OnStateDraw'], site_dl['va'])
     cave_code.extend(code_state_log)
 
+    # Cave XD: XML Draw Hook (Priority 0..20 Cutout Routing)
+    site_xd = resolved_sites["Site XD (XML Draw Hook)"]
+    va_cave_xml_draw = cave_base_va + len(cave_code)
+    code_xml_draw = assemble_cave_xml_draw(va_cave_xml_draw, iat_entries['ZPL_GetListBase'], site_xd['va'])
+    cave_code.extend(code_xml_draw)
+
     # Pad rest of section with 0xCC (INT3)
     if len(cave_code) < section_size:
         cave_code.extend(b'\xCC' * (section_size - len(cave_code)))
@@ -467,6 +498,7 @@ def patch_priolayer(src_path, dst_path):
     # 5. Apply Hooks dynamically
     cave_map = {
         "Site A (Load)": va_cave_load,
+        "Site XD (XML Draw Hook)": va_cave_xml_draw,
         "Site B (Normal Render)": va_cave_normal,
         "Site C (State 6 Render)": va_cave_state6,
         "Site D (Load-Begin)": va_cave_load_begin,

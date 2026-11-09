@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 All notable changes to the **ZuCompleluxe** framework will be documented in this file.
 
@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.6.2] - 2026-11-08
 
 ### Added
-- **Dedicated Curve Engine & Portal Teleportation Driver Sidecar (`zumateleport.dll`)**:
-  - Implemented an optional 12th modular sidecar (`zumateleport.dll`) in Full Edition (8th sidecar in Lite Edition) designed to modernize Zuma's path engine, resolve native PopCap binary parsing defects, and empower seamless portal teleportation.
+- **Dedicated Curve Engine & Portal Teleportation Driver Sidecar (`zumapathattr.dll`)**:
+  - Implemented an optional 12th modular sidecar (`zumapathattr.dll`) in Full Edition (8th sidecar in Lite Edition) designed to modernize Zuma's path engine, resolve native PopCap binary parsing defects, and empower seamless portal teleportation.
   - **PopCap Curve Version 1 Memory Typo Fix**: Patched PopCap's in-memory version comparison typo where `CurveData::Load` mistakenly tested the global variable `[0x0052E0B8]` instead of `this->mVersion` (`[ebp-18h]+14h`), restoring native uncompressed float32 curve waypoint reading directly in memory without modifying on-disk executables.
   - **Hybrid ZPV1 Unconstrained float32 Waypoint Trailer Reader**: Added high-fidelity trailer parsing (`ZPV1`) appended at EOF of CURV Version 2 containers, enabling full sub-pixel path fidelity without 8-bit integer delta truncation.
   - **Explicit Teleport Snap Hook (`Hook_TeleportSnap`)**: Installed a zero-threshold teleport snap hook at `WayPointMgr::SetWayPoint` (`cmp byte ptr [edi+0x22], 0`) that instantly snaps balls across portal jump coordinates in a single frame, eliminating magic distance heuristics and preserving ultra-smooth loose motion.
@@ -19,15 +19,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Anti-Stack-Garbage Memory Sanitizer**: Zero-initializes `pad[0..1]` across `CurveData`'s 12-byte waypoint buffers prior to parsing, guaranteeing vanilla curves never inherit uninitialized stack garbage as teleport flags.
   - **Zero Hardcoded Virtual Addresses**: Resolves all hook locations, return addresses, and internal PopCap function pointers dynamically via unique semantic AOB pattern signatures (`FindPattern`) with automatic relative offset calculation.
 - **Diagnostic Gatekeeper Update (`src/zumadllchecker.dll.c`)**:
-  - Registered `zumateleport.dll` at index 9 within the Gameplay Feature Modules table (`GAMEPLAY_MODULE_COUNT = 10`, `RES_MODULE_START = 10`).
+  - Registered `zumapathattr.dll` at index 9 within the Gameplay Feature Modules table (`GAMEPLAY_MODULE_COUNT = 10`, `RES_MODULE_START = 10`).
   - Vertically expanded the dialog window client area to `646 x 539 px` to accommodate the new module with pixel-perfect spacing, checkbox controls, and Windows Light/Dark mode theming.
 - **PE Section & Loader Integration (`builder/patch_imports.py`)**:
-  - Injected dynamic loader support for `modules\zumateleport.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
+  - Injected dynamic loader support for `modules\zumapathattr.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
 
+### Fixed
+- **Runtime Crash C0000005 @ 0x00406D55 (CurveMgr::DrawHoles Out-of-Bounds Heap Dereference)**:
+  - Fixed access violation crash in `CurveMgr::DrawHoles` (`0x00406D20`) when custom stages execute `Board::Draw` low-layer loop (`0..9`). In vanilla Zuma Deluxe, `CurveMgr` only allocates 5 hole lists (`priority 0..4`, `esi + 0x0C` to `esi + 0x47`); accessing priority `5` reads past the struct boundary and dereferences garbage memory at `0x00406D55`.
+  - Added naked assembly hook `Hook_CurveMgrDrawHolesReal` (Hook 12 in `zumapathattr.dll`) that intercepts calls to `CurveMgr::DrawHoles` and validates priority: if `prio >= 5` or `prio < 0`, it returns immediately (`ret `), completely preventing out-of-bounds heap dereferencing while allowing valid vanilla lists `0..4` to render normally.
+- **Pattern Scanner Signature Hardening (zumapriolayer.c)**:
+  - Replaced `xml_draw` pattern search with caller pattern in `BallDrawer::Draw` (`8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8`), resolving `0x00405AF0` dynamically with 100% uniqueness (exact 1 match) even when the function prologue contains patch caves.
+  - Extended `AppPtr` signature to `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` (exact 1 match in binary), eliminating ambiguous multi-match errors.
+  - Corrected `ZPL_DrawHigh` cutout caller from `fn(&s->slot[idx], graphics, 0)` to `fn(hm, graphics, pri)`, ensuring `HoleMgr*` is passed cleanly and routed to `ZPL_GetListBase` via Site XD without stack or heap corruption.
 ### Changed
 - **Patcher Build Scripts & PE Verification (`build_full.bat`, `build_lite.bat`, `builder/bootstrap.bat`)**:
   - Aligned sidecar compilation counters to `[FILE 1/12] .. [FILE 12/12]` in `build_full.bat` and `[FILE 1/8] .. [FILE 8/8]` in `build_lite.bat`.
-  - Added `zumateleport.dll` to `:PrintBuildSummary` in `builder/bootstrap.bat`.
+  - Added `zumapathattr.dll` to `:PrintBuildSummary` in `builder/bootstrap.bat`.
   - Linked standard math runtime (`-lm`) to support portal rotation trigonometry.
   - Synchronized and verified PE integrity checks across all 12 modules in Full and 8 modules in Lite via `builder/verify_pe.py`.
 

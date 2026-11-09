@@ -251,9 +251,9 @@ static void **GetAppPtr(void) {
     static int s_searched = 0;
     if (s_searched) return s_app_ptr;
     s_searched = 1;
-    void *p = FindUniquePattern("A1 ?? ?? ?? ?? 8B 88 C0 04 00 00", "AppPtr");
+    void *p = FindUniquePattern("55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11", "AppPtr");
     if (p) {
-        s_app_ptr = *(void ***)((char *)p + 1);
+        s_app_ptr = *(void ***)((char *)p + 4);
     } else {
         s_app_ptr = (void **)0x0057EF00;
     }
@@ -814,11 +814,16 @@ void *ZPL_API ZPL_GetListBase(void *holemgr, int pri)
     return &s->slot[idx];
 }
 
+typedef void (__stdcall *ZpaDrawLayerBallsFn)(void *graphics, void *sparklemgr, int pri);
+static ZpaDrawLayerBallsFn s_zpaDrawLayerBalls = NULL;
+static int s_zpa_resolved = 0;
+
 void ZPL_API ZPL_DrawHigh(void *level, void *graphics)
 {
     int st = get_board_state(level);
     int st_idx = (st >= 0 && st < 16) ? st : 15;
     void *hm;
+    DrawXmlFn fn = (DrawXmlFn)g_sites.xml_draw;
 
     /* Guard: Never draw high-priority layers during non-gameplay cutscenes:
      * State 4 = Congratulations Cutscene (no curve balls or prio layers)
@@ -853,22 +858,38 @@ void ZPL_API ZPL_DrawHigh(void *level, void *graphics)
         return;
     }
     Set *s = find_set(hm, 0);
-    int total_nodes = 0;
-    int active_slots = 0;
-    if (s) {
-        for (int i = 0; i < ZPL_NSLOTS; i++) {
-            total_nodes += s->slot[i].size;
-            if (s->slot[i].size > 0) active_slots++;
+
+    if (!s_zpa_resolved) {
+        s_zpa_resolved = 1;
+        HMODULE hZPA = GetModuleHandleA("zumapathattr.dll");
+        if (!hZPA) hZPA = LoadLibraryA("modules\\zumapathattr.dll");
+        if (!hZPA) hZPA = LoadLibraryA("zumapathattr.dll");
+        if (hZPA) {
+            s_zpaDrawLayerBalls = (ZpaDrawLayerBallsFn)GetProcAddress(hZPA, "ZPA_DrawLayerBalls");
+            if (!s_zpaDrawLayerBalls) s_zpaDrawLayerBalls = (ZpaDrawLayerBallsFn)GetProcAddress(hZPA, "ZPA_DrawLayerBalls@12");
+            logf_("DrawHigh: dynamically linked ZPA_DrawLayerBalls at %p", s_zpaDrawLayerBalls);
         }
     }
-    if (s_draw_high_log_count[st_idx] < 3) {
-        s_draw_high_log_count[st_idx]++;
-        logf_("DrawHigh[State %d]: level=%p hm=%p set=%p total_nodes=%d active_slots=%d",
-              st, level, hm, s, total_nodes, active_slots);
+
+    void *sm = *(void **)((uint8_t *)level + 0x250);
+
+    /* Interleaved High-Priority Layer Drawing (10..20):
+     * For each layer pri:
+     *   1. Cutout/Sprite layer pri (s->slot[pri - 5])
+     *   2. Balls for layer pri (ZPA_DrawLayerBalls)
+     * Ensuring ball pri rolls over cutout pri and under cutout pri+1.
+     */
+    for (int pri = 10; pri <= ZPL_PRI_MAX; pri++) {
+        int idx = pri - ZPL_PRI_MIN;
+        if (s && idx >= 0 && idx < ZPL_NSLOTS && s->slot[idx].size > 0 && fn) {
+            g_current_draw_pri = pri;
+            fn(hm, graphics, pri);
+        }
+        if (s_zpaDrawLayerBalls) {
+            s_zpaDrawLayerBalls(graphics, sm, pri);
+        }
     }
-    if (s) {
-        draw_set(s, graphics);
-    }
+    g_current_draw_pri = 0;
 }
 
 void ZPL_API ZPL_DrawLow(void *level, void *graphics)
@@ -921,10 +942,10 @@ void ZPL_API ZPL_DrawLow(void *level, void *graphics)
     }
     if (s_draw_low_log_count[st_idx] < 3) {
         s_draw_low_log_count[st_idx]++;
-        logf_("DrawLow[State %d]: level=%p hm=%p calling xml_draw for k=0..4", st, level, hm);
+        logf_("DrawLow[State %d]: level=%p hm=%p calling xml_draw for k=0..9", st, level, hm);
     }
-    for (k = 0; k < 5; k++) {
-        fn(hm, graphics, k);                         /* vanilla layers 0..4 (all cutouts/sprites < 10) */
+    for (k = 0; k < 10; k++) {
+        fn(hm, graphics, k);                         /* low layers 0..9 (cutouts/sprites < 10) */
     }
 }
 
@@ -941,13 +962,13 @@ void ZPL_API ZPL_DrawBake(void *holemgr, void *graphics)
     }
     if (s_draw_bake_log_count < 3) {
         s_draw_bake_log_count++;
-        logf_("DrawBake: hm=%p g=%p set=%p total_nodes=%d (baking low prio only k=0..4, prio>=10 excluded)",
+        logf_("DrawBake: hm=%p g=%p set=%p total_nodes=%d (baking low prio only k=0..9, prio>=10 excluded)",
               holemgr, graphics, s, total_nodes);
     }
 
     if (fn) {
-        for (k = 0; k < 5; k++) {
-            fn(holemgr, graphics, k);                 /* vanilla cutouts & layers 0..4 only */
+        for (k = 0; k < 10; k++) {
+            fn(holemgr, graphics, k);                 /* cutouts & layers 0..9 only */
         }
     }
     /* Note: pri >= 10 is intentionally excluded from earthquake bake snapshot */
@@ -1553,25 +1574,37 @@ void ZPL_API ZPL_DrawNode(void *node, void *g, void *img, int x, int y)
 }
 
 static void init_sites_dynamic(void) {
-    const uint8_t *p_xml = (const uint8_t *)0x00405AF0u;
-    if (!IsBadReadPtr(p_xml, 6) && (p_xml[0] == 0x55 || p_xml[0] == 0xE9)) {
-        g_sites.xml_draw = 0x00405AF0u;
-        logf_("Site B / xml_draw verified at fixed VA 0x%08X (entry byte=0x%02X)",
-              g_sites.xml_draw, p_xml[0]);
+    void *p_xml_call = FindUniquePattern("8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8", "BallDrawer::Draw -> xml_draw");
+    if (p_xml_call) {
+        int32_t rel = *(int32_t *)((char *)p_xml_call + 6);
+        g_sites.xml_draw = (uint32_t)(uintptr_t)((char *)p_xml_call + 10 + rel);
     } else {
-        void *p_site_b = FindUniquePattern("53 8B CE E8 ?? ?? ?? ?? 5E 5B 8B E5 5D C2 04 00", "Site B / xml_draw");
-        if (p_site_b) {
-            int32_t rel = *(int32_t *)((char *)p_site_b + 4);
-            g_sites.xml_draw = (uint32_t)(uintptr_t)((char *)p_site_b + 8 + rel);
+        void *p_xml = FindUniquePattern("55 8B EC 8B 45 0C 8D 04 40 8D 54 81 04 8B 45 08", "HoleMgr::DrawSpritesAndCutouts");
+        if (p_xml) {
+            g_sites.xml_draw = (uint32_t)(uintptr_t)p_xml;
         }
     }
+
     void *p_draw_img = FindUniquePattern("55 8B EC 83 EC 20 53 56 8B F1 8B 5E 08 8B 56 0C", "Graphics::DrawImage");
     if (p_draw_img) {
         g_sites.draw_image = (uint32_t)(uintptr_t)p_draw_img;
     }
+
     void *p_set_mode = FindUniquePattern("55 8B EC 8B 45 08 89 41 44 5D C2 04 00", "Graphics::SetDrawMode");
     if (p_set_mode) {
         g_sites.set_draw_mode = (uint32_t)(uintptr_t)p_set_mode;
+    }
+
+    void *p_list_ctor = FindUniquePattern("56 8B F1 E8 B8 86 02 00 89 46 04 C7 46 08 00 00 00 00 8B C6 5E C3", "std::list::ctor");
+    if (p_list_ctor) {
+        g_sites.list_ctor = (uint32_t)(uintptr_t)p_list_ctor;
+    }
+
+    void *p_list_dtor = FindUniquePattern("55 8B EC 51 56 8B F1 8B 46 04 85 C0 75 04 33 C9 EB 02 8B 08 50 51 8D 45 FC 50 8B CE E8 8F EF FF FF", "std::list::dtor");
+    if (p_list_dtor) {
+        g_sites.list_dtor = (uint32_t)(uintptr_t)p_list_dtor;
+        int32_t rel_erase = *(int32_t *)((char *)p_list_dtor + 0x1C + 1);
+        g_sites.list_erase = (uint32_t)(uintptr_t)((char *)p_list_dtor + 0x1C + 5 + rel_erase);
     }
 }
 

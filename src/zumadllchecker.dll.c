@@ -46,7 +46,7 @@ static ModuleDep g_modules[] = {
     { "zumaextrapath.dll",  "zumaextrapath.dll",  "Multi-Path Curve Engine (4-10)",      false, false, true,  true,  {0}, {0}, false },
     { "zumaextracolor.dll", "zumaextracolor.dll", "11-Ball Color Pipeline Engine",       false, false, true,  true,  {0}, {0}, false },
     { "zumapriolayer.dll",  "zumapriolayer.dll",  "High-Prio Sprite & Earthquake Bake",  false, false, false, true,  {0}, {0}, false },
-    { "zumateleport.dll",   "zumateleport.dll",   "Curve Engine & Teleport Driver",      false, false, false, true,  {0}, {0}, false },
+    { "zumapathattr.dll",   "zumapathattr.dll",   "Curve Engine & Teleport Driver",      false, false, false, true,  {0}, {0}, false },
     /* Category 3: Resolution & Display Driver Modules (10..11) */
     { "zumadisplay.dll",    "zumadisplay.dll",    "Display & Window Driver (F11/DD)",    false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll", "zumareshandler.dll", "Resolution & UI Layout Patcher",      false, false, false, true,  {0}, {0}, false }

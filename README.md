@@ -8,7 +8,7 @@
 > **License:** [MIT License](LICENSE.md)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**ZuCompleluxe Lite** is the official lightweight edition of the ZuCompleluxe reverse-engineering and modding framework for *Zuma Deluxe* (v1.0.0.1). It delivers the core engine enhancements—the pre-launch integrity gatekeeper (`zumadllchecker.dll`), Gauntlet custom map subsystem (`zumacustommap.dll`), developer credits mod (`zumacplxcredit.dll`), developer testing kit (`zumatestingkit.dll`), display driver with F11 borderless fullscreen (`zumadisplay.dll`), arbitrary custom resolution engine (`zumareshandler.dll`), high-priority sprite & cutout rendering layer (`zumapriolayer.dll`), and curve engine & portal teleportation driver (`zumateleport.dll`)—while omitting experimental multi-path, 11-ball color palettes, and animated WebP rendering.
+**ZuCompleluxe Lite** is the official lightweight edition of the ZuCompleluxe reverse-engineering and modding framework for *Zuma Deluxe* (v1.0.0.1). It delivers the core engine enhancements—the pre-launch integrity gatekeeper (`zumadllchecker.dll`), Gauntlet custom map subsystem (`zumacustommap.dll`), developer credits mod (`zumacplxcredit.dll`), developer testing kit (`zumatestingkit.dll`), display driver with F11 borderless fullscreen (`zumadisplay.dll`), arbitrary custom resolution engine (`zumareshandler.dll`), high-priority sprite & cutout rendering layer (`zumapriolayer.dll`), and curve engine & portal teleportation driver (`zumapathattr.dll`)—while omitting experimental multi-path, 11-ball color palettes, and animated WebP rendering.
 
 This framework represents the foundational engine layer (**v0.6.2**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
 
@@ -25,7 +25,7 @@ The Lite framework is built upon four core reverse-engineering pillars:
 ### 1. `Zuma.exe`-Exclusive Binary Patching & `modules\` Isolation
 Modifications are isolated cleanly from vanilla game files:
 - **Exclusive Executable Modifications**: All engine modifications, hook stubs, and feature extensions are concentrated 100% within `Zuma.exe` through native PE section injection (`.zdata`, `.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`).
-- **Dedicated `modules\` Subdirectory**: All 8 modular sidecar DLLs (`zumadllchecker.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapriolayer.dll`, `zumateleport.dll`) are housed inside `modules\` to keep the root game directory clean, while original vanilla files are backed up automatically to `modules\bak\`.
+- **Dedicated `modules\` Subdirectory**: All 8 modular sidecar DLLs (`zumadllchecker.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapriolayer.dll`, `zumapathattr.dll`) are housed inside `modules\` to keep the root game directory clean, while original vanilla files are backed up automatically to `modules\bak\`.
 - **Untouched Commercial Dependencies**: Third-party commercial retail dependencies—specifically `zumares.dll` (GameHouse DRM handshake and CRT startup decoder) and `bass.dll` (Un4seen audio engine)—remain 100% untouched vanilla.
 
 ### 2. Mandatory Gatekeeper (`zumadllchecker.dll`) & Pre-Launch Diagnostics
@@ -98,7 +98,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
 - **Granular Extended Layout & Unmapped UI Engine (`docs/UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`, `docs/layout_specification.md`)** *(New in v0.6.0.1)*:
   - Full granular control over previously hardcoded UI elements: `<LivesPos>`, `<StageName>`, `<ScoreText>`, `<ProgressBar>`, `<MenuBtn>`, `<LevelBanner>`, `<WelcomeText>`, `<UserSwitchText>`, `<Hat>`, `<Sun>`, `<MMSun>`, `<EyeRay1>`, `<EyeRay2>`, `<DontShowCheckbox>`, `<DoneBtn>`, `<GauntletTitle>`, `<HighscoreRow>`, `<HighscoreTitle>`.
 
-- **Curve Engine & Portal Teleportation Driver (`zumateleport.dll`)** *(New in v0.6.2)*:
+- **Curve Engine & Portal Teleportation Driver (`zumapathattr.dll`)** *(New in v0.6.2)*:
   - Dynamically restores PopCap's native float32 Curve Version 1 waypoint reader by patching the in-memory version comparison typo (`[ebp-18h]+14h` vs global).
   - Integrates the unconstrained float32 waypoint trailer reader (`ZPV1`), enabling lossless, sub-pixel path fidelity without 8-bit integer truncation.
   - Implements an explicit teleport snap hook inside `WayPointMgr::SetWayPoint` (`cmp byte ptr [edi+0x22], 0`) that instantly snaps balls across portal jump coordinates in a single frame with zero magic distance thresholds.
@@ -166,7 +166,7 @@ ZuCompleluxe-lite/
 │   ├── zumatestingkit.dll.c     # Virtual DevTester profile, Temple 5, MMB cheat & DevTester Guide
 │   ├── zumadisplay.dll.c        # Display & window driver, F11 borderless fullscreen, GPU hardware cursor
 │   ├── zumareshandler.dll.c     # Resolution & viewport handler, screen repositioning, asset redirection
-│   ├── zumateleport.dll.c       # Curve engine & portal teleportation driver (zero hardcoded addresses)
+│   ├── zumapathattr.dll.c       # Curve engine & portal teleportation driver (zero hardcoded addresses)
 │   └── outscreen_data.h         # Embedded 160x160 brick texture for pillarbox/letterbox fill
 ├── build_lite.bat               # 1-Click Direct Installation Folder Patcher & Builder (Lite Edition)
 ├── .gitattributes               # Line ending normalizations (*.bat eol=crlf)
@@ -229,7 +229,7 @@ The builder pipeline automatically handles the entire installation process:
    - `modules\zumadisplay.dll` *(Optional — Display Driver, F11 Fullscreen, Hardware Cursors)*
    - `modules\zumareshandler.dll` *(Optional — Resolution Engine & Asset Router)*
    - `modules\zumapriolayer.dll` *(Optional — High-Priority Layer & Earthquake Bake)*
-   - `modules\zumateleport.dll` *(Optional — Curve Engine & Portal Teleportation Driver)*
+   - `modules\zumapathattr.dll` *(Optional — Curve Engine & Portal Teleportation Driver)*
 4. **PE Injection**: Injects native code cave sections (`.zdata`, `.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`) directly into `Zuma.exe`.
 5. **Asset Synthesis**: Generates locked button sprites, Secret Temple 5 media, DevTester HelpScreen assets, and high-res UI graphics (`imagescustomres/`).
 6. **Integrity Audit**: Runs `verify_pe.py --lite` to ensure 100% clean PE header compliance and export validity.

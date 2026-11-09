@@ -9,9 +9,9 @@
 
 #include <stdint.h>
 
-#define ZPL_API_VERSION 3
-#define ZPL_PRI_MIN     10
-#define ZPL_PRI_MAX     19                       /* pri > 19 clamped to 19 */
+#define ZPL_API_VERSION 4
+#define ZPL_PRI_MIN     5
+#define ZPL_PRI_MAX     20                       /* pri > 19 clamped to 19 */
 #define ZPL_NSLOTS      (ZPL_PRI_MAX - ZPL_PRI_MIN + 1)
 
 #ifdef ZPL_BUILD

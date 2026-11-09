@@ -181,9 +181,9 @@ The resolution handler (`modules/zumareshandler.dll`) is always linked into `Zum
    - The game runs normally at 640×480 with no crash whatsoever.
 ---
 
-## 11. Curve Engine & Portal Teleportation Signatures (`zumateleport.dll`)
+## 11. Curve Engine & Portal Teleportation Signatures (`zumapathattr.dll`)
 
-`zumateleport.dll` resolves 100% of its hook sites, PopCap helper functions, and call targets via semantic AOB signature matching with zero hardcoded virtual addresses.
+`zumapathattr.dll` resolves 100% of its hook sites, PopCap helper functions, and call targets via semantic AOB signature matching with zero hardcoded virtual addresses.
 
 ### 11.1 Dynamic AOB Signatures
 
@@ -229,7 +229,24 @@ The resolution handler (`modules/zumareshandler.dll`) is always linked into `Zum
 
 Zuma's native rotation smoothing algorithm averages ball rotation over a `±10` waypoint window. If a portal jumps across the screen, calculating tangent chords between `wp[i]` and `wp[i+1]` produces false rotation angles slicing diagonally across the playfield, while `wp[i+1]` can remain uninitialized (`0.0` rad).
 
-`zumateleport.dll` enforces portal isolation:
+`zumapathattr.dll` enforces portal isolation:
 1. When `wp[k].is_teleport == 1`, tangent `(vx, vy)` is computed strictly from the incoming vector `wp[k] - wp[k-1]`.
 2. For the arrival waypoint `wp[k+1]`, tangent is computed strictly from the forward vector `wp[k+2] - wp[k+1]`.
 3. The `±10` averaging window is clamped at `w0` and `w1` whenever `wp.is_teleport` is encountered, guaranteeing ball orientation never samples across portal jump boundaries.
+
+### 11.4 Extended Priority Layers (0..20) & Heap Safety Clamps
+
+To support full multi-layer depth rendering (cutouts and balls at visual layers  ..20), zumapathattr.dll and zumapriolayer.dll dynamically patch and intercept engine drawing routines via 100% unique AOB patterns:
+
+| Site / Target | AOB Signature | Resolution & Purpose |
+| :--- | :--- | :--- |
+| **pReset (BallDrawer::Reset)** | `33 D2 33 C0 89 14 81 89 54 81 14 40 83 F8 05 7C F3 C3` | Overwritten with 18-byte zeroing loop for 21 layers ( ..20). |
+| **pPushBall (BallDrawer::PushBall)** | `55 8B EC 8B 45 0C 8B 14 81 56 8D 72 01 89 34 81 C1 E0 0A 03 C2 8B 55 08` | Intercepted with 5-byte JMP to route ball pointers into extended 1024 * 21 table. |
+| **pPushShadow (BallDrawer::PushShadow)** | `55 8B EC 8B 45 0C 8B 54 81 14 56 8D 72 01 89 74 81 14 C1 E0 0A 03 C2 8B` | Intercepted with 5-byte JMP to route shadow pointers into extended 1024 * 21 table. |
+| **pDraw (BallDrawer::Draw)** | `55 8B EC 83 EC 08 53 56 8B F1 8D 46 28 57 8B 7D 08 89 75 F8 33 DB 89 45` | Intercepted with 5-byte JMP to execute extended multi-layer draw loop and resolve callee helpers. |
+| **pSparkleAdd (SparkleMgr::AddSparkle)** | `55 8B EC 83 EC 20 8B 45 18 53 56 8D 04 40 8D 34 81 57 8B 7E 10 8B 57 04` | Intercepted with 11-byte JMP to clamp path sparkle priority to <= 4, preventing heap corruption into mPopAnims. |
+| **pLayerBuf (HoleMgr::GetLayerBuffer)** | `8B 44 BE 0C 85 C0` | Intercepted with 6-byte JMP to clamp buffer index edi <= 4, returning valid offscreen surfaces. |
+| **pLoop (Board::Draw Loop Limit)** | `8B 57 04 8B 4A 7C 56 53` | Patches loop counter comparison at +16 from cmp esi, 5 to cmp esi, 10 ( x0A), enabling low layers  ..9 in Board::Draw. |
+| **pDrawHoles (CurveMgr::DrawHoles Clamp)** | `55 8B EC 83 EC 10 53 56 57 8B 7D 08 8B F1 6A 01 8B CF` | Intercepted with 6-byte JMP to clamp CurveMgr::DrawHoles. In vanilla Zuma, CurveMgr only contains 5 hole lists ( ..4). Calling  x00406D20 with prio >= 5 causes C0000005 Access Violation. Hook returns immediately (et ) for prio >= 5 or prio < 0, completely eliminating crash. |
+| **xml_draw (BallDrawer Caller)** | `8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8` | Exact 1 match in binary. Dynamically resolves HoleMgr::DrawSpritesAndCutouts ( x00405AF0) even when function prologue contains patch caves. |
+| **AppPtr (Global Pointer)** | `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` | Exact 1 match in binary (FUN_00402650). Dynamically resolves g_app_ptr at +4 ( x0057EF00). |
