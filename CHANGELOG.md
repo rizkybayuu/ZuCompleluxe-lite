@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.7.0] - 2026-11-09
+## [0.7] - 2026-11-09
 
 ### Added
 - **Architectural Driver Consolidation (`zumapathattr.dll` Supersedes `zumateleport.dll`)**:
@@ -15,29 +15,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `zumapathattr.dll` now serves as ZuCompleluxe's unified curve attribute, unconstrained float32 trailer (`ZPV1`), portal teleportation, and extended multi-layer priority engine.
   - Seamlessly operates in tandem with `zumapriolayer.dll` (first introduced in `v0.6` for high-priority sprites and 33 Affinity blend modes).
 - **Universal Multi-Layer Priority System (Priority Layers 0..20 Interleaving)**:
-  - Extended rendering across all 21 priority depth layers (`0..20`) for rolling marbles, shadows, cutouts, and path preview sparkles (`Curve::AddPathSparkles`).
+  - Extended rendering across all 21 priority depth layers (`0..20`, Max 20) for rolling marbles, shadows, cutouts, and path preview sparkles (`Curve::AddPathSparkles`).
   - Implemented an independent extended sparkle engine (`g_ext_sparkles[21][1024]`, lifecycle update, and additive blend drawing) to safely process priority tiers `5..20` without touching vanilla PopCap `SparkleMgr` memory limits (preventing heap overflow and memory corruption).
   - Patched State 1 Intro loop (`0x0042642B`) limit from 5 to 10 (`cmp esi, 10`), rendering elevated track cutouts and path preview sparkles during the level intro phase.
   - Connected `ZPA_DrawLayerBalls` and `ZPL_DrawHigh` (`zumapriolayer.c`) to render sparkles for layers 10..20, correcting `SparkleMgr*` pointer resolution (`level + 0x7C`) and ensuring seamless Z-order interleaving (Cutout -> Sparkle -> Shadow -> Ball) across all 21 layers (0..20) in both State 1 Intro and State 2 Active Gameplay.
   - Clarified Zuma Deluxe Vanilla vs ZuCompleluxe limits: Vanilla PopCap engine natively allocates 5 depth layers (`0..4`) across `BallDrawer`, `HoleMgr`, `CurveMgr`, and `SparkleMgr` (retail levels only used `0` and `1`). Priority `5..20` exceeds vanilla allocations and corrupts heap memory with an immediate `0xC0000005 Access Violation`. ZuCompleluxe v0.7 safely expands curve priority handling to all 21 layers (`0..20`, Max 20).
+- **Memory Safety & Multi-Layer Bounds Protection**:
+  - Preserved `ECX` (`BallDrawer*` thiscall instance pointer) across all ball and shadow dispatch hooks (`Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw`), guaranteeing `BallDrawer` state stability during intensive multi-layer rendering.
+  - Added defensive boundary validation `prio >= 0 && prio < 5` and `cnt < 1024` in `AddExtBall` and `AddExtShadow` before updating vanilla drawer arrays, alongside pointer sanity checks (`0x00010000 .. 0x7FFE0000`) on ball instances.
+  - Hooked `CurveMgr::DrawHoles` (`0x00406D20`) with bounds verification (`prio >= 5 || prio < 0`), preventing out-of-bounds heap reads on stages using elevated priorities while allowing vanilla lists `0..4` to render normally.
 - **Diagnostic Gatekeeper & Loader Update (`zumadllchecker.dll`, `.zldr`, build scripts)**:
   - Updated module registration and dynamic loader references from `zumateleport.dll` to `zumapathattr.dll`.
   - Aligned build summary and verification scripts to track `zumapathattr.dll` as the unified curve attribute engine.
 
+### Changed
+- **Driver Replacement**:
+  - `zumateleport.dll` (introduced in `v0.6.2`) is fully replaced and superseded by `zumapathattr.dll` in `v0.7`.
+  - Upgraded pre-launch gatekeeper module registry from `zumateleport.dll` to `zumapathattr.dll`.
+
 ### Fixed
-- **Runtime Crash C0000005 @ 0x68BA16A5 in zumapathattr.dll (BallDrawer thiscall ECX Register Preservation)**:
-  - Fixed access violation crash in `zumapathattr.dll` (`AddExtShadow`) when balls and shadows are added during gameplay. In the `__thiscall` calling convention, `ECX` holds the `this` pointer (`BallDrawer*`). The naked assembly hooks `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` invoked C-runtime `__cdecl` functions (`AddExtBall`, `AddExtShadow`, `DrawExtDrawer`) without saving `ECX`. Because `__cdecl` allows functions to freely clobber `ECX`, `ECX` was corrupted into the `ball` parameter (`0x0DA204D8`). When `Zuma.exe` subsequently executed `call PushShadow` at `0x00408471` (which relied on `ECX` being preserved by `PushBall`), `PushShadow` received `ECX = Ball*` instead of `BallDrawer*`. `AddExtShadow` treated the `Ball*` as a `BallDrawer*`, read offset `+0x14` (float `4.680429f` = `0x4095C613`) as the shadow count, and attempted an out-of-bounds write to invalid memory (`0x68BA16A5: mov [edi + eax*4 + 0x5028], ecx`), triggering `C0000005 Access Violation`.
-  - Added explicit `pushl %ecx` and `popl %ecx` across `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` to preserve the `BallDrawer*` instance pointer throughout the entire pipeline.
-  - Added defensive boundary validation `prio >= 0 && prio < 5` and `cnt < 1024` in `AddExtBall` and `AddExtShadow` before updating vanilla drawer arrays.
-  - Hardened `DrawSingleBall` and `DrawSingleShadow` with user-space pointer sanity checks (`0x00010000 .. 0x7FFE0000`) on `ball`, `vtable`, and function pointers, guaranteeing no invalid memory dereference can ever crash the renderer.
-- **Runtime Crash C0000005 @ 0x00406D55 (CurveMgr::DrawHoles Out-of-Bounds Heap Dereference)**:
-  - Fixed access violation crash in `CurveMgr::DrawHoles` (`0x00406D20`) when custom stages execute `Board::Draw` low-layer loop (`0..9`). In vanilla Zuma Deluxe, `CurveMgr` only allocates 5 hole lists (`priority 0..4`, `esi + 0x0C` to `esi + 0x47`); accessing priority `5` reads past the struct boundary and dereferences garbage memory at `0x00406D55`.
-  - Added naked assembly hook `Hook_CurveMgrDrawHolesReal` (Hook 12 in `zumapathattr.dll`) that intercepts calls to `CurveMgr::DrawHoles` and validates priority: if `prio >= 5` or `prio < 0`, it returns immediately (`ret $8`), completely preventing out-of-bounds heap dereferencing while allowing valid vanilla lists `0..4` to render normally.
-- **Pattern Scanner Signature Hardening (zumapriolayer.c)**:
+- **Pattern Scanner Signature Hardening (`zumapriolayer.c`)**:
   - Replaced `xml_draw` pattern search with caller pattern in `BallDrawer::Draw` (`8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8`), resolving `0x00405AF0` dynamically with 100% uniqueness (exact 1 match) even when the function prologue contains patch caves.
   - Extended `AppPtr` signature to `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` (exact 1 match in binary), eliminating ambiguous multi-match errors.
   - Corrected `ZPL_DrawHigh` cutout caller from `fn(&s->slot[idx], graphics, 0)` to `fn(hm, graphics, pri)`, ensuring `HoleMgr*` is passed cleanly and routed to `ZPL_GetListBase` via Site XD without stack or heap corruption.
-
 ## [0.6.2] - 2026-11-08
 
 ### Added
