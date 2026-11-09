@@ -241,12 +241,13 @@ To support full multi-layer depth rendering (cutouts and balls at visual layers 
 | Site / Target | AOB Signature | Resolution & Purpose |
 | :--- | :--- | :--- |
 | **pReset (BallDrawer::Reset)** | `33 D2 33 C0 89 14 81 89 54 81 14 40 83 F8 05 7C F3 C3` | Overwritten with 18-byte zeroing loop for 21 layers ( ..20). |
-| **pPushBall (BallDrawer::PushBall)** | `55 8B EC 8B 45 0C 8B 14 81 56 8D 72 01 89 34 81 C1 E0 0A 03 C2 8B 55 08` | Intercepted with 5-byte JMP to route ball pointers into extended 1024 * 21 table. |
-| **pPushShadow (BallDrawer::PushShadow)** | `55 8B EC 8B 45 0C 8B 54 81 14 56 8D 72 01 89 74 81 14 C1 E0 0A 03 C2 8B` | Intercepted with 5-byte JMP to route shadow pointers into extended 1024 * 21 table. |
+| **pPushBall (BallDrawer::PushBall)** | `55 8B EC 8B 45 0C 8B 14 81 56 8D 72 01 89 34 81 C1 E0 0A 03 C2 8B 55 08` | Intercepted with 5-byte JMP to route ball pointers into extended 1024 * 21 table with strict __thiscall ECX preservation. |
+| **pPushShadow (BallDrawer::PushShadow)** | `55 8B EC 8B 45 0C 8B 54 81 14 56 8D 72 01 89 74 81 14 C1 E0 0A 03 C2 8B` | Intercepted with 5-byte JMP to route shadow pointers into extended 1024 * 21 table with strict __thiscall ECX preservation. |
 | **pDraw (BallDrawer::Draw)** | `55 8B EC 83 EC 08 53 56 8B F1 8D 46 28 57 8B 7D 08 89 75 F8 33 DB 89 45` | Intercepted with 5-byte JMP to execute extended multi-layer draw loop and resolve callee helpers. |
 | **pSparkleAdd (SparkleMgr::AddSparkle)** | `55 8B EC 83 EC 20 8B 45 18 53 56 8D 04 40 8D 34 81 57 8B 7E 10 8B 57 04` | Intercepted with 11-byte JMP to clamp path sparkle priority to <= 4, preventing heap corruption into mPopAnims. |
 | **pLayerBuf (HoleMgr::GetLayerBuffer)** | `8B 44 BE 0C 85 C0` | Intercepted with 6-byte JMP to clamp buffer index edi <= 4, returning valid offscreen surfaces. |
 | **pLoop (Board::Draw Loop Limit)** | `8B 57 04 8B 4A 7C 56 53` | Patches loop counter comparison at +16 from cmp esi, 5 to cmp esi, 10 ( x0A), enabling low layers  ..9 in Board::Draw. |
-| **pDrawHoles (CurveMgr::DrawHoles Clamp)** | `55 8B EC 83 EC 10 53 56 57 8B 7D 08 8B F1 6A 01 8B CF` | Intercepted with 6-byte JMP to clamp CurveMgr::DrawHoles. In vanilla Zuma, CurveMgr only contains 5 hole lists ( ..4). Calling  x00406D20 with prio >= 5 causes C0000005 Access Violation. Hook returns immediately (et ) for prio >= 5 or prio < 0, completely eliminating crash. |
+| **pDrawHoles (CurveMgr::DrawHoles Clamp)** | `55 8B EC 83 EC 10 53 56 57 8B 7D 08 8B F1 6A 01 8B CF` | Intercepted with 6-byte JMP to clamp CurveMgr::DrawHoles. In vanilla Zuma, CurveMgr only contains 5 hole lists ( ..4). Calling  x00406D20 with prio >= 5 causes C0000005 Access Violation. Hook returns immediately (
+et ) for prio >= 5 or prio < 0, completely eliminating crash. |
 | **xml_draw (BallDrawer Caller)** | `8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8` | Exact 1 match in binary. Dynamically resolves HoleMgr::DrawSpritesAndCutouts ( x00405AF0) even when function prologue contains patch caves. |
 | **AppPtr (Global Pointer)** | `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` | Exact 1 match in binary (FUN_00402650). Dynamically resolves g_app_ptr at +4 ( x0057EF00). |

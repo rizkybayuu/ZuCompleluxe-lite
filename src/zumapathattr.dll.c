@@ -164,12 +164,14 @@ static void __cdecl AddExtBall(void *ball, int prio, void *vanilla_drawer) {
     if (g_ext_drawer.ball_counts[prio] < ZPA_MAX_BALLS_PER_LAYER) {
         g_ext_drawer.balls[prio][g_ext_drawer.ball_counts[prio]++] = ball;
     }
-    if (vanilla_drawer && prio < 5) {
+    if (vanilla_drawer && prio >= 0 && prio < 5) {
         uint32_t *counts = (uint32_t *)vanilla_drawer;
         uint32_t cnt = counts[prio];
-        counts[prio] = cnt + 1;
-        void **balls = (void **)((char *)vanilla_drawer + 0x28);
-        balls[prio * 1024 + cnt] = ball;
+        if (cnt < 1024) {
+            counts[prio] = cnt + 1;
+            void **balls = (void **)((char *)vanilla_drawer + 0x28);
+            balls[prio * 1024 + cnt] = ball;
+        }
     }
 }
 
@@ -180,21 +182,34 @@ static void __cdecl AddExtShadow(void *ball, int prio, void *vanilla_drawer) {
     if (g_ext_drawer.shadow_counts[prio] < ZPA_MAX_BALLS_PER_LAYER) {
         g_ext_drawer.shadows[prio][g_ext_drawer.shadow_counts[prio]++] = ball;
     }
-    if (vanilla_drawer && prio < 5) {
+    if (vanilla_drawer && prio >= 0 && prio < 5) {
         uint32_t *counts = (uint32_t *)((char *)vanilla_drawer + 0x14);
         uint32_t cnt = counts[prio];
-        counts[prio] = cnt + 1;
-        void **shadows = (void **)((char *)vanilla_drawer + 0x5028);
-        shadows[prio * 1024 + cnt] = ball;
+        if (cnt < 1024) {
+            counts[prio] = cnt + 1;
+            void **shadows = (void **)((char *)vanilla_drawer + 0x5028);
+            shadows[prio * 1024 + cnt] = ball;
+        }
     }
 }
 
 static inline void DrawSingleBall(void *ball, void *g) {
     if (!ball || !g) return;
+    uintptr_t b = (uintptr_t)ball;
+    if (b < 0x00010000 || b >= 0x7FFE0000) return;
     void **vtable = *(void ***)ball;
-    if (vtable && vtable[1]) {
-        ((BallDrawFn)vtable[1])(ball, g);
-    }
+    uintptr_t vt = (uintptr_t)vtable;
+    if (vt < 0x00400000 || vt >= 0x7FFE0000) return;
+    uintptr_t fn = (uintptr_t)vtable[1];
+    if (fn < 0x00400000 || fn >= 0x7FFE0000) return;
+    ((BallDrawFn)fn)(ball, g);
+}
+
+static inline void DrawSingleShadow(void *ball, void *g) {
+    if (!ball || !g || !s_fnDrawShadow) return;
+    uintptr_t b = (uintptr_t)ball;
+    if (b < 0x00010000 || b >= 0x7FFE0000) return;
+    s_fnDrawShadow(ball, g);
 }
 
 static void __cdecl DrawExtDrawer(void *graphics, void *holemgr, void *curvemgr) {
@@ -221,7 +236,7 @@ static void __cdecl DrawExtDrawer(void *graphics, void *holemgr, void *curvemgr)
         /* 3. Shadows */
         for (uint32_t i = 0; i < g_ext_drawer.shadow_counts[pri]; i++) {
             void *ball = g_ext_drawer.shadows[pri][i];
-            if (ball && s_fnDrawShadow) s_fnDrawShadow(ball, graphics);
+            DrawSingleShadow(ball, graphics);
         }
         /* 4. Balls */
         for (uint32_t i = 0; i < g_ext_drawer.ball_counts[pri]; i++) {
@@ -239,7 +254,7 @@ __declspec(dllexport) void __stdcall ZPA_DrawLayerBalls(void *graphics, void *sp
     /* 1. Shadows for layer pri */
     for (uint32_t i = 0; i < g_ext_drawer.shadow_counts[pri]; i++) {
         void *ball = g_ext_drawer.shadows[pri][i];
-        if (ball && s_fnDrawShadow) s_fnDrawShadow(ball, graphics);
+        DrawSingleShadow(ball, graphics);
     }
     /* 2. Balls for layer pri */
     for (uint32_t i = 0; i < g_ext_drawer.ball_counts[pri]; i++) {
@@ -345,14 +360,16 @@ __attribute__((naked)) static void Hook_BallDrawerPushBall(void) {
         "pushl %%ebx\n\t"
         "pushl %%esi\n\t"
         "pushl %%edi\n\t"
+        "pushl %%ecx\n\t"             /* Save ECX (this: vanilla BallDrawer*) */
         "movl 0x08(%%ebp), %%edx\n\t" /* ball */
         "movl 0x0C(%%ebp), %%eax\n\t" /* prio */
         /* AddExtBall(ball, prio, vanilla_drawer) */
-        "pushl %%ecx\n\t"
-        "pushl %%eax\n\t"
-        "pushl %%edx\n\t"
+        "pushl %%ecx\n\t"             /* arg3: vanilla_drawer */
+        "pushl %%eax\n\t"             /* arg2: prio */
+        "pushl %%edx\n\t"             /* arg1: ball */
         "call *%[add_ext_ball]\n\t"
         "addl $12, %%esp\n\t"
+        "popl %%ecx\n\t"              /* Restore ECX (this: vanilla BallDrawer*) */
         "popl %%edi\n\t"
         "popl %%esi\n\t"
         "popl %%ebx\n\t"
@@ -371,14 +388,16 @@ __attribute__((naked)) static void Hook_BallDrawerPushShadow(void) {
         "pushl %%ebx\n\t"
         "pushl %%esi\n\t"
         "pushl %%edi\n\t"
+        "pushl %%ecx\n\t"             /* Save ECX (this: vanilla BallDrawer*) */
         "movl 0x08(%%ebp), %%edx\n\t" /* ball */
         "movl 0x0C(%%ebp), %%eax\n\t" /* prio */
         /* AddExtShadow(ball, prio, vanilla_drawer) */
-        "pushl %%ecx\n\t"
-        "pushl %%eax\n\t"
-        "pushl %%edx\n\t"
+        "pushl %%ecx\n\t"             /* arg3: vanilla_drawer */
+        "pushl %%eax\n\t"             /* arg2: prio */
+        "pushl %%edx\n\t"             /* arg1: ball */
         "call *%[add_ext_shadow]\n\t"
         "addl $12, %%esp\n\t"
+        "popl %%ecx\n\t"              /* Restore ECX (this: vanilla BallDrawer*) */
         "popl %%edi\n\t"
         "popl %%esi\n\t"
         "popl %%ebx\n\t"
@@ -397,6 +416,7 @@ __attribute__((naked)) static void Hook_BallDrawerDraw(void) {
         "pushl %%ebx\n\t"
         "pushl %%esi\n\t"
         "pushl %%edi\n\t"
+        "pushl %%ecx\n\t"             /* Save ECX (this: BallDrawer*) */
         "movl 0x10(%%ebp), %%eax\n\t" /* arg3: curvemgr */
         "movl 0x0C(%%ebp), %%edx\n\t" /* arg2: holemgr */
         "movl 0x08(%%ebp), %%ecx\n\t" /* arg1: graphics */
@@ -405,6 +425,7 @@ __attribute__((naked)) static void Hook_BallDrawerDraw(void) {
         "pushl %%ecx\n\t"
         "call *%[draw_ext]\n\t"
         "addl $12, %%esp\n\t"
+        "popl %%ecx\n\t"              /* Restore ECX */
         "popl %%edi\n\t"
         "popl %%esi\n\t"
         "popl %%ebx\n\t"
