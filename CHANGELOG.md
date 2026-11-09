@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Implemented an independent extended sparkle engine (`g_ext_sparkles[21][1024]`, lifecycle update, and additive blend drawing) to safely process priority tiers `5..20` without touching vanilla PopCap `SparkleMgr` memory limits (preventing heap overflow and memory corruption).
   - Patched State 1 Intro loop (`0x0042642B`) limit from 5 to 10 (`cmp esi, 10`), rendering elevated track cutouts and path preview sparkles during the level intro phase.
   - Connected `ZPA_DrawLayerBalls` and `ZPL_DrawHigh` (`zumapriolayer.c`) to render sparkles for layers 10..20, correcting `SparkleMgr*` pointer resolution (`level + 0x7C`) and ensuring seamless Z-order interleaving (Cutout -> Sparkle -> Shadow -> Ball) across all 21 layers (0..20) in both State 1 Intro and State 2 Active Gameplay.
+  - Clarified Zuma Deluxe Vanilla vs ZuCompleluxe limits: Vanilla PopCap engine natively allocates 5 depth layers (`0..4`) across `BallDrawer`, `HoleMgr`, `CurveMgr`, and `SparkleMgr` (retail levels only used `0` and `1`). Priority `5..20` exceeds vanilla allocations and corrupts heap memory with an immediate `0xC0000005 Access Violation`. ZuCompleluxe v0.7 safely expands curve priority handling to all 21 layers (`0..20`, Max 20).
+- **Diagnostic Gatekeeper & Loader Update (`zumadllchecker.dll`, `.zldr`, build scripts)**:
+  - Updated module registration and dynamic loader references from `zumateleport.dll` to `zumapathattr.dll`.
+  - Aligned build summary and verification scripts to track `zumapathattr.dll` as the unified curve attribute engine.
 
 ### Fixed
 - **Runtime Crash C0000005 @ 0x68BA16A5 in zumapathattr.dll (BallDrawer thiscall ECX Register Preservation)**:
@@ -46,15 +50,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Anti-Stack-Garbage Memory Sanitizer**: Zero-initializes `pad[0..1]` across `CurveData`'s 12-byte waypoint buffers prior to parsing, guaranteeing vanilla curves never inherit uninitialized stack garbage as teleport flags.
   - **Zero Hardcoded Virtual Addresses**: Resolves all hook locations, return addresses, and internal PopCap function pointers dynamically via unique semantic AOB pattern signatures (`FindPattern`) with automatic relative offset calculation.
 - **Diagnostic Gatekeeper Update (`src/zumadllchecker.dll.c`)**:
-  - Registered `zumapathattr.dll` at index 9 within the Gameplay Feature Modules table (`GAMEPLAY_MODULE_COUNT = 10`, `RES_MODULE_START = 10`).
+  - Registered `zumateleport.dll` at index 9 within the Gameplay Feature Modules table (`GAMEPLAY_MODULE_COUNT = 10`, `RES_MODULE_START = 10`).
   - Vertically expanded the dialog window client area to `646 x 539 px` to accommodate the new module with pixel-perfect spacing, checkbox controls, and Windows Light/Dark mode theming.
 - **PE Section & Loader Integration (`builder/patch_imports.py`)**:
-  - Injected dynamic loader support for `modules\zumapathattr.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
+  - Injected dynamic loader support for `modules\zumateleport.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
 
 ### Changed
 - **Patcher Build Scripts & PE Verification (`build_full.bat`, `build_lite.bat`, `builder/bootstrap.bat`)**:
   - Aligned sidecar compilation counters to `[FILE 1/12] .. [FILE 12/12]` in `build_full.bat` and `[FILE 1/8] .. [FILE 8/8]` in `build_lite.bat`.
-  - Added `zumapathattr.dll` to `:PrintBuildSummary` in `builder/bootstrap.bat`.
+  - Added `zumateleport.dll` to `:PrintBuildSummary` in `builder/bootstrap.bat`.
   - Linked standard math runtime (`-lm`) to support portal rotation trigonometry.
   - Synchronized and verified PE integrity checks across all 12 modules in Full and 8 modules in Lite via `builder/verify_pe.py`.
 
