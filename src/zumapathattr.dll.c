@@ -840,10 +840,15 @@ static void InstallPathAttrHooks(void) {
 
     /* 6. BallDrawer::PushBall */
     unsigned char *pPushBall = (unsigned char *)FindPattern("55 8B EC 8B 45 0C 8B 14 81 56 8D 72 01 89 34 81 C1 E0 0A 03 C2 8B 55 08");
+    if (!pPushBall) {
+        pPushBall = (unsigned char *)FindPattern("55 8B EC 8B 45 0C 83 F8 ?? 76 ?? 6A ?? 58 8B 14 81");
+    }
 
     /* 7. BallDrawer::PushShadow */
     unsigned char *pPushShadow = (unsigned char *)FindPattern("55 8B EC 8B 45 0C 8B 54 81 14 56 8D 72 01 89 74 81 14 C1 E0 0A 03 C2 8B");
-
+    if (!pPushShadow) {
+        pPushShadow = (unsigned char *)FindPattern("55 8B EC 8B 45 0C 83 F8 ?? 76 ?? 6A ?? 58 8B 54 81 14");
+    }
     /* 8. BallDrawer::Draw */
     unsigned char *pDraw = (unsigned char *)FindPattern("55 8B EC 83 EC 08 53 56 8B F1 8D 46 28 57 8B 7D 08 89 75 F8 33 DB 89 45");
 
