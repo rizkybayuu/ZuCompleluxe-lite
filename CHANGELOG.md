@@ -7,12 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.0] - 2026-11-09
+
+### Added
+- **Architectural Driver Consolidation (`zumapathattr.dll` Supersedes `zumateleport.dll`)**:
+  - Consolidated the experimental portal teleportation driver (`zumateleport.dll`, first introduced in `v0.6.2`) into the unified `zumapathattr.dll` sidecar.
+  - `zumapathattr.dll` now serves as ZuCompleluxe's unified curve attribute, unconstrained float32 trailer (`ZPV1`), portal teleportation, and extended multi-layer priority engine.
+  - Seamlessly operates in tandem with `zumapriolayer.dll` (first introduced in `v0.6` for high-priority sprites and 33 Affinity blend modes).
+- **Universal Multi-Layer Priority System (Priority Layers 0..20 Interleaving)**:
+  - Extended rendering across all 21 priority depth layers (`0..20`) for rolling marbles, shadows, cutouts, and path preview sparkles (`Curve::AddPathSparkles`).
+  - Implemented an independent extended sparkle engine (`g_ext_sparkles[21][1024]`, lifecycle update, and additive blend drawing) to safely process priority tiers `5..20` without touching vanilla PopCap `SparkleMgr` memory limits (preventing heap overflow and memory corruption).
+  - Patched State 1 Intro loop (`0x0042642B`) limit from 5 to 10 (`cmp esi, 10`), rendering elevated track cutouts and path preview sparkles during the level intro phase.
+  - Connected `ZPA_DrawLayerBalls` and `ZPL_DrawHigh` (`zumapriolayer.c`) to render sparkles for layers 10..20, correcting `SparkleMgr*` pointer resolution (`level + 0x7C`) and ensuring seamless Z-order interleaving (Cutout -> Sparkle -> Shadow -> Ball) across all 21 layers (0..20) in both State 1 Intro and State 2 Active Gameplay.
+
+### Fixed
+- **Runtime Crash C0000005 @ 0x68BA16A5 in zumapathattr.dll (BallDrawer thiscall ECX Register Preservation)**:
+  - Fixed access violation crash in `zumapathattr.dll` (`AddExtShadow`) when balls and shadows are added during gameplay. In the `__thiscall` calling convention, `ECX` holds the `this` pointer (`BallDrawer*`). The naked assembly hooks `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` invoked C-runtime `__cdecl` functions (`AddExtBall`, `AddExtShadow`, `DrawExtDrawer`) without saving `ECX`. Because `__cdecl` allows functions to freely clobber `ECX`, `ECX` was corrupted into the `ball` parameter (`0x0DA204D8`). When `Zuma.exe` subsequently executed `call PushShadow` at `0x00408471` (which relied on `ECX` being preserved by `PushBall`), `PushShadow` received `ECX = Ball*` instead of `BallDrawer*`. `AddExtShadow` treated the `Ball*` as a `BallDrawer*`, read offset `+0x14` (float `4.680429f` = `0x4095C613`) as the shadow count, and attempted an out-of-bounds write to invalid memory (`0x68BA16A5: mov [edi + eax*4 + 0x5028], ecx`), triggering `C0000005 Access Violation`.
+  - Added explicit `pushl %ecx` and `popl %ecx` across `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` to preserve the `BallDrawer*` instance pointer throughout the entire pipeline.
+  - Added defensive boundary validation `prio >= 0 && prio < 5` and `cnt < 1024` in `AddExtBall` and `AddExtShadow` before updating vanilla drawer arrays.
+  - Hardened `DrawSingleBall` and `DrawSingleShadow` with user-space pointer sanity checks (`0x00010000 .. 0x7FFE0000`) on `ball`, `vtable`, and function pointers, guaranteeing no invalid memory dereference can ever crash the renderer.
+- **Runtime Crash C0000005 @ 0x00406D55 (CurveMgr::DrawHoles Out-of-Bounds Heap Dereference)**:
+  - Fixed access violation crash in `CurveMgr::DrawHoles` (`0x00406D20`) when custom stages execute `Board::Draw` low-layer loop (`0..9`). In vanilla Zuma Deluxe, `CurveMgr` only allocates 5 hole lists (`priority 0..4`, `esi + 0x0C` to `esi + 0x47`); accessing priority `5` reads past the struct boundary and dereferences garbage memory at `0x00406D55`.
+  - Added naked assembly hook `Hook_CurveMgrDrawHolesReal` (Hook 12 in `zumapathattr.dll`) that intercepts calls to `CurveMgr::DrawHoles` and validates priority: if `prio >= 5` or `prio < 0`, it returns immediately (`ret $8`), completely preventing out-of-bounds heap dereferencing while allowing valid vanilla lists `0..4` to render normally.
+- **Pattern Scanner Signature Hardening (zumapriolayer.c)**:
+  - Replaced `xml_draw` pattern search with caller pattern in `BallDrawer::Draw` (`8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8`), resolving `0x00405AF0` dynamically with 100% uniqueness (exact 1 match) even when the function prologue contains patch caves.
+  - Extended `AppPtr` signature to `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` (exact 1 match in binary), eliminating ambiguous multi-match errors.
+  - Corrected `ZPL_DrawHigh` cutout caller from `fn(&s->slot[idx], graphics, 0)` to `fn(hm, graphics, pri)`, ensuring `HoleMgr*` is passed cleanly and routed to `ZPL_GetListBase` via Site XD without stack or heap corruption.
+
 ## [0.6.2] - 2026-11-08
 
 ### Added
-- **Dedicated Curve Engine & Portal Teleportation Driver Sidecar (`zumapathattr.dll`)**:
-  - Implemented an optional 12th modular sidecar (`zumapathattr.dll`) in Full Edition (8th sidecar in Lite Edition) designed to modernize Zuma's path engine, resolve native PopCap binary parsing defects, and empower seamless portal teleportation.
-  - **PopCap Curve Version 1 Memory Typo Fix**: Patched PopCap's in-memory version comparison typo where `CurveData::Load` mistakenly tested the global variable `[0x0052E0B8]` instead of `this->mVersion` (`[ebp-18h]+14h`), restoring native uncompressed float32 curve waypoint reading directly in memory without modifying on-disk executables.
+- **Initial Portal Teleportation & Unconstrained Spacing Driver Prototype (`zumateleport.dll`)**:
+  - Implemented an optional modular sidecar (`zumateleport.dll`) designed to modernize Zuma's path engine, resolve native PopCap binary parsing defects, and introduce instant portal teleportation (+1.00) and unconstrained ball spacing (>= 40.7 px). Note: In v0.7+, `zumateleport.dll` is superseded and consolidated into `zumapathattr.dll`.
+    - **PopCap Curve Version 1 Memory Typo Fix**: Patched PopCap's in-memory version comparison typo where `CurveData::Load` mistakenly tested the global variable `[0x0052E0B8]` instead of `this->mVersion` (`[ebp-18h]+14h`), restoring native uncompressed float32 curve waypoint reading directly in memory without modifying on-disk executables.
   - **Hybrid ZPV1 Unconstrained float32 Waypoint Trailer Reader**: Added high-fidelity trailer parsing (`ZPV1`) appended at EOF of CURV Version 2 containers, enabling full sub-pixel path fidelity without 8-bit integer delta truncation.
   - **Explicit Teleport Snap Hook (`Hook_TeleportSnap`)**: Installed a zero-threshold teleport snap hook at `WayPointMgr::SetWayPoint` (`cmp byte ptr [edi+0x22], 0`) that instantly snaps balls across portal jump coordinates in a single frame, eliminating magic distance heuristics and preserving ultra-smooth loose motion.
   - **Portal-Safe Perpendicular & Smoothed Rotation Pre-Computation**: Pre-computes `vPerp`, `mRotation`, and `mAvgRotation` across a clamped `[i-10 .. i+11]` window around every teleport jump point `(i, i+1)` with `mHavePerpendicular = 1` and `mHaveAvgRotation = 1`, strictly isolating cross-screen chord vectors and preventing ball orientation distortion or uninitialized 0.0 rad snaps on exit waypoints.
@@ -24,27 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PE Section & Loader Integration (`builder/patch_imports.py`)**:
   - Injected dynamic loader support for `modules\zumapathattr.dll` inside the `.zldr` section (`0x60000020 [RX]`), enabling graceful degradation to vanilla mechanics when the DLL is absent or unchecked.
 
-### Fixed
-- **Path Preview & High-Priority Sparkle Subsystem (Priority 0..20 Layer Interleaving)**:
-  - Fixed path preview sparkles (`Curve::AddPathSparkles`) failing to render on priority layers 5..20 (such as bridges, elevated tracks, and over-track cutouts).
-  - Previously, `Hook_SparkleAdd` clamped all priority levels > 4 down to 4 to prevent heap overflow in vanilla `SparkleMgr` (which only allocated lists for layers 0..5).
-  - Implemented an extended priority sparkle subsystem `g_ext_sparkles[21][1024]` inside `zumapathattr.dll`. When `prio >= 5`, `Hook_SparkleAdd` intercepts the addition, centers sparkle coordinates by image cel dimensions, sets up lifecycle timing, and returns early (`ret $0x20`), completely bypassing vanilla lists and preventing heap corruption.
-  - Installed `Hook_SparkleUpdate` at `0x00406BC0` to advance sparkle timers, compute cel animations, and perform in-place compaction every frame for all active extended sparkles on layers 5..20.
-  - Upgraded `Hook_CurveMgrDrawHolesReal` (`Hook 12` at `0x00406D20`): vanilla calls for layers 0..4 continue through original PopCap drawing routines, while layers 5..20 route to `DrawExtSparkles`, rendering with additive blend (`SetDrawMode(1)`), image colorization (`SetColorizeImages(1)`), and dynamic cel blitting via `Graphics::DrawImageCel`.
-  - Patched State 1 Intro loop (`0x0042642B`) limit from 5 to 10 (`cmp esi, 10`), enabling cutouts and path preview sparkles on layers 5..9 to render before Frog and Hole drawer.
-  - Connected `ZPA_DrawLayerBalls` and `ZPL_DrawHigh` (`zumapriolayer.c`) to render sparkles for layers 10..20, correcting `Level + 0x7C` pointer resolution and ensuring seamless Z-order interleaving (Cutout -> Sparkle -> Shadow -> Ball) across all 21 layers (0..20) in both State 1 Intro and State 2 Gameplay.
-- **Runtime Crash C0000005 @ 0x68BA16A5 in zumapathattr.dll (BallDrawer thiscall ECX Register Preservation)**:
-  - Fixed access violation crash in `zumapathattr.dll` (`AddExtShadow`) when balls and shadows are added during gameplay. In the `__thiscall` calling convention, `ECX` holds the `this` pointer (`BallDrawer*`). The naked assembly hooks `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` invoked C-runtime `__cdecl` functions (`AddExtBall`, `AddExtShadow`, `DrawExtDrawer`) without saving `ECX`. Because `__cdecl` allows functions to freely clobber `ECX`, `ECX` was corrupted into the `ball` parameter (`0x0DA204D8`). When `Zuma.exe` subsequently executed `call PushShadow` at `0x00408471` (which relied on `ECX` being preserved by `PushBall`), `PushShadow` received `ECX = Ball*` instead of `BallDrawer*`. `AddExtShadow` treated the `Ball*` as a `BallDrawer*`, read offset `+0x14` (float `4.680429f` = `0x4095C613`) as the shadow count, and attempted an out-of-bounds write to invalid memory (`0x68BA16A5: mov [edi + eax*4 + 0x5028], ecx`), triggering `C0000005 Access Violation`.
-  - Added explicit `pushl %ecx` and `popl %ecx` across `Hook_BallDrawerPushBall`, `Hook_BallDrawerPushShadow`, and `Hook_BallDrawerDraw` to preserve the `BallDrawer*` instance pointer throughout the entire pipeline.
-  - Added defensive boundary validation `prio >= 0 && prio < 5` and `cnt < 1024` in `AddExtBall` and `AddExtShadow` before updating vanilla drawer arrays.
-  - Hardened `DrawSingleBall` and `DrawSingleShadow` with user-space pointer sanity checks (`0x00010000 .. 0x7FFE0000`) on `ball`, `vtable`, and function pointers, guaranteeing no invalid memory dereference can ever crash the renderer.
-- **Runtime Crash C0000005 @ 0x00406D55 (CurveMgr::DrawHoles Out-of-Bounds Heap Dereference)**:
-  - Fixed access violation crash in `CurveMgr::DrawHoles` (`0x00406D20`) when custom stages execute `Board::Draw` low-layer loop (`0..9`). In vanilla Zuma Deluxe, `CurveMgr` only allocates 5 hole lists (`priority 0..4`, `esi + 0x0C` to `esi + 0x47`); accessing priority `5` reads past the struct boundary and dereferences garbage memory at `0x00406D55`.
-  - Added naked assembly hook `Hook_CurveMgrDrawHolesReal` (Hook 12 in `zumapathattr.dll`) that intercepts calls to `CurveMgr::DrawHoles` and validates priority: if `prio >= 5` or `prio < 0`, it returns immediately (`ret `), completely preventing out-of-bounds heap dereferencing while allowing valid vanilla lists `0..4` to render normally.
-- **Pattern Scanner Signature Hardening (zumapriolayer.c)**:
-  - Replaced `xml_draw` pattern search with caller pattern in `BallDrawer::Draw` (`8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8`), resolving `0x00405AF0` dynamically with 100% uniqueness (exact 1 match) even when the function prologue contains patch caves.
-  - Extended `AppPtr` signature to `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` (exact 1 match in binary), eliminating ambiguous multi-match errors.
-  - Corrected `ZPL_DrawHigh` cutout caller from `fn(&s->slot[idx], graphics, 0)` to `fn(hm, graphics, pri)`, ensuring `HoleMgr*` is passed cleanly and routed to `ZPL_GetListBase` via Site XD without stack or heap corruption.
 ### Changed
 - **Patcher Build Scripts & PE Verification (`build_full.bat`, `build_lite.bat`, `builder/bootstrap.bat`)**:
   - Aligned sidecar compilation counters to `[FILE 1/12] .. [FILE 12/12]` in `build_full.bat` and `[FILE 1/8] .. [FILE 8/8]` in `build_lite.bat`.
