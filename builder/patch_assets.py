@@ -1570,7 +1570,7 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         '    <!-- ===================================================================== -->',
         '    <TempleCleared>',
         f'        <ContinueBtn x="{410 + delta_x}" y="{450 + delta_y}" align="center" />',
-        f'        <Title x="{stage_cx}" y="{120 + delta_y}" align="center" />',
+        f'        <Title x="{stage_cx}" y="120" align="center" />',
         f'        <TikiHead x="{50 + delta_x}" y="{160 + delta_y}" align="center" />',
         f'        <DialogText x="{220 + delta_x}" y="{180 + delta_y}" width="{dlg_w}" height="{dlg_h}" align="center" />',
         f'        <FrogMedallion x="{120 + delta_x}" y="{290 + delta_y}" align="center" />',

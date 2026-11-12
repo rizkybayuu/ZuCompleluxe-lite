@@ -2315,10 +2315,8 @@ static void THISCALL hk_dialog_virtual_resize(void *this, int x, int y, int w, i
             x = (W - w) / 2;
             y = (H - h) / 2;
         } else {
-            int xo = 0, yo = 0, cw = W, ch = H;
-            Offsets(W, H, &xo, &yo, &cw, &ch);
-            x = (cw - w) / 2;
-            y = (ch - h) / 2;
+            x = (W - w) / 2;
+            y = (H - h) / 2;
         }
         if (y < g_layout.dev_dialog_min_top) y = g_layout.dev_dialog_min_top;
     }
@@ -2333,25 +2331,11 @@ static void THISCALL hk_setup_dialog_resize(void *this, int x, int y, int w, int
     (void)x; (void)y;
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
-    void **app_ptr = GetAppPtr();
-    void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
-    void *board = app ? *(void **)((char *)app + 0x5E4) : NULL;
-    void *help = app ? *(void **)((char *)app + 0x5F4) : NULL;
 
-    if (board != NULL && help == NULL) {
-        if (w > 0 && h > 0) {
-            x = (W - w) / 2;
-            y = (H - h) / 2;
-            if (y < g_layout.dialog_min_top) y = g_layout.dialog_min_top;
-        }
-    } else {
-        int xo = 0, yo = 0, cw = W, ch = H;
-        Offsets(W, H, &xo, &yo, &cw, &ch);
-        if (w > 0 && h > 0) {
-            x = (cw - w) / 2;
-            y = (ch - h) / 2;
-            if (y < g_layout.dialog_min_top) y = g_layout.dialog_min_top;
-        }
+    if (w > 0 && h > 0) {
+        x = (W - w) / 2;
+        y = (H - h) / 2;
+        if (y < g_layout.dialog_min_top) y = g_layout.dialog_min_top;
     }
     void **vt = *(void ***)this;
     fWidgetResize resize = (fWidgetResize)vt[0x34 / 4];
@@ -2401,64 +2385,13 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
 
-    int xo = 0, yo = 0, cw = W, ch = H;
-    Offsets(W, H, &xo, &yo, &cw, &ch);
+    int hx = (W - 640) / 2;
+    int hy = (H - 480) / 2;
+    if (hx < 0) hx = 0;
+    if (hy < 0) hy = 0;
 
     if (g_orig_HelpResize) {
-        g_orig_HelpResize(this, 0, 0, cw, ch);
-    }
-    if (cw == 640 && ch == 480) return;
-
-    void *w1 = *(void **)((char *)this + 0x60);
-    void *w2 = *(void **)((char *)this + 0x64);
-    void *w3 = *(void **)((char *)this + 0x68);
-    void *w4 = *(void **)((char *)this + 0x6C);
-    void *mCheckbox = *(void **)((char *)this + 0x70);
-    void *mDoneBtn = *(void **)((char *)this + 0x74);
-
-    /* w4 is the background stone backing widget (0x4343e0).
-       Resize it to (0, 0, cw, ch) so it seamlessly covers the entire 4:3 canvas without gaps. */
-    if (w4) {
-        void **vt = *(void ***)w4;
-        ((fWidgetResize)vt[0x34 / 4])(w4, 0, 0, cw, ch);
-    }
-
-    /* Proportional Quadrant Resizing */
-    int q_x1 = SDIM_VAL(11);
-    int q_y1 = SDIM_VAL(25);
-    int q_gap = SDIM_VAL(10);
-    int q_w = (cw - 2 * q_x1 - q_gap) / 2;
-    int q_h1 = SDIM_VAL(220);
-
-    int q_x2 = q_x1 + q_w + q_gap;
-    int q_y2 = q_y1;
-
-    int q_x3 = q_x1;
-    int q_y3 = q_y1 + q_h1 + SDIM_VAL(10);
-    int q_w3 = (q_x2 + q_w) - q_x3;
-    int q_h3 = SDIM_VAL(160);
-
-    if (w1) { void **vt = *(void ***)w1; ((fWidgetResize)vt[0x34 / 4])(w1, q_x1, q_y1, q_w, q_h1); }
-    if (w2) { void **vt = *(void ***)w2; ((fWidgetResize)vt[0x34 / 4])(w2, q_x2, q_y2, q_w, q_h1); }
-    if (w3) { void **vt = *(void ***)w3; ((fWidgetResize)vt[0x34 / 4])(w3, q_x3, q_y3, q_w3, q_h3); }
-
-    /* Resize OK Button and Checkbox anchored adaptively to bottom right and bottom left */
-    int btn_w = SDIM_VAL(150);
-    int btn_h = mDoneBtn ? *(int *)((char *)mDoneBtn + 0x14) : SDIM_VAL(48);
-    int btn_x = cw - btn_w - SDIM_VAL(10);
-    int btn_y = ch - SDIM_VAL(43);
-    if (mDoneBtn) {
-        void **vt = *(void ***)mDoneBtn;
-        ((fWidgetResize)vt[0x34 / 4])(mDoneBtn, btn_x, btn_y, btn_w, btn_h);
-    }
-
-    int cb_x = SDIM_VAL(10);
-    int cb_y = ch - SDIM_VAL(43);
-    int cb_w = 50; /* Native unscaled frame width of checkbutton.gif */
-    int cb_h = 46; /* Native unscaled frame height of checkbutton.gif */
-    if (mCheckbox) {
-        void **vt = *(void ***)mCheckbox;
-        ((fWidgetResize)vt[0x34 / 4])(mCheckbox, cb_x, cb_y, cb_w, cb_h);
+        g_orig_HelpResize(this, hx, hy, 640, 480);
     }
 }
 
@@ -2624,22 +2557,6 @@ static void THISCALL hk_LevelBgGraphics(void *g, void *img) {
         g_orig_FillRect(g, 0, 0, w, h);
         LogF("[ZRES] hk_LevelBgGraphics: Pre-cleared mBackground (%p) to opaque black (%dx%d)", img, w, h);
     }
-}
-
-static void THISCALL hk_DrawCongratsTitle(void *board, void *g, int y, void *str) {
-    (void)y;
-    int H = g_H > 0 ? g_H : TARGET_H;
-    int delta_y = (H - 480) / 2;
-    int title_y = g_layout.congrats_title_y;
-    if (title_y > 120 + delta_y / 2) {
-        title_y -= delta_y;
-    }
-    if (title_y <= 0) title_y = 120;
-
-    void **vt = *(void ***)board;
-    typedef void (THISCALL *fDrawCentered)(void *b, void *gfx, int yy, void *s);
-    fDrawCentered orig = (fDrawCentered)vt[0x80 / 4];
-    orig(board, g, title_y, str);
 }
 
 static void (THISCALL *g_orig_DrawCongratulations)(void *this, void *g) = NULL;
@@ -3834,8 +3751,7 @@ static void ApplyUIPatches(void) {
     if (pDrawCheckboxEntry) {
         g_orig_DrawCheckbox = (fDrawCheckbox)pDrawCheckboxEntry;
 
-        void *pCallCbHelp = FindPattern("C8 51 56 C7 45 FC 00 00 00 00 E8 ?? ?? ?? ?? 8B 45 E0 83 C4 0C");
-        if (pCallCbHelp) VerifyAndPatchCall((char *)pCallCbHelp + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxHelp");
+        /* Note: pCallCbHelp is left unhooked because HelpScreen is centered directly via hk_help_resize */
 
         void *pCallCbFull = FindPattern("D8 51 57 C7 45 FC 02 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 83 C4 0C");
         if (pCallCbFull) VerifyAndPatchCall((char *)pCallCbFull + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxFullscreen");
@@ -3864,7 +3780,7 @@ static void ApplyUIPatches(void) {
 
     /* 9o. HelpScreen Background Image Draw Position (IMAGE_HELP_BACK @ 0x434440) */
     void *pHelpBack = FindPattern("8B 4D 08 6A 33 6A 0B 50");
-    if (pHelpBack) {
+    if (pHelpBack && g_layout.help_back_x != ZRH_COORD_AUTO && g_layout.help_back_y != ZRH_COORD_AUTO) {
         int raw_y = SY_VAL(g_layout.help_back_y);
         int raw_x = SX_VAL(g_layout.help_back_x);
         if (raw_y > 127) LogF("[HELP_LAYOUT][WARN] HelpBackY clamped from %d to 127!", raw_y);
@@ -3881,87 +3797,61 @@ static void ApplyUIPatches(void) {
 
     /* Skull Pos @ 0x4377D5 & 0x4377E7 (6A 14 6A 41) */
     void *pSkull1 = FindPattern("6A 14 6A 41 51 8B CE E8");
-    if (pSkull1) {
+    if (pSkull1 && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pSkull1 + 1, 0x14, (BYTE)((float)g_layout.help_skull_y * h_sy + 0.5f), "HelpSkullY");
         VerifyAndPatchByte((char *)pSkull1 + 3, 0x41, (BYTE)((float)g_layout.help_skull_x * h_sx + 0.5f), "HelpSkullX");
     }
     void *pSkullCover = FindPattern("6A 00 6A 14 6A 41 52 8B CE E8");
-    if (pSkullCover) {
+    if (pSkullCover && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pSkullCover + 3, 0x14, (BYTE)((float)g_layout.help_skull_y * h_sy + 0.5f), "HelpSkullCoverY");
         VerifyAndPatchByte((char *)pSkullCover + 5, 0x41, (BYTE)((float)g_layout.help_skull_x * h_sx + 0.5f), "HelpSkullCoverX");
-    }
-    /* Skull Text @ 0x43780E (C7 45 E4 1E 00 00 00) */
-    void *pSkullText = FindPattern("C7 45 E4 1E 00 00 00 89 5D E8 C7 45 EC A0 00 00 00");
-    if (pSkullText) {
-        VerifyAndPatchDword((char *)pSkullText + 3, 30, (DWORD)(30.0f * h_sx + 0.5f), "HelpSkullTextX");
-        VerifyAndPatchDword((char *)pSkullText + 13, 160, (DWORD)(160.0f * h_sx + 0.5f), "HelpSkullTextW");
     }
 
     /* Coin Pos @ 0x4378B5 (6A 2D 68 1A 01 00 00) */
     void *pCoinPos = FindPattern("6A 2D 68 1A 01 00 00 52 E8");
-    if (pCoinPos) {
+    if (pCoinPos && g_layout.help_coin_x != ZRH_COORD_AUTO && g_layout.help_coin_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pCoinPos + 1, 0x2D, (BYTE)((float)g_layout.help_coin_y * h_sy + 0.5f), "HelpCoinY");
         VerifyAndPatchDword((char *)pCoinPos + 3, 282, (DWORD)((float)g_layout.help_coin_x * h_sx + 0.5f), "HelpCoinX");
-    }
-    /* Coin Text @ 0x4378CA (C7 45 D4 DC 00 00 00) */
-    void *pCoinText = FindPattern("C7 45 D4 DC 00 00 00 89 5D D8 C7 45 DC A0 00 00 00");
-    if (pCoinText) {
-        VerifyAndPatchDword((char *)pCoinText + 3, 220, (DWORD)(220.0f * h_sx + 0.5f), "HelpCoinTextX");
-        VerifyAndPatchDword((char *)pCoinText + 13, 160, (DWORD)(160.0f * h_sx + 0.5f), "HelpCoinTextW");
     }
 
     /* Swap Frog Pos @ 0x437961 (6A 41 68 F4 01 00 00) */
     void *pFrogPos = FindPattern("6A 41 68 F4 01 00 00 E8 ?? ?? ?? ?? 8B 4F 58 56");
-    if (pFrogPos) {
+    if (pFrogPos && g_layout.help_frog_x != ZRH_COORD_AUTO && g_layout.help_frog_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pFrogPos + 1, 0x41, (BYTE)((float)g_layout.help_frog_y * h_sy + 0.5f), "HelpSwapFrogY");
         VerifyAndPatchDword((char *)pFrogPos + 3, 500, (DWORD)((float)g_layout.help_frog_x * h_sx + 0.5f), "HelpSwapFrogX");
     }
-    /* Swap Text @ 0x437984 (C7 45 C4 AE 01 00 00) */
-    void *pSwapText = FindPattern("C7 45 C4 AE 01 00 00 C7 45 CC AA 00 00 00");
-    if (pSwapText) {
-        VerifyAndPatchDword((char *)pSwapText + 3, 430, (DWORD)(430.0f * h_sx + 0.5f), "HelpSwapTextX");
-        VerifyAndPatchDword((char *)pSwapText + 10, 170, (DWORD)(170.0f * h_sx + 0.5f), "HelpSwapTextW");
-    }
+
     /* Swap Click Text @ 0x437A07 (6A 37 68 30 02 00 00) */
     void *pSwapClick = FindPattern("6A 37 68 30 02 00 00 8D 55 A8 52 8B CE");
-    if (pSwapClick) {
+    if (pSwapClick && g_layout.help_swap_click_x != ZRH_COORD_AUTO && g_layout.help_swap_click_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pSwapClick + 1, 0x37, (BYTE)((float)g_layout.help_swap_click_y * h_sy + 0.5f), "HelpSwapClickY");
         VerifyAndPatchDword((char *)pSwapClick + 3, 560, (DWORD)((float)g_layout.help_swap_click_x * h_sx + 0.5f), "HelpSwapClickX");
     }
     /* Swap Mouse Icon @ 0x437A50 (6A 3C 68 44 02 00 00) */
     void *pSwapMouse = FindPattern("6A 3C 68 44 02 00 00 52 8B CE");
-    if (pSwapMouse) {
+    if (pSwapMouse && g_layout.help_swap_mouse_x != ZRH_COORD_AUTO && g_layout.help_swap_mouse_y != ZRH_COORD_AUTO) {
         VerifyAndPatchByte((char *)pSwapMouse + 1, 0x3C, (BYTE)((float)g_layout.help_swap_mouse_y * h_sy + 0.5f), "HelpSwapMouseY");
         VerifyAndPatchDword((char *)pSwapMouse + 3, 580, (DWORD)((float)g_layout.help_swap_mouse_x * h_sx + 0.5f), "HelpSwapMouseX");
     }
 
     /* Widget1 Yellow Ball Target @ 0x4360F9 (C7 46 60 A0 00 00 00) */
     void *pW1BallTarget = FindPattern("C7 46 60 A0 00 00 00 8B 4E 60 C7 46 5C F0 00 00 00");
-    if (pW1BallTarget) {
+    if (pW1BallTarget && g_layout.help_ball_target_x != ZRH_COORD_AUTO && g_layout.help_ball_target_y != ZRH_COORD_AUTO) {
         VerifyAndPatchDword((char *)pW1BallTarget + 3, 160, (DWORD)((float)g_layout.help_ball_target_y * h_sy + 0.5f), "HelpW1BallTargetY");
         VerifyAndPatchDword((char *)pW1BallTarget + 13, 240, (DWORD)((float)g_layout.help_ball_target_x * h_sx + 0.5f), "HelpW1BallTargetX");
     }
 
     /* HelpScreen w1 & w2 Top Instruction Text Y Repositioning (Uncovering from Stone Border) */
     void *pW1TopText = FindPattern("C7 45 D4 1E 00 00 00 C7 45 D8 28 00 00 00");
-    if (pW1TopText) {
+    if (pW1TopText && g_layout.help_w1_top_text_x != ZRH_COORD_AUTO && g_layout.help_w1_top_text_y != ZRH_COORD_AUTO) {
         VerifyAndPatchDword((char *)pW1TopText + 3,  30, (DWORD)((float)g_layout.help_w1_top_text_x * h_sx + 0.5f), "HelpW1TopTextX");
         VerifyAndPatchDword((char *)pW1TopText + 10, 40, (DWORD)((float)g_layout.help_w1_top_text_y * h_sy + 0.5f), "HelpW1TopTextY");
     }
 
     void *pW2TopText = FindPattern("C7 45 E0 08 00 00 00 C7 45 E4 28 00 00 00");
-    if (pW2TopText) {
+    if (pW2TopText && g_layout.help_w2_top_text_x != ZRH_COORD_AUTO && g_layout.help_w2_top_text_y != ZRH_COORD_AUTO) {
         VerifyAndPatchDword((char *)pW2TopText + 3,  8,  (DWORD)((float)g_layout.help_w2_top_text_x * h_sx + 0.5f), "HelpW2TopTextX");
         VerifyAndPatchDword((char *)pW2TopText + 10, 40, (DWORD)((float)g_layout.help_w2_top_text_y * h_sy + 0.5f), "HelpW2TopTextY");
-    }
-
-    /* HelpScreen w1 Frog Tutorial Pos */
-    void *pW1FrogPos = FindPattern("2B C2 D1 F8 83 C0 3C 50 8B 41 24 99 2B C2 D1 F8 83 C0 0A 50 E8");
-    if (pW1FrogPos) {
-        int raw_frog_y = (int)(60.0f * h_sy + 0.5f);
-        if (raw_frog_y > 127) LogF("[HELP_LAYOUT][WARN] HelpW1FrogPosY clamped from %d to 127!", raw_frog_y);
-        BYTE new_frog_y = (BYTE)(raw_frog_y > 127 ? 127 : raw_frog_y);
-        VerifyAndPatchByte((char *)pW1FrogPos + 6, 0x3C, new_frog_y, "HelpW1FrogPosY");
     }
 
     /* 9q. Stage Complete Cutscene Centering (Stage Text, Sparkles, Frog Waypoints, Complete Text) */
@@ -4094,20 +3984,17 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pContinueBtn + 2, 410, (DWORD)btn_x, "TempleContinueBtnX");
     }
 
-    /* Hook "CONGRATULATIONS!" title call @ 0x426F3D so it centers on screen without doubling delta_x */
+    /* Expand SetClipRect at 0x426EC9 in CutsceneMgr::DrawCongratulations so it covers full target screen */
+    void *pCongratsClip = FindPattern("68 E0 01 00 00 68 80 02 00 00 53 53 8B CE E8");
+    if (pCongratsClip) {
+        VerifyAndPatchDword((char *)pCongratsClip + 1, 480, (DWORD)TARGET_H, "CongratsClipH");
+        VerifyAndPatchDword((char *)pCongratsClip + 6, 640, (DWORD)TARGET_W, "CongratsClipW");
+    }
+
+    /* "CONGRATULATIONS!" title (y=120 / 0x78) - centered naturally by Board::DrawCenteredText */
     void *pCongratsTitle = FindPattern("6A 78 56 89 5D FC FF 92 80 00 00 00");
-    if (pCongratsTitle) {
-        if (g_layout.congrats_title_y != 120) {
-            VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
-        }
-        unsigned char *call_site = (unsigned char *)pCongratsTitle + 6;
-        DWORD old_prot;
-        VirtualProtect(call_site, 6, PAGE_EXECUTE_READWRITE, &old_prot);
-        call_site[0] = 0xE8; /* relative call */
-        *(int *)(call_site + 1) = (int)((uintptr_t)hk_DrawCongratsTitle - ((uintptr_t)call_site + 5));
-        call_site[5] = 0x90; /* NOP */
-        VirtualProtect(call_site, 6, old_prot, &old_prot);
-        LogF("[ZRES] Hooked Congrats Title Draw @ %p -> %p", call_site, hk_DrawCongratsTitle);
+    if (pCongratsTitle && g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
+        VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
     }
 
     /* Hook CutsceneMgr::Draw switch case for congratulations @ 0x427340 */

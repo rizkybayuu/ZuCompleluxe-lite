@@ -302,37 +302,13 @@ static void *get_native_alien_image_(void)
 
 static int get_credits_center_x_(void)
 {
-    static int s_cx = 0;
-    if (s_cx > 0) return s_cx;
-
-    HMODULE base = GetModuleHandleA(NULL);
-    if (base) {
-        PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)base;
-        PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)((char *)base + dos->e_lfanew);
-        PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
-        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            if (memcmp(sec[i].Name, ".text", 5) == 0) {
-                uint8_t *text = (uint8_t *)base + sec[i].VirtualAddress;
-                DWORD size = sec[i].Misc.VirtualSize;
-                for (DWORD j = 0; j + 16 <= size; j++) {
-                    if (text[j]   == 0xFF && text[j+1] == 0x50 && text[j+2] == 0x1C &&
-                        text[j+3] == 0x8B && text[j+4] == 0x4D && text[j+5] == 0x08 &&
-                        text[j+6] == 0x99 && text[j+7] == 0x2B && text[j+8] == 0xC2 &&
-                        text[j+9] == 0xD1 && text[j+10] == 0xF8 && text[j+11] == 0xBA) {
-                        s_cx = *(int *)(text + j + 12);
-                        logf_("Detected CreditsTextCenterX dynamically from Zuma.exe: %d", s_cx);
-                        return s_cx;
-                    }
-                }
-                break;
-            }
-        }
+    if (g_credits_screen) {
+        int w = *(int *)((char *)g_credits_screen + 0x10);
+        if (w > 0) return w / 2;
     }
-
     int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 640;
     if (screenW <= 0) screenW = 640;
-    s_cx = screenW / 2;
-    return s_cx;
+    return screenW / 2;
 }
 
 static void draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int lineY)
@@ -389,9 +365,7 @@ static void open_github_url_(void)
     if (g_fn_shellexecute) {
         logf_("Opening ZuCompleluxe GitHub repository in default browser...");
         g_fn_shellexecute(hwnd, "open", "https://github.com/rizkybayuu/ZuCompleluxe", NULL, NULL, SW_SHOWNORMAL);
-        if (hwnd) {
-            ShowWindow(hwnd, SW_MINIMIZE);
-        }
+        /* Keep game window intact (do not minimize), matching PopCap More Games button behavior */
     } else {
         logf_("Error: Failed to resolve ShellExecuteA from shell32.dll");
     }
@@ -517,9 +491,12 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
                 }
             }
 
+            int is_foreground = (hwnd && GetForegroundWindow() == hwnd);
             static int s_prev_lbutton = 0;
-            int is_lbutton_down = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            static DWORD s_last_open_time = 0;
+            int is_lbutton_down = (is_foreground && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
             int lbutton_just_down = (is_lbutton_down && !s_prev_lbutton);
+            int lbutton_just_up = (!is_lbutton_down && s_prev_lbutton);
             s_prev_lbutton = is_lbutton_down;
 
             int is_over = (mx >= g_btn_rect.left && mx < g_btn_rect.right &&
@@ -532,39 +509,37 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
             if (g_btn_is_down) {
                 if (is_lbutton_down) {
                     /* While button is held down:
-                     * If dragged inside -> pressed cel = 2, hand cursor
+                     * If dragged inside -> pressed cel = 2
                      * If dragged outside -> normal cel = 0
                      */
-                    if (is_over) {
-                        cel = 2;
-                        SetCursor(LoadCursorA(NULL, IDC_HAND));
-                    } else {
-                        cel = 0;
-                    }
+                    cel = is_over ? 2 : 0;
                 } else {
                     /* Mouse button released! */
                     g_btn_is_down = 0;
-                    if (is_over) {
-                        /* Released inside button -> trigger click action! */
-                        cel = 1;
-                        SetCursor(LoadCursorA(NULL, IDC_HAND));
-                        open_github_url_();
-                    } else {
-                        /* Released outside -> cancel action */
-                        cel = 0;
+                    if (is_over && lbutton_just_up) {
+                        DWORD now = GetTickCount();
+                        if (now - s_last_open_time > 1500) {
+                            s_last_open_time = now;
+                            open_github_url_();
+                        }
                     }
+                    cel = is_over ? 1 : 0;
                 }
             } else {
                 /* Button is not in mouse-down state */
-                if (is_over) {
-                    cel = 1; /* Hover */
-                    SetCursor(LoadCursorA(NULL, IDC_HAND));
-                } else {
-                    cel = 0; /* Normal */
-                }
+                cel = is_over ? 1 : 0;
+            }
+
+            /* Set PopCap CreditsScreen mCursor (+0x24): 1 = CURSOR_HAND, 0 = CURSOR_POINTER
+             * This lets Zuma's software cursor render the native custom gold hand seamlessly! */
+            if (g_credits_screen) {
+                *(int *)((char *)g_credits_screen + 0x24) = is_over ? 1 : 0;
             }
         } else {
             g_btn_is_down = 0;
+            if (g_credits_screen) {
+                *(int *)((char *)g_credits_screen + 0x24) = 0;
+            }
         }
 
         if (g_fn_draw_image_rect && g_p_img_dialog_button && *g_p_img_dialog_button) {

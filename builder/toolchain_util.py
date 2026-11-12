@@ -13,6 +13,7 @@ import os
 import time
 import shutil
 import subprocess
+import tempfile
 
 def clean_zig_locks(cache_dir):
     """Safely removes orphan *.lock files from Zig cache when zig.exe is not running."""
@@ -170,15 +171,19 @@ def run_compiler_with_progress(cmd, out_dll):
         comp_dir = os.path.dirname(os.path.abspath(cmd[0]))
         if os.path.isdir(comp_dir) and comp_dir not in env.get("PATH", ""):
             env["PATH"] = comp_dir + os.pathsep + env.get("PATH", "")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=env)
-    last_tick = 0
-    while proc.poll() is None:
-        time.sleep(0.3)
-        elapsed = int(time.time() - start_t)
-        if elapsed >= 3 and elapsed >= last_tick + 3:
-            last_tick = elapsed
-            print(f"[COMPILING] Still compiling {out_dll}... {elapsed}s elapsed", flush=True)
-    out, _ = proc.communicate()
+    
+    # Use temporary file for stdout to avoid 4KB/64KB OS pipe buffer deadlock on Windows
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as tmp_out:
+        proc = subprocess.Popen(cmd, stdout=tmp_out, stderr=subprocess.STDOUT, text=True, errors='replace', env=env)
+        last_tick = 0
+        while proc.poll() is None:
+            time.sleep(0.3)
+            elapsed = int(time.time() - start_t)
+            if elapsed >= 3 and elapsed >= last_tick + 3:
+                last_tick = elapsed
+                print(f"[COMPILING] Still compiling {out_dll}... {elapsed}s elapsed", flush=True)
+        tmp_out.seek(0)
+        out = tmp_out.read()
     return proc.returncode, out, time.time() - start_t
 
 def cmd_compile_dll():
