@@ -1059,7 +1059,14 @@ def extract_engine_coordinates(exe_path):
         'gaunt_btn_mm_x': 10, 'gaunt_btn_mm_y': 422,
         'gaunt_btn_surv_x': 506, 'gaunt_btn_surv_y': 413,
         'gaunt_btn_prac_x': 505, 'gaunt_btn_prac_y': 446,
-        'mg_back_x': 164, 'mg_back_y': 445
+        'mg_back_x': 164, 'mg_back_y': 445,
+        'mm_btn1_x': 452, 'mm_btn1_y': 64,
+        'mm_btn2_x': 436, 'mm_btn2_y': 153,
+        'mm_btn3_x': 418, 'mm_btn3_y': 236,
+        'mm_btn4_x': 394, 'mm_btn4_y': 305,
+        'mm_btn5_x': 496, 'mm_btn5_y': 315,
+        'mm_hat_x': 188,  'mm_hat_y': 247,
+        'mm_eyes_x': 191, 'mm_eyes_y': 331
     }
     if not os.path.exists(exe_path):
         return coords
@@ -1129,6 +1136,42 @@ def extract_engine_coordinates(exe_path):
         if pMgBack:
             coords['mg_back_y'] = int.from_bytes(data[pMgBack+2:pMgBack+6], 'little', signed=True)
             coords['mg_back_x'] = int.from_bytes(data[pMgBack+9:pMgBack+13], 'little', signed=True)
+
+        # Main Menu Buttons & Elements
+        pBtn1 = find_pat('6A 40 68 C4 01 00 00')
+        if pBtn1:
+            coords['mm_btn1_y'] = data[pBtn1+1]
+            coords['mm_btn1_x'] = int.from_bytes(data[pBtn1+3:pBtn1+7], 'little', signed=True)
+
+        pBtn2 = find_pat('68 99 00 00 00 68 B4 01 00 00')
+        if pBtn2:
+            coords['mm_btn2_y'] = int.from_bytes(data[pBtn2+1:pBtn2+5], 'little', signed=True)
+            coords['mm_btn2_x'] = int.from_bytes(data[pBtn2+6:pBtn2+10], 'little', signed=True)
+
+        pBtn3 = find_pat('68 EC 00 00 00 68 A2 01 00 00')
+        if pBtn3:
+            coords['mm_btn3_y'] = int.from_bytes(data[pBtn3+1:pBtn3+5], 'little', signed=True)
+            coords['mm_btn3_x'] = int.from_bytes(data[pBtn3+6:pBtn3+10], 'little', signed=True)
+
+        pBtn4 = find_pat('68 31 01 00 00 68 8A 01 00 00')
+        if pBtn4:
+            coords['mm_btn4_y'] = int.from_bytes(data[pBtn4+1:pBtn4+5], 'little', signed=True)
+            coords['mm_btn4_x'] = int.from_bytes(data[pBtn4+6:pBtn4+10], 'little', signed=True)
+
+        pBtn5 = find_pat('68 3B 01 00 00 68 F0 01 00 00')
+        if pBtn5:
+            coords['mm_btn5_y'] = int.from_bytes(data[pBtn5+1:pBtn5+5], 'little', signed=True)
+            coords['mm_btn5_x'] = int.from_bytes(data[pBtn5+6:pBtn5+10], 'little', signed=True)
+
+        pHat = find_pat('F7 00 00 00 68 BC 00 00 00 51 8B CE')
+        if pHat:
+            coords['mm_hat_y'] = int.from_bytes(data[pHat:pHat+4], 'little', signed=True)
+            coords['mm_hat_x'] = int.from_bytes(data[pHat+5:pHat+9], 'little', signed=True)
+
+        pEyes = find_pat('BF 00 00 00 B9 4B')
+        if pEyes:
+            coords['mm_eyes_x'] = int.from_bytes(data[pEyes:pEyes+4], 'little', signed=True)
+            coords['mm_eyes_y'] = int.from_bytes(data[pEyes+5:pEyes+9], 'little', signed=True)
     except Exception:
         pass
 
@@ -1229,15 +1272,15 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         'HighscoreClip': {'w': 567},
         'GauntInfoBox': {'x': 20, 'y': 60, 'w': 150, 'h': 100, 'lineSpacing': 14},
 
-        'AdventureBtn': {'x': 452, 'y': 64},
-        'GauntletBtn': {'x': 436, 'y': 153},
-        'OptionsBtn': {'x': 418, 'y': 236},
-        'MoreGamesBtn': {'x': 394, 'y': 305},
-        'QuitBtn': {'x': 496, 'y': 315},
+        'AdventureBtn': {'x': dyn['mm_btn1_x'], 'y': dyn['mm_btn1_y']},
+        'GauntletBtn': {'x': dyn['mm_btn2_x'], 'y': dyn['mm_btn2_y']},
+        'OptionsBtn': {'x': dyn['mm_btn3_x'], 'y': dyn['mm_btn3_y']},
+        'MoreGamesBtn': {'x': dyn['mm_btn4_x'], 'y': dyn['mm_btn4_y']},
+        'QuitBtn': {'x': dyn['mm_btn5_x'], 'y': dyn['mm_btn5_y']},
         'WelcomeText': {'y': 2},
         'UserSwitchText': {'y': 43},
-        'FrogEyes': {'x': 191, 'y': 331},
-        'Hat': {'x': 188, 'y': 247},
+        'FrogEyes': {'x': dyn['mm_eyes_x'], 'y': dyn['mm_eyes_y']},
+        'Hat': {'x': dyn['mm_hat_x'], 'y': dyn['mm_hat_y']},
         'Sun': {'x': -135, 'y': -140},
         'MMSun': {'x': 0, 'y': 0},
         'EyeRay1': {'x': 29, 'y': 25},

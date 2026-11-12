@@ -3071,11 +3071,13 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pLoadBackCall + 18, NULL, (void *)hk_DrawLoadingScreenBack, "LoadingScreenBackDrawImage");
     }
 
-    /* 2. MainMenu (5 buttons) - Pure Local Coordinates via Space Project */
-    int b1_x = ProjectLocalX(g_layout.mm_btn1_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-    int b1_y = ProjectLocalY(g_layout.mm_btn1_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
+    /* 2. MainMenu (5 buttons) - Universal 1:1 Pixel Mapping */
     void *pBtn1Pattern = FindPattern("6A 40 68 C4 01 00 00");
     if (pBtn1Pattern) {
+        g_eng.mm_btn1_y = *(unsigned char *)((char *)pBtn1Pattern + 1);
+        g_eng.mm_btn1_x = *(DWORD *)((char *)pBtn1Pattern + 3);
+        int b1_x = MainMenuBtn1X();
+        int b1_y = MainMenuBtn1Y();
         void *pBtn1Cave = AllocCodeCave(16);
         if (pBtn1Cave) {
             BYTE *c = (BYTE *)pBtn1Cave;
@@ -3110,7 +3112,7 @@ static void ApplyUIPatches(void) {
     void *pBtn5X = FindPattern("F0 01 00 00 56 6A");
     if (pBtn5X) { g_eng.mm_btn5_x = *(DWORD *)pBtn5X; VerifyAndPatchDword(pBtn5X, g_eng.mm_btn5_x, MainMenuBtn5X(), "MainMenuBtn5X"); }
 
-    /* 3. MainMenu Frog Head & Sun Offsets - Pure Local Coordinates via Code Caves */
+    /* 3. MainMenu Frog Head & Sun Offsets - Universal 1:1 Pixel Mapping */
     void *pEyesInit = FindPattern("BF 00 00 00 B9 4B");
     if (pEyesInit) {
         g_eng.mm_eyes_x = *(DWORD *)pEyesInit;
@@ -3119,8 +3121,8 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pEyesInit + 5, g_eng.mm_eyes_y, MainMenuEyesY(), "MainMenuEyesY");
     }
 
-    int sun_local_x = ProjectLocalX(g_layout.mm_sun_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-    int sun_local_y = ProjectLocalY(g_layout.mm_sun_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
+    int sun_local_x = MainMenuSunX();
+    int sun_local_y = MainMenuSunY();
 
     void *pSun3DPattern = FindPattern("6A C1 6A BB 50");
     if (pSun3DPattern) {
@@ -3148,33 +3150,30 @@ static void ApplyUIPatches(void) {
         }
     }
 
+    /* Hook IMAGE_MM_SUN (Aztec Sun Stone Face @ 0x00432060) decoupled from Sun via MMSun tag */
+    int mmsun_local_x = MainMenuMMSunX();
+    int mmsun_local_y = MainMenuMMSunY();
 
-
-
-            /* Hook IMAGE_MM_SUN (Aztec Sun Stone Face @ 0x00432060) decoupled from Sun via MMSun tag */
-        int mmsun_local_x = ProjectLocalX(g_layout.mm_sun_face_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int mmsun_local_y = ProjectLocalY(g_layout.mm_sun_face_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-
-        void *pMMSunPattern = FindPattern("6A 02 6A 00 52 8B CE");
-        if (pMMSunPattern) {
-            void *pMMSunCave = AllocCodeCave(16);
-            if (pMMSunCave) {
-                BYTE *c = (BYTE *)pMMSunCave;
-                c[0] = 0x68; *(DWORD *)(c + 1) = (DWORD)mmsun_local_y;
-                c[5] = 0x68; *(DWORD *)(c + 6) = (DWORD)mmsun_local_x;
-                c[10] = 0x52; /* push edx */
-                char *retsun = (char *)pMMSunPattern + 5; c[11] = 0xE9; *(DWORD *)(c + 12) = (DWORD)(retsun - ((char *)c + 16));
-                InstallCodeCave5(pMMSunPattern, pMMSunCave, "MainMenuSunFaceCave");
-            }
+    void *pMMSunPattern = FindPattern("6A 02 6A 00 52 8B CE");
+    if (pMMSunPattern) {
+        void *pMMSunCave = AllocCodeCave(16);
+        if (pMMSunCave) {
+            BYTE *c = (BYTE *)pMMSunCave;
+            c[0] = 0x68; *(DWORD *)(c + 1) = (DWORD)mmsun_local_y;
+            c[5] = 0x68; *(DWORD *)(c + 6) = (DWORD)mmsun_local_x;
+            c[10] = 0x52; /* push edx */
+            char *retsun = (char *)pMMSunPattern + 5; c[11] = 0xE9; *(DWORD *)(c + 12) = (DWORD)(retsun - ((char *)c + 16));
+            InstallCodeCave5(pMMSunPattern, pMMSunCave, "MainMenuSunFaceCave");
         }
+    }
 
     /* 4. MainMenu Frog Eyes: Idle coordinates, Raycast starts, Eyelid Blink */
     void *pEyeIdle = FindPattern("C7 45 DC 00 60 6B 40 8B 55 DC 89 50 04");
     if (pEyeIdle) {
-        int id1_x = ProjectLocalX(g_layout.mm_eye_idle1_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int id1_y = ProjectLocalY(g_layout.mm_eye_idle1_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int id2_x = ProjectLocalX(g_layout.mm_eye_idle2_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int id2_y = ProjectLocalY(g_layout.mm_eye_idle2_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
+        int id1_x = MainMenuEyeIdle1X();
+        int id1_y = MainMenuEyeIdle1Y();
+        int id2_x = MainMenuEyeIdle2X();
+        int id2_y = MainMenuEyeIdle2Y();
         double sc_eye1_x = (double)id1_x;
         double sc_eye1_y = (double)id1_y;
         double sc_eye2_x = (double)id2_x;
@@ -3191,10 +3190,10 @@ static void ApplyUIPatches(void) {
 
     void *pEyeRay = FindPattern("C7 45 F0 1D 00 00 00 C7 45 F4 19 00 00 00 C7 45 E0 57 00 00 00 C7 45 E4 10 00 00 00");
     if (pEyeRay) {
-        int r1_x = ProjectLocalX(g_layout.mm_eye_ray1_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int r1_y = ProjectLocalY(g_layout.mm_eye_ray1_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int r2_x = ProjectLocalX(g_layout.mm_eye_ray2_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
-        int r2_y = ProjectLocalY(g_layout.mm_eye_ray2_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H);
+        int r1_x = MainMenuEyeRay1X();
+        int r1_y = MainMenuEyeRay1Y();
+        int r2_x = MainMenuEyeRay2X();
+        int r2_y = MainMenuEyeRay2Y();
         VerifyAndPatchDword((char*)pEyeRay + 3,  29, (DWORD)r1_x, "EyeRay1X");
         VerifyAndPatchDword((char*)pEyeRay + 10, 25, (DWORD)r1_y, "EyeRay1Y");
         VerifyAndPatchDword((char*)pEyeRay + 17, 87, (DWORD)r2_x, "EyeRay2X");
@@ -3203,8 +3202,10 @@ static void ApplyUIPatches(void) {
 
     void *pHat = FindPattern("F7 00 00 00 68 BC 00 00 00 51 8B CE");
     if (pHat) {
-        VerifyAndPatchDword(pHat, 247, ProjectLocalY(g_layout.mm_hat_y, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H), "MainMenuHatY");
-        VerifyAndPatchDword((char*)pHat + 5, 188, ProjectLocalX(g_layout.mm_hat_x, g_layout.mm_space_w, g_layout.mm_space_h, TARGET_W, TARGET_H), "MainMenuHatX");
+        g_eng.mm_hat_y = *(DWORD *)pHat;
+        g_eng.mm_hat_x = *(DWORD *)((char *)pHat + 5);
+        VerifyAndPatchDword(pHat, g_eng.mm_hat_y, MainMenuHatY(), "MainMenuHatY");
+        VerifyAndPatchDword((char*)pHat + 5, g_eng.mm_hat_x, MainMenuHatX(), "MainMenuHatX");
     }
 
     /* 5. MainMenu User and Welcome Centering */
