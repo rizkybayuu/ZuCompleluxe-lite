@@ -300,6 +300,41 @@ static void *get_native_alien_image_(void)
     return NULL;
 }
 
+static int get_credits_center_x_(void)
+{
+    static int s_cx = 0;
+    if (s_cx > 0) return s_cx;
+
+    HMODULE base = GetModuleHandleA(NULL);
+    if (base) {
+        PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)base;
+        PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)((char *)base + dos->e_lfanew);
+        PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            if (memcmp(sec[i].Name, ".text", 5) == 0) {
+                uint8_t *text = (uint8_t *)base + sec[i].VirtualAddress;
+                DWORD size = sec[i].Misc.VirtualSize;
+                for (DWORD j = 0; j + 16 <= size; j++) {
+                    if (text[j]   == 0xFF && text[j+1] == 0x50 && text[j+2] == 0x1C &&
+                        text[j+3] == 0x8B && text[j+4] == 0x4D && text[j+5] == 0x08 &&
+                        text[j+6] == 0x99 && text[j+7] == 0x2B && text[j+8] == 0xC2 &&
+                        text[j+9] == 0xD1 && text[j+10] == 0xF8 && text[j+11] == 0xBA) {
+                        s_cx = *(int *)(text + j + 12);
+                        logf_("Detected CreditsTextCenterX dynamically from Zuma.exe: %d", s_cx);
+                        return s_cx;
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 640;
+    if (screenW <= 0) screenW = 640;
+    s_cx = screenW / 2;
+    return s_cx;
+}
+
 static void draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int lineY)
 {
     (void)creditsScreen;
@@ -308,13 +343,9 @@ static void draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int 
     void *img = get_native_alien_image_();
     if (!img) return;
 
-    int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 640;
-    int screenH = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x60) : 480;
-    if (screenW <= 0) screenW = 640;
-    if (screenH <= 0) screenH = 480;
-
-    /* Total scaled advance is 489 px; dynamically centered across full widescreen */
-    int curX = (screenW - 489) / 2;
+    /* Total scaled advance is 489 px; dynamically centered with credits text column */
+    int cx = get_credits_center_x_();
+    int curX = cx - 244;
     float scale = 2.0f / 3.0f;
 
     for (int i = 0; i < ZCC_GLYPHS_COUNT; i++) {
@@ -394,14 +425,14 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
         g_extended_credits[40].text = "Rizky Bayuu \"Lamp?x\"";
         g_extended_credits[40].spacing = 25;
 
-        /* Entry 41: Role "5 Extra Spheres Mod" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
+        /* Entry 41: Role "6 Extra Spheres Mod" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
         g_extended_credits[41].font = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
-        g_extended_credits[41].text = "5 Extra Spheres Mod";
+        g_extended_credits[41].text = "6 Extra Spheres Mod";
         g_extended_credits[41].spacing = 0;
 
-        /* Entry 42: Name "Jacob \"JCB\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
+        /* Entry 42: Name "Jacob \"JCB Game Studios\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
         g_extended_credits[42].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
-        g_extended_credits[42].text = "Jacob \"JCB\"";
+        g_extended_credits[42].text = "Jacob \"JCB Game Studios\"";
         g_extended_credits[42].spacing = 35;
 
         /* Entry 43: GitHub Button -> FONT_DIALOG (style like "Whatever" button) */
@@ -419,6 +450,8 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
 
     return (void *)(&g_extended_credits[0].text);
 }
+
+static int g_btn_is_down = 0;
 
 EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *font, const char *text, int lineY)
 {
@@ -439,14 +472,13 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
     if (strcmp(text, "GitHub") == 0) {
         g_credits_screen = creditsScreen;
 
-        int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 640;
         int screenH = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x60) : 480;
-        if (screenW <= 0) screenW = 640;
         if (screenH <= 0) screenH = 480;
 
         int btnW = 120;
         int btnH = 48;
-        int btnX = (screenW - btnW) / 2;
+        int cx = get_credits_center_x_();
+        int btnX = cx - 60;
         int btnY = lineY - 11;
 
         /* Hitbox in root window client coordinates (CreditsScreen has xo=0, yo=0 fullscreen) */
@@ -485,25 +517,54 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
                 }
             }
 
-            static int s_was_pressed = 0;
-            int is_pressed = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            static int s_prev_lbutton = 0;
+            int is_lbutton_down = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            int lbutton_just_down = (is_lbutton_down && !s_prev_lbutton);
+            s_prev_lbutton = is_lbutton_down;
 
-            if (mx >= g_btn_rect.left && mx < g_btn_rect.right &&
-                my >= g_btn_rect.top && my < g_btn_rect.bottom) {
-                SetCursor(LoadCursorA(NULL, IDC_HAND));
-                if (is_pressed) {
-                    cel = 2;
-                    s_was_pressed = 1;
+            int is_over = (mx >= g_btn_rect.left && mx < g_btn_rect.right &&
+                           my >= g_btn_rect.top && my < g_btn_rect.bottom);
+
+            if (lbutton_just_down && is_over) {
+                g_btn_is_down = 1;
+            }
+
+            if (g_btn_is_down) {
+                if (is_lbutton_down) {
+                    /* While button is held down:
+                     * If dragged inside -> pressed cel = 2, hand cursor
+                     * If dragged outside -> normal cel = 0
+                     */
+                    if (is_over) {
+                        cel = 2;
+                        SetCursor(LoadCursorA(NULL, IDC_HAND));
+                    } else {
+                        cel = 0;
+                    }
                 } else {
-                    cel = 1;
-                    if (s_was_pressed) {
-                        s_was_pressed = 0;
+                    /* Mouse button released! */
+                    g_btn_is_down = 0;
+                    if (is_over) {
+                        /* Released inside button -> trigger click action! */
+                        cel = 1;
+                        SetCursor(LoadCursorA(NULL, IDC_HAND));
                         open_github_url_();
+                    } else {
+                        /* Released outside -> cancel action */
+                        cel = 0;
                     }
                 }
             } else {
-                if (!is_pressed) s_was_pressed = 0;
+                /* Button is not in mouse-down state */
+                if (is_over) {
+                    cel = 1; /* Hover */
+                    SetCursor(LoadCursorA(NULL, IDC_HAND));
+                } else {
+                    cel = 0; /* Normal */
+                }
             }
+        } else {
+            g_btn_is_down = 0;
         }
 
         if (g_fn_draw_image_rect && g_p_img_dialog_button && *g_p_img_dialog_button) {
@@ -536,7 +597,7 @@ EXPORT int __cdecl ZCC_OnMouseDown(void *widget, int x, int y)
                    my >= g_btn_rect.top && my < g_btn_rect.bottom);
 
         if (hit) {
-            open_github_url_();
+            g_btn_is_down = 1;
             return 1; /* Handled */
         }
     }

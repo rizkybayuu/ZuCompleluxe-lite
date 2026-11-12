@@ -1357,10 +1357,26 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         'DemoClear': {'x': 478, 'y': 303},
     }
 
+    delta_x = (target_w - 640) // 2
+    delta_y = (target_h - 480) // 2
+    scale_w = target_w / 640.0
+    stage_cx = target_w // 2
+    stage_text_y = 150 + delta_y
+    complete_cy = 250 + delta_y
+    frog_bx = stage_cx - int(round(170.0 * scale_w))
+    frog_cx = stage_cx + int(round(180.0 * scale_w))
+    frog_dx = stage_cx
+    frog_y = complete_cy
+    frog_target_x = stage_cx
+    frog_target_y = 200 + delta_y
+
     def sc(val):
         if isinstance(val, (int, float)):
             return str(int(round(val * scale)))
         return str(val)
+
+    dlg_w = sc(base_coords["DialogText"]["width"])
+    dlg_h = sc(base_coords["DialogText"]["height"])
 
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
@@ -1542,32 +1558,35 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         '    <!-- 12. Stage Complete Banner & Frog Animation                            -->',
         '    <!-- ===================================================================== -->',
         '    <StageComplete>',
-        f'        <StageText x="{sc(base_coords["StageComplete_StageText"]["x"])}" y="{sc(base_coords["StageComplete_StageText"]["y"])}" align="{base_coords["StageComplete_StageText"]["align"]}" />',
-        f'        <CompleteText x="{sc(base_coords["CompleteText"]["x"])}" y="{sc(base_coords["CompleteText"]["y"])}" align="{base_coords["CompleteText"]["align"]}" />',
-        f'        <FrogWriting y="{sc(base_coords["FrogWriting"]["y"])}" align="{base_coords["FrogWriting"]["align"]}" />',
-        f'        <FrogWaypoints bx="{sc(base_coords["FrogWaypoints"]["bx"])}" cx="{sc(base_coords["FrogWaypoints"]["cx"])}" dx="{sc(base_coords["FrogWaypoints"]["dx"])}" y="{sc(base_coords["FrogWaypoints"]["y"])}" align="{base_coords["FrogWaypoints"]["align"]}" />',
-        f'        <FrogTarget x="{sc(base_coords["FrogTarget"]["x"])}" y="{sc(base_coords["FrogTarget"]["y"])}" align="{base_coords["FrogTarget"]["align"]}" />',
+        f'        <StageText x="{stage_cx}" y="{stage_text_y}" align="top-center" />',
+        f'        <CompleteText x="{stage_cx}" y="{complete_cy}" align="center" />',
+        f'        <FrogWriting y="{complete_cy}" align="top-center" />',
+        f'        <FrogWaypoints bx="{frog_bx}" cx="{frog_cx}" dx="{frog_dx}" y="{frog_y}" align="center" />',
+        f'        <FrogTarget x="{frog_target_x}" y="{frog_target_y}" align="center" />',
         '    </StageComplete>',
         '',
         '    <!-- ===================================================================== -->',
         '    <!-- 13. Temple Cleared / Congratulations Dialog Box                       -->',
         '    <!-- ===================================================================== -->',
         '    <TempleCleared>',
-        f'        <ContinueBtn x="{sc(base_coords["ContinueBtn"]["x"])}" y="{sc(base_coords["ContinueBtn"]["y"])}" align="{base_coords["ContinueBtn"]["align"]}" />',
-        f'        <Title x="{sc(base_coords["TempleCleared_Title"]["x"])}" y="{sc(base_coords["TempleCleared_Title"]["y"])}" align="{base_coords["TempleCleared_Title"]["align"]}" />',
-        f'        <TikiHead x="{sc(base_coords["TikiHead"]["x"])}" y="{sc(base_coords["TikiHead"]["y"])}" align="{base_coords["TikiHead"]["align"]}" />',
-        f'        <DialogText x="{sc(base_coords["DialogText"]["x"])}" y="{sc(base_coords["DialogText"]["y"])}" width="{sc(base_coords["DialogText"]["width"])}" height="{sc(base_coords["DialogText"]["height"])}" align="{base_coords["DialogText"]["align"]}" />',
-        f'        <FrogMedallion x="{sc(base_coords["FrogMedallion"]["x"])}" y="{sc(base_coords["FrogMedallion"]["y"])}" align="{base_coords["FrogMedallion"]["align"]}" />',
-        f'        <FrogReply x="{sc(base_coords["FrogReply"]["x"])}" y="{sc(base_coords["FrogReply"]["y"])}" align="{base_coords["FrogReply"]["align"]}" />',
+        f'        <ContinueBtn x="{410 + delta_x}" y="{450 + delta_y}" align="center" />',
+        f'        <Title x="{stage_cx}" y="{120 + delta_y}" align="center" />',
+        f'        <TikiHead x="{50 + delta_x}" y="{160 + delta_y}" align="center" />',
+        f'        <DialogText x="{220 + delta_x}" y="{180 + delta_y}" width="{dlg_w}" height="{dlg_h}" align="center" />',
+        f'        <FrogMedallion x="{120 + delta_x}" y="{290 + delta_y}" align="center" />',
+        f'        <FrogReply x="{220 + delta_x}" y="{350 + delta_y}" align="center" />',
         '    </TempleCleared>',
         '',
         '    <!-- ===================================================================== -->',
         '    <!-- 14. End Credits Screen Layout                                         -->',
         '    <!-- ===================================================================== -->',
         '    <CreditsScreen>',
-        f'        <WhateverBtn offsetX="{sc(base_coords["WhateverBtn"]["offsetX"])}" />',
-        f'        <CreditsText centerX="{sc(base_coords["CreditsText"]["centerX"])}" />',
-        f'        <ScrollStart y="{sc(base_coords["ScrollStart"]["y"])}" />',
+        '        <!-- Distance in pixels from right screen edge for Whatever button (130 px = 10 px margin) -->',
+        '        <WhateverBtn offsetX="130" />',
+        f'        <!-- Center X coordinate for scrolling credit text lines (dead center: {stage_cx}) -->',
+        f'        <CreditsText centerX="{stage_cx}" />',
+        f'        <!-- Starting Y coordinate where credits roll up onto the display -->',
+        f'        <ScrollStart y="{target_h + 20}" />',
         '    </CreditsScreen>',
         '',
         '    <!-- ===================================================================== -->',

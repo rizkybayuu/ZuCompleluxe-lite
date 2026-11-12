@@ -165,7 +165,12 @@ def diagnose_compile_error(log_text, build_tmp):
 
 def run_compiler_with_progress(cmd, out_dll):
     start_t = time.time()
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    env = os.environ.copy()
+    if cmd and os.path.exists(cmd[0]):
+        comp_dir = os.path.dirname(os.path.abspath(cmd[0]))
+        if os.path.isdir(comp_dir) and comp_dir not in env.get("PATH", ""):
+            env["PATH"] = comp_dir + os.pathsep + env.get("PATH", "")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', env=env)
     last_tick = 0
     while proc.poll() is None:
         time.sleep(0.3)

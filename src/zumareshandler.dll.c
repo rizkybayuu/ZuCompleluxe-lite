@@ -2627,14 +2627,19 @@ static void THISCALL hk_LevelBgGraphics(void *g, void *img) {
 }
 
 static void THISCALL hk_DrawCongratsTitle(void *board, void *g, int y, void *str) {
-    int W = g_W > 0 ? g_W : TARGET_W;
-    int delta_x = (W - 640) / 2;
-    if (g) *(int *)((char *)g + 0x08) -= delta_x;
+    (void)y;
+    int H = g_H > 0 ? g_H : TARGET_H;
+    int delta_y = (H - 480) / 2;
+    int title_y = g_layout.congrats_title_y;
+    if (title_y > 120 + delta_y / 2) {
+        title_y -= delta_y;
+    }
+    if (title_y <= 0) title_y = 120;
+
     void **vt = *(void ***)board;
     typedef void (THISCALL *fDrawCentered)(void *b, void *gfx, int yy, void *s);
     fDrawCentered orig = (fDrawCentered)vt[0x80 / 4];
-    orig(board, g, g_layout.congrats_title_y, str);
-    if (g) *(int *)((char *)g + 0x08) += delta_x;
+    orig(board, g, title_y, str);
 }
 
 static void (THISCALL *g_orig_DrawCongratulations)(void *this, void *g) = NULL;
@@ -3966,12 +3971,12 @@ static void ApplyUIPatches(void) {
     DWORD stage_complete_cy = (DWORD)(250 + delta_y);
     DWORD stage_text_y      = (DWORD)(150 + delta_y);
 
-    if (g_layout.stage_complete_text_x != 320 && g_layout.stage_complete_text_x != 0)
-        stage_complete_cx = (DWORD)PARENT_LOCAL_X(g_layout.stage_complete_text_x);
-    if (g_layout.stage_complete_text_y != 150 && g_layout.stage_complete_text_y != 0)
-        stage_text_y = (DWORD)PARENT_LOCAL_Y(g_layout.stage_complete_text_y);
-    if (g_layout.stage_complete_banner_y != 250 && g_layout.stage_complete_banner_y != 0)
-        stage_complete_cy = (DWORD)PARENT_LOCAL_Y(g_layout.stage_complete_banner_y);
+    if (g_layout.stage_complete_text_x != ZRH_COORD_AUTO && g_layout.stage_complete_text_x != 0 && g_layout.stage_complete_text_x != 320)
+        stage_complete_cx = (DWORD)g_layout.stage_complete_text_x;
+    if (g_layout.stage_complete_text_y != ZRH_COORD_AUTO && g_layout.stage_complete_text_y != 0 && g_layout.stage_complete_text_y != 150)
+        stage_text_y = (DWORD)g_layout.stage_complete_text_y;
+    if (g_layout.stage_complete_banner_y != ZRH_COORD_AUTO && g_layout.stage_complete_banner_y != 0 && g_layout.stage_complete_banner_y != 250)
+        stage_complete_cy = (DWORD)g_layout.stage_complete_banner_y;
 
     float f_complete_cy     = (float)stage_complete_cy;
 
@@ -3980,14 +3985,14 @@ static void ApplyUIPatches(void) {
     DWORD frog_waypoint_d_x = stage_complete_cx;
     DWORD frog_waypoint_y   = stage_complete_cy;
 
-    if (g_layout.stage_complete_frog_bx != 150 && g_layout.stage_complete_frog_bx != 0)
-        frog_waypoint_b_x = (DWORD)PARENT_LOCAL_X(g_layout.stage_complete_frog_bx);
-    if (g_layout.stage_complete_frog_cx != 500 && g_layout.stage_complete_frog_cx != 0)
-        frog_waypoint_c_x = (DWORD)PARENT_LOCAL_X(g_layout.stage_complete_frog_cx);
-    if (g_layout.stage_complete_frog_dx != 320 && g_layout.stage_complete_frog_dx != 0)
-        frog_waypoint_d_x = (DWORD)PARENT_LOCAL_X(g_layout.stage_complete_frog_dx);
-    if (g_layout.stage_complete_frog_waypoint_y != 250 && g_layout.stage_complete_frog_waypoint_y != 0)
-        frog_waypoint_y   = (DWORD)PARENT_LOCAL_Y(g_layout.stage_complete_frog_waypoint_y);
+    if (g_layout.stage_complete_frog_bx != ZRH_COORD_AUTO && g_layout.stage_complete_frog_bx != 0 && g_layout.stage_complete_frog_bx != 150)
+        frog_waypoint_b_x = (DWORD)g_layout.stage_complete_frog_bx;
+    if (g_layout.stage_complete_frog_cx != ZRH_COORD_AUTO && g_layout.stage_complete_frog_cx != 0 && g_layout.stage_complete_frog_cx != 500)
+        frog_waypoint_c_x = (DWORD)g_layout.stage_complete_frog_cx;
+    if (g_layout.stage_complete_frog_dx != ZRH_COORD_AUTO && g_layout.stage_complete_frog_dx != 0 && g_layout.stage_complete_frog_dx != 320)
+        frog_waypoint_d_x = (DWORD)g_layout.stage_complete_frog_dx;
+    if (g_layout.stage_complete_frog_waypoint_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_waypoint_y != 0 && g_layout.stage_complete_frog_waypoint_y != 250)
+        frog_waypoint_y   = (DWORD)g_layout.stage_complete_frog_waypoint_y;
 
     /* "STAGE %d" Text Center X @ 0x428FA3 */
     void *pStageTextCX = FindPattern("D1 F8 BF 40 01 00 00 2B F8");
@@ -4061,10 +4066,10 @@ static void ApplyUIPatches(void) {
     if (pFrogZoomTarget) {
         DWORD zoom_x = stage_complete_cx;
         DWORD zoom_y = (DWORD)(200 + delta_y);
-        if (g_layout.stage_complete_frog_target_x != 320 && g_layout.stage_complete_frog_target_x != 0)
-            zoom_x = (DWORD)PARENT_LOCAL_X(g_layout.stage_complete_frog_target_x);
-        if (g_layout.stage_complete_frog_target_y != 200 && g_layout.stage_complete_frog_target_y != 0)
-            zoom_y = (DWORD)PARENT_LOCAL_Y(g_layout.stage_complete_frog_target_y);
+        if (g_layout.stage_complete_frog_target_x != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_x != 0 && g_layout.stage_complete_frog_target_x != 320)
+            zoom_x = (DWORD)g_layout.stage_complete_frog_target_x;
+        if (g_layout.stage_complete_frog_target_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_y != 0 && g_layout.stage_complete_frog_target_y != 200)
+            zoom_y = (DWORD)g_layout.stage_complete_frog_target_y;
         VerifyAndPatchDword((char *)pFrogZoomTarget + 1, 320, zoom_x, "Stage13FrogZoomTargetX");
         VerifyAndPatchDword((char *)pFrogZoomTarget + 6, 200, zoom_y, "Stage13FrogZoomTargetY");
     }
@@ -4074,10 +4079,13 @@ static void ApplyUIPatches(void) {
     delta_y = (TARGET_H - 480) / 2;
     int btn_x = g_layout.congrats_btn_continue_x;
     int btn_y = g_layout.congrats_btn_continue_y;
-    if (g_layout.congrats_btn_align == 5) { /* center */
-        btn_x += delta_x;
-        btn_y += delta_y;
-    }
+    if (btn_x == ZRH_COORD_AUTO) btn_x = 410 + delta_x;
+    else if (btn_x < 410) btn_x += delta_x;
+    else if (g_layout.congrats_btn_align == 5 && btn_x == 410) btn_x += delta_x;
+
+    if (btn_y == ZRH_COORD_AUTO) btn_y = 450 + delta_y;
+    else if (btn_y < 450) btn_y += delta_y;
+    else if (g_layout.congrats_btn_align == 5 && btn_y == 450) btn_y += delta_y;
 
     /* CONTINUE Button Position X & Y @ 0x4189D5 & 0x4189DD */
     void *pContinueBtn = FindPattern("57 68 9A 01 00 00 FF 52 34");
@@ -4118,19 +4126,25 @@ static void ApplyUIPatches(void) {
     /* 9s. Credits Screen Layout (Whatever Button, Credits Text Center X, Scroll Start Y, HappyEnding Fit) */
     void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 53 68 FE 01 00 00");
     if (pWhateverBtn) {
+        int whatever_offset = g_layout.credits_btn_whatever_offset_x;
+        if (whatever_offset == ZRH_COORD_AUTO || whatever_offset <= 0) whatever_offset = 130;
         VerifyAndPatchDword((char *)pWhateverBtn + 1, 480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
-        VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)(TARGET_W - g_layout.credits_btn_whatever_offset_x), "CreditsWhateverBtnX");
+        VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)(TARGET_W - whatever_offset), "CreditsWhateverBtnX");
     }
 
     void *pCreditsTextCX = FindPattern("FF 50 1C 8B 4D 08 99 2B C2 D1 F8 BA 40 01 00 00");
     if (pCreditsTextCX) {
-        DWORD text_cx = (g_layout.credits_text_center_x == 320) ? (DWORD)(TARGET_W / 2) : (DWORD)PARENT_LOCAL_X(g_layout.credits_text_center_x);
+        DWORD text_cx = (g_layout.credits_text_center_x == ZRH_COORD_AUTO || g_layout.credits_text_center_x == 320)
+                        ? (DWORD)(TARGET_W / 2)
+                        : (DWORD)g_layout.credits_text_center_x;
         VerifyAndPatchDword((char *)pCreditsTextCX + 12, 320, text_cx, "CreditsTextCenterX");
     }
 
     void *pCreditsScrollStartY = FindPattern("C6 45 FC 01 C7 46 5C E0 01 00 00");
     if (pCreditsScrollStartY) {
-        DWORD scroll_y = (g_layout.credits_scroll_start_y == 480) ? (DWORD)(TARGET_H + 20) : (DWORD)PARENT_LOCAL_Y(g_layout.credits_scroll_start_y);
+        DWORD scroll_y = (g_layout.credits_scroll_start_y == ZRH_COORD_AUTO || g_layout.credits_scroll_start_y == 480)
+                         ? (DWORD)(TARGET_H + 20)
+                         : (DWORD)g_layout.credits_scroll_start_y;
         VerifyAndPatchDword((char *)pCreditsScrollStartY + 7, 480, scroll_y, "CreditsScrollStartY");
     }
 
@@ -4398,76 +4412,78 @@ static void ApplyUIPatches(void) {
     }
 
     /* 9y. In-Game Frog Shooter Components Layout & Offsets */
-    void *fnGunDraw = FindPattern("55 8B EC 83 EC 18 53 56 57 6A 00 8B F1");
-    if (fnGunDraw) {
-        /* Body Bottom: rotCenterY (+0x1D), rotCenterX (+0x1F), offsetY (+0x2B), offsetX (+0x32) */
-        if (g_layout.frog_body_bottom_rot_y != 54)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1D, 0x36, (BYTE)g_layout.frog_body_bottom_rot_y, "FrogBodyBottomRotY");
-        if (g_layout.frog_body_bottom_rot_x != 54)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1F, 0x36, (BYTE)g_layout.frog_body_bottom_rot_x, "FrogBodyBottomRotX");
-        if (g_layout.frog_body_bottom_offset_y != -54)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x2B, 0x36, (BYTE)(-g_layout.frog_body_bottom_offset_y), "FrogBodyBottomOffsetY");
-        if (g_layout.frog_body_bottom_offset_x != -54)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x32, 0x36, (BYTE)(-g_layout.frog_body_bottom_offset_x), "FrogBodyBottomOffsetX");
+    if (g_layout.has_frog_shooter) {
+        void *fnGunDraw = FindPattern("55 8B EC 83 EC 18 53 56 57 6A 00 8B F1");
+        if (fnGunDraw) {
+            /* Body Bottom: rotCenterY (+0x1D), rotCenterX (+0x1F), offsetY (+0x2B), offsetX (+0x32) */
+            if (g_layout.frog_body_bottom_rot_y != 54 && g_layout.frog_body_bottom_rot_y != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1D, 0x36, (BYTE)g_layout.frog_body_bottom_rot_y, "FrogBodyBottomRotY");
+            if (g_layout.frog_body_bottom_rot_x != 54 && g_layout.frog_body_bottom_rot_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1F, 0x36, (BYTE)g_layout.frog_body_bottom_rot_x, "FrogBodyBottomRotX");
+            if (g_layout.frog_body_bottom_offset_y != -54 && g_layout.frog_body_bottom_offset_y != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x2B, 0x36, (BYTE)(-g_layout.frog_body_bottom_offset_y), "FrogBodyBottomOffsetY");
+            if (g_layout.frog_body_bottom_offset_x != -54 && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x32, 0x36, (BYTE)(-g_layout.frog_body_bottom_offset_x), "FrogBodyBottomOffsetX");
 
-        /* Tongue: rotCenterY/length (+0xAF), rotCenterX (+0xB7), offsetX (+0xC3) */
-        if (g_layout.frog_tongue_rot_x != 16)
-            VerifyAndPatchByte((char *)fnGunDraw + 0xB7, 0x10, (BYTE)g_layout.frog_tongue_rot_x, "FrogTongueRotX");
-        if (g_layout.frog_tongue_offset_x != -16) {
-            BYTE disp_x = (BYTE)(g_layout.frog_tongue_offset_x - g_layout.frog_body_bottom_offset_x);
-            VerifyAndPatchByte((char *)fnGunDraw + 0xC3, 0x26, disp_x, "FrogTongueOffsetX");
+            /* Tongue: rotCenterY/length (+0xAF), rotCenterX (+0xB7), offsetX (+0xC3) */
+            if (g_layout.frog_tongue_rot_x != 16 && g_layout.frog_tongue_rot_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0xB7, 0x10, (BYTE)g_layout.frog_tongue_rot_x, "FrogTongueRotX");
+            if (g_layout.frog_tongue_offset_x != -16 && g_layout.frog_tongue_offset_x != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO) {
+                BYTE disp_x = (BYTE)(g_layout.frog_tongue_offset_x - g_layout.frog_body_bottom_offset_x);
+                VerifyAndPatchByte((char *)fnGunDraw + 0xC3, 0x26, disp_x, "FrogTongueOffsetX");
+            }
+
+            /* Next Ball: rotCenterY (+0x129), rotCenterX (+0x12B), offsetY (+0x134), offsetX (+0x13E) */
+            if (g_layout.frog_next_ball_rot_y != 32 && g_layout.frog_next_ball_rot_y != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x129, 0x20, (BYTE)g_layout.frog_next_ball_rot_y, "FrogNextBallRotY");
+            if (g_layout.frog_next_ball_rot_x != 7 && g_layout.frog_next_ball_rot_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x12B, 0x07, (BYTE)g_layout.frog_next_ball_rot_x, "FrogNextBallRotX");
+            if (g_layout.frog_next_ball_offset_y != -32 && g_layout.frog_next_ball_offset_y != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_y != ZRH_COORD_AUTO) {
+                BYTE disp_y = (BYTE)(g_layout.frog_next_ball_offset_y - g_layout.frog_body_bottom_offset_y);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x134, 0x16, disp_y, "FrogNextBallOffsetY");
+            }
+            if (g_layout.frog_next_ball_offset_x != -7 && g_layout.frog_next_ball_offset_x != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO) {
+                BYTE disp_x = (BYTE)(g_layout.frog_next_ball_offset_x - g_layout.frog_body_bottom_offset_x);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x13E, 0x2F, disp_x, "FrogNextBallOffsetX");
+            }
+
+            /* Top Head: rotCenterY (+0x16B), rotCenterX (+0x16D), offsetY (+0x176), offsetX (+0x17A) */
+            if (g_layout.frog_body_top_rot_y != 42 && g_layout.frog_body_top_rot_y != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x16B, 0x2A, (BYTE)g_layout.frog_body_top_rot_y, "FrogBodyTopRotY");
+            if (g_layout.frog_body_top_rot_x != 23 && g_layout.frog_body_top_rot_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x16D, 0x17, (BYTE)g_layout.frog_body_top_rot_x, "FrogBodyTopRotX");
+            if (g_layout.frog_body_top_offset_y != -42 && g_layout.frog_body_top_offset_y != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_y != ZRH_COORD_AUTO) {
+                BYTE disp_y = (BYTE)(g_layout.frog_body_top_offset_y - g_layout.frog_body_bottom_offset_y);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x176, 0x0C, disp_y, "FrogBodyTopOffsetY");
+            }
+            if (g_layout.frog_body_top_offset_x != -23 && g_layout.frog_body_top_offset_x != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO) {
+                BYTE disp_x = (BYTE)(g_layout.frog_body_top_offset_x - g_layout.frog_body_bottom_offset_x);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x17A, 0x1F, disp_x, "FrogBodyTopOffsetX");
+            }
+
+            /* Eyes Blink: rotCenterY (+0x1EB), rotCenterX (+0x1ED), offsetY (+0x1F3), offsetX (+0x1FD) */
+            if (g_layout.frog_eyes_rot_y != 12 && g_layout.frog_eyes_rot_y != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1EB, 0x0C, (BYTE)g_layout.frog_eyes_rot_y, "FrogEyesRotY");
+            if (g_layout.frog_eyes_rot_x != 29 && g_layout.frog_eyes_rot_x != ZRH_COORD_AUTO)
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1ED, 0x1D, (BYTE)g_layout.frog_eyes_rot_x, "FrogEyesRotX");
+            if (g_layout.frog_eyes_offset_y != -12 && g_layout.frog_eyes_offset_y != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_y != ZRH_COORD_AUTO) {
+                BYTE add_y = (BYTE)(g_layout.frog_eyes_offset_y - g_layout.frog_body_bottom_offset_y);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1F3, 0x2A, add_y, "FrogEyesOffsetY");
+            }
+            if (g_layout.frog_eyes_offset_x != -29 && g_layout.frog_eyes_offset_x != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO) {
+                BYTE add_x = (BYTE)(g_layout.frog_eyes_offset_x - g_layout.frog_body_bottom_offset_x);
+                VerifyAndPatchByte((char *)fnGunDraw + 0x1FD, 0x19, add_x, "FrogEyesOffsetX");
+            }
+            LogF("[ZRES] Hooked / Verified Gun::Draw frog offsets.");
         }
 
-        /* Next Ball: rotCenterY (+0x129), rotCenterX (+0x12B), offsetY (+0x134), offsetX (+0x13E) */
-        if (g_layout.frog_next_ball_rot_y != 32)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x129, 0x20, (BYTE)g_layout.frog_next_ball_rot_y, "FrogNextBallRotY");
-        if (g_layout.frog_next_ball_rot_x != 7)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x12B, 0x07, (BYTE)g_layout.frog_next_ball_rot_x, "FrogNextBallRotX");
-        if (g_layout.frog_next_ball_offset_y != -32) {
-            BYTE disp_y = (BYTE)(g_layout.frog_next_ball_offset_y - g_layout.frog_body_bottom_offset_y);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x134, 0x16, disp_y, "FrogNextBallOffsetY");
+        void *fnGunUpdateBall = FindPattern("55 8B EC 83 EC 10 56 8B F1 8B 56 2C 85 D2");
+        if (fnGunUpdateBall) {
+            if (g_layout.frog_mouth_ball_offset_y != 25 && g_layout.frog_mouth_ball_offset_y != ZRH_COORD_AUTO) {
+                VerifyAndPatchByte((char *)fnGunUpdateBall + 0x22, 0x19, (BYTE)g_layout.frog_mouth_ball_offset_y, "FrogMouthBallOffsetY");
+            }
+            LogF("[ZRES] Hooked / Verified Gun::UpdateBallPos mouth ball offsets.");
         }
-        if (g_layout.frog_next_ball_offset_x != -7) {
-            BYTE disp_x = (BYTE)(g_layout.frog_next_ball_offset_x - g_layout.frog_body_bottom_offset_x);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x13E, 0x2F, disp_x, "FrogNextBallOffsetX");
-        }
-
-        /* Top Head: rotCenterY (+0x16B), rotCenterX (+0x16D), offsetY (+0x176), offsetX (+0x17A) */
-        if (g_layout.frog_body_top_rot_y != 42)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x16B, 0x2A, (BYTE)g_layout.frog_body_top_rot_y, "FrogBodyTopRotY");
-        if (g_layout.frog_body_top_rot_x != 23)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x16D, 0x17, (BYTE)g_layout.frog_body_top_rot_x, "FrogBodyTopRotX");
-        if (g_layout.frog_body_top_offset_y != -42) {
-            BYTE disp_y = (BYTE)(g_layout.frog_body_top_offset_y - g_layout.frog_body_bottom_offset_y);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x176, 0x0C, disp_y, "FrogBodyTopOffsetY");
-        }
-        if (g_layout.frog_body_top_offset_x != -23) {
-            BYTE disp_x = (BYTE)(g_layout.frog_body_top_offset_x - g_layout.frog_body_bottom_offset_x);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x17A, 0x1F, disp_x, "FrogBodyTopOffsetX");
-        }
-
-        /* Eyes Blink: rotCenterY (+0x1EB), rotCenterX (+0x1ED), offsetY (+0x1F3), offsetX (+0x1FD) */
-        if (g_layout.frog_eyes_rot_y != 12)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1EB, 0x0C, (BYTE)g_layout.frog_eyes_rot_y, "FrogEyesRotY");
-        if (g_layout.frog_eyes_rot_x != 29)
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1ED, 0x1D, (BYTE)g_layout.frog_eyes_rot_x, "FrogEyesRotX");
-        if (g_layout.frog_eyes_offset_y != -12) {
-            BYTE add_y = (BYTE)(g_layout.frog_eyes_offset_y - g_layout.frog_body_bottom_offset_y);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1F3, 0x2A, add_y, "FrogEyesOffsetY");
-        }
-        if (g_layout.frog_eyes_offset_x != -29) {
-            BYTE add_x = (BYTE)(g_layout.frog_eyes_offset_x - g_layout.frog_body_bottom_offset_x);
-            VerifyAndPatchByte((char *)fnGunDraw + 0x1FD, 0x19, add_x, "FrogEyesOffsetX");
-        }
-        LogF("[ZRES] Hooked / Verified Gun::Draw frog offsets.");
-    }
-
-    void *fnGunUpdateBall = FindPattern("55 8B EC 83 EC 10 56 8B F1 8B 56 2C 85 D2");
-    if (fnGunUpdateBall) {
-        if (g_layout.frog_mouth_ball_offset_y != 25) {
-            VerifyAndPatchByte((char *)fnGunUpdateBall + 0x22, 0x19, (BYTE)g_layout.frog_mouth_ball_offset_y, "FrogMouthBallOffsetY");
-        }
-        LogF("[ZRES] Hooked / Verified Gun::UpdateBallPos mouth ball offsets.");
     }
 
     LogF("[ZRES] Applied all UI layout patches dynamically for %dx%d (scale=%.2f)", TARGET_W, TARGET_H, scale);
