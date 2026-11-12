@@ -138,6 +138,20 @@ static void DetectResolutionInfo(void) {
             if (nt->Signature == IMAGE_NT_SIGNATURE) {
                 PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
                 for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+                    if (!memcmp(sec[i].Name, ".zdata\0\0", 8) && sec[i].Misc.VirtualSize >= 0x1850) {
+                        BYTE *secData = (BYTE*)hExe + sec[i].VirtualAddress;
+                        DWORD magic = *(DWORD*)(secData + 0x1800);
+                        if (magic == 0x53455A52) {
+                            DWORD stored_w = *(DWORD*)(secData + 0x1848);
+                            DWORD stored_h = *(DWORD*)(secData + 0x184C);
+                            if (stored_w >= MIN_TARGET_W && stored_h >= MIN_TARGET_H) {
+                                w = (int)stored_w;
+                                h = (int)stored_h;
+                                has_zres = true;
+                                break;
+                            }
+                        }
+                    }
                     if (strncmp((char*)sec[i].Name, ".zres", 5) == 0) {
                         has_zres = true;
                         BYTE *secData = (BYTE*)hExe + sec[i].VirtualAddress;
@@ -158,12 +172,12 @@ static void DetectResolutionInfo(void) {
     }
 
 #ifdef TARGET_W
-    if (!has_zres || w == 640) {
+    if (!has_zres) {
         w = TARGET_W;
     }
 #endif
 #ifdef TARGET_H
-    if (!has_zres || h == 480) {
+    if (!has_zres) {
         h = TARGET_H;
     }
 #endif

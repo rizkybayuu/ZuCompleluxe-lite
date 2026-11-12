@@ -11,6 +11,10 @@
 extern "C" {
 #endif
 
+/* Sentinel value for layout elements whose coordinates are omitted in layout.xml
+ * and must naturally inherit dynamically from Zuma.exe engine memory at runtime */
+#define ZRH_COORD_AUTO  (-999999)
+
 typedef struct {
     int valid;
 
@@ -144,7 +148,7 @@ typedef struct {
     int hud_score_y;
     int hud_zuma_y, hud_zuma_w, hud_zuma_h;
     int hud_menu_y, hud_menu_w, hud_menu_h;
-    /* Ruang koordinat InGameHUD & flag kehadiran atribut */
+    /* InGameHUD coordinate space & attribute presence flags */
     int  hud_space_w, hud_space_h;
     bool has_menubar_lives_x, has_menubar_stage_cx, has_menubar_score_rx;
     bool has_menubar_zuma_x, has_menubar_menu_x;
@@ -217,6 +221,15 @@ typedef struct {
     int dev_help_demo_click_x, dev_help_demo_click_y, dev_help_demo_click_align;
     int dev_help_demo_clear_x, dev_help_demo_clear_y, dev_help_demo_clear_align;
     int dev_dialog_width, dev_dialog_min_top, dev_dialog_align;
+
+    /* In-Game Frog Shooter Components */
+    int frog_eyes_offset_x, frog_eyes_offset_y, frog_eyes_rot_x, frog_eyes_rot_y;
+    int frog_tongue_offset_x, frog_tongue_offset_y, frog_tongue_rot_x, frog_tongue_rot_y, frog_tongue_rest_len;
+    int frog_next_ball_offset_x, frog_next_ball_offset_y, frog_next_ball_rot_x, frog_next_ball_rot_y;
+    int frog_mouth_ball_offset_x, frog_mouth_ball_offset_y;
+    int frog_body_bottom_offset_x, frog_body_bottom_offset_y, frog_body_bottom_rot_x, frog_body_bottom_rot_y;
+    int frog_body_top_offset_x, frog_body_top_offset_y, frog_body_top_rot_x, frog_body_top_rot_y;
+    bool has_frog_shooter;
 } ZRH_LayoutConfig;
 
 static inline int ZRH_ParseAlignAttr(const char *val) {

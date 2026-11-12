@@ -6,249 +6,33 @@ ZRH_LayoutConfig g_layout;
 void LogF(const char *fmt, ...);
 
 void ZRH_InitLayoutDefaults(void) {
-    memset(&g_layout, 0, sizeof(g_layout));
+    /* Initialize all layout coordinate, dimension, and spacing fields to ZRH_COORD_AUTO (-999999).
+     * This ensures that any omitted or blank attribute in layout.xml naturally inherits
+     * dynamically from Zuma.exe engine defaults at runtime and is scaled adaptively. */
+    int *pInt = (int *)&g_layout;
+    size_t count = sizeof(g_layout) / sizeof(int);
+    for (size_t i = 0; i < count; i++) {
+        pInt[i] = ZRH_COORD_AUTO;
+    }
     g_layout.valid = 1;
 
-    /* Adventure Temples */
-    g_layout.adv_back_x     = 0;   g_layout.adv_back_y     = 0;
-    g_layout.adv_temple1_x  = 0;   g_layout.adv_temple1_y  = 188;
-    g_layout.adv_temple2_x  = 0;   g_layout.adv_temple2_y  = 112;
-    g_layout.adv_temple2v_x = 0;   g_layout.adv_temple2v_y = 112;
-    g_layout.adv_temple3_x  = 395; g_layout.adv_temple3_y  = 125;
-    g_layout.adv_temple3v_x = 395; g_layout.adv_temple3v_y = 125;
-    g_layout.adv_temple4_x  = 174; g_layout.adv_temple4_y  = 1;
-    g_layout.adv_temple5_x  = 126; g_layout.adv_temple5_y  = 148; /* Secret Temple 5: The Void */
-    g_layout.adv_middle_x   = 0;   g_layout.adv_middle_y   = 72;
+    /* Coordinate Spaces (0 = inherit default proportional canvas scaling) */
+    g_layout.adv_temples_space_w = 0; g_layout.adv_temples_space_h = 0;
+    g_layout.adv_doors_space_w   = 0; g_layout.adv_doors_space_h   = 0;
+    g_layout.adv_buttons_space_w = 0; g_layout.adv_buttons_space_h = 0;
+    g_layout.adv_labels_space_w  = 0; g_layout.adv_labels_space_h  = 0;
+    g_layout.gaunt_doors_space_w   = 0; g_layout.gaunt_doors_space_h   = 0;
+    g_layout.gaunt_buttons_space_w = 0; g_layout.gaunt_buttons_space_h = 0;
+    g_layout.gaunt_labels_space_w  = 0; g_layout.gaunt_labels_space_h  = 0;
+    g_layout.mm_space_w   = 0; g_layout.mm_space_h   = 0;
+    g_layout.mg_space_w   = 0; g_layout.mg_space_h   = 0;
+    g_layout.load_space_w = 0; g_layout.load_space_h = 0;
 
-    /* Adventure Doors (0..12)
-     * Doors 0..11: Temples 1..4
-     * Door 12: Secret Temple 5 Door 5 (Stage 13)
-     */
-    g_layout.adv_doors[0].x1  = 226; g_layout.adv_doors[0].y1  = 300; g_layout.adv_doors[0].x2  = 256; g_layout.adv_doors[0].y2  = 361;
-    g_layout.adv_doors[1].x1  = 296; g_layout.adv_doors[1].y1  = 270; g_layout.adv_doors[1].x2  = 327; g_layout.adv_doors[1].y2  = 364;
-    g_layout.adv_doors[2].x1  = 366; g_layout.adv_doors[2].y1  = 300; g_layout.adv_doors[2].x2  = 398; g_layout.adv_doors[2].y2  = 360;
-    g_layout.adv_doors[3].x1  = 0;   g_layout.adv_doors[3].y1  = 164; g_layout.adv_doors[3].x2  = 56;  g_layout.adv_doors[3].y2  = 218;
-    g_layout.adv_doors[4].x1  = 69;  g_layout.adv_doors[4].y1  = 159; g_layout.adv_doors[4].x2  = 116; g_layout.adv_doors[4].y2  = 201;
-    g_layout.adv_doors[5].x1  = 120; g_layout.adv_doors[5].y1  = 155; g_layout.adv_doors[5].x2  = 167; g_layout.adv_doors[5].y2  = 188;
-    g_layout.adv_doors[6].x1  = 452; g_layout.adv_doors[6].y1  = 154; g_layout.adv_doors[6].x2  = 462; g_layout.adv_doors[6].y2  = 188;
-    g_layout.adv_doors[7].x1  = 509; g_layout.adv_doors[7].y1  = 154; g_layout.adv_doors[7].x2  = 521; g_layout.adv_doors[7].y2  = 192;
-    g_layout.adv_doors[8].x1  = 568; g_layout.adv_doors[8].y1  = 154; g_layout.adv_doors[8].x2  = 584; g_layout.adv_doors[8].y2  = 196;
-    g_layout.adv_doors[9].x1  = 220; g_layout.adv_doors[9].y1  = 35;  g_layout.adv_doors[9].x2  = 248; g_layout.adv_doors[9].y2  = 86;
-    g_layout.adv_doors[10].x1 = 291; g_layout.adv_doors[10].y1 = 35;  g_layout.adv_doors[10].x2 = 324; g_layout.adv_doors[10].y2 = 86;
-    g_layout.adv_doors[11].x1 = 369; g_layout.adv_doors[11].y1 = 35;  g_layout.adv_doors[11].x2 = 408; g_layout.adv_doors[11].y2 = 85;
-    g_layout.adv_doors[12].x1 = 291; g_layout.adv_doors[12].y1 = 176; g_layout.adv_doors[12].x2 = 323; g_layout.adv_doors[12].y2 = 201;
-
-    /* Adventure Navigation Buttons */
-    g_layout.adv_btn_mainmenu_x = 0;   g_layout.adv_btn_mainmenu_y = 438;
-    g_layout.adv_btn_play_x     = 542; g_layout.adv_btn_play_y     = 441;
-
-    /* Adventure Labels & Highscores */
-    g_layout.adv_title_x           = 0;   g_layout.adv_title_y      = 0;
-    g_layout.adv_hs_title_x        = 456; g_layout.adv_hs_title_y   = 0;
-    g_layout.adv_bottom_box_x      = 289; g_layout.adv_bottom_box_y = 382;
-    g_layout.adv_stage_num_x       = 344; g_layout.adv_stage_num_y  = 396;
-    g_layout.adv_stage_text_y      = 422; g_layout.adv_stage_center_x = 326;
-    g_layout.adv_subtitle_y        = 456; g_layout.adv_subtitle_center_x = 326;
-    g_layout.adv_hs_scores_x       = 575;
-    g_layout.adv_hs_date_x         = 567;
-    g_layout.adv_hs_names_x        = 470;
-    g_layout.adv_hs_base_y         = 70;
-    g_layout.adv_hs_spacing        = 18;
-    g_layout.adv_hs_clip_w         = 567;
-    g_layout.adv_infobox_x         = 20;  g_layout.adv_infobox_y    = 60;
-    g_layout.adv_infobox_w         = 150; g_layout.adv_infobox_h    = 100;
-    g_layout.adv_infobox_line_spacing = 14;
-
-    /* Secret Stage 13 Banner */
-    g_layout.adv_s13_badge_x = 289; g_layout.adv_s13_badge_y = 382;
-    g_layout.adv_s13_num_x   = 344; g_layout.adv_s13_num_y   = 396;
-    g_layout.adv_s13_title_x = 326; g_layout.adv_s13_title_y = 422;
-    g_layout.adv_s13_sub_x   = 326; g_layout.adv_s13_sub_y   = 456;
-
-    /* Gauntlet Map Doors (0..3) */
-    g_layout.gaunt_doors[0].x = 209; g_layout.gaunt_doors[0].y = 179;
-    g_layout.gaunt_doors[1].x = 232; g_layout.gaunt_doors[1].y = 129;
-    g_layout.gaunt_doors[2].x = 249; g_layout.gaunt_doors[2].y = 82;
-    g_layout.gaunt_doors[3].x = 265; g_layout.gaunt_doors[3].y = 28;
-
-    /* Gauntlet Navigation Buttons (640x480 canonical defaults) */
-    g_layout.gaunt_btn_back_x     = 177; g_layout.gaunt_btn_back_y     = 444;
-    g_layout.gaunt_btn_play_x     = 277; g_layout.gaunt_btn_play_y     = 444;
-    g_layout.gaunt_btn_next_x     = 390; g_layout.gaunt_btn_next_y     = 444;
-    g_layout.gaunt_btn_mainmenu_x = 10;  g_layout.gaunt_btn_mainmenu_y = 422;
-    g_layout.gaunt_btn_survival_x = 506; g_layout.gaunt_btn_survival_y = 413;
-    g_layout.gaunt_btn_practice_x = 505; g_layout.gaunt_btn_practice_y = 446;
-
-    /* Gauntlet Labels & Highscores */
-    g_layout.gaunt_title_x         = 0;   g_layout.gaunt_title_y        = 0;
-    g_layout.gaunt_door_frame_x    = 170; g_layout.gaunt_door_frame_y   = 220;
-    g_layout.gaunt_hs_title_x      = 434; g_layout.gaunt_hs_title_y     = 0;
-    g_layout.gaunt_door_name_x     = 170; g_layout.gaunt_door_name_y    = 427;
-    g_layout.gaunt_practice_text_x = 150; g_layout.gaunt_practice_text_y = 260;
-    g_layout.gaunt_practice_text_w = 320;
-    g_layout.gaunt_custom_map_x    = 190; g_layout.gaunt_custom_map_y   = 260; /* 190 inside doorway */
-    g_layout.gaunt_gem_x           = 560; g_layout.gaunt_gem_y          = 220;
-    g_layout.gaunt_hs_scores_x     = 575;
-    g_layout.gaunt_hs_names_x      = 445;
-    g_layout.gaunt_hs_base_y       = 70;
-    g_layout.gaunt_hs_spacing      = 18;
-    g_layout.gaunt_hs_clip_w       = 567;
-    g_layout.gaunt_infobox_x       = 20;  g_layout.gaunt_infobox_y      = 60;
-    g_layout.gaunt_infobox_w       = 150; g_layout.gaunt_infobox_h      = 100;
-    g_layout.gaunt_infobox_line_spacing = 14;
-
-    /* Main Menu Buttons & Frog Elements (640x480 canonical coordinates) */
-    g_layout.mm_btn1_x     = 452; g_layout.mm_btn1_y     = 64;
-    g_layout.mm_btn2_x     = 436; g_layout.mm_btn2_y     = 153;
-    g_layout.mm_btn3_x     = 418; g_layout.mm_btn3_y     = 236;
-    g_layout.mm_btn4_x     = 394; g_layout.mm_btn4_y     = 305;
-    g_layout.mm_btn5_x     = 496; g_layout.mm_btn5_y     = 315;
-    g_layout.mm_eyes_x     = 191; g_layout.mm_eyes_y     = 331;
-    g_layout.mm_hat_x      = 188; g_layout.mm_hat_y      = 247;
-    g_layout.mm_sun_x      = -135; g_layout.mm_sun_y     = -140;
-    g_layout.mm_sun_face_x = 0;   g_layout.mm_sun_face_y = 0;
-    g_layout.mm_eye_ray1_x = 29;  g_layout.mm_eye_ray1_y = 25;
-    g_layout.mm_eye_ray2_x = 87;  g_layout.mm_eye_ray2_y = 16;
-    g_layout.mm_eye_idle1_x= 219; g_layout.mm_eye_idle1_y= 368;
-    g_layout.mm_eye_idle2_x= 276; g_layout.mm_eye_idle2_y= 355;
-    g_layout.mm_welcome_y     = 2;
-    g_layout.mm_user_switch_y = 43;
-    g_layout.mm_space_w       = 0;
-    g_layout.mm_space_h       = 0;
-
-    /* More Games Quadrants */
-    g_layout.mg_t0_x = 58;  g_layout.mg_t0_y = 107; g_layout.mg_t0_w = 250; g_layout.mg_t0_h = 150;
-    g_layout.mg_t1_x = 330; g_layout.mg_t1_y = 107; g_layout.mg_t1_w = 250; g_layout.mg_t1_h = 150;
-    g_layout.mg_t2_x = 58;  g_layout.mg_t2_y = 277; g_layout.mg_t2_w = 250; g_layout.mg_t2_h = 150;
-    g_layout.mg_t3_x = 330; g_layout.mg_t3_y = 277; g_layout.mg_t3_w = 250; g_layout.mg_t3_h = 150;
-    g_layout.mg_btn_back_x = 164; g_layout.mg_btn_back_y = 445;
-    g_layout.mg_space_w = 0;
-    g_layout.mg_space_h = 0;
-
-    /* Loading Screen (640x480 canonical coordinates) */
-    g_layout.load_bar_x        = 128;
-    g_layout.load_bar_y        = 349;
-    g_layout.load_click_play_y = 430;
-    g_layout.load_space_w      = 0;
-    g_layout.load_space_h      = 0;
-
-    /* Adventure Coordinate Spaces (default 0 for legacy canonical 640x480) */
-    g_layout.adv_temples_space_w = 0;
-    g_layout.adv_temples_space_h = 0;
-    g_layout.adv_doors_space_w   = 0;
-    g_layout.adv_doors_space_h   = 0;
-    g_layout.adv_buttons_space_w = 0;
-    g_layout.adv_buttons_space_h = 0;
-    g_layout.adv_labels_space_w  = 0;
-    g_layout.adv_labels_space_h  = 0;
-    g_layout.gaunt_doors_space_w   = 0;
-    g_layout.gaunt_doors_space_h   = 0;
-    g_layout.gaunt_buttons_space_w = 0;
-    g_layout.gaunt_buttons_space_h = 0;
-    g_layout.gaunt_labels_space_w  = 0;
-    g_layout.gaunt_labels_space_h  = 0;
-
-    /* In-Game HUD & Banners */
-    g_layout.hud_level_banner_offset_x = 40;
-    g_layout.hud_level_banner_offset_y = 40;
-    g_layout.hud_lives_banner_center_x = 320;
-    g_layout.hud_lives_banner_center_y = 240;
-
-    /* In-Game Stone Menubar Elements */
-    g_layout.hud_menubar_lives_x       = 28;
-    g_layout.hud_menubar_stage_cx      = 200;
-    g_layout.hud_menubar_score_rx      = 360;
-    g_layout.hud_menubar_zuma_x        = 409;
-    g_layout.hud_menubar_menu_x        = 540;
-    g_layout.hud_menubar_margin_bottom = 100;
-    g_layout.hud_menubar_margin_top    = 50;
-    g_layout.hud_menubar_margin_right  = 150;
-    g_layout.hud_menubar_margin_left   = 200;
-    g_layout.hud_lives_y       = 6;
-    g_layout.hud_lives_spacing = 26;
-    g_layout.hud_stage_y       = 8;
-    g_layout.hud_score_y       = 8;
-    g_layout.hud_zuma_y        = 2;
-    g_layout.hud_zuma_w        = 178;
-    g_layout.hud_zuma_h        = 24;
-    g_layout.hud_menu_y        = 4;
-    g_layout.hud_menu_w        = 67;
-    g_layout.hud_menu_h        = 27;
-
-    /* Stage Complete Cutscene */
-    g_layout.stage_complete_text_x              = 320;
-    g_layout.stage_complete_text_y              = 150;
-    g_layout.stage_complete_text_align          = 2;
-    g_layout.stage_complete_banner_x            = 320;
-    g_layout.stage_complete_banner_y            = 250;
-    g_layout.stage_complete_banner_align        = 2;
-    g_layout.stage_complete_frog_writing_y      = 250;
-    g_layout.stage_complete_frog_writing_align  = 2;
-    g_layout.stage_complete_frog_target_x       = 320;
-    g_layout.stage_complete_frog_target_y       = 200;
-    g_layout.stage_complete_frog_target_align   = 5;
-    g_layout.stage_complete_frog_bx             = 150;
-    g_layout.stage_complete_frog_cx             = 500;
-    g_layout.stage_complete_frog_dx             = 320;
-    g_layout.stage_complete_frog_waypoint_y     = 250;
-    g_layout.stage_complete_frog_waypoints_align= 5;
-
-    /* Temple Cleared (Congratulations Dialog) */
-    g_layout.congrats_btn_continue_x   = 410;
-    g_layout.congrats_btn_continue_y   = 450;
-    g_layout.congrats_title_x          = 320;
-    g_layout.congrats_title_y          = 120;
-    g_layout.congrats_tiki_x           = 50;
-    g_layout.congrats_tiki_y           = 160;
-    g_layout.congrats_speech_x         = 220;
-    g_layout.congrats_speech_y         = 180;
-    g_layout.congrats_speech_w         = 380;
-    g_layout.congrats_speech_h         = 150;
-    g_layout.congrats_frog_medallion_x = 120;
-    g_layout.congrats_frog_medallion_y = 380;
-    g_layout.congrats_frog_reply_x     = 200;
-    g_layout.congrats_frog_reply_y     = 280;
-
-    /* Credits Screen */
-    g_layout.credits_btn_whatever_offset_x = 130;
-    g_layout.credits_text_center_x         = 320;
-    g_layout.credits_scroll_start_y        = 480;
-
-    /* Help / Instructions Screen */
-    g_layout.help_back_x        = 11;
-    g_layout.help_back_y        = 51;
-    g_layout.help_skull_x       = 65;
-    g_layout.help_skull_y       = 20;
-    g_layout.help_coin_x        = 282;
-    g_layout.help_coin_y        = 45;
-    g_layout.help_frog_x        = 500;
-    g_layout.help_frog_y        = 65;
-    g_layout.help_w1_top_text_x = 30;
-    g_layout.help_w1_top_text_y = 40;
-    g_layout.help_w2_top_text_x = 8;
-    g_layout.help_w2_top_text_y = 40;
-    g_layout.help_swap_click_x  = 560;
-    g_layout.help_swap_click_y  = 55;
-    g_layout.help_swap_mouse_x  = 580;
-    g_layout.help_swap_mouse_y  = 60;
-    g_layout.help_ball_target_x = 240;
-    g_layout.help_ball_target_y = 160;
-    g_layout.help_dev_temple5_x = 225;
-    g_layout.help_dev_temple5_y = 114;
-    g_layout.help_dev_mouse_m_x = 465;
-    g_layout.help_dev_mouse_m_y = 145;
-    g_layout.help_checkbox_x    = 14;
-    g_layout.help_checkbox_y    = 430;
-    g_layout.help_done_btn_x    = 450;
-    g_layout.help_done_btn_y    = 430;
-    g_layout.help_done_btn_w    = 180;
-    g_layout.help_done_btn_h    = 44;
-
-    /* Universal Dialog Centering */
+    /* Universal Dialog Alignment Defaults */
     g_layout.dialog_min_top = 10;
-    g_layout.dialog_align = 5;
+    g_layout.dialog_align   = 5;
 
-    /* Alignments & Anchor Adjustments */
+    /* Alignments & Anchor Adjustments (1..9, 0 = default letterbox/pillarbox) */
     g_layout.adv_btn_mainmenu_align = 7;
     g_layout.adv_btn_play_align     = 9;
     g_layout.gaunt_btn_back_align     = 8;
@@ -269,50 +53,31 @@ void ZRH_InitLayoutDefaults(void) {
     g_layout.congrats_frog_medallion_align = 5;
     g_layout.congrats_frog_reply_align    = 5;
 
-    /* DevTester HelpScreen (Tab 3) Full Visual & Layout Specifications */
-    g_layout.dev_help_title_x        = 320;
-    g_layout.dev_help_title_y        = 28;
-    g_layout.dev_help_title_align    = 2;
-    g_layout.dev_help_subtitle_x     = 320;
-    g_layout.dev_help_subtitle_y     = 78;
-    g_layout.dev_help_subtitle_align = 2;
-    g_layout.dev_help_col1_x         = 162;
-    g_layout.dev_help_col2_x         = 478;
-    g_layout.dev_help_adv_header_y   = 108;
-    g_layout.dev_help_adv_header_align = 2;
-    g_layout.dev_help_temple5_align  = 2;
-    g_layout.dev_help_adv_text_x     = 30;
-    g_layout.dev_help_adv_text_y     = 206;
-    g_layout.dev_help_adv_text_spacing = 18;
-    g_layout.dev_help_adv_text_align = 1;
-    g_layout.dev_help_gaunt_header_y = 108;
+    /* Stage Complete Cutscene Alignments */
+    g_layout.stage_complete_text_align          = 2;
+    g_layout.stage_complete_banner_align        = 2;
+    g_layout.stage_complete_frog_writing_align  = 2;
+    g_layout.stage_complete_frog_target_align   = 5;
+    g_layout.stage_complete_frog_waypoints_align= 5;
+
+    /* DevTester HelpScreen (Tab 3) Alignments */
+    g_layout.dev_help_title_align        = 2;
+    g_layout.dev_help_subtitle_align     = 2;
+    g_layout.dev_help_adv_header_align   = 2;
+    g_layout.dev_help_temple5_align      = 2;
+    g_layout.dev_help_adv_text_align     = 1;
     g_layout.dev_help_gaunt_header_align = 2;
-    g_layout.dev_help_gaunt_text_x   = 343;
-    g_layout.dev_help_gaunt_text_y   = 132;
-    g_layout.dev_help_gaunt_text_spacing = 21;
-    g_layout.dev_help_gaunt_text_align = 1;
-    g_layout.dev_help_cheat_header_y = 282;
+    g_layout.dev_help_gaunt_text_align   = 1;
     g_layout.dev_help_cheat_header_align = 2;
-    g_layout.dev_help_cheat_text_x   = 30;
-    g_layout.dev_help_cheat_text_y   = 304;
-    g_layout.dev_help_cheat_text_spacing = 18;
-    g_layout.dev_help_cheat_text_align = 1;
-    g_layout.dev_help_demo_balls_x   = 478;
-    g_layout.dev_help_demo_balls_y   = 295;
-    g_layout.dev_help_demo_balls_spacing = 32;
-    g_layout.dev_help_demo_balls_align = 5;
-    g_layout.dev_help_demo_mouse_x   = 508;
-    g_layout.dev_help_demo_mouse_y   = 350;
-    g_layout.dev_help_demo_mouse_align = 5;
-    g_layout.dev_help_demo_click_x   = 458;
-    g_layout.dev_help_demo_click_y   = 362;
-    g_layout.dev_help_demo_click_align = 5;
-    g_layout.dev_help_demo_clear_x   = 478;
-    g_layout.dev_help_demo_clear_y   = 303;
-    g_layout.dev_help_demo_clear_align = 5;
-    g_layout.dev_dialog_width        = 380;
-    g_layout.dev_dialog_min_top      = 10;
-    g_layout.dev_dialog_align        = 5;
+    g_layout.dev_help_cheat_text_align   = 1;
+    g_layout.dev_help_demo_balls_align   = 5;
+    g_layout.dev_help_demo_mouse_align   = 5;
+    g_layout.dev_help_demo_click_align   = 5;
+    g_layout.dev_help_demo_clear_align   = 5;
+    g_layout.dev_dialog_min_top          = 10;
+    g_layout.dev_dialog_align            = 5;
+
+    g_layout.has_frog_shooter = false;
 }
 
 /* Fast XML attribute parser */
@@ -369,7 +134,12 @@ static int parse_xml_attr(const char *tag_start, const char *tag_end, const char
         p += plen;
         char *end_val = strchr(p, quote);
         if (end_val && end_val <= tag_end) {
-            *out_val = atoi(p);
+            const char *val_cur = p;
+            while (val_cur < end_val && (*val_cur == ' ' || *val_cur == '\t')) val_cur++;
+            if (val_cur >= end_val) {
+                return 0; /* Empty string attribute: leave value as ZRH_COORD_AUTO */
+            }
+            *out_val = atoi(val_cur);
             return 1;
         }
     }
@@ -824,28 +594,6 @@ void ZRH_LoadLayoutXml(void) {
         snprintf(sp_lbl, sizeof(sp_lbl), "%dx%d", g_layout.gaunt_labels_space_w, g_layout.gaunt_labels_space_h);
     LogF("[GAUNT_LAYOUT] space doors=%s buttons=%s labels=%s", sp_doors, sp_btn, sp_lbl);
 
-    /* Sanity check: log ERROR if space was not parsed but coordinates exceed canonical 640x480 */
-    if (g_layout.gaunt_doors_space_w == 0) {
-        for (int i = 0; i < 4; i++) {
-            if (g_layout.gaunt_doors[i].x > 640 || g_layout.gaunt_doors[i].y > 480) {
-                LogF("[GAUNT_LAYOUT][ERROR] GauntletDoors space not set, but Door %d exceeds canonical bounds: x=%d y=%d!",
-                     i, g_layout.gaunt_doors[i].x, g_layout.gaunt_doors[i].y);
-            }
-        }
-    }
-    if (g_layout.gaunt_buttons_space_w == 0) {
-        if (g_layout.gaunt_btn_play_x > 640 || g_layout.gaunt_btn_play_y > 480 ||
-            g_layout.gaunt_btn_practice_x > 640 || g_layout.gaunt_btn_practice_y > 480) {
-            LogF("[GAUNT_LAYOUT][ERROR] GauntletButtons space not set, but button coordinates exceed canonical bounds!");
-        }
-    }
-    if (g_layout.gaunt_labels_space_w == 0) {
-        if (g_layout.gaunt_hs_title_x > 640 || g_layout.gaunt_hs_title_y > 480 ||
-            g_layout.gaunt_door_frame_x > 640 || g_layout.gaunt_door_frame_y > 480) {
-            LogF("[GAUNT_LAYOUT][ERROR] GauntletLabels space not set, but label coordinates exceed canonical bounds!");
-        }
-    }
-
     /* Parse Main Menu Buttons & Frog Elements */
     const char *mm_sec = strstr(buf, "<MainMenu");
     const char *mm_sec_end = mm_sec ? strstr(mm_sec, "</MainMenu>") : NULL;
@@ -973,17 +721,6 @@ void ZRH_LoadLayoutXml(void) {
     if (g_layout.mg_space_w > 0)
         snprintf(sp_mg, sizeof(sp_mg), "%dx%d", g_layout.mg_space_w, g_layout.mg_space_h);
     LogF("[MG_LAYOUT] space moregames=%s", sp_mg);
-
-    /* Sanity check: log ERROR if space was not parsed but coordinates exceed canonical 640x480 */
-    if (g_layout.mg_space_w == 0) {
-        if (g_layout.mg_t0_x > 640 || g_layout.mg_t0_y > 480 ||
-            g_layout.mg_t1_x > 640 || g_layout.mg_t1_y > 480 ||
-            g_layout.mg_t2_x > 640 || g_layout.mg_t2_y > 480 ||
-            g_layout.mg_t3_x > 640 || g_layout.mg_t3_y > 480 ||
-            g_layout.mg_btn_back_x > 640 || g_layout.mg_btn_back_y > 480) {
-            LogF("[MG_LAYOUT][ERROR] MoreGames space not set, but coordinates exceed canonical bounds!");
-        }
-    }
 
     /* Parse Loading Screen */
     const char *load_sec = strstr(buf, "<LoadingScreen");
@@ -1304,6 +1041,49 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "width", &g_layout.dev_dialog_width);
             parse_xml_attr(t, tend, "minTop", &g_layout.dev_dialog_min_top);
             parse_xml_attr_align(t, tend, "align", &g_layout.dev_dialog_align);
+        }
+    }
+
+    /* Parse In-Game Frog Shooter Components */
+    const char *frog_sec = strstr(buf, "<FrogShooter");
+    const char *frog_sec_end = frog_sec ? strstr(frog_sec, "</FrogShooter>") : NULL;
+    if (frog_sec && frog_sec_end) {
+        g_layout.has_frog_shooter = true;
+        const char *t, *tend;
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "Eyes", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_eyes_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_eyes_offset_y);
+            parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_eyes_rot_x);
+            parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_eyes_rot_y);
+        }
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "Tongue", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_tongue_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_tongue_offset_y);
+            parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_tongue_rot_x);
+            parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_tongue_rot_y);
+            parse_xml_attr(t, tend, "restLen", &g_layout.frog_tongue_rest_len);
+        }
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "NextBall", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_next_ball_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_next_ball_offset_y);
+            parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_next_ball_rot_x);
+            parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_next_ball_rot_y);
+        }
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "MouthBall", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_mouth_ball_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_mouth_ball_offset_y);
+        }
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "BodyBottom", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_body_bottom_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_body_bottom_offset_y);
+            parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_body_bottom_rot_x);
+            parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_body_bottom_rot_y);
+        }
+        if ((t = find_tag_start(frog_sec, frog_sec_end, "BodyTop", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "offsetX", &g_layout.frog_body_top_offset_x);
+            parse_xml_attr(t, tend, "offsetY", &g_layout.frog_body_top_offset_y);
+            parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_body_top_rot_x);
+            parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_body_top_rot_y);
         }
     }
 

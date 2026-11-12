@@ -35,7 +35,7 @@ extern "C" {
 
 void  ZPL_API ZPL_Init(const ZPL_Sites *sites);
 
-/* --- Lifecycle & Load (dipanggil dari cave HoleMgr::LoadLevel) --- */
+/* --- Lifecycle & Load (invoked from HoleMgr::LoadLevel) --- */
 void  ZPL_API ZPL_OnLoadBegin(void *holemgr);                 /* reset list pri>=10 milik holemgr */
 void  ZPL_API ZPL_OnHoleMgrDestroy(void *holemgr);            /* dtor cleanup milik holemgr       */
 void *ZPL_API ZPL_GetListBase(void *holemgr, int pri);        /* B: B+4 == std::list pri          */

@@ -25,7 +25,7 @@ def _fmt_ball(id_, path, alphagrid, rows, alias=None):
 
 # (extra color, source vanilla color) - single source of truth
 EXTRA_COLOR_SOURCES = [('ORANGE','BLUE'), ('NAVY','YELLOW'), ('CYAN','RED'),
-                       ('BLACK','GREEN'), ('CREAM','WHITE')]
+                       ('BLACK','GREEN'), ('CREAM','WHITE'), ('BROWN','BLACK')]
 
 POPCAP_IMG_EXTS = ('.jpg', '.png', '.gif')
 
@@ -127,9 +127,18 @@ def transform_fallback_affine(rgb_arr, dst_color):
         ro = np.clip(1.8323 * r - 0.8496 * g + 0.0252 * b - 3.4022, 0, 255)
         go = np.clip(2.8938 * r - 1.9396 * g + 0.0678 * b - 6.0122, 0, 255)
         bo = np.clip(0.7056 * r + 0.3436 * g - 0.3086 * b + 0.9749, 0, 255)
+    elif dst_color == 'Brown':
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        mask_low = lum <= 137.0
+        ro = np.where(mask_low, 1.314 * lum, 180.0 + ((lum - 137.0) / (255.0 - 137.0)) * (246.0 - 180.0))
+        go = np.where(mask_low, 0.918 * lum, 126.0 + ((lum - 137.0) / (255.0 - 137.0)) * (239.0 - 126.0))
+        bo = np.where(mask_low, 0.563 * lum, 78.0  + ((lum - 137.0) / (255.0 - 137.0)) * (233.0 - 78.0))
+        ro = np.clip(np.round(ro), 0, 255)
+        go = np.clip(np.round(go), 0, 255)
+        bo = np.clip(np.round(bo), 0, 255)
     else:
         ro, go, bo = r, g, b
-    return np.stack([ro, go, bo], axis=-1).astype(np.uint8)
+    return np.round(np.stack([ro, go, bo], axis=-1)).astype(np.uint8)
 
 def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
     img_dir = os.path.join(zuma_dir, 'images')
@@ -163,7 +172,7 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
             w, h = im_dotz.size
             print(f"  [RESTORE] Restored baDotz.gif to native 6-dot resolution ({w}x{h})")
 
-        # In Full Edition, generate baDotz_extra.gif (11 dots)
+        # In Full Edition, generate baDotz_extra.gif (12 dots) purely via mathematics
         if not is_lite:
             im_rgba = im_dotz.convert('RGBA')
             arr_c = np.array(im_rgba)
@@ -172,7 +181,8 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
                 (1, 'baDotz_Dot2_to_Dot8_Navy', 'Navy'),
                 (2, 'baDotz_Dot3_to_Dot9_Cyan', 'Cyan'),
                 (3, 'baDotz_Dot4_to_Dot10_Black', 'Black'),
-                (5, 'baDotz_Dot6_to_Dot11_Cream', 'Cream')
+                (5, 'baDotz_Dot6_to_Dot11_Cream', 'Cream'),
+                (4, 'baDotz_Dot5_to_Dot12_Brown', 'Brown')
             ]
             new_dots = []
             for s_idx, tbl_key, dst_col in dot_map_keys:
@@ -205,17 +215,19 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
                 new_dots.append(out_dot)
 
             dotz_new_rgb = np.hstack([arr_c[:, :6*w_dot, :3]] + new_dots)
-            dotz_new_rgba = np.dstack([dotz_new_rgb, np.full((h, w_dot * 11), 255, dtype=np.uint8)])
+            dotz_new_rgba = np.dstack([dotz_new_rgb, np.full((h, w_dot * 12), 255, dtype=np.uint8)])
             out_im = Image.fromarray(dotz_new_rgba, mode='RGBA')
             out_gif = out_im.convert('P', palette=Image.ADAPTIVE, colors=256, dither=Image.Dither.NONE)
             out_gif.save(dotz_extra_path, format='GIF')
-            print(f"  [OK] Generated baDotz_extra.gif ({w_dot*11}x{h}, 11 dots, clean no-dither)")
+            print(f"  [OK] Generated baDotz_extra.gif ({w_dot*12}x{h}, 12 dots, clean no-dither)")
 
-    # 2. In Full Edition, generate 30 extra color files (Orange, Navy, Cyan, Black, Cream)
+    # 2. In Full Edition, generate 36 extra color files (Orange, Navy, Cyan, Black, Cream, Brown)
     if not is_lite:
         pairs = [(src.capitalize(), col.capitalize()) for col, src in EXTRA_COLOR_SOURCES]
         types = ['Accuracy', 'Backwards', 'Ball', 'Bomb', 'Light', 'Slow']
-        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
+        if not os.path.isdir(src_media):
+            src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
 
         print(f"[ASSET] Patching extra color images into: {img_dir}")
         for src_col, dst_col in pairs:
@@ -267,14 +279,22 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
                 new_pal = pal_s.copy()
 
                 if t == 'Ball':
-                    # Strictly 100% identical to initial method from git commit
-                    for idx in range(len(pal_s)):
-                        sk = f"{pal_s[idx, 0]},{pal_s[idx, 1]},{pal_s[idx, 2]}"
-                        if sk in lut:
-                            new_pal[idx] = lut[sk]
-                        else:
-                            single_rgb = pal_s[idx:idx+1, :]
-                            new_pal[idx] = transform_fallback_affine(single_rgb, dst_col)[0]
+                    # Legacy sphere: Method B (Quadratic Luminance Tint Model)
+                    if dst_col == 'Brown':
+                        for idx in range(len(pal_s)):
+                            if idx == 255 or np.all(pal_s[idx] < 2):
+                                new_pal[idx] = [0, 0, 0]
+                            else:
+                                k = pal_s[idx, 0]
+                                new_pal[idx] = transform_fallback_affine(np.array([[k, k, k]]), 'Brown')[0]
+                    else:
+                        for idx in range(len(pal_s)):
+                            sk = f"{pal_s[idx, 0]},{pal_s[idx, 1]},{pal_s[idx, 2]}"
+                            if sk in lut:
+                                new_pal[idx] = lut[sk]
+                            else:
+                                single_rgb = pal_s[idx:idx+1, :]
+                                new_pal[idx] = transform_fallback_affine(single_rgb, dst_col)[0]
                             
                     im_gen = im_s.copy()
                     im_gen.putpalette(new_pal.flatten().tolist())
@@ -286,32 +306,40 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
                     print(f"  [OK] {dst_name} ({w}x{h}, legacy algorithmic generation)")
                 else:
                     # Powerup sprites: protect transparent colorkey background (bg_idx)
-                    # so borders remain clean without dithering/noise artifacts
+                    # For Brown, derive from Black reference via pure mathematical quadratic tint
                     bg_idx = np.array(im_s)[0, 0]
-                    lut_keys = []
-                    lut_vals = []
-                    for k_str, v_val in lut.items():
-                        parts = [int(x) for x in k_str.split(',')]
-                        lut_keys.append(parts)
-                        lut_vals.append(v_val)
-                    lut_keys_arr = np.array(lut_keys) if lut_keys else None
+                    if dst_col == 'Brown':
+                        for idx in range(len(pal_s)):
+                            if idx == bg_idx or (pal_s[idx, 0] == 0 and pal_s[idx, 1] == 0 and pal_s[idx, 2] == 0):
+                                new_pal[idx] = [0, 0, 0]
+                            else:
+                                k = pal_s[idx, 0]
+                                new_pal[idx] = transform_fallback_affine(np.array([[k, k, k]]), 'Brown')[0]
+                    else:
+                        lut_keys = []
+                        lut_vals = []
+                        for k_str, v_val in lut.items():
+                            parts = [int(x) for x in k_str.split(',')]
+                            lut_keys.append(parts)
+                            lut_vals.append(v_val)
+                        lut_keys_arr = np.array(lut_keys) if lut_keys else None
 
-                    for idx in range(len(pal_s)):
-                        if idx == bg_idx:
-                            continue  # Keep transparent colorkey background intact
-                        c = pal_s[idx]
-                        sk = f"{c[0]},{c[1]},{c[2]}"
-                        if sk in lut:
-                            new_pal[idx] = lut[sk]
-                        elif lut_keys_arr is not None and len(lut_keys_arr) > 0:
-                            dists = np.sum((lut_keys_arr - c.astype(int))**2, axis=1)
-                            best_idx = np.argmin(dists)
-                            if dists[best_idx] <= 2500:
-                                new_pal[idx] = lut_vals[best_idx]
+                        for idx in range(len(pal_s)):
+                            if idx == bg_idx:
+                                continue  # Keep transparent colorkey background intact
+                            c = pal_s[idx]
+                            sk = f"{c[0]},{c[1]},{c[2]}"
+                            if sk in lut:
+                                new_pal[idx] = lut[sk]
+                            elif lut_keys_arr is not None and len(lut_keys_arr) > 0:
+                                dists = np.sum((lut_keys_arr - c.astype(int))**2, axis=1)
+                                best_idx = np.argmin(dists)
+                                if dists[best_idx] <= 2500:
+                                    new_pal[idx] = lut_vals[best_idx]
+                                else:
+                                    new_pal[idx] = transform_fallback_affine(c[None, :], dst_col)[0]
                             else:
                                 new_pal[idx] = transform_fallback_affine(c[None, :], dst_col)[0]
-                        else:
-                            new_pal[idx] = transform_fallback_affine(c[None, :], dst_col)[0]
                             
                     im_gen = im_s.copy()
                     im_gen.putpalette(new_pal.flatten().tolist())
@@ -364,12 +392,12 @@ def patch_resources_file(zuma_dir, is_lite=False):
                     pass
 
     # Clean resources.xml so that it is strictly 6 colors
-    balls_pat = r'<Image\s+id="WHITE_BALL"[^>]*>.*?</Image>|<Image\s+id="WHITE_BALL"[^>]*/>(?:\s*<Image\s+id="(?:ORANGE|NAVY|CYAN|BLACK|CREAM)_BALL"[^>]*/>)+'
+    balls_pat = r'<Image\s+id="WHITE_BALL"[^>]*>.*?</Image>|<Image\s+id="WHITE_BALL"[^>]*/>(?:\s*<Image\s+id="(?:ORANGE|NAVY|CYAN|BLACK|CREAM|BROWN)_BALL"[^>]*/>)+'
     vanilla_white_ball = _fmt_ball('WHITE_BALL', white['path'], white['alphagrid'], white['rows'], 'BALL_END')
     text_clean = re.sub(balls_pat, lambda m: vanilla_white_ball, text, flags=re.S)
 
-    # Remove extra powerup tags: ORANGE_, NAVY_, CYAN_, BLACK_, CREAM_
-    text_clean = re.sub(r'\s*<Image\s+id="(?:ORANGE|NAVY|CYAN|BLACK|CREAM)_[^>]*/>', '', text_clean)
+    # Remove extra powerup tags: ORANGE_, NAVY_, CYAN_, BLACK_, CREAM_, BROWN_
+    text_clean = re.sub(r'\s*<Image\s+id="(?:ORANGE|NAVY|CYAN|BLACK|CREAM|BROWN)_[^>]*/>', '', text_clean)
 
     # Ensure NEXT_BALL is baDotz cols=6 in vanilla manifest
     text_clean = re.sub(r'<Image\s+id="NEXT_BALL"[^>]*/>', '<Image id="NEXT_BALL"\t\t\t\t\t\tpath="baDotz" cols=6 />', text_clean)
@@ -416,7 +444,7 @@ def patch_resources_file(zuma_dir, is_lite=False):
     # resources.xml is the game's pristine vanilla manifest and must remain 100% untouched.
     # All extensions and additions are strictly written to properties/resources_extra.xml.
 
-    # In Full Edition, generate 11-color properties/resources_extra.xml
+    # In Full Edition, generate 12-color properties/resources_extra.xml
     if not is_lite:
         extra_ball_lines = [_fmt_ball('WHITE_BALL', white['path'], white['alphagrid'], white['rows'])]
         for col, src in EXTRA_COLOR_SOURCES:
@@ -425,11 +453,11 @@ def patch_resources_file(zuma_dir, is_lite=False):
             extra_ball_lines.append(
                 _fmt_ball(f'{col}_BALL', ball_path,
                           src_attrs[src]['alphagrid'], dyn_rows,
-                          'BALL_END' if col == 'CREAM' else None)
+                          'BALL_END' if col == 'BROWN' else None)
             )
         extra_balls = '\n'.join(extra_ball_lines)
         text_extra = re.sub(r'<Image\s+id="WHITE_BALL"[^>]*alias="BALL_END"[^>]*/>', lambda m: extra_balls, text_clean)
-        text_extra = re.sub(r'<Image\s+id="NEXT_BALL"[^>]*/>', '<Image id="NEXT_BALL"\t\t\t\t\t\tpath="baDotz_extra" cols=11 />', text_extra)
+        text_extra = re.sub(r'<Image\s+id="NEXT_BALL"[^>]*/>', '<Image id="NEXT_BALL"\t\t\t\t\t\tpath="baDotz_extra" cols=12 />', text_extra)
 
         sections = [
             ('WHITE_ACCURACY', 'ACCURACY', 'baAccuracy', '_ballalpha'),
@@ -460,7 +488,7 @@ def patch_resources_file(zuma_dir, is_lite=False):
         p_extra = os.path.join(zuma_dir, 'properties', 'resources_extra.xml')
         with open(p_extra, 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(text_extra)
-        print("  [OK] resources_extra.xml generated with 11-color support (baDotz_extra, cols=11).")
+        print("  [OK] resources_extra.xml generated with 12-color support (baDotz_extra, cols=12).")
 
         # Clean up legacy resource_extra.xml if present
         legacy_extra = os.path.join(zuma_dir, 'properties', 'resource_extra.xml')
@@ -531,7 +559,9 @@ def patch_dialog_button(zuma_dir, tables):
 
 
 def patch_temple5_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
+    if not os.path.isdir(src_media):
+        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
@@ -558,7 +588,9 @@ def patch_temple5_media(zuma_dir):
 
 
 def patch_dev_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
+    if not os.path.isdir(src_media):
+        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
@@ -636,7 +668,9 @@ def patch_dev_media(zuma_dir):
 
 
 def patch_outscreen_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
+    if not os.path.isdir(src_media):
+        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
@@ -964,28 +998,589 @@ LAYOUT_XML_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
-def ensure_layout_xml(zuma_dir):
+def detect_game_resolution(zuma_dir):
     """
-    Automatically generates properties/layout.xml in the target game directory.
-    If it exists, preserves any custom edits made by the user while upgrading
-    any missing elements (such as Temple 5 or Menubar) to ensure full compatibility.
+    Detects target resolution from Zuma.exe .zres section or imagescustomres assets.
+    Defaults to 1200x675 if custom resolution assets are present, else 640x480.
+    """
+    exe_path = os.path.join(zuma_dir, 'Zuma.exe')
+    if os.path.exists(exe_path):
+        try:
+            with open(exe_path, 'rb') as f:
+                data = f.read()
+            # Search for .zres section header
+            idx = data.find(b'.zres\0\0\0')
+            if idx != -1 and idx + 40 <= len(data):
+                sec_raw_ptr = int.from_bytes(data[idx+20:idx+24], 'little')
+                if sec_raw_ptr > 0 and sec_raw_ptr + 0x50 <= len(data):
+                    magic = int.from_bytes(data[sec_raw_ptr:sec_raw_ptr+4], 'little')
+                    if magic == 0x53455A52: # 'RZES'
+                        w = int.from_bytes(data[sec_raw_ptr+0x48:sec_raw_ptr+0x4C], 'little')
+                        h = int.from_bytes(data[sec_raw_ptr+0x4C:sec_raw_ptr+0x50], 'little')
+                        if w >= 320 and h >= 240:
+                            return w, h
+        except Exception:
+            pass
+
+    # Fallback to imagescustomres inspection
+    custom_dir = os.path.join(zuma_dir, 'imagescustomres')
+    if os.path.isdir(custom_dir):
+        for cand in ['mmscreen.jpg', 'gauntscreen.jpg', 'loadingscreen.jpg']:
+            cp = os.path.join(custom_dir, cand)
+            if os.path.exists(cp):
+                try:
+                    from PIL import Image
+                    with Image.open(cp) as im:
+                        if im.size[0] >= 320 and im.size[1] >= 240:
+                            return im.size[0], im.size[1]
+                except Exception:
+                    pass
+        return 1200, 675
+
+    return 640, 480
+
+
+def extract_engine_coordinates(exe_path):
+    """
+    Scans Zuma.exe binary for dynamic coordinate opcodes with canonical 640x480 fallbacks.
+    """
+    coords = {
+        'adv_temple1_x': 0, 'adv_temple1_y': 188,
+        'adv_temple2_x': 0, 'adv_temple2_y': 112,
+        'adv_temple3_x': 395, 'adv_temple3_y': 125,
+        'adv_temple4_x': 174, 'adv_temple4_y': 1,
+        'adv_temple5_x': 126, 'adv_temple5_y': 148,
+        'adv_middle_x': 0, 'adv_middle_y': 72,
+        'adv_btn_mm_x': 0, 'adv_btn_mm_y': 438,
+        'adv_btn_play_x': 542, 'adv_btn_play_y': 441,
+        'gaunt_btn_back_x': 177, 'gaunt_btn_back_y': 444,
+        'gaunt_btn_play_x': 277, 'gaunt_btn_play_y': 444,
+        'gaunt_btn_next_x': 390, 'gaunt_btn_next_y': 444,
+        'gaunt_btn_mm_x': 10, 'gaunt_btn_mm_y': 422,
+        'gaunt_btn_surv_x': 506, 'gaunt_btn_surv_y': 413,
+        'gaunt_btn_prac_x': 505, 'gaunt_btn_prac_y': 446,
+        'mg_back_x': 164, 'mg_back_y': 445
+    }
+    if not os.path.exists(exe_path):
+        return coords
+
+    try:
+        with open(exe_path, 'rb') as f:
+            data = f.read()
+
+        def find_pat(pat_str):
+            parts = pat_str.strip().split()
+            regex_bytes = b''
+            for p in parts:
+                if p == '??': regex_bytes += b'.'
+                else: regex_bytes += bytes([int(p, 16)])
+            m = re.search(regex_bytes, data, re.S)
+            return m.start() if m else None
+
+        # Temple 1
+        pT1 = find_pat('55 8B EC A1 ?? ?? ?? ?? 56 57 8B 7D 08 68 ?? ?? ?? ?? 6A ?? 8B F1 50 8B CF E8')
+        if pT1:
+            coords['adv_temple1_y'] = int.from_bytes(data[pT1+14:pT1+18], 'little', signed=True)
+            coords['adv_temple1_x'] = int.from_bytes(data[pT1+19:pT1+20], 'little', signed=True)
+
+        # Temple 2 & 2V
+        pT2 = find_pat('83 7B 64 03 6A ?? 6A ?? 7D')
+        if pT2:
+            coords['adv_temple2_y'] = int.from_bytes(data[pT2+5:pT2+6], 'little', signed=True)
+            coords['adv_temple2_x'] = int.from_bytes(data[pT2+7:pT2+8], 'little', signed=True)
+
+        # Temple 3 & 3V
+        pT3 = find_pat('83 7B 64 06 6A ?? 68 ?? ?? ?? ?? 7D')
+        if pT3:
+            coords['adv_temple3_y'] = int.from_bytes(data[pT3+5:pT3+6], 'little', signed=True)
+            coords['adv_temple3_x'] = int.from_bytes(data[pT3+7:pT3+11], 'little', signed=True)
+
+        # Temple 4
+        pT4 = find_pat('83 7E 64 09 0F 8C ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 7D 08 6A ?? 68 ?? ?? ?? ?? 50 8B CF E8')
+        if pT4:
+            coords['adv_temple4_y'] = int.from_bytes(data[pT4+19:pT4+20], 'little', signed=True)
+            coords['adv_temple4_x'] = int.from_bytes(data[pT4+21:pT4+25], 'little', signed=True)
+
+        # Middle
+        pMid = find_pat('6A 48 6A 00 51 8B CF E8')
+        if pMid:
+            coords['adv_middle_y'] = int.from_bytes(data[pMid+1:pMid+2], 'little', signed=True)
+            coords['adv_middle_x'] = int.from_bytes(data[pMid+3:pMid+4], 'little', signed=True)
+
+        # Adventure Buttons
+        pAdvBtns = find_pat('8D 87 B6 01 00 00 50 53 FF 52 34')
+        if pAdvBtns:
+            coords['adv_btn_mm_y'] = int.from_bytes(data[pAdvBtns+2:pAdvBtns+6], 'little', signed=True)
+            coords['adv_btn_play_y'] = int.from_bytes(data[pAdvBtns+26:pAdvBtns+30], 'little', signed=True)
+            coords['adv_btn_play_x'] = int.from_bytes(data[pAdvBtns+33:pAdvBtns+37], 'little', signed=True)
+
+        # Gauntlet Buttons
+        pGauntBtns = find_pat('8B 4E 60 8B 41 14 8B 11 50 8B 41 10 50 8D 83')
+        if pGauntBtns:
+            coords['gaunt_btn_back_y'] = int.from_bytes(data[pGauntBtns+15:pGauntBtns+19], 'little', signed=True)
+            coords['gaunt_btn_back_x'] = int.from_bytes(data[pGauntBtns+22:pGauntBtns+26], 'little', signed=True)
+            coords['gaunt_btn_play_y'] = int.from_bytes(data[pGauntBtns+45:pGauntBtns+49], 'little', signed=True)
+            coords['gaunt_btn_play_x'] = int.from_bytes(data[pGauntBtns+52:pGauntBtns+56], 'little', signed=True)
+            coords['gaunt_btn_next_y'] = int.from_bytes(data[pGauntBtns+75:pGauntBtns+79], 'little', signed=True)
+            coords['gaunt_btn_next_x'] = int.from_bytes(data[pGauntBtns+82:pGauntBtns+86], 'little', signed=True)
+
+        # More Games Back Button
+        pMgBack = find_pat('81 C7 BD 01 00 00 57 81 C3 A4 00 00 00 53')
+        if pMgBack:
+            coords['mg_back_y'] = int.from_bytes(data[pMgBack+2:pMgBack+6], 'little', signed=True)
+            coords['mg_back_x'] = int.from_bytes(data[pMgBack+9:pMgBack+13], 'little', signed=True)
+    except Exception:
+        pass
+
+    return coords
+
+
+def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
+    """
+    Extracts Zuma.exe engine coordinates, scales them for target resolution,
+    and writes populated properties/layout.xml into the target game directory.
+    All comments are strictly kept in English.
     """
     prop_dir = os.path.join(zuma_dir, 'properties')
     os.makedirs(prop_dir, exist_ok=True)
     dst_layout = os.path.join(prop_dir, 'layout.xml')
 
-    src_layout = os.path.join(SCRIPT_DIR, '..', 'assets', 'properties', 'layout.xml')
-    template_content = None
-    if os.path.exists(src_layout):
-        with open(src_layout, 'r', encoding='utf-8') as f:
-            template_content = f.read()
-    else:
-        template_content = LAYOUT_XML_TEMPLATE
+    if target_w is None or target_h is None:
+        target_w, target_h = detect_game_resolution(zuma_dir)
 
-    # Unconditionally repatch/update properties/layout.xml from canonical template
+    target_w = max(320, int(target_w))
+    target_h = max(240, int(target_h))
+    scale = min(target_w / 640.0, target_h / 480.0)
+
+    exe_path = os.path.join(zuma_dir, 'Zuma.exe')
+    dyn = extract_engine_coordinates(exe_path)
+
+    # 640x480 Canonical baseline
+    base_coords = {
+        'AdvBack': {'x': 0, 'y': 0},
+        'Temple1': {'x': dyn['adv_temple1_x'], 'y': dyn['adv_temple1_y']},
+        'Temple2': {'x': dyn['adv_temple2_x'], 'y': dyn['adv_temple2_y']},
+        'Temple2V': {'x': dyn['adv_temple2_x'], 'y': dyn['adv_temple2_y']},
+        'Temple3': {'x': dyn['adv_temple3_x'], 'y': dyn['adv_temple3_y']},
+        'Temple3V': {'x': dyn['adv_temple3_x'], 'y': dyn['adv_temple3_y']},
+        'Temple4': {'x': dyn['adv_temple4_x'], 'y': dyn['adv_temple4_y']},
+        'Temple5': {'x': dyn['adv_temple5_x'], 'y': dyn['adv_temple5_y']},
+        'Middle': {'x': dyn['adv_middle_x'], 'y': dyn['adv_middle_y']},
+
+        'AdvDoors': [
+            {'id': '0', 'doorX': 226, 'doorY': 300, 'frogX': 256, 'frogY': 361},
+            {'id': '1', 'doorX': 296, 'doorY': 270, 'frogX': 327, 'frogY': 364},
+            {'id': '2', 'doorX': 366, 'doorY': 300, 'frogX': 398, 'frogY': 360},
+            {'id': '3', 'doorX': 0,   'doorY': 164, 'frogX': 56,  'frogY': 218},
+            {'id': '4', 'doorX': 69,  'doorY': 159, 'frogX': 116, 'frogY': 201},
+            {'id': '5', 'doorX': 120, 'doorY': 155, 'frogX': 167, 'frogY': 188},
+            {'id': '6', 'doorX': 452, 'doorY': 154, 'frogX': 462, 'frogY': 188},
+            {'id': '7', 'doorX': 509, 'doorY': 154, 'frogX': 521, 'frogY': 192},
+            {'id': '8', 'doorX': 568, 'doorY': 154, 'frogX': 584, 'frogY': 196},
+            {'id': '9', 'doorX': 220, 'doorY': 35,  'frogX': 248, 'frogY': 86},
+            {'id': '10', 'doorX': 291, 'doorY': 35,  'frogX': 324, 'frogY': 86},
+            {'id': '11', 'doorX': 369, 'doorY': 35,  'frogX': 408, 'frogY': 85},
+            {'id': '12', 'doorX': 291, 'doorY': 176, 'frogX': 323, 'frogY': 201},
+        ],
+
+        'AdvButtons_MainMenu': {'x': dyn['adv_btn_mm_x'], 'y': dyn['adv_btn_mm_y']},
+        'AdvButtons_Play': {'x': dyn['adv_btn_play_x'], 'y': dyn['adv_btn_play_y']},
+
+        'AdventureTitle': {'x': 0, 'y': 0},
+        'AdvHighscoreTitle': {'x': 456, 'y': 0},
+        'BottomBox': {'x': 289, 'y': 382},
+        'StageNum': {'x': 344, 'y': 396},
+        'StageText': {'y': 422, 'centerX': 326},
+        'Subtitle': {'y': 456, 'centerX': 326},
+        'AdvHighscoreScores': {'x': 575, 'y': 70},
+        'AdvHighscoreDate': {'x': 567},
+        'AdvHighscoreNames': {'x': 470, 'y': 70},
+        'AdvHighscoreRow': {'spacing': 18},
+        'AdvInfoBox': {'x': 20, 'y': 60, 'w': 150, 'h': 100, 'lineSpacing': 14},
+        'Stage13Badge': {'x': 289, 'y': 382},
+        'Stage13Num': {'x': 344, 'y': 396},
+        'Stage13Title': {'y': 422, 'centerX': 326},
+        'Stage13Subtitle': {'y': 456, 'centerX': 326},
+
+        'GauntDoors': [
+            {'id': '0', 'x': 209, 'y': 179},
+            {'id': '1', 'x': 232, 'y': 129},
+            {'id': '2', 'x': 249, 'y': 82},
+            {'id': '3', 'x': 265, 'y': 28},
+        ],
+
+        'Gaunt_Back': {'x': dyn['gaunt_btn_back_x'], 'y': dyn['gaunt_btn_back_y']},
+        'Gaunt_Play': {'x': dyn['gaunt_btn_play_x'], 'y': dyn['gaunt_btn_play_y']},
+        'Gaunt_Next': {'x': dyn['gaunt_btn_next_x'], 'y': dyn['gaunt_btn_next_y']},
+        'Gaunt_MainMenu': {'x': dyn['gaunt_btn_mm_x'], 'y': dyn['gaunt_btn_mm_y']},
+        'Gaunt_Survival': {'x': dyn['gaunt_btn_surv_x'], 'y': dyn['gaunt_btn_surv_y']},
+        'Gaunt_Practice': {'x': dyn['gaunt_btn_prac_x'], 'y': dyn['gaunt_btn_prac_y']},
+
+        'GauntletTitle': {'x': 0, 'y': 0},
+        'DoorFrame': {'x': 170, 'y': 220, 'w': 320, 'h': 240},
+        'GauntHighscoreTitle': {'x': 434, 'y': 0},
+        'DoorName': {'x': 170, 'y': 427},
+        'PracticeText': {'x': 150, 'y': 260},
+        'CustomMapTag': {'x': 190, 'y': 260},
+        'Gem': {'x': 560, 'y': 220},
+        'GauntHighscoreScores': {'x': 575, 'y': 70},
+        'GauntHighscoreNames': {'x': 445, 'y': 70},
+        'GauntHighscoreRow': {'spacing': 18},
+        'HighscoreClip': {'w': 567},
+        'GauntInfoBox': {'x': 20, 'y': 60, 'w': 150, 'h': 100, 'lineSpacing': 14},
+
+        'AdventureBtn': {'x': 452, 'y': 64},
+        'GauntletBtn': {'x': 436, 'y': 153},
+        'OptionsBtn': {'x': 418, 'y': 236},
+        'MoreGamesBtn': {'x': 394, 'y': 305},
+        'QuitBtn': {'x': 496, 'y': 315},
+        'WelcomeText': {'y': 2},
+        'UserSwitchText': {'y': 43},
+        'FrogEyes': {'x': 191, 'y': 331},
+        'Hat': {'x': 188, 'y': 247},
+        'Sun': {'x': -135, 'y': -140},
+        'MMSun': {'x': 0, 'y': 0},
+        'EyeRay1': {'x': 29, 'y': 25},
+        'EyeRay2': {'x': 87, 'y': 16},
+        'EyeIdle1': {'x': 219, 'y': 368},
+        'EyeIdle2': {'x': 276, 'y': 355},
+
+        'Thumb0': {'x': 58, 'y': 107, 'w': 250, 'h': 150},
+        'Thumb1': {'x': 330, 'y': 107, 'w': 250, 'h': 150},
+        'Thumb2': {'x': 58, 'y': 277, 'w': 250, 'h': 150},
+        'Thumb3': {'x': 330, 'y': 277, 'w': 250, 'h': 150},
+        'BackBtn': {'x': dyn['mg_back_x'], 'y': dyn['mg_back_y']},
+
+        'LoadingBar': {'x': 128, 'y': 349},
+        'ClickToPlay': {'y': 430},
+
+        'LevelBanner': {'offsetX': 40, 'offsetY': 40},
+        'LivesBanner': {'centerX': 320, 'centerY': 240},
+        'Menubar': {'livesX': 28, 'stageCX': 200, 'scoreRX': 360, 'zumaX': 409, 'menuX': 540},
+        'LivesPos': {'x': 28, 'y': 6, 'spacing': 26},
+        'StageName': {'centerX': 200, 'y': 8, 'font': 'Cancun12', 'color': '#FFF000'},
+        'ScoreText': {'rightX': 360, 'y': 8, 'font': 'Cancun12', 'color': '#FFF000'},
+        'ProgressBar': {'x': 409, 'y': 2, 'w': 178, 'h': 24},
+        'MenuBtn': {'x': 540, 'y': 4, 'w': 67, 'h': 27},
+        'MenubarMargins': {'top': 50, 'bottom': 100, 'left': 200, 'right': 150},
+
+        'StageComplete_StageText': {'x': 320, 'y': 150, 'align': 'top-center'},
+        'CompleteText': {'x': 320, 'y': 250, 'align': 'top-center'},
+        'FrogWriting': {'y': 250, 'align': 'top-center'},
+        'FrogWaypoints': {'bx': 150, 'cx': 500, 'dx': 320, 'y': 250, 'align': 'center'},
+        'FrogTarget': {'x': 320, 'y': 200, 'align': 'center'},
+
+        'ContinueBtn': {'x': 410, 'y': 450, 'align': 'center'},
+        'TempleCleared_Title': {'x': 320, 'y': 120, 'align': 'center'},
+        'TikiHead': {'x': 50, 'y': 160, 'align': 'center'},
+        'DialogText': {'x': 220, 'y': 180, 'width': 380, 'height': 150, 'align': 'center'},
+        'FrogMedallion': {'x': 120, 'y': 380, 'align': 'center'},
+        'FrogReply': {'x': 200, 'y': 280, 'align': 'center'},
+
+        'WhateverBtn': {'offsetX': 130},
+        'CreditsText': {'centerX': 320},
+        'ScrollStart': {'y': 480},
+
+        'HelpBack': {'x': 11, 'y': 51},
+        'Skull': {'x': 65, 'y': 20},
+        'Coin': {'x': 282, 'y': 45},
+        'Frog': {'x': 500, 'y': 65},
+        'TopText1': {'x': 30, 'y': 40},
+        'TopText2': {'x': 8, 'y': 40},
+        'SwapClick': {'x': 560, 'y': 55},
+        'SwapMouse': {'x': 580, 'y': 60},
+        'BallTarget': {'x': 240, 'y': 160},
+        'DontShowCheckbox': {'x': 14, 'y': 430},
+        'DoneBtn': {'x': 450, 'y': 430, 'w': 180, 'h': 44},
+        'DevTemple5': {'x': 225, 'y': 114},
+        'DevMouseM': {'x': 465, 'y': 145},
+
+        'Dialog': {'minTop': 10, 'align': 'center'},
+        'DevDialog': {'width': 380, 'minTop': 10, 'align': 'center'},
+
+        'HeaderTitle': {'x': 320, 'y': 28},
+        'HeaderSubtitle': {'x': 320, 'y': 78},
+        'Columns': {'col1X': 162, 'col2X': 478},
+        'AdvHeader': {'y': 108},
+        'Temple5Preview': {'x': 67, 'y': 114},
+        'AdvBullets': {'x': 30, 'y': 206, 'spacing': 18},
+        'GauntHeader': {'y': 108},
+        'GauntBullets': {'x': 343, 'y': 132, 'spacing': 21},
+        'CheatHeader': {'y': 282},
+        'CheatBullets': {'x': 30, 'y': 304, 'spacing': 18},
+        'DemoBalls': {'x': 478, 'y': 295, 'spacing': 32},
+        'DemoMouse': {'x': 508, 'y': 350},
+        'DemoClick': {'x': 458, 'y': 362},
+        'DemoClear': {'x': 478, 'y': 303},
+    }
+
+    def sc(val):
+        if isinstance(val, (int, float)):
+            return str(int(round(val * scale)))
+        return str(val)
+
+    lines = [
+        '<?xml version="1.0" encoding="utf-8"?>',
+        '<!--',
+        '  =============================================================================  ',
+        '  ZuCompleluxe UI Layout Configuration (properties/layout.xml)',
+        f'  Generated automatically from Zuma.exe engine extraction scaled for {target_w}x{target_h}',
+        f'  Resolution Scale Factor: {scale:.5f} (1:1 Direct Pixel Mapping)',
+        '  All values are pure direct pixels without runtime multipliers.',
+        '  =============================================================================  ',
+        '-->',
+        '<Layout>',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 1. Adventure Map Temples Background Graphics                          -->',
+        '    <!-- ===================================================================== -->',
+        '    <AdventureTemples>',
+        f'        <AdvBack x="{sc(base_coords["AdvBack"]["x"])}" y="{sc(base_coords["AdvBack"]["y"])}" />',
+        f'        <Temple1 x="{sc(base_coords["Temple1"]["x"])}" y="{sc(base_coords["Temple1"]["y"])}" />',
+        f'        <Temple2 x="{sc(base_coords["Temple2"]["x"])}" y="{sc(base_coords["Temple2"]["y"])}" />',
+        f'        <Temple2V x="{sc(base_coords["Temple2V"]["x"])}" y="{sc(base_coords["Temple2V"]["y"])}" />',
+        f'        <Temple3 x="{sc(base_coords["Temple3"]["x"])}" y="{sc(base_coords["Temple3"]["y"])}" />',
+        f'        <Temple3V x="{sc(base_coords["Temple3V"]["x"])}" y="{sc(base_coords["Temple3V"]["y"])}" />',
+        f'        <Temple4 x="{sc(base_coords["Temple4"]["x"])}" y="{sc(base_coords["Temple4"]["y"])}" />',
+        '        <!-- Secret Temple 5: The Void (Stage 13) -->',
+        f'        <Temple5 x="{sc(base_coords["Temple5"]["x"])}" y="{sc(base_coords["Temple5"]["y"])}" />',
+        f'        <Middle x="{sc(base_coords["Middle"]["x"])}" y="{sc(base_coords["Middle"]["y"])}" />',
+        '    </AdventureTemples>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 2. Adventure Map Doors (id: 0..12)                                    -->',
+        '    <!-- ===================================================================== -->',
+        '    <AdventureDoors>',
+        '        <!-- Temple 1 Doors (Quetzalcoatl: Stages 1..3) -->'
+    ]
+
+    for d in base_coords['AdvDoors']:
+        did = d['id']
+        if did == '3':
+            lines.append('        <!-- Temple 2 Doors (Popocatepetl: Stages 4..6) -->')
+        elif did == '6':
+            lines.append('        <!-- Temple 3 Doors (Centeotl: Stages 7..9) -->')
+        elif did == '9':
+            lines.append('        <!-- Temple 4 Doors (Sun God: Stages 10..12) -->')
+        elif did == '12':
+            lines.append('        <!-- Secret Temple 5 Door (The Void: Stage 13) -->')
+        lines.append(f'        <Door id="{did}" doorX="{sc(d["doorX"])}" doorY="{sc(d["doorY"])}" frogX="{sc(d["frogX"])}" frogY="{sc(d["frogY"])}" />')
+
+    lines += [
+        '    </AdventureDoors>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 3. Adventure Navigation Buttons                                       -->',
+        '    <!-- ===================================================================== -->',
+        '    <AdventureButtons>',
+        f'        <MainMenu x="{sc(base_coords["AdvButtons_MainMenu"]["x"])}" y="{sc(base_coords["AdvButtons_MainMenu"]["y"])}" />',
+        f'        <Play x="{sc(base_coords["AdvButtons_Play"]["x"])}" y="{sc(base_coords["AdvButtons_Play"]["y"])}" />',
+        '    </AdventureButtons>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 4. Adventure Screen UI Labels & Stats                                 -->',
+        '    <!-- ===================================================================== -->',
+        '    <AdventureLabels>',
+        f'        <AdventureTitle x="{sc(base_coords["AdventureTitle"]["x"])}" y="{sc(base_coords["AdventureTitle"]["y"])}" />',
+        f'        <HighscoreTitle x="{sc(base_coords["AdvHighscoreTitle"]["x"])}" y="{sc(base_coords["AdvHighscoreTitle"]["y"])}" />',
+        f'        <BottomBox x="{sc(base_coords["BottomBox"]["x"])}" y="{sc(base_coords["BottomBox"]["y"])}" />',
+        f'        <StageNum x="{sc(base_coords["StageNum"]["x"])}" y="{sc(base_coords["StageNum"]["y"])}" />',
+        f'        <StageText y="{sc(base_coords["StageText"]["y"])}" centerX="{sc(base_coords["StageText"]["centerX"])}" />',
+        f'        <Subtitle y="{sc(base_coords["Subtitle"]["y"])}" centerX="{sc(base_coords["Subtitle"]["centerX"])}" />',
+        f'        <HighscoreScores x="{sc(base_coords["AdvHighscoreScores"]["x"])}" y="{sc(base_coords["AdvHighscoreScores"]["y"])}" />',
+        f'        <HighscoreDate x="{sc(base_coords["AdvHighscoreDate"]["x"])}" />',
+        f'        <HighscoreNames x="{sc(base_coords["AdvHighscoreNames"]["x"])}" y="{sc(base_coords["AdvHighscoreNames"]["y"])}" />',
+        f'        <HighscoreRow spacing="{sc(base_coords["AdvHighscoreRow"]["spacing"])}" />',
+        f'        <InfoBox x="{sc(base_coords["AdvInfoBox"]["x"])}" y="{sc(base_coords["AdvInfoBox"]["y"])}" w="{sc(base_coords["AdvInfoBox"]["w"])}" h="{sc(base_coords["AdvInfoBox"]["h"])}" lineSpacing="{sc(base_coords["AdvInfoBox"]["lineSpacing"])}" />',
+        '        <!-- Secret Stage 13 Banner Typography (Unified with BottomBox, StageNum, StageText, Subtitle) -->',
+        f'        <Stage13Badge x="{sc(base_coords["Stage13Badge"]["x"])}" y="{sc(base_coords["Stage13Badge"]["y"])}" />',
+        f'        <Stage13Num x="{sc(base_coords["Stage13Num"]["x"])}" y="{sc(base_coords["Stage13Num"]["y"])}" />',
+        f'        <Stage13Title y="{sc(base_coords["Stage13Title"]["y"])}" centerX="{sc(base_coords["Stage13Title"]["centerX"])}" />',
+        f'        <Stage13Subtitle y="{sc(base_coords["Stage13Subtitle"]["y"])}" centerX="{sc(base_coords["Stage13Subtitle"]["centerX"])}" />',
+        '    </AdventureLabels>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 5. Gauntlet Map Doors (id: 0..3)                                      -->',
+        '    <!-- ===================================================================== -->',
+        '    <GauntletDoors>'
+    ]
+
+    for d in base_coords['GauntDoors']:
+        lines.append(f'        <Door id="{d["id"]}" x="{sc(d["x"])}" y="{sc(d["y"])}" />')
+
+    lines += [
+        '    </GauntletDoors>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 6. Gauntlet Navigation Buttons                                        -->',
+        '    <!-- ===================================================================== -->',
+        '    <GauntletButtons>',
+        f'        <Back x="{sc(base_coords["Gaunt_Back"]["x"])}" y="{sc(base_coords["Gaunt_Back"]["y"])}" />',
+        f'        <Play x="{sc(base_coords["Gaunt_Play"]["x"])}" y="{sc(base_coords["Gaunt_Play"]["y"])}" />',
+        f'        <Next x="{sc(base_coords["Gaunt_Next"]["x"])}" y="{sc(base_coords["Gaunt_Next"]["y"])}" />',
+        f'        <MainMenu x="{sc(base_coords["Gaunt_MainMenu"]["x"])}" y="{sc(base_coords["Gaunt_MainMenu"]["y"])}" />',
+        f'        <Survival x="{sc(base_coords["Gaunt_Survival"]["x"])}" y="{sc(base_coords["Gaunt_Survival"]["y"])}" />',
+        f'        <Practice x="{sc(base_coords["Gaunt_Practice"]["x"])}" y="{sc(base_coords["Gaunt_Practice"]["y"])}" />',
+        '    </GauntletButtons>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 7. Gauntlet Screen UI Labels & Stats                                  -->',
+        '    <!-- ===================================================================== -->',
+        '    <GauntletLabels>',
+        f'        <GauntletTitle x="{sc(base_coords["GauntletTitle"]["x"])}" y="{sc(base_coords["GauntletTitle"]["y"])}" />',
+        f'        <DoorFrame x="{sc(base_coords["DoorFrame"]["x"])}" y="{sc(base_coords["DoorFrame"]["y"])}" w="{sc(base_coords["DoorFrame"]["w"])}" h="{sc(base_coords["DoorFrame"]["h"])}" />',
+        f'        <HighscoreTitle x="{sc(base_coords["GauntHighscoreTitle"]["x"])}" y="{sc(base_coords["GauntHighscoreTitle"]["y"])}" />',
+        f'        <DoorName x="{sc(base_coords["DoorName"]["x"])}" y="{sc(base_coords["DoorName"]["y"])}" />',
+        f'        <PracticeText x="{sc(base_coords["PracticeText"]["x"])}" y="{sc(base_coords["PracticeText"]["y"])}" />',
+        f'        <CustomMapTag x="{sc(base_coords["CustomMapTag"]["x"])}" y="{sc(base_coords["CustomMapTag"]["y"])}" />',
+        f'        <Gem x="{sc(base_coords["Gem"]["x"])}" y="{sc(base_coords["Gem"]["y"])}" />',
+        f'        <HighscoreScores x="{sc(base_coords["GauntHighscoreScores"]["x"])}" y="{sc(base_coords["GauntHighscoreScores"]["y"])}" />',
+        f'        <HighscoreNames x="{sc(base_coords["GauntHighscoreNames"]["x"])}" y="{sc(base_coords["GauntHighscoreNames"]["y"])}" />',
+        f'        <HighscoreRow spacing="{sc(base_coords["GauntHighscoreRow"]["spacing"])}" />',
+        f'        <HighscoreClip w="{sc(base_coords["HighscoreClip"]["w"])}" />',
+        f'        <InfoBox x="{sc(base_coords["GauntInfoBox"]["x"])}" y="{sc(base_coords["GauntInfoBox"]["y"])}" w="{sc(base_coords["GauntInfoBox"]["w"])}" h="{sc(base_coords["GauntInfoBox"]["h"])}" lineSpacing="{sc(base_coords["GauntInfoBox"]["lineSpacing"])}" />',
+        '    </GauntletLabels>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 8. Main Menu Screen Components                                        -->',
+        '    <!-- ===================================================================== -->',
+        '    <MainMenu>',
+        f'        <AdventureBtn x="{sc(base_coords["AdventureBtn"]["x"])}" y="{sc(base_coords["AdventureBtn"]["y"])}" />',
+        f'        <GauntletBtn x="{sc(base_coords["GauntletBtn"]["x"])}" y="{sc(base_coords["GauntletBtn"]["y"])}" />',
+        f'        <OptionsBtn x="{sc(base_coords["OptionsBtn"]["x"])}" y="{sc(base_coords["OptionsBtn"]["y"])}" />',
+        f'        <MoreGamesBtn x="{sc(base_coords["MoreGamesBtn"]["x"])}" y="{sc(base_coords["MoreGamesBtn"]["y"])}" />',
+        f'        <QuitBtn x="{sc(base_coords["QuitBtn"]["x"])}" y="{sc(base_coords["QuitBtn"]["y"])}" />',
+        f'        <WelcomeText y="{sc(base_coords["WelcomeText"]["y"])}" />',
+        f'        <UserSwitchText y="{sc(base_coords["UserSwitchText"]["y"])}" />',
+        f'        <FrogEyes x="{sc(base_coords["FrogEyes"]["x"])}" y="{sc(base_coords["FrogEyes"]["y"])}" />',
+        f'        <Hat x="{sc(base_coords["Hat"]["x"])}" y="{sc(base_coords["Hat"]["y"])}" />',
+        f'        <Sun x="{sc(base_coords["Sun"]["x"])}" y="{sc(base_coords["Sun"]["y"])}" />',
+        f'        <MMSun x="{sc(base_coords["MMSun"]["x"])}" y="{sc(base_coords["MMSun"]["y"])}" />',
+        f'        <EyeRay1 x="{sc(base_coords["EyeRay1"]["x"])}" y="{sc(base_coords["EyeRay1"]["y"])}" />',
+        f'        <EyeRay2 x="{sc(base_coords["EyeRay2"]["x"])}" y="{sc(base_coords["EyeRay2"]["y"])}" />',
+        f'        <EyeIdle1 x="{sc(base_coords["EyeIdle1"]["x"])}" y="{sc(base_coords["EyeIdle1"]["y"])}" />',
+        f'        <EyeIdle2 x="{sc(base_coords["EyeIdle2"]["x"])}" y="{sc(base_coords["EyeIdle2"]["y"])}" />',
+        '    </MainMenu>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 9. More Games Screen Thumbnails & Navigation                          -->',
+        '    <!-- ===================================================================== -->',
+        '    <MoreGames>',
+        f'        <Thumb0 x="{sc(base_coords["Thumb0"]["x"])}" y="{sc(base_coords["Thumb0"]["y"])}" w="{sc(base_coords["Thumb0"]["w"])}" h="{sc(base_coords["Thumb0"]["h"])}" />',
+        f'        <Thumb1 x="{sc(base_coords["Thumb1"]["x"])}" y="{sc(base_coords["Thumb1"]["y"])}" w="{sc(base_coords["Thumb1"]["w"])}" h="{sc(base_coords["Thumb1"]["h"])}" />',
+        f'        <Thumb2 x="{sc(base_coords["Thumb2"]["x"])}" y="{sc(base_coords["Thumb2"]["y"])}" w="{sc(base_coords["Thumb2"]["w"])}" h="{sc(base_coords["Thumb2"]["h"])}" />',
+        f'        <Thumb3 x="{sc(base_coords["Thumb3"]["x"])}" y="{sc(base_coords["Thumb3"]["y"])}" w="{sc(base_coords["Thumb3"]["w"])}" h="{sc(base_coords["Thumb3"]["h"])}" />',
+        f'        <BackBtn x="{sc(base_coords["BackBtn"]["x"])}" y="{sc(base_coords["BackBtn"]["y"])}" />',
+        '    </MoreGames>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 10. Initial Loading Screen Components                                 -->',
+        '    <!-- ===================================================================== -->',
+        '    <LoadingScreen>',
+        f'        <LoadingBar x="{sc(base_coords["LoadingBar"]["x"])}" y="{sc(base_coords["LoadingBar"]["y"])}" />',
+        f'        <ClickToPlay y="{sc(base_coords["ClickToPlay"]["y"])}" />',
+        '    </LoadingScreen>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 11. In-Game HUD & Menubar Typography                                  -->',
+        '    <!-- ===================================================================== -->',
+        '    <InGameHUD>',
+        f'        <LevelBanner offsetX="{sc(base_coords["LevelBanner"]["offsetX"])}" offsetY="{sc(base_coords["LevelBanner"]["offsetY"])}" />',
+        f'        <LivesBanner centerX="{sc(base_coords["LivesBanner"]["centerX"])}" centerY="{sc(base_coords["LivesBanner"]["centerY"])}" />',
+        f'        <Menubar livesX="{sc(base_coords["Menubar"]["livesX"])}" stageCX="{sc(base_coords["Menubar"]["stageCX"])}" scoreRX="{sc(base_coords["Menubar"]["scoreRX"])}" zumaX="{sc(base_coords["Menubar"]["zumaX"])}" menuX="{sc(base_coords["Menubar"]["menuX"])}" />',
+        f'        <LivesPos x="{sc(base_coords["LivesPos"]["x"])}" y="{sc(base_coords["LivesPos"]["y"])}" spacing="{sc(base_coords["LivesPos"]["spacing"])}" />',
+        f'        <StageName centerX="{sc(base_coords["StageName"]["centerX"])}" y="{sc(base_coords["StageName"]["y"])}" font="{base_coords["StageName"]["font"]}" color="{base_coords["StageName"]["color"]}" />',
+        f'        <ScoreText rightX="{sc(base_coords["ScoreText"]["rightX"])}" y="{sc(base_coords["ScoreText"]["y"])}" font="{base_coords["ScoreText"]["font"]}" color="{base_coords["ScoreText"]["color"]}" />',
+        f'        <ProgressBar x="{sc(base_coords["ProgressBar"]["x"])}" y="{sc(base_coords["ProgressBar"]["y"])}" w="{sc(base_coords["ProgressBar"]["w"])}" h="{sc(base_coords["ProgressBar"]["h"])}" />',
+        f'        <MenuBtn x="{sc(base_coords["MenuBtn"]["x"])}" y="{sc(base_coords["MenuBtn"]["y"])}" w="{sc(base_coords["MenuBtn"]["w"])}" h="{sc(base_coords["MenuBtn"]["h"])}" />',
+        f'        <MenubarMargins top="{sc(base_coords["MenubarMargins"]["top"])}" bottom="{sc(base_coords["MenubarMargins"]["bottom"])}" left="{sc(base_coords["MenubarMargins"]["left"])}" right="{sc(base_coords["MenubarMargins"]["right"])}" />',
+        '    </InGameHUD>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 12. Stage Complete Banner & Frog Animation                            -->',
+        '    <!-- ===================================================================== -->',
+        '    <StageComplete>',
+        f'        <StageText x="{sc(base_coords["StageComplete_StageText"]["x"])}" y="{sc(base_coords["StageComplete_StageText"]["y"])}" align="{base_coords["StageComplete_StageText"]["align"]}" />',
+        f'        <CompleteText x="{sc(base_coords["CompleteText"]["x"])}" y="{sc(base_coords["CompleteText"]["y"])}" align="{base_coords["CompleteText"]["align"]}" />',
+        f'        <FrogWriting y="{sc(base_coords["FrogWriting"]["y"])}" align="{base_coords["FrogWriting"]["align"]}" />',
+        f'        <FrogWaypoints bx="{sc(base_coords["FrogWaypoints"]["bx"])}" cx="{sc(base_coords["FrogWaypoints"]["cx"])}" dx="{sc(base_coords["FrogWaypoints"]["dx"])}" y="{sc(base_coords["FrogWaypoints"]["y"])}" align="{base_coords["FrogWaypoints"]["align"]}" />',
+        f'        <FrogTarget x="{sc(base_coords["FrogTarget"]["x"])}" y="{sc(base_coords["FrogTarget"]["y"])}" align="{base_coords["FrogTarget"]["align"]}" />',
+        '    </StageComplete>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 13. Temple Cleared / Congratulations Dialog Box                       -->',
+        '    <!-- ===================================================================== -->',
+        '    <TempleCleared>',
+        f'        <ContinueBtn x="{sc(base_coords["ContinueBtn"]["x"])}" y="{sc(base_coords["ContinueBtn"]["y"])}" align="{base_coords["ContinueBtn"]["align"]}" />',
+        f'        <Title x="{sc(base_coords["TempleCleared_Title"]["x"])}" y="{sc(base_coords["TempleCleared_Title"]["y"])}" align="{base_coords["TempleCleared_Title"]["align"]}" />',
+        f'        <TikiHead x="{sc(base_coords["TikiHead"]["x"])}" y="{sc(base_coords["TikiHead"]["y"])}" align="{base_coords["TikiHead"]["align"]}" />',
+        f'        <DialogText x="{sc(base_coords["DialogText"]["x"])}" y="{sc(base_coords["DialogText"]["y"])}" width="{sc(base_coords["DialogText"]["width"])}" height="{sc(base_coords["DialogText"]["height"])}" align="{base_coords["DialogText"]["align"]}" />',
+        f'        <FrogMedallion x="{sc(base_coords["FrogMedallion"]["x"])}" y="{sc(base_coords["FrogMedallion"]["y"])}" align="{base_coords["FrogMedallion"]["align"]}" />',
+        f'        <FrogReply x="{sc(base_coords["FrogReply"]["x"])}" y="{sc(base_coords["FrogReply"]["y"])}" align="{base_coords["FrogReply"]["align"]}" />',
+        '    </TempleCleared>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 14. End Credits Screen Layout                                         -->',
+        '    <!-- ===================================================================== -->',
+        '    <CreditsScreen>',
+        f'        <WhateverBtn offsetX="{sc(base_coords["WhateverBtn"]["offsetX"])}" />',
+        f'        <CreditsText centerX="{sc(base_coords["CreditsText"]["centerX"])}" />',
+        f'        <ScrollStart y="{sc(base_coords["ScrollStart"]["y"])}" />',
+        '    </CreditsScreen>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 15. Help & Instructions Screen Elements                               -->',
+        '    <!-- ===================================================================== -->',
+        '    <HelpScreen>',
+        f'        <HelpBack x="{sc(base_coords["HelpBack"]["x"])}" y="{sc(base_coords["HelpBack"]["y"])}" />',
+        f'        <Skull x="{sc(base_coords["Skull"]["x"])}" y="{sc(base_coords["Skull"]["y"])}" />',
+        f'        <Coin x="{sc(base_coords["Coin"]["x"])}" y="{sc(base_coords["Coin"]["y"])}" />',
+        f'        <Frog x="{sc(base_coords["Frog"]["x"])}" y="{sc(base_coords["Frog"]["y"])}" />',
+        f'        <TopText1 x="{sc(base_coords["TopText1"]["x"])}" y="{sc(base_coords["TopText1"]["y"])}" />',
+        f'        <TopText2 x="{sc(base_coords["TopText2"]["x"])}" y="{sc(base_coords["TopText2"]["y"])}" />',
+        f'        <SwapClick x="{sc(base_coords["SwapClick"]["x"])}" y="{sc(base_coords["SwapClick"]["y"])}" />',
+        f'        <SwapMouse x="{sc(base_coords["SwapMouse"]["x"])}" y="{sc(base_coords["SwapMouse"]["y"])}" />',
+        f'        <BallTarget x="{sc(base_coords["BallTarget"]["x"])}" y="{sc(base_coords["BallTarget"]["y"])}" />',
+        f'        <DontShowCheckbox x="{sc(base_coords["DontShowCheckbox"]["x"])}" y="{sc(base_coords["DontShowCheckbox"]["y"])}" />',
+        f'        <DoneBtn x="{sc(base_coords["DoneBtn"]["x"])}" y="{sc(base_coords["DoneBtn"]["y"])}" w="{sc(base_coords["DoneBtn"]["w"])}" h="{sc(base_coords["DoneBtn"]["h"])}" />',
+        f'        <DevTemple5 x="{sc(base_coords["DevTemple5"]["x"])}" y="{sc(base_coords["DevTemple5"]["y"])}" />',
+        f'        <DevMouseM x="{sc(base_coords["DevMouseM"]["x"])}" y="{sc(base_coords["DevMouseM"]["y"])}" />',
+        '    </HelpScreen>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 16. Universal Modal & In-Game Dialog Windows                          -->',
+        '    <!-- ===================================================================== -->',
+        '    <Dialogs>',
+        f'        <Dialog minTop="{sc(base_coords["Dialog"]["minTop"])}" align="{base_coords["Dialog"]["align"]}" />',
+        f'        <DevDialog width="{sc(base_coords["DevDialog"]["width"])}" minTop="{sc(base_coords["DevDialog"]["minTop"])}" align="{base_coords["DevDialog"]["align"]}" />',
+        '    </Dialogs>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 17. DevTester Help Screen & Testing Kit Cheats Layout                 -->',
+        '    <!-- ===================================================================== -->',
+        '    <DevHelpScreen>',
+        f'        <HeaderTitle x="{sc(base_coords["HeaderTitle"]["x"])}" y="{sc(base_coords["HeaderTitle"]["y"])}" />',
+        f'        <HeaderSubtitle x="{sc(base_coords["HeaderSubtitle"]["x"])}" y="{sc(base_coords["HeaderSubtitle"]["y"])}" />',
+        f'        <Columns col1X="{sc(base_coords["Columns"]["col1X"])}" col2X="{sc(base_coords["Columns"]["col2X"])}" />',
+        f'        <AdvHeader y="{sc(base_coords["AdvHeader"]["y"])}" />',
+        f'        <Temple5Preview x="{sc(base_coords["Temple5Preview"]["x"])}" y="{sc(base_coords["Temple5Preview"]["y"])}" />',
+        f'        <AdvBullets x="{sc(base_coords["AdvBullets"]["x"])}" y="{sc(base_coords["AdvBullets"]["y"])}" spacing="{sc(base_coords["AdvBullets"]["spacing"])}" />',
+        f'        <GauntHeader y="{sc(base_coords["GauntHeader"]["y"])}" />',
+        f'        <GauntBullets x="{sc(base_coords["GauntBullets"]["x"])}" y="{sc(base_coords["GauntBullets"]["y"])}" spacing="{sc(base_coords["GauntBullets"]["spacing"])}" />',
+        f'        <CheatHeader y="{sc(base_coords["CheatHeader"]["y"])}" />',
+        f'        <CheatBullets x="{sc(base_coords["CheatBullets"]["x"])}" y="{sc(base_coords["CheatBullets"]["y"])}" spacing="{sc(base_coords["CheatBullets"]["spacing"])}" />',
+        f'        <DemoBalls x="{sc(base_coords["DemoBalls"]["x"])}" y="{sc(base_coords["DemoBalls"]["y"])}" spacing="{sc(base_coords["DemoBalls"]["spacing"])}" />',
+        f'        <DemoMouse x="{sc(base_coords["DemoMouse"]["x"])}" y="{sc(base_coords["DemoMouse"]["y"])}" />',
+        f'        <DemoClick x="{sc(base_coords["DemoClick"]["x"])}" y="{sc(base_coords["DemoClick"]["y"])}" />',
+        f'        <DemoClear x="{sc(base_coords["DemoClear"]["x"])}" y="{sc(base_coords["DemoClear"]["y"])}" />',
+        f'        <DevDialog width="{sc(base_coords["DevDialog"]["width"])}" minTop="{sc(base_coords["DevDialog"]["minTop"])}" />',
+        '    </DevHelpScreen>',
+        '</Layout>'
+    ]
+
+    xml_content = '\r\n'.join(lines) + '\r\n'
     with open(dst_layout, 'w', encoding='utf-8', newline='\r\n') as f:
-        f.write(template_content)
-    print("  [OK] Repatched properties/layout.xml to canonical adaptive specification.")
+        f.write(xml_content)
+    print(f"  [OK] Generated populated properties/layout.xml scaled for {target_w}x{target_h} (scale={scale:.5f}) from Zuma.exe engine.")
 
 
 if __name__ == '__main__':

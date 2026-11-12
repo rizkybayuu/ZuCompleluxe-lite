@@ -20,6 +20,13 @@
 #ifndef TARGET_H
 #define TARGET_H 600
 #endif
+enum { ZDISP_BUILD_TARGET_W = TARGET_W, ZDISP_BUILD_TARGET_H = TARGET_H };
+#undef TARGET_W
+#undef TARGET_H
+static int s_target_w = ZDISP_BUILD_TARGET_W;
+static int s_target_h = ZDISP_BUILD_TARGET_H;
+#define TARGET_W s_target_w
+#define TARGET_H s_target_h
 
 #define MIN_TARGET_W 480
 #define MIN_TARGET_H 320
@@ -29,7 +36,7 @@
 #define FC __attribute__((fastcall))
 #define THISCALL __attribute__((thiscall))
 
-static int g_W = TARGET_W, g_H = TARGET_H;
+static int g_W = ZDISP_BUILD_TARGET_W, g_H = ZDISP_BUILD_TARGET_H;
 
 static void LogF(const char *fmt, ...)
 {
@@ -852,11 +859,56 @@ __declspec(dllexport) void __cdecl ZRH_ScreenToGameCoords(int sx, int sy, int *g
 __declspec(dllexport) void __cdecl ZRH_GameToScreenCoords(int gx, int gy, int *sx, int *sy) { GameToScreenCoords(gx, gy, sx, sy); }
 __declspec(dllexport) int __cdecl ZRH_IsFullscreen(void) { return g_IsFullscreen; }
 
+static void ReadDimensionsFromPE(void) {
+    HMODULE hExe = GetModuleHandleA(NULL);
+    if (!hExe) return;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)hExe;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((BYTE *)hExe + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (!memcmp(sec[i].Name, ".zdata\0\0", 8) && sec[i].Misc.VirtualSize >= 0x1850) {
+            BYTE *secData = (BYTE *)hExe + sec[i].VirtualAddress;
+            DWORD magic = *(DWORD *)(secData + 0x1800);
+            if (magic == 0x53455A52) {
+                DWORD w = *(DWORD *)(secData + 0x1848);
+                DWORD h = *(DWORD *)(secData + 0x184C);
+                if (w >= MIN_TARGET_W && h >= MIN_TARGET_H) {
+                    s_target_w = (int)w;
+                    s_target_h = (int)h;
+                    g_W = (int)w;
+                    g_H = (int)h;
+                    return;
+                }
+            }
+        }
+    }
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (strncmp((char *)sec[i].Name, ".zres", 5) == 0) {
+            BYTE *secData = (BYTE *)hExe + sec[i].VirtualAddress;
+            DWORD magic = *(DWORD *)secData;
+            if (magic == 0x53455A52) {
+                DWORD w = *(DWORD *)(secData + 0x48);
+                DWORD h = *(DWORD *)(secData + 0x4C);
+                if (w >= MIN_TARGET_W && h >= MIN_TARGET_H) {
+                    s_target_w = (int)w;
+                    s_target_h = (int)h;
+                    g_W = (int)w;
+                    g_H = (int)h;
+                    return;
+                }
+            }
+        }
+    }
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
 {
     (void)h; (void)r;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
+        ReadDimensionsFromPE();
         LogF("zumadisplay.dll loaded (Display & Window Enhancements active: %dx%d)", TARGET_W, TARGET_H);
         InstallScreenHooks();
         InstallCursorHooks();
