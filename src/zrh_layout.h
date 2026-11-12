@@ -170,6 +170,7 @@ typedef struct {
     int congrats_frog_reply_x, congrats_frog_reply_y;
 
     /* Credits Screen */
+    int credits_btn_whatever_x, credits_btn_whatever_y;
     int credits_btn_whatever_offset_x;
     int credits_text_center_x;
     int credits_scroll_start_y;

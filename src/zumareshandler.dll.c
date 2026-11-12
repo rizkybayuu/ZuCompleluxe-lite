@@ -2385,13 +2385,25 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
 
-    int hx = (W - 640) / 2;
-    int hy = (H - 480) / 2;
+    int xo = ZRES_Api.off[0];
+    int yo = ZRES_Api.off[1];
+    int hx = (W - 640) / 2 - xo;
+    int hy = (H - 480) / 2 - yo;
     if (hx < 0) hx = 0;
     if (hy < 0) hy = 0;
 
     if (g_orig_HelpResize) {
         g_orig_HelpResize(this, hx, hy, 640, 480);
+    }
+
+    /* w4 (+0x6C) is the background stone backing widget (0x4343e0).
+     * In vanilla Zuma, HelpScreen::Resize never resizes w4, leaving it at (0, 0).
+     * We must resize w4 to (hx, hy, 640, 480) so IMAGE_HELP_BACK aligns
+     * perfectly under IMAGE_HELP_FRONT and the quadrants! */
+    void *w4 = *(void **)((char *)this + 0x6C);
+    if (w4) {
+        void **vt = *(void ***)w4;
+        ((fWidgetResize)vt[0x34 / 4])(w4, hx, hy, 640, 480);
     }
 }
 
@@ -2556,6 +2568,27 @@ static void THISCALL hk_LevelBgGraphics(void *g, void *img) {
 
         g_orig_FillRect(g, 0, 0, w, h);
         LogF("[ZRES] hk_LevelBgGraphics: Pre-cleared mBackground (%p) to opaque black (%dx%d)", img, w, h);
+    }
+}
+
+static void THISCALL hk_DrawCongratsTitle(void *board, void *g, int y, void *str) {
+    (void)y;
+    int W = g_W > 0 ? g_W : TARGET_W;
+    int delta_x = (W - 640) / 2;
+    int title_y = g_layout.congrats_title_y;
+    if (title_y <= 0) title_y = 120;
+
+    if (g) {
+        *(int *)((char *)g + 0x08) -= delta_x;
+    }
+
+    void **vt = *(void ***)board;
+    typedef void (THISCALL *fDrawCentered)(void *b, void *gfx, int yy, void *s);
+    fDrawCentered orig = (fDrawCentered)vt[0x80 / 4];
+    orig(board, g, title_y, str);
+
+    if (g) {
+        *(int *)((char *)g + 0x08) += delta_x;
     }
 }
 
@@ -3991,10 +4024,20 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pCongratsClip + 6, 640, (DWORD)TARGET_W, "CongratsClipW");
     }
 
-    /* "CONGRATULATIONS!" title (y=120 / 0x78) - centered naturally by Board::DrawCenteredText */
+    /* Hook "CONGRATULATIONS!" title call @ 0x426F3D so it centers across full 1200 screen */
     void *pCongratsTitle = FindPattern("6A 78 56 89 5D FC FF 92 80 00 00 00");
-    if (pCongratsTitle && g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
-        VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
+    if (pCongratsTitle) {
+        if (g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
+            VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
+        }
+        unsigned char *call_site = (unsigned char *)pCongratsTitle + 6;
+        DWORD old_prot;
+        VirtualProtect(call_site, 6, PAGE_EXECUTE_READWRITE, &old_prot);
+        call_site[0] = 0xE8; /* relative call */
+        *(int *)(call_site + 1) = (int)((uintptr_t)hk_DrawCongratsTitle - ((uintptr_t)call_site + 5));
+        call_site[5] = 0x90; /* NOP */
+        VirtualProtect(call_site, 6, old_prot, &old_prot);
+        LogF("[ZRES] Hooked Congrats Title Draw @ %p -> %p", call_site, hk_DrawCongratsTitle);
     }
 
     /* Hook CutsceneMgr::Draw switch case for congratulations @ 0x427340 */
@@ -4013,10 +4056,21 @@ static void ApplyUIPatches(void) {
     /* 9s. Credits Screen Layout (Whatever Button, Credits Text Center X, Scroll Start Y, HappyEnding Fit) */
     void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 53 68 FE 01 00 00");
     if (pWhateverBtn) {
-        int whatever_offset = g_layout.credits_btn_whatever_offset_x;
-        if (whatever_offset == ZRH_COORD_AUTO || whatever_offset <= 0) whatever_offset = 130;
+        float scale = (float)TARGET_H / 480.0f;
+        int content_w = (int)(640.0f * scale + 0.5f);
+        int xo = (TARGET_W - content_w) / 2;
+        int whatever_x = 0;
+
+        if (g_layout.credits_btn_whatever_x != ZRH_COORD_AUTO && g_layout.credits_btn_whatever_x > 0) {
+            whatever_x = g_layout.credits_btn_whatever_x;
+        } else {
+            int whatever_offset = g_layout.credits_btn_whatever_offset_x;
+            if (whatever_offset == ZRH_COORD_AUTO || whatever_offset <= 0) whatever_offset = 130;
+            whatever_x = xo + content_w - whatever_offset;
+        }
+
         VerifyAndPatchDword((char *)pWhateverBtn + 1, 480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
-        VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)(TARGET_W - whatever_offset), "CreditsWhateverBtnX");
+        VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)whatever_x, "CreditsWhateverBtnX");
     }
 
     void *pCreditsTextCX = FindPattern("FF 50 1C 8B 4D 08 99 2B C2 D1 F8 BA 40 01 00 00");

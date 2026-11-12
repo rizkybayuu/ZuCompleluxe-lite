@@ -883,6 +883,8 @@ void ZRH_LoadLayoutXml(void) {
     const char *cred_sec_end = cred_sec ? strstr(cred_sec, "</CreditsScreen>") : NULL;
     if (cred_sec && cred_sec_end) {
         if ((t = find_tag_start(cred_sec, cred_sec_end, "WhateverBtn", &tend)) != NULL) {
+            parse_xml_attr(t, tend, "x", &g_layout.credits_btn_whatever_x);
+            parse_xml_attr(t, tend, "y", &g_layout.credits_btn_whatever_y);
             parse_xml_attr(t, tend, "offsetX", &g_layout.credits_btn_whatever_offset_x);
         }
         if ((t = find_tag_start(cred_sec, cred_sec_end, "CreditsText", &tend)) != NULL) {

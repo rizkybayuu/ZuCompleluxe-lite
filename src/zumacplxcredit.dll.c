@@ -302,11 +302,7 @@ static void *get_native_alien_image_(void)
 
 static int get_credits_center_x_(void)
 {
-    if (g_credits_screen) {
-        int w = *(int *)((char *)g_credits_screen + 0x10);
-        if (w > 0) return w / 2;
-    }
-    int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 640;
+    int screenW = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x5c) : 0;
     if (screenW <= 0) screenW = 640;
     return screenW / 2;
 }
@@ -492,9 +488,24 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
             }
 
             int is_foreground = (hwnd && GetForegroundWindow() == hwnd);
+            static int s_was_foreground = 0;
+            static int s_ignore_click_until_up = 0;
             static int s_prev_lbutton = 0;
             static DWORD s_last_open_time = 0;
-            int is_lbutton_down = (is_foreground && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
+
+            if (!s_was_foreground && is_foreground) {
+                /* Window was just activated by clicking it from background.
+                 * Completely ignore this click so it never triggers the button or link! */
+                s_ignore_click_until_up = 1;
+                g_btn_is_down = 0;
+            }
+            s_was_foreground = is_foreground;
+
+            int is_lbutton_phys = (is_foreground && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
+            if (!is_lbutton_phys) {
+                s_ignore_click_until_up = 0;
+            }
+            int is_lbutton_down = (is_lbutton_phys && !s_ignore_click_until_up);
             int lbutton_just_down = (is_lbutton_down && !s_prev_lbutton);
             int lbutton_just_up = (!is_lbutton_down && s_prev_lbutton);
             s_prev_lbutton = is_lbutton_down;
@@ -520,6 +531,7 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
                         DWORD now = GetTickCount();
                         if (now - s_last_open_time > 1500) {
                             s_last_open_time = now;
+                            s_ignore_click_until_up = 1;
                             open_github_url_();
                         }
                     }
@@ -530,15 +542,18 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
                 cel = is_over ? 1 : 0;
             }
 
-            /* Set PopCap CreditsScreen mCursor (+0x24): 1 = CURSOR_HAND, 0 = CURSOR_POINTER
-             * This lets Zuma's software cursor render the native custom gold hand seamlessly! */
-            if (g_credits_screen) {
-                *(int *)((char *)g_credits_screen + 0x24) = is_over ? 1 : 0;
+            /* Set PopCap GameApp cursor: 1 = CURSOR_HAND, 0 = CURSOR_POINTER via 0x465180.
+             * This renders Zuma's software custom gold hand cursor on hover seamlessly
+             * without corrupting Board->mWidgetManager (+0x24)! */
+            if (g_p_zuma_app && *g_p_zuma_app) {
+                typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
+                ((fSetCursor)0x465180)(*g_p_zuma_app, is_over ? 1 : 0);
             }
         } else {
             g_btn_is_down = 0;
-            if (g_credits_screen) {
-                *(int *)((char *)g_credits_screen + 0x24) = 0;
+            if (g_p_zuma_app && *g_p_zuma_app) {
+                typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
+                ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
             }
         }
 
