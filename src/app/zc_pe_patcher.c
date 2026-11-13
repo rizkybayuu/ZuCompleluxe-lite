@@ -211,6 +211,7 @@ static bool is_custom_level_dir(const char *name) {
     static const char *custom_levels[] = {
         "dummy", "spiralc", "clawc", "riverbedc", "targetglyphc",
         "blackswirleyc", "turnaroundc", "longrangec", "tzompantli",
+        "tiltspiralc", "underoverc", "warshakc",
         "cached_thumbnails", "perm_thumbnails"
     };
     for (size_t i = 0; i < sizeof(custom_levels) / sizeof(custom_levels[0]); ++i) {
@@ -667,7 +668,8 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
             // Clean up custom level directories
             static const char *custom_lvls_clean[] = {
                 "dummy", "spiralc", "clawc", "riverbedc", "targetglyphc",
-                "blackswirleyc", "turnaroundc", "longrangec", "tzompantli"
+                "blackswirleyc", "turnaroundc", "longrangec", "tzompantli",
+                "tiltspiralc", "underoverc", "warshakc"
             };
             for (size_t i = 0; i < sizeof(custom_lvls_clean) / sizeof(custom_lvls_clean[0]); ++i) {
                 char clvl_path[MAX_PATH];
@@ -685,7 +687,8 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
             // Clean up custom cached thumbnails
             static const char *custom_thumbs[] = {
                 "spiralc.png", "clawc.png", "riverbedc.png", "targetglyphc.png",
-                "blackswirleyc.png", "turnaroundc.png", "longrangec.png", "tzompantli.png"
+                "blackswirleyc.png", "turnaroundc.png", "longrangec.png", "tzompantli.png",
+                "tiltspiralc.png", "underoverc.png", "warshakc.png"
             };
             for (size_t i = 0; i < sizeof(custom_thumbs) / sizeof(custom_thumbs[0]); ++i) {
                 char th_path[MAX_PATH];

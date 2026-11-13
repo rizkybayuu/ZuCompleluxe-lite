@@ -1609,7 +1609,7 @@ void zc_ui_trigger_patch(void) {
         } else if (g_ui_state.res_preset == ZC_RES_PRESET_CUSTOM) {
             target_w = g_ui_state.custom_w; target_h = g_ui_state.custom_h;
         }
-        if (!g_ui_state.is_lite && target_w == 640 && target_h == 480) {
+        if (target_w == 640 && target_h == 480) {
             if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
                 if (!zc_show_safeguard_confirm_dialog(
                         g_ui_state.hwnd,

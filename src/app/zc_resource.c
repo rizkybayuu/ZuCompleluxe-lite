@@ -91,10 +91,13 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
 
     char log_buf[256];
     for (size_t i = 0; i < sizeof(sidecars) / sizeof(sidecars[0]); ++i) {
-        if (is_lite && sidecars[i].full_only) continue;
-        if (comp_checked && !comp_checked[sidecars[i].comp_idx]) continue;
         char out_path[MAX_PATH];
         snprintf(out_path, sizeof(out_path), "%s\\%s", modules_dir, sidecars[i].name);
+        if (is_lite && sidecars[i].full_only) {
+            DeleteFileA(out_path);
+            continue;
+        }
+        if (comp_checked && !comp_checked[sidecars[i].comp_idx]) continue;
 
         if (zc_resource_extract_to_file(sidecars[i].id, out_path)) {
             if (logger) {
@@ -330,6 +333,11 @@ bool zc_resource_extract_levels(const char *target_zuma_dir, bool is_lite, zc_lo
     size_t ov_count = sizeof(LEVEL_OVERLAYS) / sizeof(LEVEL_OVERLAYS[0]);
     for (size_t i = 0; i < ov_count; i++) {
         const char *ext = is_lite ? "png" : "webp";
+        if (is_lite) {
+            char stale_path[MAX_PATH];
+            snprintf(stale_path, sizeof(stale_path), "%s/levels/%s/overlay.webp", target_zuma_dir, LEVEL_OVERLAYS[i].dir_name);
+            DeleteFileA(stale_path);
+        }
         snprintf(path, sizeof(path), "%s/levels/%s/overlay.%s", target_zuma_dir, LEVEL_OVERLAYS[i].dir_name, ext);
         if (!zc_resource_extract_to_file(LEVEL_OVERLAYS[i].res_id, path)) {
             char err[MAX_PATH + 64];
