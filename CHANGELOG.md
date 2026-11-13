@@ -57,19 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Extended `AppPtr` signature to `55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 8B 11` (exact 1 match in binary), eliminating ambiguous multi-match errors.
   - Corrected `ZPL_DrawHigh` cutout caller from `fn(&s->slot[idx], graphics, 0)` to `fn(hm, graphics, pri)`, ensuring `HoleMgr*` is passed cleanly and routed to `ZPL_GetListBase` via Site XD without stack or heap corruption.
 - **`layout.xml` & `zumareshandler.dll` UI Layout Synchronization**:
-  - Fixed pre-scaled `properties/layout.xml` coordinate handling (`g_layout.help_*` fields used directly without double-scaling), `ZRH_COORD_AUTO` fallback resolution, `ClampPushInt8` signed-byte overflow guards, and `OptionsDialog` -> `HelpScreen` z-order promotion (`CollectAndPromotePopupDialogs`).
+  - Fixed pre-scaled `properties/layout.xml` coordinate handling (`g_layout.help_*` fields used directly without double-scaling), `ZRH_COORD_AUTO` fallback resolution, `ClampPushInt8` signed-byte overflow guards, `OptionsDialog` -> `HelpScreen` z-order promotion, and `HelpScreen` widescreen backdrop centering/pillar clipping.
 - **Startup `HelpScreen` -> Stuck `PAUSED` Overlay (`zumareshandler.dll`)**:
   - Kept `HelpScreen` bounds at centered `4:3` `(0, 0, cw, ch)` in `hk_help_resize` (preserving child layout and `WidgetManager` translation) while adding a `Board::MouseDown` (`0x004fe8a4`) vtable guard (`hk_board_mousedown`) when `mHelpScreen` (`app + 0x5F4`) is active so clicks outside the `4:3` box (such as widescreen pillars) cannot reach `Board` and decrement `mPauseCount` out of sync (`0 -> -1`).
-- **`HelpScreen` Widescreen Backdrop Clipping & Centering Adjustment (`zumareshandler.dll`)**:
-  - Resolved `IMAGE_HELP_FRONT` (`g_pImgHelpFront`) and `IMAGE_HELP_BACK` (`g_pImgHelpBack`), routed draws through `hk_DrawHelpScreenFront` (`DrawCenteredScreenBackdrop`) and `hk_DrawHelpScreenBack` (centering across widescreen widths when `img_w > cw` while preserving `layout.xml` coordinates for standard frames), and updated `GetActiveBackdropClipBox` to adjust `HelpScreen` pillar clipping dynamically.
-- **Modal Card Header Separators & About Engine Expansion Summary (`ZuCompleluxe-lite.exe`)**:
-  - Added global thin horizontal separator lines below section card headers across `Preferences`, `About ZuCompleluxe`, and related modal cards, and streamlined the `Engine Expansion` summary wording.
-- **Full-Height Alignment for Patch Components & Diagnostic Console (`ZuCompleluxe-lite.exe`)**:
-  - Adjusted checklist and console container proportions so `Patch Components` and `Diagnostic Console` fill cleanly down to the bottom card borders without trailing dead space.
-- **Independent `Patch-Only` vs `Full-Game` Config Persistence (`ZuCompleluxe-lite.exe`)**:
-  - Preserved `Patch-Only` resolution and component selections independently when switching between `Patch-Only` and `Full-Game` modes.
-- **Auto-Updater Path-Safe Startup Cleanup & 4-Component Semver (`ZuCompleluxe-lite.exe`)**:
-  - Resolved startup update residual cleanup (`*.old`, `*_new.exe`, `*_update.zip`) against the executable directory via `GetModuleFileNameA` and upgraded `compare_semver_tags` to 4-component (`major.minor.patch.build`) parsing.
 - **Lite Sidecar Omission Integrity, GitHub Button URL & Relative Paths (`zumadllchecker.dll.c`, `zumacplxcredit.dll.c`, `build_app_lite.bat`, `build_lite.bat`, `builder/bundle_levels.py`, `src/app/zc_clay_ui.c`)**:
   - Compiled `zumacplxcredit.dll` and `zumadllchecker.dll` cleanly with `-DZUCOMPLELUXE_LITE=1` (`v0.7`, `[OMITTED]` badges for the 4 Full-only sidecars, and in-game credits **GitHub** button opening `https://github.com/rizkybayuu/ZuCompleluxe-lite` cleanly without 404), and replaced developer-specific absolute paths with portable relative paths.
 ## [0.6.2] - 2026-11-08
