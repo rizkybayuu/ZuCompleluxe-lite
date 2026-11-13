@@ -2651,7 +2651,7 @@ void zc_ui_render(HDC hdc) {
         SelectObject(mem, g_ui_state.font_primary_regular);
         SetTextColor(mem, th->text_dim);
         const char *tb_hint_txt = g_ui_state.full_game_mode
-            ? "Full-Game: Standard 1200x675 experience with bundled custom levels (1-1 to 1-6)"
+            ? "Full-Game: Standard 1200x675 experience with bundled custom levels (1-1 to 2-3)"
             : "Patch-Only: Freely customize resolutions, ball spheres, and select individual patch components";
         DrawTextA(mem, tb_hint_txt, -1, &rc_tb_hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
@@ -3065,7 +3065,7 @@ void zc_ui_render(HDC hdc) {
 
     if (g_ui_state.full_game_mode) {
         dot_col = th->text_accent_blue;
-        tt_text = "Full-Game Mode Active: Standard Compleluxe configuration with bundled levels (1-1 to 1-6) is locked.";
+        tt_text = "Full-Game Mode Active: Standard Compleluxe configuration with bundled levels (1-1 to 2-3) is locked.";
     } else if (g_ui_state.comp_hovered_idx >= 0 && g_ui_state.comp_hovered_idx < ZC_COMP_COUNT) {
         int idx = g_ui_state.comp_hovered_idx;
         bool is_omitted = zc_ui_is_comp_omitted(idx);

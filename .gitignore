@@ -35,6 +35,7 @@ thumbs.af
 .*
 !.gitignore
 !.gitattributes
+!.github/
 
 # Per-subdirectory dot-prefixed local notes (Ghidra dumps, decompiled output, internal analysis)
 src/.*
