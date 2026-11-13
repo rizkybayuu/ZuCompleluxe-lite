@@ -2,7 +2,8 @@
 *.log
 build_*.log
 
-# Temporary and backup directories
+# Temporary, runtime config, and backup directories
+properties/zucomplexconf.inf
 .backup/
 .testing/
 .build/

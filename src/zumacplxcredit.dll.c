@@ -14,11 +14,20 @@
  *     40: "Rizky Bayuu \"Lamp?x\"" (FONT_NAME / NativeAlienExtended16)
  *     41: Interactive "GitHub" dialog button (IMAGE_DIALOG_BUTTON, 120x48)
  * - Interactive Button: normal (cel 0), hover with IDC_HAND cursor (cel 1), pressed (cel 2)
- * - Click handler: opens https://github.com/rizkybayuu/ZuCompleluxe via ShellExecuteA
+ * - Click handler: opens https://github.com/rizkybayuu/ZuCompleluxe (Full)
+ *                  or https://github.com/rizkybayuu/ZuCompleluxe-lite (Lite) via ShellExecuteA
  * - Dynamic symbol resolution via .zdata configuration (zero hardcoded addresses)
  */
 
 #define EXPORT __declspec(dllexport)
+
+#ifdef ZUCOMPLELUXE_LITE
+#define ZCC_GITHUB_URL  "https://github.com/rizkybayuu/ZuCompleluxe-lite"
+#define ZCC_GITHUB_DESC "ZuCompleluxe Lite GitHub repository"
+#else
+#define ZCC_GITHUB_URL  "https://github.com/rizkybayuu/ZuCompleluxe"
+#define ZCC_GITHUB_DESC "ZuCompleluxe GitHub repository"
+#endif
 
 /* Logging to zumatest.log if present in current working directory */
 static void logf_(const char *fmt, ...)
@@ -359,8 +368,8 @@ static void open_github_url_(void)
         }
     }
     if (g_fn_shellexecute) {
-        logf_("Opening ZuCompleluxe GitHub repository in default browser...");
-        g_fn_shellexecute(hwnd, "open", "https://github.com/rizkybayuu/ZuCompleluxe", NULL, NULL, SW_SHOWNORMAL);
+        logf_("Opening " ZCC_GITHUB_DESC " in default browser...");
+        g_fn_shellexecute(hwnd, "open", ZCC_GITHUB_URL, NULL, NULL, SW_SHOWNORMAL);
         /* Keep game window intact (do not minimize), matching PopCap More Games button behavior */
     } else {
         logf_("Error: Failed to resolve ShellExecuteA from shell32.dll");

@@ -1,0 +1,359 @@
+<?xml version="1.0"?>
+<Levels>
+
+<!-- ZuPather Exported Graphics -->
+<Graphics id="dummy" image="dummy" curve="dummy" dispname="Still Under Development" gx="600" gy="337" drawcurve="true" drawtunnels="true" curvecolor="0x00FFFF" bgcolor="0xCFCFCF">
+    </Graphics>
+	
+<Graphics id="spiralc" image="spiralc" curve="spiralc" dispname="Spiral of Perplexity" gx="598" gy="374" skullrot="0.0">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1127" y="112" dist1="35" />
+        <TreasurePoint x="1123" y="591" dist1="35" />
+        <TreasurePoint x="69" y="599" dist1="35" />
+        <TreasurePoint x="68" y="100" dist1="35" />
+    </Graphics>
+<Graphics id="clawc" image="clawc" curve="clawc" dispname="Intricate Talon" gx="589" gy="353">
+        <Sprite pri="1" image="sprite" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1153" y="64" dist1="35" />
+        <TreasurePoint x="1155" y="625" dist1="35" />
+        <TreasurePoint x="63" y="619" dist1="35" />
+        <TreasurePoint x="62" y="59" dist1="35" />
+    </Graphics>
+<Graphics id="riverbedc" image="riverbedc" curve="riverbedc" dispname="Riverbed Tessellation" gx="592" gy="382">
+        <BackgroundAlpha image="quake1" x="0" y="0" vx="-1" vy="-1" />
+        <BackgroundAlpha image="quake2" x="683" y="0" vx="1" vy="-1" />
+        <BackgroundAlpha image="quake3" x="0" y="212" vx="-1" vy="1" />
+        <BackgroundAlpha image="quake4" x="736" y="341" vx="1" vy="1" />
+        <BackgroundAlpha image="quake5" x="468" y="217" vx="1" vy="0" />
+        <BackgroundAlpha image="quake6" x="186" y="211" vx="-1" vy="0" />
+        <BackgroundAlpha image="quake7" x="421" y="461" vx="0" vy="1" />
+        <BackgroundAlpha image="quake8" x="342" y="0" vx="0" vy="-1" />
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="68" y="81" dist1="35" />
+        <TreasurePoint x="70" y="619" dist1="35" />
+        <TreasurePoint x="1124" y="81" dist1="35" />
+    </Graphics>
+<Graphics id="targetglyphc" image="targetglyphc" curve="targetglyphc" dispname="Tempest of Ehecatl" gx="649" gy="324">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="73" y="616" dist1="35" />
+        <TreasurePoint x="77" y="84" dist1="35" />
+        <TreasurePoint x="1117" y="96" dist1="35" />
+    </Graphics>
+<Graphics id="blackswirleyc" image="blackswirleyc" curve="blackswirleyc-1" curve2="blackswirleyc-2" dispname="Singularity Vortex" gx="598" gy="350">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="1" y="0" blend="hard_light" />
+        <TreasurePoint x="68" y="620" dist1="35" />
+        <TreasurePoint x="1139" y="65" dist1="35" />
+    </Graphics>
+<Graphics id="turnaroundc" image="turnaroundc" curve="turnaroundc" dispname="Switchplex" gx="581" gy="326">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <TreasurePoint x="1132" y="620" dist1="35" />
+        <TreasurePoint x="1142" y="84" dist1="35" />
+        <TreasurePoint x="70" y="81" dist1="35" />
+    </Graphics>
+<Graphics id="longrangec" image="longrangec" curve="longrangec" dispname="Distant Range" gx="1006" gy="343">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="4" image="sprite4" x="0" y="0" />
+        <Sprite pri="5" image="sprite5" x="0" y="0" />
+        <Sprite pri="6" image="sprite6" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="1" y="1" blend="hard_light" />
+        <TreasurePoint x="62" y="628" dist1="35" />
+        <TreasurePoint x="62" y="60" dist1="35" />
+        <TreasurePoint x="287" y="317" dist1="35" />
+    </Graphics>
+<Graphics id="tzompantli" image="tzompantli" curve="tzompantli-1" curve2="tzompantli-2" curve3="tzompantli-3" dispname="Chamber of Skull" gx="602" gy="338">
+        <Sprite pri="2" image="sprite1" x="0" y="0" />
+        <Sprite pri="3" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="1" image="sprite3" x="0" y="0" />
+        <Sprite pri="4" image="sprite4" x="0" y="0" />
+        <TreasurePoint x="151" y="629" dist1="35" />
+        <TreasurePoint x="74" y="86" dist1="35" />
+        <TreasurePoint x="1133" y="83" dist1="35" />
+    </Graphics>
+<Graphics id="tiltspiralc" image="tiltspiralc" curve="tiltspiralc" dispname="When Spirals Converge" gx="486" gy="346">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1132" y="605" dist1="35" />
+        <TreasurePoint x="71" y="618" dist1="35" />
+        <TreasurePoint x="81" y="68" dist1="35" />
+    </Graphics>
+<Graphics id="underoverc" image="underoverc" curve="underoverc" dispname="Subterranean Slide" gx="614" gy="355">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1132" y="605" dist1="35" />
+        <TreasurePoint x="86" y="608" dist1="35" />
+        <TreasurePoint x="79" y="68" dist1="35" />
+    </Graphics>
+<Graphics id="warshakc" image="warshakc" curve="warshakc" dispname="Complach" gx="586" gy="439">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="147" y="196" dist1="35" />
+        <TreasurePoint x="1037" y="520" dist1="35" />
+        <TreasurePoint x="176" y="530" dist1="35" />
+    </Graphics>
+
+<Settings 
+	id="level1" 
+	speed=".5" 
+	start="35"  
+	score="1000"
+	repeat="40" 
+	 
+	reloaddelay="0" 
+	mergespeed=".05"  
+	firespeed="7.5"
+	repeat="50" 
+	/>
+	
+<Settings id="dmylvl" speed="1" start="35"  score="10" partime="60" repeat="100" />
+
+<Settings id="lvl11" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="35" />
+<Settings id="lvl12" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="45" />
+<Settings id="lvl13" speed=".60" start="40"  score="1500" partime="45" />
+<Settings id="lvl14" speed=".60" start="40"  score="1500" partime="60" />
+<Settings id="lvl15" speed=".60" start="35"  score="3500" partime="145" />
+<Settings id="lvl16" speed=".60" start="30"  score="4500" partime="165" colors="5"/>
+
+<Settings id="lvl21"  speed="0.75" start="50" score="2500" partime="60" />
+<Settings id="lvl22"  speed="0.75" start="50" score="2500" partime="75" />	
+<Settings id="lvl23"  speed="0.80" start="55" score="3000" partime="100" />	
+<Settings id="lvl24"  speed="0.80" start="55" score="3000" partime="75" />
+<Settings id="lvl25"  speed="0.55" start="30" score="3000" partime="80" />
+
+<Settings id="lvl31"  speed="0.85" start="65" score="3500" partime="70" />
+<Settings id="lvl32"  speed="0.90" start="65" score="3500" partime="70" />	
+<Settings id="lvl33"  speed="0.90" start="70" score="4000" partime="80" />	
+<Settings id="lvl34"  speed="0.90" start="60" score="4500" slowfactor="4.0" partime="90" />
+<Settings id="lvl35"  speed="0.60" start="45" score="4500" single="8" zumaslow="500" zumaback="200" partime="130" />	
+
+<Settings id="lvl41"  speed="0.70" start="45" score="2000" partime="70" />
+<Settings id="lvl42"  speed="0.70" start="45" score="2000" partime="70" />
+<Settings id="lvl43"  speed="0.75" start="50" score="2500" slowfactor="3.5" partime="70" />
+<Settings id="lvl44"  speed="0.75" start="55" score="3000" partime="95" />
+<Settings id="lvl45"  speed="0.55" start="35" score="3500" slowfactor="3.5" partime="110" />
+<Settings id="lvl46"  speed="0.70" start="55" score="3500" slowfactor="3.5" partime="90" />
+
+<Settings id="lvl51"  speed="0.75" start="55" score="3500" partime="130" />
+<Settings id="lvl52"  speed="0.80" start="60" score="3500" partime="120" />	
+<Settings id="lvl53"  speed="0.80" start="60" score="4000" slowfactor="3.5" partime="110" />	
+<Settings id="lvl54"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="150" />
+<Settings id="lvl55"  speed="0.65" start="40" score="4000" partime="130" />	
+<Settings id="lvl56"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="130" />
+
+<Settings id="lvl61"  speed=".90" start="70" score="4500" single="8" partime="140" />
+<Settings id="lvl62"  speed=".95" start="65" score="4500" single="8" partime="160" />	
+<Settings id="lvl63"  speed=".90" start="75" score="4500" slowfactor="3.5" partime="140" />
+<Settings id="lvl64"  speed=".90" start="55" score="4500" slowfactor="3.5" partime="150" single="7" />
+<Settings id="lvl65"  speed=".65" start="45" score="4000" slowfactor="4.2" partime="180" single="7" />	
+<Settings id="lvl66"  speed=".90" start="65" score="4500" slowfactor="3.5" partime="180" />
+
+<Settings id="lvl71"  speed="0.70" start="55" score="2500" slowfactor="3.5" partime="100" />
+<Settings id="lvl72"  speed="0.70" start="55" score="2500" slowfactor="4.0" partime="90" />
+<Settings id="lvl73"  speed="0.75" start="55" score="3000" slowfactor="3.5" partime="115" />
+<Settings id="lvl74"  speed="0.75" start="50" score="3500" slowfactor="3.5" partime="125" />
+<Settings id="lvl75"  speed="0.60" start="40" score="3500" single="7" partime="155" />
+<Settings id="lvl76"  speed="0.75" start="60" score="3500" slowfactor="3.5" partime="160" />
+<Settings id="lvl77"  speed="0.85" start="60" score="3500" single="9" partime="150" />
+
+<Settings id="lvl81"  speed="0.80" start="60" score="3500" partime="135" />
+<Settings id="lvl82"  speed="0.85" start="60" score="4000" partime="135" />	
+<Settings id="lvl83"  speed="0.85" start="65" score="4000" slowfactor="3.5" partime="155" />	
+<Settings id="lvl84"  speed="0.85" start="70" score="4500" slowfactor="3.5" partime="155" />
+<Settings id="lvl85"  speed="0.60" start="45" score="4000" partime="130" />	
+<Settings id="lvl86"  speed="0.90" start="65" score="4500" partime="170" />
+<Settings id="lvl87"  speed="0.90" start="70" score="4500" partime="170" />
+
+<Settings id="lvl91"  speed=".90" start="70" score="4500" slowfactor="3.5" partime="170" />
+<Settings id="lvl92"  speed=".90" start="70" score="4500" slowfactor="3.5" single="8" partime="155" />	
+<Settings id="lvl93"  speed=".95" start="70" score="4500" slowfactor="3.5" partime="155" />
+<Settings id="lvl94"  speed=".90" start="65" score="4500" slowfactor="3.0" single="8" partime="180" />
+<Settings id="lvl95"  speed=".70" start="50" score="4500" slowfactor="4.0" partime="180" />	
+<Settings id="lvl96"  speed=".90" start="65" score="4500" single="8" slowfactor="3.0" partime="170" />
+<Settings id="lvl97"  speed=".90" start="65" score="4500" slowfactor="2.5" partime="165" />
+
+<Settings id="lvl101"  speed="0.75" start="60" score="5000" slowfactor="3.0" partime="160" />
+<Settings id="lvl102"  speed="0.75" start="60" score="5000" slowfactor="3.5" partime="155" />	
+<Settings id="lvl103"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="170" />		
+<Settings id="lvl104"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="160" />
+<Settings id="lvl105"  speed="0.60" start="55" score="5000" slowfactor="3.5" single="8" partime="195" />
+<Settings id="lvl106"  speed="0.85" start="70" score="5000" slowfactor="3.5" partime="200" />	
+<Settings id="lvl107"  speed="0.90" start="75" score="5000" partime="195" />
+
+<Settings id="lvl111"  speed="0.90" start="70" score="5000" partime="170" />
+<Settings id="lvl112"  speed="0.90" start="70" score="5000" partime="165" />	
+<Settings id="lvl113"  speed="0.95" start="75" score="5000" slowfactor="3.5" partime="170" />	
+<Settings id="lvl114"  speed="0.95" start="75" score="5000" partime="145" />
+<Settings id="lvl115"  speed="0.65" start="45" score="5000" slowfactor="3.5" partime="180" />
+<Settings id="lvl116"  speed="0.95" start="80" score="5000" partime="200" />
+<Settings id="lvl117"  speed="0.95" start="80" score="5000" partime="195" />
+
+<Settings id="lvl121" speed="1.00" start="75" score="5000" slowfactor="3" partime="190" />
+<Settings id="lvl122" speed="1.00" start="70" score="5000" slowfactor="3" partime="180" />
+<Settings id="lvl123" speed="1.00" start="70" score="5000" slowfactor="3" partime="180" />
+<Settings id="lvl124" speed="1.00" start="70" score="5000" slowfactor="3.0" partime="180" />
+<Settings id="lvl125" speed="0.78" start="45" score="5000" slowfactor="3.5" single="7" partime="180" />
+<Settings id="lvl126" speed="0.95" start="65" score="5000" slowfactor="2" partime="180" />
+<Settings id="lvl127" speed="0.95" start="65" score="5000" slowfactor="2" partime="165" />
+
+<Settings id="lvl131" speed="0.85" start="50" score="10000" slowfactor="3" partime="240"/>
+
+<!-- ZuPather Exported Settings -->
+<Settings id="zupath1_med_1" speed="0.50" start="35" score="1000" />
+<Settings id="zupath1_med_2" speed="0.60" start="40" score="1500" />
+<Settings id="zupath1_med_3" speed="0.70" start="45" score="2000" />
+<Settings id="zupath1_med_4" speed="0.75" start="50" score="2500" />
+<Settings id="zupath1_med_5" speed="0.80" start="55" score="3000" />
+<Settings id="zupath1_med_6" speed="0.85" start="60" score="3500" />
+<Settings id="zupath1_med_7" speed="0.90" start="65" score="4000" />
+<Settings id="zupath1_med_8" speed="0.95" start="70" score="4500" />
+<Settings id="zupath1_med_9" speed="0.95" start="75" score="5000" slowfactor="3.5" />
+<Settings id="zupath1_med_10" speed="1.00" start="75" score="5000" slowfactor="3.0" />
+<Settings id="zupath1_med_11" speed="1.00" start="70" score="5000" slowfactor="2.5" />
+<Settings id="zupath1_med_12" speed="0.95" start="65" score="5000" slowfactor="2.0" />
+<Settings id="zupath1_med_13" speed="0.80" start="60" score="5000" slowfactor="1.5" />
+<Settings id="zupath1_med_14" speed="0.75" start="55" score="5000" slowfactor="1.0" />
+<Settings id="zupath1_med_15" speed="0.80" start="50" score="5000" slowfactor="1.0" />
+<Settings id="zupath1_med_16" speed="0.85" start="40" score="5000" slowfactor="1.0" powerfreq="2500" />
+<Settings id="zupath1_med_17" speed="0.95" start="35" score="5000" slowfactor="1.0" powerfreq="2300" />
+<Settings id="zupath1_med_18" speed="1.00" start="35" score="5000" slowfactor="1.0" powerfreq="2100" />
+<Settings id="zupath1_med_19" speed="1.00" start="40" score="5000" slowfactor="1.0" powerfreq="1900" />
+<Settings id="zupath1_med_20" speed="1.05" start="45" score="5000" slowfactor="1.0" powerfreq="1700" />
+<Settings id="zupath1_med_21" speed="1.05" start="50" score="5000" slowfactor="1.0" powerfreq="1500" />
+<Settings id="zupath1_med_22" speed="1.10" start="55" score="5000" slowfactor="1.0" powerfreq="1500" />
+<Settings id="zupath1_med_23" speed="1.15" start="60" score="5000" slowfactor="1.0" powerfreq="1400" />
+<Settings id="zupath1_med_24" speed="1.20" start="65" score="5000" slowfactor="1.0" powerfreq="1300" />
+<Settings id="zupath2_med_1" speed="0.45" start="20" score="2000" />
+<Settings id="zupath2_med_2" speed="0.50" start="25" score="2500" />
+<Settings id="zupath2_med_3" speed="0.55" start="30" score="3000" />
+<Settings id="zupath2_med_4" speed="0.60" start="35" score="3500" />
+<Settings id="zupath2_med_5" speed="0.65" start="40" score="4000" />
+<Settings id="zupath2_med_6" speed="0.70" start="45" score="4500" />
+<Settings id="zupath2_med_7" speed="0.75" start="50" score="5000" />
+<Settings id="zupath2_med_8" speed="0.80" start="50" score="4500" />
+<Settings id="zupath2_med_9" speed="0.80" start="50" score="4500" slowfactor="3.5" />
+<Settings id="zupath2_med_10" speed="0.85" start="45" score="4500" slowfactor="3.5" />
+<Settings id="zupath2_med_11" speed="0.80" start="45" score="4500" slowfactor="3.0" />
+<Settings id="zupath2_med_12" speed="0.85" start="40" score="4500" slowfactor="3.0" />
+<Settings id="zupath2_med_13" speed="0.80" start="45" score="4500" slowfactor="2.5" powerfreq="2900" />
+<Settings id="zupath2_med_14" speed="0.80" start="50" score="5000" slowfactor="2.5" powerfreq="2800" />
+<Settings id="zupath2_med_15" speed="0.80" start="45" score="5000" slowfactor="2.0" powerfreq="2700" />
+<Settings id="zupath2_med_16" speed="0.80" start="50" score="5000" slowfactor="2.0" powerfreq="2600" />
+<Settings id="zupath2_med_17" speed="0.70" start="40" score="5000" slowfactor="1.0" powerfreq="2500" />
+<Settings id="zupath2_med_18" speed="0.75" start="40" score="5000" slowfactor="1.0" powerfreq="2400" />
+<Settings id="zupath2_med_19" speed="0.75" start="45" score="5000" slowfactor="1.0" powerfreq="2300" />
+<Settings id="zupath2_med_20" speed="0.80" start="45" score="5000" slowfactor="1.0" powerfreq="2200" />
+<Settings id="zupath2_med_21" speed="0.85" start="50" score="5000" slowfactor="1.0" powerfreq="2100" />
+<Settings id="zupath2_med_22" speed="0.90" start="55" score="5000" slowfactor="1.0" powerfreq="2500" />
+<Settings id="zupath2_med_23" speed="0.95" start="55" score="5000" slowfactor="1.0" powerfreq="2400" />
+<Settings id="zupath2_med_24" speed="1.00" start="60" score="5000" slowfactor="1.0" powerfreq="2300" />
+<Settings id="zupath3_med_1" speed="0.40" start="18" score="2000" />
+<Settings id="zupath3_med_2" speed="0.44" start="23" score="2500" />
+<Settings id="zupath3_med_3" speed="0.49" start="27" score="3000" />
+<Settings id="zupath3_med_4" speed="0.53" start="32" score="3500" />
+<Settings id="zupath3_med_5" speed="0.58" start="36" score="4000" />
+<Settings id="zupath3_med_6" speed="0.62" start="41" score="4500" />
+<Settings id="zupath3_med_7" speed="0.67" start="45" score="5000" />
+<Settings id="zupath3_med_8" speed="0.71" start="45" score="4500" />
+<Settings id="zupath3_med_9" speed="0.71" start="45" score="4500" slowfactor="3.5" />
+<Settings id="zupath3_med_10" speed="0.76" start="41" score="4500" slowfactor="3.5" />
+<Settings id="zupath3_med_11" speed="0.71" start="41" score="4500" slowfactor="3.0" />
+<Settings id="zupath3_med_12" speed="0.76" start="36" score="4500" slowfactor="3.0" />
+<Settings id="zupath3_med_13" speed="0.71" start="41" score="4500" slowfactor="2.5" powerfreq="2600" />
+<Settings id="zupath3_med_14" speed="0.71" start="45" score="5000" slowfactor="2.5" powerfreq="2510" />
+<Settings id="zupath3_med_15" speed="0.71" start="41" score="5000" slowfactor="2.0" powerfreq="2421" />
+<Settings id="zupath3_med_16" speed="0.71" start="45" score="5000" slowfactor="2.0" powerfreq="2331" />
+<Settings id="zupath3_med_17" speed="0.62" start="36" score="5000" slowfactor="1.0" powerfreq="2241" />
+<Settings id="zupath3_med_18" speed="0.67" start="36" score="5000" slowfactor="1.0" powerfreq="2152" />
+<Settings id="zupath3_med_19" speed="0.67" start="41" score="5000" slowfactor="1.0" powerfreq="2062" />
+<Settings id="zupath3_med_20" speed="0.71" start="41" score="5000" slowfactor="1.0" powerfreq="1972" />
+<Settings id="zupath3_med_21" speed="0.76" start="45" score="5000" slowfactor="1.0" powerfreq="1883" />
+<Settings id="zupath3_med_22" speed="0.80" start="50" score="5000" slowfactor="1.0" powerfreq="2241" />
+<Settings id="zupath3_med_23" speed="0.84" start="50" score="5000" slowfactor="1.0" powerfreq="2152" />
+<Settings id="zupath3_med_24" speed="0.89" start="54" score="5000" slowfactor="1.0" powerfreq="2062" />
+
+<!-- ZuPather Exported LevelProgression -->
+<LevelProgression
+	id="zupath1-medium"
+	settings="zupath1_med_1,zupath1_med_2,zupath1_med_3,zupath1_med_4,zupath1_med_5,zupath1_med_6,zupath1_med_7,zupath1_med_8,zupath1_med_9,zupath1_med_10,zupath1_med_11,zupath1_med_12,zupath1_med_13,zupath1_med_14,zupath1_med_15,zupath1_med_16,zupath1_med_17,zupath1_med_18,zupath1_med_19,zupath1_med_20,zupath1_med_21,zupath1_med_22,zupath1_med_23,zupath1_med_24"
+	difficulty="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
+	/>
+<LevelProgression
+	id="zupath2-medium"
+	settings="zupath2_med_1,zupath2_med_2,zupath2_med_3,zupath2_med_4,zupath2_med_5,zupath2_med_6,zupath2_med_7,zupath2_med_8,zupath2_med_9,zupath2_med_10,zupath2_med_11,zupath2_med_12,zupath2_med_13,zupath2_med_14,zupath2_med_15,zupath2_med_16,zupath2_med_17,zupath2_med_18,zupath2_med_19,zupath2_med_20,zupath2_med_21,zupath2_med_22,zupath2_med_23,zupath2_med_24"
+	difficulty="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
+	/>
+<LevelProgression
+	id="zupath3-medium"
+	settings="zupath3_med_1,zupath3_med_2,zupath3_med_3,zupath3_med_4,zupath3_med_5,zupath3_med_6,zupath3_med_7,zupath3_med_8,zupath3_med_9,zupath3_med_10,zupath3_med_11,zupath3_med_12,zupath3_med_13,zupath3_med_14,zupath3_med_15,zupath3_med_16,zupath3_med_17,zupath3_med_18,zupath3_med_19,zupath3_med_20,zupath3_med_21,zupath3_med_22,zupath3_med_23,zupath3_med_24"
+	difficulty="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
+	/>
+
+<!-- ZuPather Exported Level -->
+<Level graphics="dummy" progression="zupath1-medium" />
+
+<Level graphics="spiralc" progression="zupath1-medium" />
+<Level graphics="clawc" progression="zupath1-medium" />
+<Level graphics="riverbedc" progression="zupath1-medium" />
+<Level graphics="targetglyphc" progression="zupath1-medium" />
+<Level graphics="blackswirleyc" progression="zupath2-medium" />
+<Level graphics="turnaroundc" progression="zupath1-medium" />
+<Level graphics="longrangec" progression="zupath1-medium" />
+<Level graphics="tzompantli" progression="zupath3-medium" />
+<Level graphics="tiltspiralc" progression="zupath1-medium" />
+<Level graphics="underoverc" progression="zupath1-medium" />
+<Level graphics="warshakc" progression="zupath1-medium" />
+
+<StageProgression
+    stage1 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,tzompantli"
+    diffi1 = "lvl11,lvl12,lvl13,lvl14,lvl15,lvl16"
+	stage2 = "tiltspiralc,underoverc,warshakc"
+	diffi2 = "lvl21,lvl22,lvl23"
+	stage3 = "dmylvl"
+	diffi3 = "lvl31"
+
+	stage4 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc"
+	diffi4 = "lvl41,lvl42,lvl43,lvl44,lvl45,lvl46"
+	stage5 = "tiltspiralc,underoverc,warshakc"
+	diffi5 = "lvl51,lvl52,lvl53"
+	stage6 = "dmylvl"
+	diffi6 = "lvl61"
+
+	stage7 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
+	diffi7 = "lvl71,lvl72,lvl73,lvl74,lvl75,lvl76,lvl77"
+	stage8 = "tiltspiralc,underoverc,warshakc"
+	diffi8 = "lvl81,lvl82,lvl83"
+	stage9 = "dmylvl"
+	diffi9 = "lvl91"
+
+	stage10 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
+	diffi10 = "lvl101,lvl102,lvl103,lvl104,lvl105,lvl106,lvl107"
+	stage11 = "tiltspiralc,underoverc,warshakc"
+	diffi11 = "lvl111,lvl112,lvl113"
+	stage12 = "dmylvl"
+	diffi12 = "lvl121"
+
+	stage13 = "dmylvl"
+	diffi13 = "lvl131"	
+	/>
+	
+</Levels>

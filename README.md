@@ -74,7 +74,8 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Mandatory gatekeeper dialog executed prior to engine initialization.
   - Dynamically queries PE version resources alongside `ZuCompleluxe v0.7 Lite` metadata, `MIT License` notice, and an interactive hyperlink to [Rizky Bayuu](https://github.com/rizkybayuu).
   - Verifies presence and health of all sidecars in `modules\` with interactive checkbox toggles.
-- **1-Click Direct Installation Folder Patcher (`build_lite.bat`)**:
+- **Legacy 1-Click Batch Patcher (`build_lite.bat`) — *Deprecated***:
+  - *(Scheduled for removal in the next major release in favor of standalone **`ZuCompleluxe-lite.exe`** built via `build_app_lite.bat`.)*
   - Opens a modern Windows Explorer folder selection dialog (`builder/select_folder.ps1`) or accepts CLI arguments (`build_lite.bat /yes -d "<path>" -w 800 -h 600`).
   - Automatic UPX decompression (`builder/ensure_unpacked.py`) to create clean baseline PE.
   - Single-Backup Architecture (`modules\bak\Zuma.exe`) guaranteeing strict idempotency.
@@ -84,7 +85,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Activated exclusively when `zumatest.log` exists in the game folder; completely inert during normal play.
   - Injects virtual user profile **`DevTester`**, unlocks all 12 Adventure stages, all Gauntlet maps at **Sun God** rank, Secret Temple 5 & Door 5 ("The Void"), Middle Mouse Button instant win cheat, and custom DevTester Guide.
 - **Standalone Interactive Developer Credits (`zumacplxcredit.dll` & `.zcc`)**:
-  - Extended developer credits roll (entries 39–41) with interactive `GitHub` button opening repository URL via `ShellExecuteA`.
+  - Extended developer credits roll (entries 39–41) with interactive `GitHub` button opening [ZuCompleluxe-lite](https://github.com/rizkybayuu/ZuCompleluxe-lite) via `ShellExecuteA` in Lite Edition.
 
 - **High-Priority Sprite & Cutout Layer & Earthquake Engine (`zumapriolayer.dll` & `.zprio`)** *(New in v0.6.0.1)*:
   - Injected a 7th modular sidecar (`zumapriolayer.dll`) in Lite Edition via new executable PE code section `.zprio` (`0x60000020 [RX]`).
@@ -122,6 +123,9 @@ ZuCompleluxe-lite/
 │   ├── customres_sigs.json      # Dynamic AOB signature definitions for custom resolution
 │   ├── ensure_unpacked.py       # Ephemeral UPX decompression baseline tool
 │   ├── find_target_exe.py       # Adaptive Zuma Deluxe executable discovery
+│   ├── gen_color_tables_h.py    # Header generator from color_tables.json
+│   ├── bundle_levels.py         # Full-Game custom levels & thumbnails bundler
+│   ├── color_tables.json        # Exact RGB palette lookup tables
 │   ├── patch_assets.py          # Asset patcher (Temple 5 & Dev Help media, --lite mode)
 │   ├── patch_custommap.py       # Gauntlet Custom Map hooks (.zcm RX section)
 │   ├── patch_customres.py        # .zres RX section injection, .zdata ZTable setup & resolution AOB patching
@@ -138,12 +142,16 @@ ZuCompleluxe-lite/
 │   ├── select_folder.ps1        # Modern Windows Explorer IFileOpenDialog folder picker
 │   ├── select_folder.py         # Tkinter folder picker fallback
 │   ├── site_resolver.py         # Dynamic AOB & Capstone structural site resolver
+│   ├── toolchain_util.py        # Universal toolchain manager & DLL compile helper
+│   ├── update_level_resources.py # Automates level resource registration into .rc/.c/.h
 │   └── verify_pe.py             # Automated PE security, section, and export audit (--lite)
 ├── assets/
-│   └── patch-only/              # Engine & UI assets used by Patch-Only and as base layer
-│       ├── media/               # Menubar tile assets, outscreen.jpg, and Secret Temple 5 / DevTester media
-│       └── properties/          # User-editable UI layout configuration
-│           └── layout.xml       # Universal XML layout specification for all aspect ratios
+│   ├── patch-only/              # Engine & UI assets used by Patch-Only and as base layer
+│   │   ├── media/               # Menubar tile assets, outscreen.jpg, and Secret Temple 5 / DevTester media
+│   │   └── properties/          # User-editable UI layout configuration
+│   │       └── layout.xml       # Universal XML layout specification for all aspect ratios
+│   └── full-game/               # Turnkey Full-Game custom stage content (Lite PNG overlays)
+│       └── levels/              # Custom stages (incl. tiltspiralc, underoverc, warshakc), thumbnails & levels.xml
 ├── docs/                        # Reverse engineering audits, memory maps, and struct notes
 │   ├── blend_modes_specification.md # Complete mathematical & technical specification for 33 Affinity blend modes
 │   ├── cached_thumbnail_and_skull_rotation.md
@@ -164,7 +172,9 @@ ZuCompleluxe-lite/
 │   ├── UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md # Granular control guide for all extended and unmapped UI elements
 │   ├── ZUMA_ENGINE_MECHANICS_AND_ZUPATHER_INTEGRATION_GUIDE.md # Cross-project integration guide with ZuPather
 │   └── ZUMA_EXE_DEEP_TRACE_AND_LAYOUT_SPECIFICATION.md # Deep assembly trace of 134 native Zuma UI elements
-├── src/                         # C source files for the 8 Lite sidecar DLLs
+├── res/                         # Lite icon, manifest, embedded fonts & zucompleluxe_lite.rc
+├── src/                         # C source files for the 8 Lite sidecar DLLs & standalone GUI app
+│   ├── app/                     # Standalone C99 Win32 / Clay UI patcher frontend sources
 │   ├── zumadllchecker.dll.c     # Mandatory pre-launch gatekeeper, PE metadata reader & dependency UI
 │   ├── zumapriolayer.c / .h / .def # High-priority sprite & cutout rendering layer, earthquake bake & blend modes
 │   ├── zrh_layout.c / .h        # XML layout parser and coordinate mapping subsystem for zumareshandler
@@ -175,7 +185,8 @@ ZuCompleluxe-lite/
 │   ├── zumareshandler.dll.c     # Resolution & viewport handler, screen repositioning, asset redirection
 │   ├── zumapathattr.dll.c       # Curve engine & portal teleportation driver (zero hardcoded addresses)
 │   └── outscreen_data.h         # Embedded 160x160 brick texture for pillarbox/letterbox fill
-├── build_lite.bat               # 1-Click Direct Installation Folder Patcher & Builder (Lite Edition)
+├── build_app_lite.bat           # Standalone Native GUI App Builder (ZuCompleluxe-lite.exe)
+├── build_lite.bat               # [DEPRECATED] Legacy CLI/Batch Patcher & Builder (Lite Edition)
 ├── .gitattributes               # Line ending normalizations (*.bat eol=crlf)
 ├── .gitignore                   # Git exclusion rules
 ├── LICENSE.md                   # Legal notices and MIT license
@@ -206,10 +217,14 @@ ZuCompleluxe-lite/
 Ensure *Zuma Deluxe* (`Zuma.exe`) is completely closed and not running in the background.
 
 #### Step 2: Run the Patcher
-Navigate to your extracted patcher folder and double-click:
-- **`build_lite.bat`** for the **Lite Edition** (lightweight core engine with 6-ball colors, 3 curves, arbitrary custom resolutions, and F11 borderless fullscreen).
+Navigate to your extracted patcher folder and launch:
+- **`ZuCompleluxe-lite.exe`** for the **Lite Edition** standalone native GUI/CLI patcher (or build from source via `build_app_lite.bat`).
 
-*(Tip: If your Zuma Deluxe is installed under protected system paths like `C:\Program Files (x86)\...`, right-click `build_lite.bat` and select **"Run as administrator"**).*
+> [!WARNING]
+> **Deprecation Notice (`build_lite.bat`):**  
+> The legacy Python/batch patcher script **`build_lite.bat`** is now **Deprecated** and will likely be **removed in the next release**. Please use **`ZuCompleluxe-lite.exe`** instead.
+
+*(Tip: If your Zuma Deluxe is installed under protected system paths like `C:\Program Files (x86)\...`, right-click the executable or `build_lite.bat` and select **"Run as administrator"**).*
 
 #### Step 3: Select Your Zuma Deluxe Folder
 1. A Windows Explorer folder selection window will appear automatically.

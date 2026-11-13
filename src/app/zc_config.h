@@ -1,0 +1,104 @@
+#ifndef ZC_CONFIG_H
+#define ZC_CONFIG_H
+
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+
+#include <windows.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "zc_clay_ui.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    ZC_THEME_PREF_LIGHT = 0,
+    ZC_THEME_PREF_DARK = 1,
+    ZC_THEME_PREF_SYSTEM = 2
+} zc_theme_pref_t;
+
+typedef enum {
+    ZC_AUTO_UPDATE_DISABLED = 0,
+    ZC_AUTO_UPDATE_ASK = 1,
+    ZC_AUTO_UPDATE_SILENT = 2
+} zc_auto_update_mode_t;
+
+#define ZC_MAX_PRESETS     32
+#define ZC_PRESET_NAME_MAX 64
+
+typedef struct {
+    char name[ZC_PRESET_NAME_MAX];
+    bool full_game_mode;
+    zc_res_preset_t res_preset;
+    int custom_w;
+    int custom_h;
+    bool official_spheres;
+    bool comp_checked[ZC_COMP_COUNT];
+} zc_patch_preset_t;
+
+extern zc_theme_pref_t g_zc_theme_pref;
+extern zc_auto_update_mode_t g_zc_auto_update_mode;
+extern bool g_zc_pref_remember_config;
+extern bool g_zc_pref_auto_scroll_console;
+extern bool g_zc_pref_minimize_on_launch;
+extern bool g_zc_pref_auto_apply_preset;
+extern zc_patch_preset_t g_zc_presets[ZC_MAX_PRESETS];
+extern int g_zc_preset_count;
+extern int g_zc_active_preset;
+
+bool is_system_dark_mode(void);
+void update_window_theme_attributes(HWND hwnd, bool is_dark);
+void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark);
+void zc_config_get_file_path(bool is_lite, char *out_path, size_t sz);
+void load_zc_config(bool is_lite);
+void save_zc_config(bool is_lite);
+void apply_zc_theme_preference(HWND hwnd, zc_theme_pref_t pref);
+void toggle_zc_theme(HWND hwnd);
+
+/* Encrypted GitHub Session Cache (DPAPI) */
+bool zc_config_has_github_session(void);
+bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
+bool zc_config_set_github_session(const char *username, const char *token);
+void zc_config_clear_github_session(void);
+bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz);
+
+/* Patch Preset Management */
+int  zc_preset_create(const char *name);
+bool zc_preset_apply(int idx);
+bool zc_preset_overwrite(int idx);
+bool zc_preset_rename(int idx, const char *new_name);
+bool zc_preset_delete(int idx);
+
+/* Notifications & Safeguards (Synced with ZuPather Standard) */
+#define ZC_SAFEGUARD_COUNT 5
+
+typedef enum {
+    ZC_SAFE_COMP_CONFLICT = 0,
+    ZC_SAFE_RESTORE_ORIG  = 1,
+    ZC_SAFE_DELETE_PRESET = 2,
+    ZC_SAFE_LOWRES_OMIT   = 3,
+    ZC_SAFE_SOUND_ALERTS  = 4
+} zc_safeguard_id_t;
+
+extern bool g_zc_warn_session[ZC_SAFEGUARD_COUNT];
+extern bool g_zc_warn_perm[ZC_SAFEGUARD_COUNT];
+
+bool zc_safeguard_is_muted(int idx);
+void zc_safeguard_mute(int idx, bool mute_session, bool mute_perm, bool is_lite);
+void zc_safeguard_reset_all(bool is_lite);
+int  zc_safeguard_count_muted(void);
+const char *zc_safeguard_get_name(int idx);
+void zc_safeguard_beep(UINT beep_type);
+
+/* Settings & Preferences and Patch Presets Modals */
+void zc_show_preferences_dialog(HWND parent_hwnd);
+void zc_show_presets_dialog(HWND parent_hwnd);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ZC_CONFIG_H */

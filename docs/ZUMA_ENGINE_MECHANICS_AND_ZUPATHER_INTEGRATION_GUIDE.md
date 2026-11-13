@@ -207,7 +207,7 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
 
 1. **Local Only (User Rule 4)**: All code modifications, builds, and testing must strictly remain **100% local**. Never perform `git push`, tag updates, or release uploads without explicit user instructions.
 2. **Build Toolchain**:
-   - Compilation: Execute `build_windows.bat` in `D:\Files\Project\Reverse Engineer\ZuPather - Zuma Deluxe Path Maker`.
+   - Compilation: Execute `build_windows.bat` in `../ZuPather - Zuma Deluxe Path Maker` (relative to the workspace root).
    - Executable Target: `ZuPather.exe`.
 3. **Cross-Check with ZuCompleluxe**:
    - When modifying `layout_editor.c`, always verify that generated XML loads cleanly in `Zuma Compleluxe` without throwing XML syntax errors or misaligning UI widgets.

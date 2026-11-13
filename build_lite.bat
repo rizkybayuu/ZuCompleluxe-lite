@@ -462,7 +462,7 @@ echo -------------------------------------------------------
 set "OUT=zumacplxcredit.dll"
 set "SRC=src\zumacplxcredit.dll.c"
 set "EXPORT=ZCC_GetCreditsTable"
-set "XFLAGS="
+set "XFLAGS=-DZUCOMPLELUXE_LITE=1"
 set "LIBS="
 call builder\bootstrap.bat compile_dll
 if errorlevel 1 (

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Detailed Diagnostic Console Folder Inspection**: Automatic startup (`STARTUP`) and `Browse...` (`BROWSE`) verification logging `Zuma.exe` (`32-bit PE x86` + size in KB), all 5 core asset directories (`images\`, `properties\`, `sounds\`, `levels\`, `music\`), `.zdata/.zldr` patch signatures, backup availability, and `[READY]`/`[INVALID]` status.
   - **Active Game Process Tracking & Safeguard Controls**: Real-time `Zuma.exe` polling (`WM_TIMER`) that converts **`Launch Game`** into a red **`Quit Game`** button to terminate the running game cleanly, dims **`Patch Zuma Deluxe`** to **50% opacity**, and opens an **`Active Game Process`** confirmation dialog (**`Patch Anyway`** to terminate `Zuma.exe` and proceed, or **`Go Back`** to cancel).
   - **Non-Destructive Omitted Component Preservation**: Preserves `CompMask` checked states for Lite-omitted or `640x480`-omitted components across `Full <-> Lite <-> Full` sessions without overwriting shared configuration flags.
+- **Complete Standalone Lite Build Package & 3 New Custom Stages (`build_app_lite.bat`, `src/app/`, `res/`, `assets/full-game/levels/`)**:
+  - Synced full native standalone app builder (`build_app_lite.bat`, `src/app/`, `res/zucompleluxe_lite.rc`, builder scripts) into `ZuCompleluxe-lite` alongside 3 new playable custom stages (`tiltspiralc`, `underoverc`, `warshakc`) using `1200x675` PNG overlays while preserving Lite edition omissions (no WebP, no multi-path 4..10, and no 11/12-ball color extensions).
 - **Architectural Driver Consolidation (`zumapathattr.dll` Supersedes `zumateleport.dll`)**:
   - Consolidated the experimental portal teleportation driver (`zumateleport.dll`, first introduced in `v0.6.2`) into the unified `zumapathattr.dll` sidecar.
   - `zumapathattr.dll` now serves as ZuCompleluxe's unified curve attribute, unconstrained float32 trailer (`ZPV1`), portal teleportation, and extended multi-layer priority engine.
@@ -39,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `zumateleport.dll` (introduced in `v0.6.2`) is fully replaced and superseded by `zumapathattr.dll` in `v0.7`.
   - Upgraded pre-launch gatekeeper module registry from `zumateleport.dll` to `zumapathattr.dll`.
 
+### Deprecated
+- **Legacy Batch Patcher (`build_lite.bat`)**:
+  - Marked `build_lite.bat` as **Deprecated** in favor of standalone native `ZuCompleluxe-lite.exe` (`build_app_lite.bat`); the legacy `.bat` patcher is scheduled for removal in the next release.
+
+
 ### Fixed
 - **Pattern Scanner Signature Hardening (`zumapriolayer.c`)**:
   - Replaced `xml_draw` pattern search with caller pattern in `BallDrawer::Draw` (`8B 4D 0C 53 57 E8 ?? ?? ?? ?? 8B 4D 10 53 57 E8`), resolving `0x00405AF0` dynamically with 100% uniqueness (exact 1 match) even when the function prologue contains patch caves.
@@ -58,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Preserved `Patch-Only` resolution and component selections independently when switching between `Patch-Only` and `Full-Game` modes.
 - **Auto-Updater Path-Safe Startup Cleanup & 4-Component Semver (`ZuCompleluxe-lite.exe`)**:
   - Resolved startup update residual cleanup (`*.old`, `*_new.exe`, `*_update.zip`) against the executable directory via `GetModuleFileNameA` and upgraded `compare_semver_tags` to 4-component (`major.minor.patch.build`) parsing.
+- **Lite Sidecar Omission Integrity, GitHub Button URL & Relative Paths (`zumadllchecker.dll.c`, `zumacplxcredit.dll.c`, `build_app_lite.bat`, `build_lite.bat`, `builder/bundle_levels.py`, `src/app/zc_clay_ui.c`)**:
+  - Compiled `zumacplxcredit.dll` and `zumadllchecker.dll` cleanly with `-DZUCOMPLELUXE_LITE=1` (`v0.7`, `[OMITTED]` badges for the 4 Full-only sidecars, and in-game credits **GitHub** button opening `https://github.com/rizkybayuu/ZuCompleluxe-lite` cleanly without 404), and replaced developer-specific absolute paths with portable relative paths.
 ## [0.6.2] - 2026-11-08
 
 ### Added
