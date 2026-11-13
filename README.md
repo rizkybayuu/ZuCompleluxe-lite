@@ -140,9 +140,10 @@ ZuCompleluxe-lite/
 │   ├── site_resolver.py         # Dynamic AOB & Capstone structural site resolver
 │   └── verify_pe.py             # Automated PE security, section, and export audit (--lite)
 ├── assets/
-│   ├── media/                   # Menubar tile assets, outscreen.jpg, and Secret Temple 5 / DevTester media
-│   └── properties/              # User-editable UI layout configuration
-│       └── layout.xml           # Universal XML layout specification for all aspect ratios
+│   └── patch-only/              # Engine & UI assets used by Patch-Only and as base layer
+│       ├── media/               # Menubar tile assets, outscreen.jpg, and Secret Temple 5 / DevTester media
+│       └── properties/          # User-editable UI layout configuration
+│           └── layout.xml       # Universal XML layout specification for all aspect ratios
 ├── docs/                        # Reverse engineering audits, memory maps, and struct notes
 │   ├── blend_modes_specification.md # Complete mathematical & technical specification for 33 Affinity blend modes
 │   ├── cached_thumbnail_and_skull_rotation.md

@@ -203,9 +203,13 @@ def generate_resized_images(w, h, game_dir, out_dir=None):
                 break
 
         if v_mb_jpg and v_mb_gif:
-            assets_media = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'images')
-            if not os.path.isdir(assets_media):
-                assets_media = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'media')
+            assets_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets')
+            assets_media = next(
+                (os.path.join(assets_root, *parts)
+                 for parts in (('patch-only', 'images'), ('patch-only', 'media'), ('images',), ('media',))
+                 if os.path.isdir(os.path.join(assets_root, *parts))),
+                os.path.join(assets_root, 'patch-only', 'images')
+            )
             ensure_master_assets(assets_media)
             v_rgb = np.array(Image.open(v_mb_jpg).convert('RGB'))
             v_mask = np.array(Image.open(v_mb_gif).convert('L'))

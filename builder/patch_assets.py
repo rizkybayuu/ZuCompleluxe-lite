@@ -9,6 +9,15 @@ from PIL import Image
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLES_PATH = os.path.join(SCRIPT_DIR, 'color_tables.json')
 
+
+def get_patch_media_dir():
+    """Returns the Patch-Only media/images directory, falling back across layout variants."""
+    for parts in (('patch-only', 'images'), ('patch-only', 'media'), ('images',), ('media',)):
+        cand = os.path.join(SCRIPT_DIR, '..', 'assets', *parts)
+        if os.path.isdir(cand):
+            return cand
+    return os.path.join(SCRIPT_DIR, '..', 'assets', 'patch-only', 'images')
+
 _ATTR_RE = re.compile(r'(\w+)=("[^"]*"|[^\s/>]+)')
 
 def _image_attrs(text, image_id):
@@ -225,9 +234,7 @@ def patch_images(zuma_dir, tables, is_lite=False, sphere_mode='official'):
     if not is_lite:
         pairs = [(src.capitalize(), col.capitalize()) for col, src in EXTRA_COLOR_SOURCES]
         types = ['Accuracy', 'Backwards', 'Ball', 'Bomb', 'Light', 'Slow']
-        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
-        if not os.path.isdir(src_media):
-            src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+        src_media = get_patch_media_dir()
 
         print(f"[ASSET] Patching extra color images into: {img_dir}")
         for src_col, dst_col in pairs:
@@ -559,9 +566,7 @@ def patch_dialog_button(zuma_dir, tables):
 
 
 def patch_temple5_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
-    if not os.path.isdir(src_media):
-        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = get_patch_media_dir()
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
@@ -588,9 +593,7 @@ def patch_temple5_media(zuma_dir):
 
 
 def patch_dev_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
-    if not os.path.isdir(src_media):
-        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = get_patch_media_dir()
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
@@ -668,9 +671,7 @@ def patch_dev_media(zuma_dir):
 
 
 def patch_outscreen_media(zuma_dir):
-    src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'images')
-    if not os.path.isdir(src_media):
-        src_media = os.path.join(SCRIPT_DIR, '..', 'assets', 'media')
+    src_media = get_patch_media_dir()
     if not os.path.isdir(src_media):
         return
     img_dir = os.path.join(zuma_dir, 'images')
