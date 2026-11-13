@@ -393,7 +393,9 @@ static void **g_pImgMMBack          = NULL; /* DAT_00547e20 (IMAGE_MM_BACK) */
 static void **g_pImgGauntScreen     = NULL; /* DAT_00547ee8 (IMAGE_GAUNTSCREEN) */
 static void **g_pImgMoreGamesScreen = NULL; /* DAT_00547f94 (IMAGE_MOREGAMESSCREEN) */
 static void **g_pImgAdvBack         = NULL; /* DAT_00547f4c (IMAGE_ADVBACK) */
-static void **g_pImgAdvTemple1    = NULL; /* DAT_00547f20 (IMAGE_ADVTEMPLE1) */
+static void **g_pImgAdvTemple1      = NULL; /* DAT_00547f20 (IMAGE_ADVTEMPLE1) */
+static void **g_pImgHelpFront       = NULL; /* DAT_00548058 (IMAGE_HELP_FRONT) */
+static void **g_pImgHelpBack        = NULL; /* DAT_00548044 (IMAGE_HELP_BACK) */
 #define IMG_ADVTEMPLE1  (g_pImgAdvTemple1 ? *g_pImgAdvTemple1 : NULL)
 
 /* H1b: DDInterface::Init (3 call sites) */
@@ -466,9 +468,36 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
         void *help    = *(void **)((char *)app + 0x5F4);
         void *loading = *(void **)((char *)app + 0x5FC);
 
-        /* 1. Modal dialogs: HelpScreen (Instruction) -> strictly 4:3 cw x ch */
+        /* 1. Modal dialogs: HelpScreen (Instruction) -> adaptive backdrop (DevTester or Normal) */
         if (IsWidgetVisibleInWM(wm, help)) {
             screen_name = "HelpScreen";
+            typedef void *(__cdecl *fZTKGetHelpBackdrop)(void);
+            static fZTKGetHelpBackdrop s_fnZtkHelpBg = NULL;
+            static int s_ztk_checked = 0;
+            if (!s_ztk_checked) {
+                HMODULE hZtk = GetModuleHandleA("zumatestingkit.dll");
+                if (hZtk) {
+                    s_fnZtkHelpBg = (fZTKGetHelpBackdrop)GetProcAddress(hZtk, "ZTK_GetActiveHelpBackdrop");
+                }
+                s_ztk_checked = 1;
+            }
+            if (s_fnZtkHelpBg) {
+                bg_img = s_fnZtkHelpBg();
+            }
+            if (!bg_img) {
+                void *hf = (g_pImgHelpFront && *g_pImgHelpFront) ? *g_pImgHelpFront : NULL;
+                void *hb = (g_pImgHelpBack  && *g_pImgHelpBack)  ? *g_pImgHelpBack  : NULL;
+                if (hf && !IsBadReadPtr(hf, 0x10)) bg_img = hf;
+                if (hb && !IsBadReadPtr(hb, 0x10)) {
+                    if (!bg_img) {
+                        bg_img = hb;
+                    } else {
+                        int fw = *(int *)((char *)bg_img + 4);
+                        int bw = *(int *)((char *)hb + 4);
+                        if (bw > fw) bg_img = hb;
+                    }
+                }
+            }
         } else if (IsMoreGamesActive(app, wm)) {
             if (g_pImgMoreGamesScreen && *g_pImgMoreGamesScreen) bg_img = *g_pImgMoreGamesScreen;
             screen_name = "MoreGames";
@@ -632,12 +661,240 @@ static void *FC hk_rootgfx(void *g, void *edx, void *img)
 
 typedef struct { char *w; int off; char old; } Saved;
 
+#define MAX_WM_WIDGETS 256
+#define MAX_DLG_WIDGETS 256
+static void *g_dlg_widgets[MAX_DLG_WIDGETS];
+static int g_dlg_widget_count = 0;
+
+static int IsKnownTopLevelScreen(void *app, const void *w)
+{
+    if (!app || !w) return 0;
+    return w == *(void **)((char *)app + 0x5E4) ||
+           w == *(void **)((char *)app + 0x5E8) ||
+           w == *(void **)((char *)app + 0x5EC) ||
+           w == *(void **)((char *)app + 0x5F0) ||
+           w == *(void **)((char *)app + 0x5F4) ||
+           w == *(void **)((char *)app + 0x5F8) ||
+           w == *(void **)((char *)app + 0x5FC) ||
+           w == *(void **)((char *)app + 0x600);
+}
+
+static int IsActivePopupDialogWidget(const void *w)
+{
+    if (!w) return 0;
+    for (int i = 0; i < g_dlg_widget_count; i++) {
+        if (g_dlg_widgets[i] == w) return 1;
+    }
+    return 0;
+}
+
+static int CollectPopupDialogRoots(void *app, void **roots, int max_roots)
+{
+    if (!app || !roots || max_roots <= 0 || IsBadReadPtr(app, 0x2E8)) return 0;
+    void *head = *(void **)((char *)app + 0x2E4);
+    if (!head || IsBadReadPtr(head, 0x18)) return 0;
+    void *root = ((void **)head)[1];
+    if (!root || root == head) return 0;
+
+    void *stk[64];
+    int sp = 0;
+    int count = 0;
+    stk[sp++] = root;
+    int iter = 0;
+    while (sp > 0 && iter++ < 128) {
+        void *nd = stk[--sp];
+        if (!nd || nd == head || IsBadReadPtr(nd, 0x18)) continue;
+        if (*(unsigned char *)((char *)nd + 0x15) != 0) continue;
+
+        void *dlg = ((void **)nd)[4];
+        if (dlg && !IsBadReadPtr(dlg, 0x110) && !IsKnownTopLevelScreen(app, dlg)) {
+            int dup = 0;
+            for (int k = 0; k < count; k++) {
+                if (roots[k] == dlg) { dup = 1; break; }
+            }
+            if (!dup && count < max_roots) {
+                roots[count++] = dlg;
+            }
+        }
+
+        void *left = ((void **)nd)[0];
+        void *right = ((void **)nd)[2];
+        if (right && right != head && sp < 62) stk[sp++] = right;
+        if (left && left != head && sp < 62) stk[sp++] = left;
+    }
+    return count;
+}
+
+static void CollectAndPromotePopupDialogs(void *wm)
+{
+    g_dlg_widget_count = 0;
+    if (!wm || IsBadReadPtr(wm, 0x38)) return;
+
+    void **app_ptr = GetAppPtr();
+    void *app = *(void **)((char *)wm + 0x0C);
+    if (!app && app_ptr) app = *app_ptr;
+    if (!app) return;
+
+    void *roots[32];
+    int n_roots = CollectPopupDialogRoots(app, roots, 32);
+    if (n_roots == 0) return;
+
+    unsigned *sent = *(unsigned **)((char *)wm + 0x34);
+    if (!sent || IsBadReadPtr(sent, 8)) return;
+
+    unsigned *nodes[MAX_WM_WIDGETS];
+    void *widgets[MAX_WM_WIDGETS];
+    unsigned char is_dlg[MAX_WM_WIDGETS];
+    unsigned char is_root[MAX_WM_WIDGETS];
+    int nw = 0;
+
+    unsigned *nd = (unsigned *)sent[0];
+    while (nd && nd != sent && nw < MAX_WM_WIDGETS) {
+        if (IsBadReadPtr(nd, 12)) break;
+        nodes[nw] = nd;
+        widgets[nw] = (void *)nd[2];
+        is_dlg[nw] = 0;
+        is_root[nw] = 0;
+        nw++;
+        nd = (unsigned *)nd[0];
+    }
+    int truncated = (nd != sent);
+    if (nw == 0) return;
+
+    void *help = !IsBadReadPtr(app, 0x5F8) ? *(void **)((char *)app + 0x5F4) : NULL;
+    int help_idx = -1;
+    if (help) {
+        for (int i = 0; i < nw; i++) {
+            if (widgets[i] == help && !IsBadReadPtr(widgets[i], 0x20) && ((char *)widgets[i])[0x19] != 0) {
+                help_idx = i;
+                break;
+            }
+        }
+    }
+
+    for (int i = 0; i < nw; i++) {
+        if (!widgets[i] || IsKnownTopLevelScreen(app, widgets[i])) continue;
+        /* HelpScreen covers earlier dialogs (e.g. Options -> Help): never promote covered dialogs over HelpScreen. */
+        if (help_idx >= 0 && i < help_idx) continue;
+        for (int r = 0; r < n_roots; r++) {
+            if (widgets[i] == roots[r]) {
+                is_root[i] = 1;
+                is_dlg[i] = 1;
+                break;
+            }
+        }
+    }
+
+    for (int pass = 0; pass < 4; pass++) {
+        int changed = 0;
+        for (int i = 0; i < nw; i++) {
+            if (!is_dlg[i]) continue;
+            char *p = (char *)widgets[i];
+            size_t max_off = 0;
+            if (is_root[i]) {
+                if (!IsBadReadPtr(p, 0x14C)) max_off = 0x148;
+                else if (!IsBadReadPtr(p, 0x110)) max_off = 0x10C;
+            } else {
+                if (!IsBadReadPtr(p, 0x6C)) max_off = 0x68;
+            }
+            for (size_t off = 0x5C; off <= max_off; off += 4) {
+                void *cand = *(void **)(p + off);
+                if (!cand || cand == p) continue;
+                for (int j = 0; j < nw; j++) {
+                    if (help_idx >= 0 && j <= help_idx) continue;
+                    if (!is_dlg[j] && widgets[j] == cand && !IsKnownTopLevelScreen(app, cand)) {
+                        is_dlg[j] = 1;
+                        changed = 1;
+                    }
+                }
+            }
+            for (int j = 0; j < nw; j++) {
+                if (help_idx >= 0 && j <= help_idx) continue;
+                if (is_dlg[j] || !widgets[j] || IsKnownTopLevelScreen(app, widgets[j])) continue;
+                char *w = (char *)widgets[j];
+                if (IsBadReadPtr(w, 0xC8)) continue;
+                for (size_t off = 0x58; off <= 0xC4; off += 4) {
+                    uintptr_t ptr = *(uintptr_t *)(w + off);
+                    if (ptr == (uintptr_t)p || ptr == (uintptr_t)(p + 0x58) ||
+                        (is_root[i] && (ptr == (uintptr_t)(p + 0x114) || ptr == (uintptr_t)(p + 0x118)))) {
+                        is_dlg[j] = 1;
+                        changed = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!changed) break;
+    }
+
+    for (int i = 0; i < nw; i++) {
+        if (is_dlg[i] && g_dlg_widget_count < MAX_DLG_WIDGETS) {
+            g_dlg_widgets[g_dlg_widget_count++] = widgets[i];
+        }
+    }
+
+    if (!truncated && g_dlg_widget_count > 0 && nw > 1) {
+        unsigned *ordered[MAX_WM_WIDGETS];
+        int no = 0;
+        for (int i = 0; i < nw; i++) {
+            if (!is_dlg[i]) ordered[no++] = nodes[i];
+        }
+        for (int i = 0; i < nw; i++) {
+            if (is_dlg[i]) ordered[no++] = nodes[i];
+        }
+        if (no == nw && memcmp(ordered, nodes, (size_t)nw * sizeof(unsigned *)) != 0) {
+            ordered[0][1] = (unsigned)sent;
+            ordered[nw - 1][0] = (unsigned)sent;
+            sent[0] = (unsigned)ordered[0];
+            sent[1] = (unsigned)ordered[nw - 1];
+            for (int i = 0; i < nw; i++) {
+                if (i > 0) ordered[i][1] = (unsigned)ordered[i - 1];
+                if (i + 1 < nw) ordered[i][0] = (unsigned)ordered[i + 1];
+            }
+        }
+    }
+}
+
+static void FC hk_draw_widget_proxy(void *w, void *g)
+{
+    if (!w) return;
+    typedef void (THISCALL *fWidgetDraw)(void *this, void *g);
+    void **vt = *(void ***)w;
+    fWidgetDraw fnDraw = vt ? (fWidgetDraw)vt[0x40 / sizeof(void *)] : NULL;
+    if (!fnDraw) return;
+
+    if (g && IsActivePopupDialogWidget(w)) {
+        int saved_clip[4];
+        memcpy(saved_clip, (char *)g + 0x10, sizeof(saved_clip));
+        int full_w = g_W > 0 ? g_W : TARGET_W;
+        int full_h = g_H > 0 ? g_H : TARGET_H;
+        void *img = *(void **)((char *)g + 4);
+        if (img && !IsBadReadPtr(img, 0x0C)) {
+            int iw = *(int *)((char *)img + 4);
+            int ih = *(int *)((char *)img + 8);
+            if (iw > 0 && ih > 0) {
+                full_w = iw;
+                full_h = ih;
+            }
+        }
+        *(int *)((char *)g + 0x10) = 0;
+        *(int *)((char *)g + 0x14) = 0;
+        *(int *)((char *)g + 0x18) = full_w;
+        *(int *)((char *)g + 0x1C) = full_h;
+        fnDraw(w, g);
+        memcpy((char *)g + 0x10, saved_clip, sizeof(saved_clip));
+        return;
+    }
+
+    fnDraw(w, g);
+}
+
 static int Unclip(void *wm, Saved *sv, int max)
 {
     unsigned *sent = *(unsigned **)((char *)wm + 0x34), *nd;
     int n = 0, guard = 0;
     if (!sent) return 0;
-    for (nd = (unsigned *)sent[0]; nd && nd != sent && guard < 64; nd = (unsigned *)nd[0], guard++) {
+    for (nd = (unsigned *)sent[0]; nd && nd != sent && guard < MAX_WM_WIDGETS; nd = (unsigned *)nd[0], guard++) {
         char *w = *(char **)(nd + 2);
         if (!w) continue;
         /* 1. Ensure all visible widgets (w[0x19]) are marked dirty (w[0x18] = 1)
@@ -696,13 +953,15 @@ static unsigned char FC hk_drawscreen(void *wm, void *edx)
         }
     }
 
-    Saved sv[64];
+    static Saved sv[512];
     int n = 0, i;
     unsigned char r;
     (void)edx;
-    n = Unclip(wm, sv, 64);
+    CollectAndPromotePopupDialogs(wm);
+    n = Unclip(wm, sv, 512);
     r = ((fDrawScreen)P->drawscreen)(wm, 0);
     for (i = 0; i < n; i++) sv[i].w[sv[i].off] = sv[i].old;
+    g_dlg_widget_count = 0;
 
     static int s_done_thumb_gen = 0;
     static int s_frame_count = 0;
@@ -1437,22 +1696,6 @@ struct AdventureDoor {
     int   mY2;       // +0x18
 };
 
-static const struct { int x1, y1, x2, y2; } s_default_adv_doors[13] = {
-    { 226, 300, 256, 361 }, /* Door 0 */
-    { 296, 270, 327, 364 }, /* Door 1 */
-    { 366, 300, 398, 360 }, /* Door 2 */
-    {   0, 164,  56, 218 }, /* Door 3 */
-    {  69, 159, 116, 201 }, /* Door 4 */
-    { 120, 155, 167, 188 }, /* Door 5 */
-    { 452, 154, 462, 188 }, /* Door 6 */
-    { 509, 154, 521, 192 }, /* Door 7 */
-    { 568, 154, 584, 196 }, /* Door 8 */
-    { 220,  35, 248,  86 }, /* Door 9 */
-    { 291,  35, 324,  86 }, /* Door 10 */
-    { 369,  35, 408,  85 }, /* Door 11 */
-    { 291, 176, 323, 201 }  /* Door 12 */
-};
-
 static void PopulateAdventureDoors(void *this) {
     if (!this) return;
     struct AdventureDoor *d = (struct AdventureDoor *)((char *)this + 0x68);
@@ -1553,6 +1796,29 @@ static void THISCALL hk_DrawGauntletScreenBack(void *g, void *img, int x, int y)
 static void THISCALL hk_DrawMoreGamesScreenBack(void *g, void *img, int x, int y) {
     (void)x; (void)y;
     DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
+}
+
+static void THISCALL hk_DrawHelpScreenFront(void *g, void *img, int x, int y) {
+    (void)x; (void)y;
+    DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
+}
+
+static void THISCALL hk_DrawHelpScreenBack(void *g, void *img, int x, int y) {
+    if (!g || !img) return;
+    EnsureGraphicsFns();
+    if (!g_pfnDrawImage) return;
+
+    int W = g_W > 0 ? g_W : TARGET_W;
+    int H = g_H > 0 ? g_H : TARGET_H;
+    int xo = 0, yo = 0, cw = W, ch = H;
+    Offsets(W, H, &xo, &yo, &cw, &ch);
+
+    int img_w = *(int *)((char *)img + 4);
+    if (img_w > cw) {
+        DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
+        return;
+    }
+    g_pfnDrawImage(g, img, x, y);
 }
 
 static void DrawBoundedSkyTiledRange(void *g, void *img, int x, int y, int local_min_x, int local_max_x) {
@@ -2301,24 +2567,60 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
     }
 }
 
+static void GetActiveScreenOrigin(int W, int H, int *out_xo, int *out_yo) {
+    void **app_ptr = GetAppPtr();
+    void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
+    void *board = app ? *(void **)((char *)app + 0x5E4) : NULL;
+    void *help = app ? *(void **)((char *)app + 0x5F4) : NULL;
+    void *credits = app ? *(void **)((char *)app + 0x600) : NULL;
+
+    if ((board != NULL && help == NULL) || credits != NULL) {
+        if (out_xo) *out_xo = 0;
+        if (out_yo) *out_yo = 0;
+    } else {
+        int xo = 0, yo = 0;
+        Offsets(W, H, &xo, &yo, NULL, NULL);
+        if (out_xo) *out_xo = xo;
+        if (out_yo) *out_yo = yo;
+    }
+}
+
+static BYTE ClampPushInt8(int val, const char *name) {
+    if (val < 0) {
+        LogF("[HELP_LAYOUT][WARN] %s clamped from %d to 0", name, val);
+        return 0;
+    }
+    if (val > 127) {
+        LogF("[HELP_LAYOUT][WARN] %s clamped from %d to 127", name, val);
+        return 127;
+    }
+    return (BYTE)val;
+}
+
+static DWORD FloatToDwordBits(float f) {
+    DWORD dw = 0;
+    memcpy(&dw, &f, sizeof(dw));
+    return dw;
+}
+
 static fWidgetResize g_orig_DialogVirtualResize = NULL;
 static void THISCALL hk_dialog_virtual_resize(void *this, int x, int y, int w, int h) {
     if (this && *(int *)((char *)this + 0x100) == 999) {
         int W = g_W > 0 ? g_W : TARGET_W;
         int H = g_H > 0 ? g_H : TARGET_H;
-        void **app_ptr = GetAppPtr();
-        void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
-        void *board = app ? *(void **)((char *)app + 0x5E4) : NULL;
-        void *help = app ? *(void **)((char *)app + 0x5F4) : NULL;
+        int xo = 0, yo = 0;
+        GetActiveScreenOrigin(W, H, &xo, &yo);
 
-        if (board != NULL && help == NULL) {
-            x = (W - w) / 2;
-            y = (H - h) / 2;
-        } else {
-            x = (W - w) / 2;
-            y = (H - h) / 2;
+        x = (W - w) / 2 - xo;
+        y = (H - h) / 2 - yo;
+        if (w > 0 && w <= W) {
+            if (x + xo < 0) x = -xo;
+            if (x + xo + w > W) x = W - w - xo;
         }
-        if (y < g_layout.dev_dialog_min_top) y = g_layout.dev_dialog_min_top;
+        int raw_min_top = (g_layout.dev_dialog_min_top != ZRH_COORD_AUTO) ? g_layout.dev_dialog_min_top : 14;
+        int min_top = raw_min_top - yo;
+        if (h > 0 && h <= H && y + yo + h > H) y = H - h - yo;
+        if (y < min_top) y = min_top;
     }
     if (g_orig_DialogVirtualResize) {
         g_orig_DialogVirtualResize(this, x, y, w, h);
@@ -2333,9 +2635,18 @@ static void THISCALL hk_setup_dialog_resize(void *this, int x, int y, int w, int
     int H = g_H > 0 ? g_H : TARGET_H;
 
     if (w > 0 && h > 0) {
-        x = (W - w) / 2;
-        y = (H - h) / 2;
-        if (y < g_layout.dialog_min_top) y = g_layout.dialog_min_top;
+        int xo = 0, yo = 0;
+        GetActiveScreenOrigin(W, H, &xo, &yo);
+        x = (W - w) / 2 - xo;
+        y = (H - h) / 2 - yo;
+        if (w <= W) {
+            if (x + xo < 0) x = -xo;
+            if (x + xo + w > W) x = W - w - xo;
+        }
+        int raw_min_top = (g_layout.dialog_min_top != ZRH_COORD_AUTO) ? g_layout.dialog_min_top : 14;
+        int min_top = raw_min_top - yo;
+        if (h <= H && y + yo + h > H) y = H - h - yo;
+        if (y < min_top) y = min_top;
     }
     void **vt = *(void ***)this;
     fWidgetResize resize = (fWidgetResize)vt[0x34 / 4];
@@ -2356,6 +2667,18 @@ static void THISCALL hk_loading_screen_resize(void *this, int x, int y, int w, i
 }
 
 static fWidgetResize g_orig_HelpResize = NULL;
+
+typedef void (THISCALL *fBoardMouseDown)(void *this, int x, int y, int btnCount);
+static fBoardMouseDown g_orig_BoardMouseDown = NULL;
+
+static void THISCALL hk_board_mousedown(void *this, int x, int y, int btnCount) {
+    void **app_ptr = GetAppPtr();
+    void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
+    if (app && !IsBadReadPtr(app, 0x5F8) && *(void **)((char *)app + 0x5F4) != NULL) {
+        return;
+    }
+    if (g_orig_BoardMouseDown) g_orig_BoardMouseDown(this, x, y, btnCount);
+}
 
 typedef void (*fDrawCheckbox)(void *g, void *text, void *cb);
 static fDrawCheckbox g_orig_DrawCheckbox = NULL;
@@ -2385,25 +2708,74 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
 
-    int xo = ZRES_Api.off[0];
-    int yo = ZRES_Api.off[1];
-    int hx = (W - 640) / 2 - xo;
-    int hy = (H - 480) / 2 - yo;
-    if (hx < 0) hx = 0;
-    if (hy < 0) hy = 0;
+    int xo = 0, yo = 0, cw = W, ch = H;
+    Offsets(W, H, &xo, &yo, &cw, &ch);
+    float s = (float)ch / 480.0f;
 
+    /* HelpScreen renders in the centered 4:3 region (WidgetManager applies ZRES_Api.off). */
     if (g_orig_HelpResize) {
-        g_orig_HelpResize(this, hx, hy, 640, 480);
+        g_orig_HelpResize(this, 0, 0, cw, ch);
     }
 
-    /* w4 (+0x6C) is the background stone backing widget (0x4343e0).
-     * In vanilla Zuma, HelpScreen::Resize never resizes w4, leaving it at (0, 0).
-     * We must resize w4 to (hx, hy, 640, 480) so IMAGE_HELP_BACK aligns
-     * perfectly under IMAGE_HELP_FRONT and the quadrants! */
+    /* Resize w4 (+0x6C) background backing to full 4:3 content frame */
     void *w4 = *(void **)((char *)this + 0x6C);
     if (w4) {
         void **vt = *(void ***)w4;
-        ((fWidgetResize)vt[0x34 / 4])(w4, hx, hy, 640, 480);
+        ((fWidgetResize)vt[0x34 / 4])(w4, 0, 0, cw, ch);
+    }
+
+    /* Align tutorial child widgets w1 (+0x60), w2 (+0x64), w3 (+0x68) with scaled helpfront cutouts */
+    void *w1 = *(void **)((char *)this + 0x60);
+    if (w1) {
+        void **vt = *(void ***)w1;
+        ((fWidgetResize)vt[0x34 / 4])(w1,
+            (int)(10.0f * s + 0.5f), (int)(25.0f * s + 0.5f),
+            (int)(305.0f * s + 0.5f), (int)(220.0f * s + 0.5f));
+    }
+
+    void *w2 = *(void **)((char *)this + 0x64);
+    if (w2) {
+        void **vt = *(void ***)w2;
+        ((fWidgetResize)vt[0x34 / 4])(w2,
+            (int)(325.0f * s + 0.5f), (int)(25.0f * s + 0.5f),
+            (int)(305.0f * s + 0.5f), (int)(220.0f * s + 0.5f));
+    }
+
+    void *w3 = *(void **)((char *)this + 0x68);
+    if (w3) {
+        void **vt = *(void ***)w3;
+        ((fWidgetResize)vt[0x34 / 4])(w3,
+            (int)(10.0f * s + 0.5f), (int)(255.0f * s + 0.5f),
+            (int)(620.0f * s + 0.5f), (int)(160.0f * s + 0.5f));
+    }
+
+    /* Position Done button (+0x74) using pre-scaled layout coordinates (vanilla: mHeight - btnH + 5) */
+    void *done_btn = *(void **)((char *)this + 0x74);
+    int done_y = ch - 48 + 5;
+    if (done_btn) {
+        int btnH = *(int *)((char *)done_btn + 0x14);
+        if (btnH <= 0) btnH = 48;
+        int btnW = (g_layout.help_done_btn_w != ZRH_COORD_AUTO && g_layout.help_done_btn_w > 0)
+                   ? g_layout.help_done_btn_w : (int)(150.0f * s + 0.5f);
+        int btnX = (g_layout.help_done_btn_x != ZRH_COORD_AUTO && g_layout.help_done_btn_x >= 0)
+                   ? g_layout.help_done_btn_x : (cw - btnW - (int)(10.0f * s + 0.5f));
+        done_y = (g_layout.help_done_btn_y != ZRH_COORD_AUTO && g_layout.help_done_btn_y >= 0)
+                 ? g_layout.help_done_btn_y : (ch - btnH + 5);
+        void **vt = *(void ***)done_btn;
+        ((fWidgetResize)vt[0x34 / 4])(done_btn, btnX, done_y, btnW, btnH);
+    }
+
+    /* Position "Don't show this screen at startup" checkbox (+0x70) */
+    void *cb = *(void **)((char *)this + 0x70);
+    if (cb) {
+        int cbW = *(int *)((char *)cb + 0x10);
+        int cbH = *(int *)((char *)cb + 0x14);
+        int cbX = (g_layout.help_checkbox_x != ZRH_COORD_AUTO && g_layout.help_checkbox_x >= 0)
+                  ? g_layout.help_checkbox_x : (int)(14.0f * s + 0.5f);
+        int cbY = (g_layout.help_checkbox_y != ZRH_COORD_AUTO && g_layout.help_checkbox_y >= 0)
+                  ? g_layout.help_checkbox_y : done_y;
+        void **vt = *(void ***)cb;
+        ((fWidgetResize)vt[0x34 / 4])(cb, cbX, cbY, cbW, cbH);
     }
 }
 
@@ -3779,12 +4151,36 @@ static void ApplyUIPatches(void) {
         LogF("[ResHandler] Hooked Dialog VTable Slot @ %p -> %p (targeting ZTK Dialog 999)", pDialogVTableSlot, hk_dialog_virtual_resize);
     }
 
+    /* 9m-clip. Unclipped Rendering Over Outscreen for Popup DialogBoxes & Controls */
+    static int s_draw_widget_hooked = 0;
+    if (!s_draw_widget_hooked) {
+        int patched_sites = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            void *pWidgetDrawCall = FindPattern("8B 06 8D 4D 8C 51 8B CE FF 50 40 8B 56 0C 8B 46 08 F7 DA");
+            if (!pWidgetDrawCall) break;
+            unsigned char *p = (unsigned char *)pWidgetDrawCall;
+            DWORD old_prot;
+            VirtualProtect(p, 11, PAGE_EXECUTE_READWRITE, &old_prot);
+            p[0] = 0x8D; p[1] = 0x55; p[2] = 0x8C; /* lea edx, [ebp-0x74] */
+            p[3] = 0x8B; p[4] = 0xCE;             /* mov ecx, esi */
+            p[5] = 0xE8;                          /* call hk_draw_widget_proxy */
+            *(int *)(p + 6) = (int)((uintptr_t)hk_draw_widget_proxy - ((uintptr_t)p + 10));
+            p[10] = 0x90;                         /* nop */
+            VirtualProtect(p, 11, old_prot, &old_prot);
+            LogF("[ZRES] Hooked DrawScreen Widget::Draw[%d] @ %p -> %p", pass, p, hk_draw_widget_proxy);
+            patched_sites++;
+        }
+        if (patched_sites > 0) s_draw_widget_hooked = 1;
+    }
+
     /* 9m2. Checkbox & Slider Track Text Alignment Hook (OptionsDialog & HelpScreen Checkboxes) */
     void *pDrawCheckboxEntry = FindPattern("55 8B EC 83 EC 14 8B 45 10 8B 50 08");
     if (pDrawCheckboxEntry) {
         g_orig_DrawCheckbox = (fDrawCheckbox)pDrawCheckboxEntry;
 
-        /* Note: pCallCbHelp is left unhooked because HelpScreen is centered directly via hk_help_resize */
+        /* Hook HelpScreen::Draw checkbox text call so g->mTransX (xo) cancels out cleanly */
+        void *pCallCbHelp = FindPattern("8B 47 70 50 8D 4D C8 51 56 C7 45 FC 00 00 00 00 E8 ?? ?? ?? ?? 8B 45 E0 83 C4 0C");
+        if (pCallCbHelp) VerifyAndPatchCall((char *)pCallCbHelp + 16, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxHelp");
 
         void *pCallCbFull = FindPattern("D8 51 57 C7 45 FC 02 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 83 C4 0C");
         if (pCallCbFull) VerifyAndPatchCall((char *)pCallCbFull + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxFullscreen");
@@ -3811,80 +4207,202 @@ static void ApplyUIPatches(void) {
         }
     }
 
-    /* 9o. HelpScreen Background Image Draw Position (IMAGE_HELP_BACK @ 0x434440) */
-    void *pHelpBack = FindPattern("8B 4D 08 6A 33 6A 0B 50");
-    if (pHelpBack && g_layout.help_back_x != ZRH_COORD_AUTO && g_layout.help_back_y != ZRH_COORD_AUTO) {
-        int raw_y = SY_VAL(g_layout.help_back_y);
-        int raw_x = SX_VAL(g_layout.help_back_x);
-        if (raw_y > 127) LogF("[HELP_LAYOUT][WARN] HelpBackY clamped from %d to 127!", raw_y);
-        if (raw_x > 127) LogF("[HELP_LAYOUT][WARN] HelpBackX clamped from %d to 127!", raw_x);
-        BYTE new_y = (BYTE)(raw_y > 127 ? 127 : raw_y);
-        BYTE new_x = (BYTE)(raw_x > 127 ? 127 : raw_x);
-        VerifyAndPatchByte((char *)pHelpBack + 4, 0x33, new_y, "HelpBackY");
-        VerifyAndPatchByte((char *)pHelpBack + 6, 0x0B, new_x, "HelpBackX");
+    /* 9n2. Guard Board::MouseDown while HelpScreen is active (prevents premature unpause desync) */
+    void *pBoardMouseDown = FindPattern("55 8B EC 8B 45 08 53 8B 5D 0C 56 57 8B 7D 10 57 53 50 8B F1 E8 ?? ?? ?? ?? 8B 86 CC 00 00 00 85 C0 74 12 6A 00 6A 00");
+    if (pBoardMouseDown) {
+        void *slot = FindVTableSlot(pBoardMouseDown);
+        if (slot) {
+            g_orig_BoardMouseDown = (fBoardMouseDown)pBoardMouseDown;
+            DWORD old_prot;
+            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
+            *(DWORD *)slot = (DWORD)hk_board_mousedown;
+            VirtualProtect(slot, 4, old_prot, &old_prot);
+            LogF("[ZRES] Hooked Board::MouseDown @ %p -> %p (orig=%p)", slot, hk_board_mousedown, g_orig_BoardMouseDown);
+        }
     }
 
-    /* 9p. HelpScreen Lower Compartments & Tutorial Ball Dynamic Positions (0x437780 & 0x436030) */
-    float h_sx = scale;
-    float h_sy = scale;
+    /* 9o. HelpScreen Background Image Draw & Centering (IMAGE_HELP_FRONT @ 0x437c80, IMAGE_HELP_BACK @ 0x434440)
+     * NOTE: g_layout.help_* fields are already pre-scaled in properties/layout.xml. Do NOT multiply by scale again. */
+    void *pHelpFrontCall = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8");
+    if (pHelpFrontCall) {
+        g_pImgHelpFront = *(void ***)((char *)pHelpFrontCall + 10);
+        VerifyAndPatchCall((char *)pHelpFrontCall + 21, NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+    } else {
+        void *pHelpFrontJump = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 90 90");
+        if (pHelpFrontJump) {
+            char *cave_r = ((char *)pHelpFrontJump + 9) + 5 + *(int *)((char *)pHelpFrontJump + 10);
+            if (!IsBadReadPtr(cave_r, 96)) {
+                for (int off = 0; off < 80; off++) {
+                    unsigned char *b = (unsigned char *)(cave_r + off);
+                    if (b[0] == 0xA1 && b[5] == 0x6A && b[6] == 0x00 && b[7] == 0x6A && b[8] == 0x00 &&
+                        b[9] == 0x50 && b[10] == 0x8B && b[11] == 0xCE && b[12] == 0xE8) {
+                        g_pImgHelpFront = *(void ***)(b + 1);
+                        VerifyAndPatchCall((char *)(b + 12), NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
+    void *pHelpBack = FindPattern("8B 4D 08 6A 33 6A 0B 50");
+    if (pHelpBack) {
+        if (*((unsigned char *)pHelpBack - 5) == 0xA1) {
+            g_pImgHelpBack = *(void ***)((char *)pHelpBack - 4);
+        }
+        if (g_layout.help_back_x != ZRH_COORD_AUTO && g_layout.help_back_y != ZRH_COORD_AUTO) {
+            BYTE new_y = ClampPushInt8(g_layout.help_back_y, "HelpBackY");
+            BYTE new_x = ClampPushInt8(g_layout.help_back_x, "HelpBackX");
+            VerifyAndPatchByte((char *)pHelpBack + 4, 0x33, new_y, "HelpBackY");
+            VerifyAndPatchByte((char *)pHelpBack + 6, 0x0B, new_x, "HelpBackX");
+        }
+        VerifyAndPatchCall((char *)pHelpBack + 8, NULL, (void *)hk_DrawHelpScreenBack, "HelpScreenBackDrawImage");
+    }
+
+    /* 9p. HelpScreen Compartments & Tutorial Dynamic Positions (w1 @ 0x436030/0x437210, w2 @ 0x433ee0/0x437580, w3 @ 0x437780) */
     /* Skull Pos @ 0x4377D5 & 0x4377E7 (6A 14 6A 41) */
     void *pSkull1 = FindPattern("6A 14 6A 41 51 8B CE E8");
     if (pSkull1 && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSkull1 + 1, 0x14, (BYTE)((float)g_layout.help_skull_y * h_sy + 0.5f), "HelpSkullY");
-        VerifyAndPatchByte((char *)pSkull1 + 3, 0x41, (BYTE)((float)g_layout.help_skull_x * h_sx + 0.5f), "HelpSkullX");
+        VerifyAndPatchByte((char *)pSkull1 + 1, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullY"), "HelpSkullY");
+        VerifyAndPatchByte((char *)pSkull1 + 3, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullX"), "HelpSkullX");
     }
     void *pSkullCover = FindPattern("6A 00 6A 14 6A 41 52 8B CE E8");
     if (pSkullCover && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSkullCover + 3, 0x14, (BYTE)((float)g_layout.help_skull_y * h_sy + 0.5f), "HelpSkullCoverY");
-        VerifyAndPatchByte((char *)pSkullCover + 5, 0x41, (BYTE)((float)g_layout.help_skull_x * h_sx + 0.5f), "HelpSkullCoverX");
+        VerifyAndPatchByte((char *)pSkullCover + 3, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullCoverY"), "HelpSkullCoverY");
+        VerifyAndPatchByte((char *)pSkullCover + 5, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullCoverX"), "HelpSkullCoverX");
     }
 
     /* Coin Pos @ 0x4378B5 (6A 2D 68 1A 01 00 00) */
     void *pCoinPos = FindPattern("6A 2D 68 1A 01 00 00 52 E8");
     if (pCoinPos && g_layout.help_coin_x != ZRH_COORD_AUTO && g_layout.help_coin_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pCoinPos + 1, 0x2D, (BYTE)((float)g_layout.help_coin_y * h_sy + 0.5f), "HelpCoinY");
-        VerifyAndPatchDword((char *)pCoinPos + 3, 282, (DWORD)((float)g_layout.help_coin_x * h_sx + 0.5f), "HelpCoinX");
+        VerifyAndPatchByte((char *)pCoinPos + 1, 0x2D, ClampPushInt8(g_layout.help_coin_y, "HelpCoinY"), "HelpCoinY");
+        VerifyAndPatchDword((char *)pCoinPos + 3, 282, (DWORD)g_layout.help_coin_x, "HelpCoinX");
     }
 
     /* Swap Frog Pos @ 0x437961 (6A 41 68 F4 01 00 00) */
     void *pFrogPos = FindPattern("6A 41 68 F4 01 00 00 E8 ?? ?? ?? ?? 8B 4F 58 56");
     if (pFrogPos && g_layout.help_frog_x != ZRH_COORD_AUTO && g_layout.help_frog_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pFrogPos + 1, 0x41, (BYTE)((float)g_layout.help_frog_y * h_sy + 0.5f), "HelpSwapFrogY");
-        VerifyAndPatchDword((char *)pFrogPos + 3, 500, (DWORD)((float)g_layout.help_frog_x * h_sx + 0.5f), "HelpSwapFrogX");
+        VerifyAndPatchByte((char *)pFrogPos + 1, 0x41, ClampPushInt8(g_layout.help_frog_y, "HelpSwapFrogY"), "HelpSwapFrogY");
+        VerifyAndPatchDword((char *)pFrogPos + 3, 500, (DWORD)g_layout.help_frog_x, "HelpSwapFrogX");
     }
 
     /* Swap Click Text @ 0x437A07 (6A 37 68 30 02 00 00) */
     void *pSwapClick = FindPattern("6A 37 68 30 02 00 00 8D 55 A8 52 8B CE");
     if (pSwapClick && g_layout.help_swap_click_x != ZRH_COORD_AUTO && g_layout.help_swap_click_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSwapClick + 1, 0x37, (BYTE)((float)g_layout.help_swap_click_y * h_sy + 0.5f), "HelpSwapClickY");
-        VerifyAndPatchDword((char *)pSwapClick + 3, 560, (DWORD)((float)g_layout.help_swap_click_x * h_sx + 0.5f), "HelpSwapClickX");
+        VerifyAndPatchByte((char *)pSwapClick + 1, 0x37, ClampPushInt8(g_layout.help_swap_click_y, "HelpSwapClickY"), "HelpSwapClickY");
+        VerifyAndPatchDword((char *)pSwapClick + 3, 560, (DWORD)g_layout.help_swap_click_x, "HelpSwapClickX");
     }
     /* Swap Mouse Icon @ 0x437A50 (6A 3C 68 44 02 00 00) */
     void *pSwapMouse = FindPattern("6A 3C 68 44 02 00 00 52 8B CE");
     if (pSwapMouse && g_layout.help_swap_mouse_x != ZRH_COORD_AUTO && g_layout.help_swap_mouse_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSwapMouse + 1, 0x3C, (BYTE)((float)g_layout.help_swap_mouse_y * h_sy + 0.5f), "HelpSwapMouseY");
-        VerifyAndPatchDword((char *)pSwapMouse + 3, 580, (DWORD)((float)g_layout.help_swap_mouse_x * h_sx + 0.5f), "HelpSwapMouseX");
+        VerifyAndPatchByte((char *)pSwapMouse + 1, 0x3C, ClampPushInt8(g_layout.help_swap_mouse_y, "HelpSwapMouseY"), "HelpSwapMouseY");
+        VerifyAndPatchDword((char *)pSwapMouse + 3, 580, (DWORD)g_layout.help_swap_mouse_x, "HelpSwapMouseX");
     }
 
     /* Widget1 Yellow Ball Target @ 0x4360F9 (C7 46 60 A0 00 00 00) */
     void *pW1BallTarget = FindPattern("C7 46 60 A0 00 00 00 8B 4E 60 C7 46 5C F0 00 00 00");
     if (pW1BallTarget && g_layout.help_ball_target_x != ZRH_COORD_AUTO && g_layout.help_ball_target_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW1BallTarget + 3, 160, (DWORD)((float)g_layout.help_ball_target_y * h_sy + 0.5f), "HelpW1BallTargetY");
-        VerifyAndPatchDword((char *)pW1BallTarget + 13, 240, (DWORD)((float)g_layout.help_ball_target_x * h_sx + 0.5f), "HelpW1BallTargetX");
+        VerifyAndPatchDword((char *)pW1BallTarget + 3, 160, (DWORD)g_layout.help_ball_target_y, "HelpW1BallTargetY");
+        VerifyAndPatchDword((char *)pW1BallTarget + 13, 240, (DWORD)g_layout.help_ball_target_x, "HelpW1BallTargetX");
     }
 
-    /* HelpScreen w1 & w2 Top Instruction Text Y Repositioning (Uncovering from Stone Border) */
+    /* HelpScreen w1 & w2 Top Instruction Text Repositioning */
     void *pW1TopText = FindPattern("C7 45 D4 1E 00 00 00 C7 45 D8 28 00 00 00");
     if (pW1TopText && g_layout.help_w1_top_text_x != ZRH_COORD_AUTO && g_layout.help_w1_top_text_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW1TopText + 3,  30, (DWORD)((float)g_layout.help_w1_top_text_x * h_sx + 0.5f), "HelpW1TopTextX");
-        VerifyAndPatchDword((char *)pW1TopText + 10, 40, (DWORD)((float)g_layout.help_w1_top_text_y * h_sy + 0.5f), "HelpW1TopTextY");
+        VerifyAndPatchDword((char *)pW1TopText + 3,  30, (DWORD)g_layout.help_w1_top_text_x, "HelpW1TopTextX");
+        VerifyAndPatchDword((char *)pW1TopText + 10, 40, (DWORD)g_layout.help_w1_top_text_y, "HelpW1TopTextY");
+
+        /* Scale right-margin subtraction (sub ecx, 0x26 at 0x437281) so wrapped text stays inside w1 pillar */
+        unsigned char *w1_sub = (unsigned char *)pW1TopText - 6;
+        if (w1_sub[0] == 0x83 && w1_sub[1] == 0xE9 && w1_sub[2] == 0x26) {
+            int w1_x = (int)(10.0f * scale + 0.5f);
+            int w1_w = (int)(305.0f * scale + 0.5f);
+            int w1_max_right = (int)(294.0f * scale + 0.5f);
+            int top_pad = w1_x + g_layout.help_w1_top_text_x + w1_w - w1_max_right;
+            if (top_pad < 38) top_pad = 38;
+            VerifyAndPatchByte((char *)w1_sub + 2, 0x26, ClampPushInt8(top_pad, "HelpW1TopTextPad"), "HelpW1TopTextPad");
+        }
+
+        /* Scale bottom text right-margin subtraction (sub eax, 8 at 0x4372a9) */
+        unsigned char *w1_bot = (unsigned char *)pW1TopText + 31;
+        if (w1_bot[0] == 0x8B && w1_bot[1] == 0x43 && w1_bot[2] == 0x10 &&
+            w1_bot[3] == 0x83 && w1_bot[4] == 0xE8 && w1_bot[5] == 0x08) {
+            int bot_pad = (int)(14.0f * scale + 0.5f);
+            if (bot_pad < 8) bot_pad = 8;
+            VerifyAndPatchByte((char *)w1_bot + 5, 0x08, ClampPushInt8(bot_pad, "HelpW1BotTextPad"), "HelpW1BotTextPad");
+        }
     }
 
     void *pW2TopText = FindPattern("C7 45 E0 08 00 00 00 C7 45 E4 28 00 00 00");
     if (pW2TopText && g_layout.help_w2_top_text_x != ZRH_COORD_AUTO && g_layout.help_w2_top_text_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW2TopText + 3,  8,  (DWORD)((float)g_layout.help_w2_top_text_x * h_sx + 0.5f), "HelpW2TopTextX");
-        VerifyAndPatchDword((char *)pW2TopText + 10, 40, (DWORD)((float)g_layout.help_w2_top_text_y * h_sy + 0.5f), "HelpW2TopTextY");
+        VerifyAndPatchDword((char *)pW2TopText + 3,  8,  (DWORD)g_layout.help_w2_top_text_x, "HelpW2TopTextX");
+        VerifyAndPatchDword((char *)pW2TopText + 10, 40, (DWORD)g_layout.help_w2_top_text_y, "HelpW2TopTextY");
+    }
+
+    /* w3 Lower Compartment 3 Yellow Caption Text Rectangles (0x43780E, 0x4378CA, 0x437984) */
+    void *pW3Text1 = FindPattern("C7 45 E4 1E 00 00 00 89 5D E8 C7 45 EC A0 00 00 00");
+    if (pW3Text1) {
+        VerifyAndPatchDword((char *)pW3Text1 + 3,  30,  (DWORD)(30.0f  * scale + 0.5f), "HelpW3Text1X");
+        VerifyAndPatchDword((char *)pW3Text1 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text1W");
+    }
+    void *pW3Text2 = FindPattern("C7 45 D4 DC 00 00 00 89 5D D8 C7 45 DC A0 00 00 00");
+    if (pW3Text2) {
+        VerifyAndPatchDword((char *)pW3Text2 + 3,  220, (DWORD)(220.0f * scale + 0.5f), "HelpW3Text2X");
+        VerifyAndPatchDword((char *)pW3Text2 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text2W");
+    }
+    void *pW3Text3 = FindPattern("C7 45 C4 AE 01 00 00 C7 45 CC AA 00 00 00");
+    if (pW3Text3) {
+        VerifyAndPatchDword((char *)pW3Text3 + 3,  430, (DWORD)(430.0f * scale + 0.5f), "HelpW3Text3X");
+        VerifyAndPatchDword((char *)pW3Text3 + 10, 170, (DWORD)(170.0f * scale + 0.5f), "HelpW3Text3W");
+    }
+
+    /* w1 Frog position & target Y toggle (0x43611D, 0x433E15) */
+    void *pW1FrogInit = FindPattern("8B 41 28 99 2B C2 D1 F8 83 C0 3C 50 8B 41 24 99 2B C2 D1 F8 83 C0 0A 50");
+    if (pW1FrogInit) {
+        VerifyAndPatchByte((char *)pW1FrogInit + 10, 0x3C, ClampPushInt8((int)(60.0f * scale + 0.5f), "HelpW1FrogOffsetY"), "HelpW1FrogOffsetY");
+        VerifyAndPatchByte((char *)pW1FrogInit + 22, 0x0A, ClampPushInt8((int)(10.0f * scale + 0.5f), "HelpW1FrogOffsetX"), "HelpW1FrogOffsetX");
+    }
+    void *pW1StepTarget = FindPattern("83 FE 5A 0F 9F C0 48 83 E0 5A 83 C0 5A 89 41 68");
+    if (pW1StepTarget) {
+        int toggle_y = (int)(90.0f * scale + 0.5f);
+        if (toggle_y > 126) toggle_y = 126;
+        BYTE ty = (BYTE)toggle_y;
+        VerifyAndPatchByte((char *)pW1StepTarget + 2,  0x5A, ty, "HelpW1StepTargetCmp");
+        VerifyAndPatchByte((char *)pW1StepTarget + 9,  0x5A, ty, "HelpW1StepTargetDelta");
+        VerifyAndPatchByte((char *)pW1StepTarget + 12, 0x5A, ty, "HelpW1StepTargetBase");
+    }
+
+    /* w2 6-ball group & shot ball centering in scaled w2 box (0x433EEE..0x43424E) */
+    {
+        int w2_dx = (int)((305.0f * scale - 305.0f) * 0.44f + 0.5f);
+        int w2_dy = (int)((220.0f * scale - 220.0f) * 0.34f + 0.5f);
+        if (w2_dx != 0 || w2_dy != 0) {
+            void *pW2ShotInit = FindPattern("68 00 00 A0 41 33 FF 68 00 00 20 C1");
+            if (pW2ShotInit) {
+                VerifyAndPatchDword((char *)pW2ShotInit + 1, 0x41A00000U, FloatToDwordBits(20.0f + (float)w2_dy), "HelpW2ShotStartY");
+                VerifyAndPatchDword((char *)pW2ShotInit + 8, 0xC1200000U, FloatToDwordBits(-10.0f + (float)w2_dx), "HelpW2ShotStartX");
+            }
+            void *pW2ResetStart = FindPattern("BF 50 00 00 00 8D 5D E4");
+            if (pW2ResetStart) {
+                VerifyAndPatchDword((char *)pW2ResetStart + 1, 80, (DWORD)(80 + w2_dx), "HelpW2ResetStartX");
+            }
+            void *pW2ResetY = FindPattern("68 00 00 16 43 51 8B 0E");
+            if (pW2ResetY) {
+                VerifyAndPatchDword((char *)pW2ResetY + 1, 0x43160000U, FloatToDwordBits(150.0f + (float)w2_dy), "HelpW2ResetY");
+            }
+            void *pW2ResetEnd = FindPattern("81 FF 10 01 00 00 89 51 08");
+            if (pW2ResetEnd) {
+                VerifyAndPatchDword((char *)pW2ResetEnd + 2, 272, (DWORD)(272 + w2_dx), "HelpW2ResetEndX");
+            }
+            void *pW2UpdLeft = FindPattern("B8 50 00 00 00 2B C1 8B FB");
+            if (pW2UpdLeft) {
+                VerifyAndPatchDword((char *)pW2UpdLeft + 1, 80, (DWORD)(80 + w2_dx), "HelpW2UpdLeftX");
+            }
+            void *pW2UpdRight = FindPattern("05 B0 00 00 00 89 45 F8");
+            if (pW2UpdRight) {
+                VerifyAndPatchDword((char *)pW2UpdRight + 1, 176, (DWORD)(176 + w2_dx), "HelpW2UpdRightX");
+            }
+        }
     }
 
     /* 9q. Stage Complete Cutscene Centering (Stage Text, Sparkles, Frog Waypoints, Complete Text) */
@@ -4056,9 +4574,6 @@ static void ApplyUIPatches(void) {
     /* 9s. Credits Screen Layout (Whatever Button, Credits Text Center X, Scroll Start Y, HappyEnding Fit) */
     void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 53 68 FE 01 00 00");
     if (pWhateverBtn) {
-        float scale = (float)TARGET_H / 480.0f;
-        int content_w = (int)(640.0f * scale + 0.5f);
-        int xo = (TARGET_W - content_w) / 2;
         int whatever_x = 0;
 
         if (g_layout.credits_btn_whatever_x != ZRH_COORD_AUTO && g_layout.credits_btn_whatever_x > 0) {
@@ -4066,7 +4581,7 @@ static void ApplyUIPatches(void) {
         } else {
             int whatever_offset = g_layout.credits_btn_whatever_offset_x;
             if (whatever_offset == ZRH_COORD_AUTO || whatever_offset <= 0) whatever_offset = 130;
-            whatever_x = xo + content_w - whatever_offset;
+            whatever_x = TARGET_W - whatever_offset;
         }
 
         VerifyAndPatchDword((char *)pWhateverBtn + 1, 480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
@@ -4366,7 +4881,19 @@ static void ApplyUIPatches(void) {
             if (g_layout.frog_body_bottom_offset_x != -54 && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO)
                 VerifyAndPatchByte((char *)fnGunDraw + 0x32, 0x36, (BYTE)(-g_layout.frog_body_bottom_offset_x), "FrogBodyBottomOffsetX");
 
-            /* Tongue: rotCenterY/length (+0xAF), rotCenterX (+0xB7), offsetX (+0xC3) */
+            /* Tongue: offsetY (+0x8E), restLen (+0x9F), rotCenterY base (+0xAF), rotCenterX (+0xB7), offsetX (+0xC3) */
+            if (g_layout.frog_tongue_offset_y != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_y != ZRH_COORD_AUTO) {
+                int eax_val = g_layout.frog_tongue_offset_y - g_layout.frog_body_bottom_offset_y;
+                if (eax_val != 51)
+                    VerifyAndPatchDword((char *)fnGunDraw + 0x8E, 0x33, (DWORD)eax_val, "FrogTongueOffsetY");
+                if (g_layout.frog_tongue_rot_y != ZRH_COORD_AUTO) {
+                    int edx_val = g_layout.frog_tongue_rot_y + eax_val;
+                    if (edx_val != 54)
+                        VerifyAndPatchDword((char *)fnGunDraw + 0xAF, 0x36, (DWORD)edx_val, "FrogTongueRotY");
+                }
+            }
+            if (g_layout.frog_tongue_rest_len != 37 && g_layout.frog_tongue_rest_len != ZRH_COORD_AUTO)
+                VerifyAndPatchDword((char *)fnGunDraw + 0x9F, 0x25, (DWORD)g_layout.frog_tongue_rest_len, "FrogTongueRestLen");
             if (g_layout.frog_tongue_rot_x != 16 && g_layout.frog_tongue_rot_x != ZRH_COORD_AUTO)
                 VerifyAndPatchByte((char *)fnGunDraw + 0xB7, 0x10, (BYTE)g_layout.frog_tongue_rot_x, "FrogTongueRotX");
             if (g_layout.frog_tongue_offset_x != -16 && g_layout.frog_tongue_offset_x != ZRH_COORD_AUTO && g_layout.frog_body_bottom_offset_x != ZRH_COORD_AUTO) {
@@ -4420,6 +4947,14 @@ static void ApplyUIPatches(void) {
 
         void *fnGunUpdateBall = FindPattern("55 8B EC 83 EC 10 56 8B F1 8B 56 2C 85 D2");
         if (fnGunUpdateBall) {
+            if (g_layout.frog_mouth_ball_offset_x == 0) {
+                VerifyAndPatchByte((char *)fnGunUpdateBall + 0x31, 0x40, 0x90, "FrogMouthBallOffsetX_0");
+            } else if (g_layout.frog_mouth_ball_offset_x == -1) {
+                VerifyAndPatchByte((char *)fnGunUpdateBall + 0x31, 0x40, 0x48, "FrogMouthBallOffsetX_-1");
+            } else if (g_layout.frog_mouth_ball_offset_x != 1 && g_layout.frog_mouth_ball_offset_x != ZRH_COORD_AUTO) {
+                LogF("[ZRES][WARN] MouthBall offsetX=%d cannot fit single-byte op at +0x31 (supported: -1, 0, 1).",
+                     g_layout.frog_mouth_ball_offset_x);
+            }
             if (g_layout.frog_mouth_ball_offset_y != 25 && g_layout.frog_mouth_ball_offset_y != ZRH_COORD_AUTO) {
                 VerifyAndPatchByte((char *)fnGunUpdateBall + 0x22, 0x19, (BYTE)g_layout.frog_mouth_ball_offset_y, "FrogMouthBallOffsetY");
             }

@@ -946,8 +946,8 @@ LAYOUT_XML_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         <!-- Tutorial target marble hit coordinates -->
         <BallTarget x="240" y="160" />
         <!-- Dialog Controls -->
-        <DontShowCheckbox x="14" y="430" />
-        <DoneBtn x="450" y="430" w="180" h="44" />
+        <DontShowCheckbox x="14" y="437" />
+        <DoneBtn x="450" y="437" w="180" h="48" />
         <!-- DevTester Instructions Tab (Temple 5 preview & middle mouse cheat) -->
         <DevTemple5 x="225" y="114" />
         <DevMouseM x="465" y="145" />
@@ -994,6 +994,18 @@ LAYOUT_XML_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         <!-- DevTester Access Dialog Window (ID 999) -->
         <DevDialog width="380" minTop="10" />
     </DevHelpScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 18. In-Game Frog Shooter Components & Offsets (1:1 Unscaled Pixels)  -->
+    <!-- ===================================================================== -->
+    <FrogShooter>
+        <Eyes offsetX="-29" offsetY="-12" rotCenterX="29" rotCenterY="12" />
+        <Tongue offsetX="-16" offsetY="-3" rotCenterX="16" rotCenterY="3" restLen="37" />
+        <NextBall offsetX="-7" offsetY="-32" rotCenterX="7" rotCenterY="32" />
+        <MouthBall offsetX="1" offsetY="25" />
+        <BodyBottom offsetX="-54" offsetY="-54" rotCenterX="54" rotCenterY="54" />
+        <BodyTop offsetX="-23" offsetY="-42" rotCenterX="23" rotCenterY="42" />
+    </FrogShooter>
 </Layout>
 """
 
@@ -1066,7 +1078,13 @@ def extract_engine_coordinates(exe_path):
         'mm_btn4_x': 394, 'mm_btn4_y': 305,
         'mm_btn5_x': 496, 'mm_btn5_y': 315,
         'mm_hat_x': 188,  'mm_hat_y': 247,
-        'mm_eyes_x': 191, 'mm_eyes_y': 331
+        'mm_eyes_x': 191, 'mm_eyes_y': 331,
+        'frog_eyes_offset_x': -29, 'frog_eyes_offset_y': -12, 'frog_eyes_rot_x': 29, 'frog_eyes_rot_y': 12,
+        'frog_tongue_offset_x': -16, 'frog_tongue_offset_y': -3, 'frog_tongue_rot_x': 16, 'frog_tongue_rot_y': 3, 'frog_tongue_rest_len': 37,
+        'frog_next_ball_offset_x': -7, 'frog_next_ball_offset_y': -32, 'frog_next_ball_rot_x': 7, 'frog_next_ball_rot_y': 32,
+        'frog_mouth_ball_offset_x': 1, 'frog_mouth_ball_offset_y': 25,
+        'frog_body_bottom_offset_x': -54, 'frog_body_bottom_offset_y': -54, 'frog_body_bottom_rot_x': 54, 'frog_body_bottom_rot_y': 54,
+        'frog_body_top_offset_x': -23, 'frog_body_top_offset_y': -42, 'frog_body_top_rot_x': 23, 'frog_body_top_rot_y': 42
     }
     if not os.path.exists(exe_path):
         return coords
@@ -1172,6 +1190,59 @@ def extract_engine_coordinates(exe_path):
         if pEyes:
             coords['mm_eyes_x'] = int.from_bytes(data[pEyes:pEyes+4], 'little', signed=True)
             coords['mm_eyes_y'] = int.from_bytes(data[pEyes+5:pEyes+9], 'little', signed=True)
+
+        # FrogShooter offsets inside Gun::Draw & Gun::UpdateBallPos (1:1 sprite pixels)
+        pGunDraw = find_pat('55 8B EC 83 EC 18 53 56 57 6A 00 8B F1')
+        if pGunDraw and pGunDraw + 0x200 <= len(data):
+            if data[pGunDraw+0x1C] == 0x6A and data[pGunDraw+0x1E] == 0x6A and data[pGunDraw+0x29:pGunDraw+0x2B] == b'\x83\xEB' and data[pGunDraw+0x30:pGunDraw+0x32] == b'\x83\xEF':
+                bot_ry = int.from_bytes(data[pGunDraw+0x1D:pGunDraw+0x1E], 'little', signed=True)
+                bot_rx = int.from_bytes(data[pGunDraw+0x1F:pGunDraw+0x20], 'little', signed=True)
+                bot_oy = -int.from_bytes(data[pGunDraw+0x2B:pGunDraw+0x2C], 'little', signed=True)
+                bot_ox = -int.from_bytes(data[pGunDraw+0x32:pGunDraw+0x33], 'little', signed=True)
+                coords['frog_body_bottom_rot_y'] = bot_ry
+                coords['frog_body_bottom_rot_x'] = bot_rx
+                coords['frog_body_bottom_offset_y'] = bot_oy
+                coords['frog_body_bottom_offset_x'] = bot_ox
+
+                if data[pGunDraw+0x8D] == 0xB8 and data[pGunDraw+0x9E] == 0xB8 and data[pGunDraw+0xAE] == 0xBA and data[pGunDraw+0xB6] == 0x6A and data[pGunDraw+0xC1:pGunDraw+0xC3] == b'\x8D\x47':
+                    tongue_eax = int.from_bytes(data[pGunDraw+0x8E:pGunDraw+0x92], 'little', signed=True)
+                    tongue_rest = int.from_bytes(data[pGunDraw+0x9F:pGunDraw+0xA3], 'little', signed=True)
+                    tongue_edx = int.from_bytes(data[pGunDraw+0xAF:pGunDraw+0xB3], 'little', signed=True)
+                    coords['frog_tongue_offset_y'] = bot_oy + tongue_eax
+                    coords['frog_tongue_rest_len'] = tongue_rest
+                    coords['frog_tongue_rot_y'] = tongue_edx - tongue_eax
+                    coords['frog_tongue_rot_x'] = int.from_bytes(data[pGunDraw+0xB7:pGunDraw+0xB8], 'little', signed=True)
+                    coords['frog_tongue_offset_x'] = bot_ox + int.from_bytes(data[pGunDraw+0xC3:pGunDraw+0xC4], 'little', signed=True)
+
+                if data[pGunDraw+0x128] == 0x6A and data[pGunDraw+0x12A] == 0x6A and data[pGunDraw+0x132:pGunDraw+0x134] == b'\x8D\x43' and data[pGunDraw+0x13C:pGunDraw+0x13E] == b'\x8D\x57':
+                    coords['frog_next_ball_rot_y'] = int.from_bytes(data[pGunDraw+0x129:pGunDraw+0x12A], 'little', signed=True)
+                    coords['frog_next_ball_rot_x'] = int.from_bytes(data[pGunDraw+0x12B:pGunDraw+0x12C], 'little', signed=True)
+                    coords['frog_next_ball_offset_y'] = bot_oy + int.from_bytes(data[pGunDraw+0x134:pGunDraw+0x135], 'little', signed=True)
+                    coords['frog_next_ball_offset_x'] = bot_ox + int.from_bytes(data[pGunDraw+0x13E:pGunDraw+0x13F], 'little', signed=True)
+
+                if data[pGunDraw+0x16A] == 0x6A and data[pGunDraw+0x16C] == 0x6A and data[pGunDraw+0x174:pGunDraw+0x176] == b'\x8D\x43' and data[pGunDraw+0x178:pGunDraw+0x17A] == b'\x8D\x4F':
+                    coords['frog_body_top_rot_y'] = int.from_bytes(data[pGunDraw+0x16B:pGunDraw+0x16C], 'little', signed=True)
+                    coords['frog_body_top_rot_x'] = int.from_bytes(data[pGunDraw+0x16D:pGunDraw+0x16E], 'little', signed=True)
+                    coords['frog_body_top_offset_y'] = bot_oy + int.from_bytes(data[pGunDraw+0x176:pGunDraw+0x177], 'little', signed=True)
+                    coords['frog_body_top_offset_x'] = bot_ox + int.from_bytes(data[pGunDraw+0x17A:pGunDraw+0x17B], 'little', signed=True)
+
+                if data[pGunDraw+0x1EA] == 0x6A and data[pGunDraw+0x1EC] == 0x6A and data[pGunDraw+0x1F1:pGunDraw+0x1F3] == b'\x83\xC3' and data[pGunDraw+0x1FB:pGunDraw+0x1FD] == b'\x83\xC7':
+                    coords['frog_eyes_rot_y'] = int.from_bytes(data[pGunDraw+0x1EB:pGunDraw+0x1EC], 'little', signed=True)
+                    coords['frog_eyes_rot_x'] = int.from_bytes(data[pGunDraw+0x1ED:pGunDraw+0x1EE], 'little', signed=True)
+                    coords['frog_eyes_offset_y'] = bot_oy + int.from_bytes(data[pGunDraw+0x1F3:pGunDraw+0x1F4], 'little', signed=True)
+                    coords['frog_eyes_offset_x'] = bot_ox + int.from_bytes(data[pGunDraw+0x1FD:pGunDraw+0x1FE], 'little', signed=True)
+
+        pGunUpdate = find_pat('55 8B EC 83 EC 10 56 8B F1 8B 56 2C 85 D2')
+        if pGunUpdate and pGunUpdate + 0x35 <= len(data):
+            if data[pGunUpdate+0x20:pGunUpdate+0x22] == b'\x8D\x41':
+                coords['frog_mouth_ball_offset_y'] = int.from_bytes(data[pGunUpdate+0x22:pGunUpdate+0x23], 'little', signed=True)
+            op_x = data[pGunUpdate+0x31]
+            if op_x == 0x40:
+                coords['frog_mouth_ball_offset_x'] = 1
+            elif op_x == 0x48:
+                coords['frog_mouth_ball_offset_x'] = -1
+            elif op_x == 0x90:
+                coords['frog_mouth_ball_offset_x'] = 0
     except Exception:
         pass
 
@@ -1333,8 +1404,8 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         'SwapClick': {'x': 560, 'y': 55},
         'SwapMouse': {'x': 580, 'y': 60},
         'BallTarget': {'x': 240, 'y': 160},
-        'DontShowCheckbox': {'x': 14, 'y': 430},
-        'DoneBtn': {'x': 450, 'y': 430, 'w': 180, 'h': 44},
+        'DontShowCheckbox': {'x': 14, 'y': 437},
+        'DoneBtn': {'x': 450, 'y': 437, 'w': 180, 'h': 48},
         'DevTemple5': {'x': 225, 'y': 114},
         'DevMouseM': {'x': 465, 'y': 145},
 
@@ -1355,6 +1426,32 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         'DemoMouse': {'x': 508, 'y': 350},
         'DemoClick': {'x': 458, 'y': 362},
         'DemoClear': {'x': 478, 'y': 303},
+        'FrogShooter': {
+            'Eyes': {
+                'offsetX': dyn['frog_eyes_offset_x'], 'offsetY': dyn['frog_eyes_offset_y'],
+                'rotCenterX': dyn['frog_eyes_rot_x'], 'rotCenterY': dyn['frog_eyes_rot_y'],
+            },
+            'Tongue': {
+                'offsetX': dyn['frog_tongue_offset_x'], 'offsetY': dyn['frog_tongue_offset_y'],
+                'rotCenterX': dyn['frog_tongue_rot_x'], 'rotCenterY': dyn['frog_tongue_rot_y'],
+                'restLen': dyn['frog_tongue_rest_len'],
+            },
+            'NextBall': {
+                'offsetX': dyn['frog_next_ball_offset_x'], 'offsetY': dyn['frog_next_ball_offset_y'],
+                'rotCenterX': dyn['frog_next_ball_rot_x'], 'rotCenterY': dyn['frog_next_ball_rot_y'],
+            },
+            'MouthBall': {
+                'offsetX': dyn['frog_mouth_ball_offset_x'], 'offsetY': dyn['frog_mouth_ball_offset_y'],
+            },
+            'BodyBottom': {
+                'offsetX': dyn['frog_body_bottom_offset_x'], 'offsetY': dyn['frog_body_bottom_offset_y'],
+                'rotCenterX': dyn['frog_body_bottom_rot_x'], 'rotCenterY': dyn['frog_body_bottom_rot_y'],
+            },
+            'BodyTop': {
+                'offsetX': dyn['frog_body_top_offset_x'], 'offsetY': dyn['frog_body_top_offset_y'],
+                'rotCenterX': dyn['frog_body_top_rot_x'], 'rotCenterY': dyn['frog_body_top_rot_y'],
+            },
+        },
     }
 
     delta_x = (target_w - 640) // 2
@@ -1377,6 +1474,8 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
 
     dlg_w = sc(base_coords["DialogText"]["width"])
     dlg_h = sc(base_coords["DialogText"]["height"])
+    # Vanilla HelpScreen::Resize (FUN_00434520): bottom-anchored using unscaled 48px DialogButton height
+    help_bottom_y = max(0, target_h - base_coords["DoneBtn"]["h"] + 5)
 
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
@@ -1602,8 +1701,8 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         f'        <SwapClick x="{sc(base_coords["SwapClick"]["x"])}" y="{sc(base_coords["SwapClick"]["y"])}" />',
         f'        <SwapMouse x="{sc(base_coords["SwapMouse"]["x"])}" y="{sc(base_coords["SwapMouse"]["y"])}" />',
         f'        <BallTarget x="{sc(base_coords["BallTarget"]["x"])}" y="{sc(base_coords["BallTarget"]["y"])}" />',
-        f'        <DontShowCheckbox x="{sc(base_coords["DontShowCheckbox"]["x"])}" y="{sc(base_coords["DontShowCheckbox"]["y"])}" />',
-        f'        <DoneBtn x="{sc(base_coords["DoneBtn"]["x"])}" y="{sc(base_coords["DoneBtn"]["y"])}" w="{sc(base_coords["DoneBtn"]["w"])}" h="{sc(base_coords["DoneBtn"]["h"])}" />',
+        f'        <DontShowCheckbox x="{sc(base_coords["DontShowCheckbox"]["x"])}" y="{help_bottom_y}" />',
+        f'        <DoneBtn x="{sc(base_coords["DoneBtn"]["x"])}" y="{help_bottom_y}" w="{sc(base_coords["DoneBtn"]["w"])}" h="{base_coords["DoneBtn"]["h"]}" />',
         f'        <DevTemple5 x="{sc(base_coords["DevTemple5"]["x"])}" y="{sc(base_coords["DevTemple5"]["y"])}" />',
         f'        <DevMouseM x="{sc(base_coords["DevMouseM"]["x"])}" y="{sc(base_coords["DevMouseM"]["y"])}" />',
         '    </HelpScreen>',
@@ -1630,16 +1729,28 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
         f'        <GauntBullets x="{sc(base_coords["GauntBullets"]["x"])}" y="{sc(base_coords["GauntBullets"]["y"])}" spacing="{sc(base_coords["GauntBullets"]["spacing"])}" />',
         f'        <CheatHeader y="{sc(base_coords["CheatHeader"]["y"])}" />',
         f'        <CheatBullets x="{sc(base_coords["CheatBullets"]["x"])}" y="{sc(base_coords["CheatBullets"]["y"])}" spacing="{sc(base_coords["CheatBullets"]["spacing"])}" />',
-        f'        <DemoBalls x="{sc(base_coords["DemoBalls"]["x"])}" y="{sc(base_coords["DemoBalls"]["y"])}" spacing="{sc(base_coords["DemoBalls"]["spacing"])}" />',
+        f'        <DemoBalls x="{sc(base_coords["DemoBalls"]["x"])}" y="{sc(base_coords["DemoBalls"]["y"])}" spacing="{base_coords["DemoBalls"]["spacing"]}" />',
         f'        <DemoMouse x="{sc(base_coords["DemoMouse"]["x"])}" y="{sc(base_coords["DemoMouse"]["y"])}" />',
         f'        <DemoClick x="{sc(base_coords["DemoClick"]["x"])}" y="{sc(base_coords["DemoClick"]["y"])}" />',
         f'        <DemoClear x="{sc(base_coords["DemoClear"]["x"])}" y="{sc(base_coords["DemoClear"]["y"])}" />',
         f'        <DevDialog width="{sc(base_coords["DevDialog"]["width"])}" minTop="{sc(base_coords["DevDialog"]["minTop"])}" />',
         '    </DevHelpScreen>',
+        '',
+        '    <!-- ===================================================================== -->',
+        '    <!-- 18. In-Game Frog Shooter Components & Offsets (1:1 Unscaled Pixels)  -->',
+        '    <!-- ===================================================================== -->',
+        '    <FrogShooter>',
+        f'        <Eyes offsetX="{base_coords["FrogShooter"]["Eyes"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["Eyes"]["offsetY"]}" rotCenterX="{base_coords["FrogShooter"]["Eyes"]["rotCenterX"]}" rotCenterY="{base_coords["FrogShooter"]["Eyes"]["rotCenterY"]}" />',
+        f'        <Tongue offsetX="{base_coords["FrogShooter"]["Tongue"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["Tongue"]["offsetY"]}" rotCenterX="{base_coords["FrogShooter"]["Tongue"]["rotCenterX"]}" rotCenterY="{base_coords["FrogShooter"]["Tongue"]["rotCenterY"]}" restLen="{base_coords["FrogShooter"]["Tongue"]["restLen"]}" />',
+        f'        <NextBall offsetX="{base_coords["FrogShooter"]["NextBall"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["NextBall"]["offsetY"]}" rotCenterX="{base_coords["FrogShooter"]["NextBall"]["rotCenterX"]}" rotCenterY="{base_coords["FrogShooter"]["NextBall"]["rotCenterY"]}" />',
+        f'        <MouthBall offsetX="{base_coords["FrogShooter"]["MouthBall"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["MouthBall"]["offsetY"]}" />',
+        f'        <BodyBottom offsetX="{base_coords["FrogShooter"]["BodyBottom"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["BodyBottom"]["offsetY"]}" rotCenterX="{base_coords["FrogShooter"]["BodyBottom"]["rotCenterX"]}" rotCenterY="{base_coords["FrogShooter"]["BodyBottom"]["rotCenterY"]}" />',
+        f'        <BodyTop offsetX="{base_coords["FrogShooter"]["BodyTop"]["offsetX"]}" offsetY="{base_coords["FrogShooter"]["BodyTop"]["offsetY"]}" rotCenterX="{base_coords["FrogShooter"]["BodyTop"]["rotCenterX"]}" rotCenterY="{base_coords["FrogShooter"]["BodyTop"]["rotCenterY"]}" />',
+        '    </FrogShooter>',
         '</Layout>'
     ]
 
-    xml_content = '\r\n'.join(lines) + '\r\n'
+    xml_content = '\n'.join(lines) + '\n'
     with open(dst_layout, 'w', encoding='utf-8', newline='\r\n') as f:
         f.write(xml_content)
     print(f"  [OK] Generated populated properties/layout.xml scaled for {target_w}x{target_h} (scale={scale:.5f}) from Zuma.exe engine.")

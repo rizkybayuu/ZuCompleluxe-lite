@@ -459,6 +459,7 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
         g_btn_visible = (btnY + btnH > 0 && btnY < screenH);
 
         int cel = 0; /* 0 = Normal, 1 = Hover, 2 = Pressed */
+        static int s_was_over = 0;
         if (g_btn_visible) {
             HWND hwnd = NULL;
             if (g_p_zuma_app && *g_p_zuma_app) {
@@ -543,17 +544,23 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
             }
 
             /* Set PopCap GameApp cursor: 1 = CURSOR_HAND, 0 = CURSOR_POINTER via 0x465180.
-             * This renders Zuma's software custom gold hand cursor on hover seamlessly
-             * without corrupting Board->mWidgetManager (+0x24)! */
+             * Only restore CURSOR_POINTER on leave so other buttons (e.g. WHATEVER) keep their cursor. */
             if (g_p_zuma_app && *g_p_zuma_app) {
                 typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
-                ((fSetCursor)0x465180)(*g_p_zuma_app, is_over ? 1 : 0);
+                if (is_over) {
+                    ((fSetCursor)0x465180)(*g_p_zuma_app, 1);
+                    s_was_over = 1;
+                } else if (s_was_over) {
+                    ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
+                    s_was_over = 0;
+                }
             }
         } else {
             g_btn_is_down = 0;
-            if (g_p_zuma_app && *g_p_zuma_app) {
+            if (s_was_over && g_p_zuma_app && *g_p_zuma_app) {
                 typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
                 ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
+                s_was_over = 0;
             }
         }
 

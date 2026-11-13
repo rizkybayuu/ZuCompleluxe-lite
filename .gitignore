@@ -69,6 +69,8 @@ builder/test_new_ball_ops.py
 err.txt
 
 # Build intermediate objects and debug symbols
+*.zip
+*.exe
 *.obj
 *.lib
 *.exp

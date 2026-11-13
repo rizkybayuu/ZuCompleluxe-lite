@@ -722,6 +722,8 @@ static void *g_ResMgr = NULL;
 static void *g_ImageDialogButtonLocked = NULL;
 static void *g_ImageAdvTemple5 = NULL;
 static void *g_ImageAdvDoor5 = NULL;
+static void *g_imgHelpFrontDev = NULL;
+static void *g_imgHelpBackDev = NULL;
 static int g_Door5Hover = 0;
 static int g_Door5Selected = 0;
 
@@ -1670,6 +1672,33 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
             diff, cur_score + (diff > 0 ? diff : 0), target_score);
 }
 
+__declspec(dllexport) void* __cdecl ZTK_GetActiveHelpBackdrop(void)
+{
+    if (!ZTK_IsActive() || !is_current_user_dev_tester()) {
+        return NULL;
+    }
+    if (!g_imgHelpFrontDev && g_ResMgr) {
+        g_imgHelpFrontDev = ztk_get_res_image(g_ResMgr, "IMAGE_HELP_FRONT_DEV");
+    }
+    if (!g_imgHelpBackDev && g_ResMgr) {
+        g_imgHelpBackDev = ztk_get_res_image(g_ResMgr, "IMAGE_HELP_BACK_DEV");
+    }
+    void *best = NULL;
+    if (g_imgHelpFrontDev && !IsBadReadPtr(g_imgHelpFrontDev, 0x10)) {
+        best = g_imgHelpFrontDev;
+    }
+    if (g_imgHelpBackDev && !IsBadReadPtr(g_imgHelpBackDev, 0x10)) {
+        if (!best) {
+            best = g_imgHelpBackDev;
+        } else {
+            int fw = *(int *)((char *)best + 4);
+            int bw = *(int *)((char *)g_imgHelpBackDev + 4);
+            if (bw > fw) best = g_imgHelpBackDev;
+        }
+    }
+    return best;
+}
+
 __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *graphics, void *fnDrawImage)
 {
     if (fnDrawImage) {
@@ -1703,6 +1732,8 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     /* 2. Retrieve image pointers from ResourceManager */
     void *imgHelpBackDev  = ztk_get_res_image(g_ResMgr, "IMAGE_HELP_BACK_DEV");
     void *imgHelpFrontDev = ztk_get_res_image(g_ResMgr, "IMAGE_HELP_FRONT_DEV");
+    if (imgHelpBackDev)  g_imgHelpBackDev  = imgHelpBackDev;
+    if (imgHelpFrontDev) g_imgHelpFrontDev = imgHelpFrontDev;
     void *imgTutMouseM    = ztk_get_res_image(g_ResMgr, "IMAGE_TUT_MOUSE_M");
     void *imgTutTemple5   = ztk_get_res_image(g_ResMgr, "IMAGE_TUT_TEMPLE5");
 
@@ -1750,20 +1781,55 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
 
     #define D_LX(v) ((int)((float)(v) * s + 0.5f))
     #define D_LY(v) ((int)((float)(v) * s + 0.5f))
+    #define D_CFG_X(fld, def640) ((cfg && (cfg->fld) > 0) ? (cfg->fld) : D_LX(def640))
+    #define D_CFG_Y(fld, def480) ((cfg && (cfg->fld) > 0) ? (cfg->fld) : D_LY(def480))
 
     const ZRH_LayoutConfig *cfg = ztk_get_layout();
 
-    int cx = scr_w / 2;
-    int col1_base = (cfg && cfg->dev_help_col1_x > 0) ? cfg->dev_help_col1_x : 162;
-    int col2_base = (cfg && cfg->dev_help_col2_x > 0) ? cfg->dev_help_col2_x : 478;
-    int col1_cx = (int)((float)col1_base * s + 0.5f);
-    int col2_cx = scr_w - col1_cx;
+    int col1_cx = D_CFG_X(dev_help_col1_x, 162);
+    int col2_cx = D_CFG_X(dev_help_col2_x, 478);
+
+    /* Compute full window (W, H) and 4:3 offsets (xo, yo, cw, ch) to center widescreen HelpScreen backdrops */
+    int win_w = scr_w;
+    int win_h = scr_h;
+    void ***app_ptr_dim = (void***)0x0057EF00;
+    if (app_ptr_dim && *app_ptr_dim && !IsBadReadPtr(*app_ptr_dim, 0x64)) {
+        int aw = *(int*)((char*)*app_ptr_dim + 0x5C);
+        int ah = *(int*)((char*)*app_ptr_dim + 0x60);
+        if (aw > 0 && ah > 0) {
+            win_w = aw;
+            win_h = ah;
+        }
+    }
+    float sw_full = (float)win_w / 640.0f;
+    float sh_full = (float)win_h / 480.0f;
+    float s_full = sw_full < sh_full ? sw_full : sh_full;
+    int cw_full = (int)(640.0f * s_full + 0.5f);
+    int ch_full = (int)(480.0f * s_full + 0.5f);
+    int xo = (win_w - cw_full) / 2;
+    int yo = (win_h - ch_full) / 2;
 
     /* Render solid stone background and gold masked frame in local coordinate space */
     if (imgHelpBackDev) {
-        drawImage(graphics, imgHelpBackDev, D_LX(11), D_LY(51));
+        int bw = !IsBadReadPtr(imgHelpBackDev, 0x10) ? *(int*)((char*)imgHelpBackDev + 4) : 0;
+        int bh = !IsBadReadPtr(imgHelpBackDev, 0x10) ? *(int*)((char*)imgHelpBackDev + 8) : 0;
+        int back_x = D_CFG_X(help_back_x, 11);
+        int back_y = D_CFG_Y(help_back_y, 51);
+        if (bw > cw_full) {
+            back_x = ((win_w - bw) / 2) - xo;
+            if (bh > 0) {
+                back_y = ((win_h - bh) / 2) - yo;
+            }
+        }
+        drawImage(graphics, imgHelpBackDev, back_x, back_y);
     }
-    drawImage(graphics, imgHelpFrontDev, 0, 0);
+    {
+        int fw = !IsBadReadPtr(imgHelpFrontDev, 0x10) ? *(int*)((char*)imgHelpFrontDev + 4) : 0;
+        int fh = !IsBadReadPtr(imgHelpFrontDev, 0x10) ? *(int*)((char*)imgHelpFrontDev + 8) : 0;
+        int fx = (fw > 0) ? (((win_w - fw) / 2) - xo) : 0;
+        int fy = (fh > 0) ? (((win_h - fh) / 2) - yo) : 0;
+        drawImage(graphics, imgHelpFrontDev, fx, fy);
+    }
 
     /* 4. Font PopCap Native:
      *    fontTitle: FONT_BROWNTITLE (NativeAlienExtended16) with Sandy Aztec Glow
@@ -1786,10 +1852,10 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
      * HEADER: "DEVELOPER MODE" adaptively centered (cx = scr_w / 2)
      * Effect: Sandy Grain Glow (Aztec sand granular texture)
      * ========================================================================= */
-    int title_x = D_LX((cfg && cfg->dev_help_title_x) ? cfg->dev_help_title_x : 320);
-    int title_y = D_LY((cfg && cfg->dev_help_title_y) ? cfg->dev_help_title_y : 28);
-    int sub_x   = D_LX((cfg && cfg->dev_help_subtitle_x) ? cfg->dev_help_subtitle_x : 320);
-    int subtitle_y = D_LY((cfg && cfg->dev_help_subtitle_y) ? cfg->dev_help_subtitle_y : 78);
+    int title_x = D_CFG_X(dev_help_title_x, 320);
+    int title_y = D_CFG_Y(dev_help_title_y, 28);
+    int sub_x   = D_CFG_X(dev_help_subtitle_x, 320);
+    int subtitle_y = D_CFG_Y(dev_help_subtitle_y, 78);
 
     if (fontTitle) {
         ztk_draw_text_sandy_glow(graphics, fontTitle, "DEVELOPER MODE", title_x, title_y);
@@ -1802,72 +1868,71 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     /* =========================================================================
      * SECTION 1 (LEFT): ADVENTURE MODE (Center: col1_cx)
      * ========================================================================= */
-    int adv_hdr_y = cfg ? cfg->dev_help_adv_header_y : 108;
+    int adv_hdr_y = D_CFG_Y(dev_help_adv_header_y, 108);
     if (fontHeading) {
-        ztk_draw_text_centered(graphics, fontHeading, "ADVENTURE MODE", col1_cx, D_LY(adv_hdr_y), &colYellow);
+        ztk_draw_text_centered(graphics, fontHeading, "ADVENTURE MODE", col1_cx, adv_hdr_y, &colYellow);
     }
 
     /* Temple 5 preview graphic with glowing green door */
     if (imgTutTemple5) {
-        int temple_x = D_LX((cfg && cfg->help_dev_temple5_x) ? cfg->help_dev_temple5_x : 67);
-        int temple_y = D_LY((cfg && cfg->help_dev_temple5_y) ? cfg->help_dev_temple5_y : 114);
+        int temple_x = D_CFG_X(help_dev_temple5_x, 67);
+        int temple_y = D_CFG_Y(help_dev_temple5_y, 114);
         drawImage(graphics, imgTutTemple5, temple_x, temple_y);
     }
 
-    int adv_text_x = cfg ? cfg->dev_help_adv_text_x : 30;
-    int adv_text_y = cfg ? cfg->dev_help_adv_text_y : 206;
-    int adv_spacing = cfg ? cfg->dev_help_adv_text_spacing : 18;
+    int adv_text_x  = D_CFG_X(dev_help_adv_text_x, 30);
+    int adv_text_y  = D_CFG_Y(dev_help_adv_text_y, 206);
+    int adv_spacing = D_CFG_Y(dev_help_adv_text_spacing, 18);
 
     if (fontBody) {
-        ztk_draw_text_left(graphics, fontBody, "* All 13 Stages Unlocked From Start", D_LX(adv_text_x), D_LY(adv_text_y), &colWhite);
-        ztk_draw_text_left(graphics, fontBody, "* Direct Temple 5 Access to Secret", D_LX(adv_text_x), D_LY(adv_text_y + adv_spacing), &colWhite);
-        ztk_draw_text_left(graphics, fontBody, "  Stage 13 (\"The Void\")", D_LX(adv_text_x), D_LY(adv_text_y + adv_spacing * 2), &colCyan);
+        ztk_draw_text_left(graphics, fontBody, "* All 13 Stages Unlocked From Start", adv_text_x, adv_text_y, &colWhite);
+        ztk_draw_text_left(graphics, fontBody, "* Direct Temple 5 Access to Secret", adv_text_x, adv_text_y + adv_spacing, &colWhite);
+        ztk_draw_text_left(graphics, fontBody, "  Stage 13 (\"The Void\")", adv_text_x, adv_text_y + adv_spacing * 2, &colCyan);
     }
 
     /* =========================================================================
      * SECTION 2 (RIGHT): GAUNTLET MODE (Center: col2_cx)
      * ========================================================================= */
-    int gaunt_hdr_y = cfg ? cfg->dev_help_gaunt_header_y : 108;
+    int gaunt_hdr_y = D_CFG_Y(dev_help_gaunt_header_y, 108);
     if (fontHeading) {
-        ztk_draw_text_centered(graphics, fontHeading, "GAUNTLET MODE", col2_cx, D_LY(gaunt_hdr_y), &colYellow);
+        ztk_draw_text_centered(graphics, fontHeading, "GAUNTLET MODE", col2_cx, gaunt_hdr_y, &colYellow);
     }
 
-    int gaunt_text_x = cfg ? cfg->dev_help_gaunt_text_x : 343;
-    int gaunt_text_y = cfg ? cfg->dev_help_gaunt_text_y : 132;
-    int gaunt_spacing = cfg ? cfg->dev_help_gaunt_text_spacing : 21;
+    int g_text_x      = D_CFG_X(dev_help_gaunt_text_x, 343);
+    int gaunt_text_y  = D_CFG_Y(dev_help_gaunt_text_y, 132);
+    int gaunt_spacing = D_CFG_Y(dev_help_gaunt_text_spacing, 21);
 
     if (fontBody) {
-        int g_text_x = col2_cx - D_LX(col2_base - gaunt_text_x);
-        ztk_draw_text_left(graphics, fontBody, "* All Levels Unlocked in Gauntlet", g_text_x, D_LY(gaunt_text_y), &colWhite);
-        ztk_draw_text_left(graphics, fontBody, "* Practice & Survival Modes Active", g_text_x, D_LY(gaunt_text_y + gaunt_spacing), &colWhite);
-        ztk_draw_text_left(graphics, fontBody, "* Full Sun God Rank Access Unlocked", g_text_x, D_LY(gaunt_text_y + gaunt_spacing * 2), &colGold);
-        ztk_draw_text_left(graphics, fontBody, "* Jump to Any Difficulty Tier or Map", g_text_x, D_LY(gaunt_text_y + gaunt_spacing * 3), &colAmber);
+        ztk_draw_text_left(graphics, fontBody, "* All Levels Unlocked in Gauntlet", g_text_x, gaunt_text_y, &colWhite);
+        ztk_draw_text_left(graphics, fontBody, "* Practice & Survival Modes Active", g_text_x, gaunt_text_y + gaunt_spacing, &colWhite);
+        ztk_draw_text_left(graphics, fontBody, "* Full Sun God Rank Access Unlocked", g_text_x, gaunt_text_y + gaunt_spacing * 2, &colGold);
+        ztk_draw_text_left(graphics, fontBody, "* Jump to Any Difficulty Tier or Map", g_text_x, gaunt_text_y + gaunt_spacing * 3, &colAmber);
     }
 
     /* =========================================================================
      * SECTION 3 (BOTTOM): MIDDLE MOUSE BUTTON CHEAT (Center: col1_cx)
      * ========================================================================= */
-    int cheat_hdr_y = cfg ? cfg->dev_help_cheat_header_y : 282;
+    int cheat_hdr_y = D_CFG_Y(dev_help_cheat_header_y, 282);
     if (fontHeading) {
         ztk_draw_text_centered(graphics, fontHeading,
-            "MIDDLE MOUSE BUTTON", col1_cx, D_LY(cheat_hdr_y), &colCyan);
+            "MIDDLE MOUSE BUTTON", col1_cx, cheat_hdr_y, &colCyan);
     }
 
-    int cheat_text_x = cfg ? cfg->dev_help_cheat_text_x : 30;
-    int cheat_text_y = cfg ? cfg->dev_help_cheat_text_y : 304;
-    int cheat_spacing = cfg ? cfg->dev_help_cheat_text_spacing : 18;
+    int cheat_text_x  = D_CFG_X(dev_help_cheat_text_x, 30);
+    int cheat_text_y  = D_CFG_Y(dev_help_cheat_text_y, 304);
+    int cheat_spacing = D_CFG_Y(dev_help_cheat_text_spacing, 18);
 
     if (fontBody) {
         ztk_draw_text_left(graphics, fontBody,
-            "Just play normally, or click Middle Mouse", D_LX(cheat_text_x), D_LY(cheat_text_y), &colWhite);
+            "Just play normally, or click Middle Mouse", cheat_text_x, cheat_text_y, &colWhite);
         ztk_draw_text_left(graphics, fontBody,
-            "Button at any time to end it all and advance!", D_LX(cheat_text_x), D_LY(cheat_text_y + cheat_spacing), &colWhite);
+            "Button at any time to end it all and advance!", cheat_text_x, cheat_text_y + cheat_spacing, &colWhite);
         ztk_draw_text_left(graphics, fontBody,
-            "* Instantly awards full target score", D_LX(cheat_text_x), D_LY(cheat_text_y + cheat_spacing * 2), &colGold);
+            "* Instantly awards full target score", cheat_text_x, cheat_text_y + cheat_spacing * 2, &colGold);
         ztk_draw_text_left(graphics, fontBody,
-            "* Triggers Zuma DestroyAll & clears all balls", D_LX(cheat_text_x), D_LY(cheat_text_y + cheat_spacing * 3), &colGold);
+            "* Triggers Zuma DestroyAll & clears all balls", cheat_text_x, cheat_text_y + cheat_spacing * 3, &colGold);
         ztk_draw_text_left(graphics, fontBody,
-            "* Automatically completes the current stage", D_LX(cheat_text_x), D_LY(cheat_text_y + cheat_spacing * 4), &colAmber);
+            "* Automatically completes the current stage", cheat_text_x, cheat_text_y + cheat_spacing * 4, &colAmber);
     }
 
     /* =========================================================================
@@ -1877,11 +1942,10 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     int cycle = update_cnt % 180;
     int is_clicking = (cycle >= 100 && cycle <= 145);
 
-    /* 5 Zuma balls centered at demo_balls_x */
-    int raw_ball_sp = (cfg && cfg->dev_help_demo_balls_spacing) ? cfg->dev_help_demo_balls_spacing : 32;
-    int ball_spacing = (s < 1.0f) ? (int)(raw_ball_sp * s + 0.5f) : raw_ball_sp;
-    int ball_center_x = (cfg && cfg->dev_help_demo_balls_x) ? D_LX(cfg->dev_help_demo_balls_x) : col2_cx;
-    int base_ball_x = ball_center_x - (4 * ball_spacing) / 2 - 16;
+    /* 5 Zuma balls centered at demo_balls_x (keep 32px native sprite spacing unscaled) */
+    int ball_spacing  = (cfg && cfg->dev_help_demo_balls_spacing > 0) ? cfg->dev_help_demo_balls_spacing : 32;
+    int ball_center_x = (cfg && cfg->dev_help_demo_balls_x > 0) ? cfg->dev_help_demo_balls_x : col2_cx;
+    int base_ball_x   = ball_center_x - (4 * ball_spacing) / 2 - 16;
     int ball_x[5] = {
         base_ball_x,
         base_ball_x + ball_spacing,
@@ -1889,7 +1953,7 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
         base_ball_x + ball_spacing * 3,
         base_ball_x + ball_spacing * 4
     };
-    int ball_y = D_LY((cfg && cfg->dev_help_demo_balls_y) ? cfg->dev_help_demo_balls_y : 295);
+    int ball_y = D_CFG_Y(dev_help_demo_balls_y, 295);
 
     /* Clockwise ball rotation with slow cadence */
     __attribute__((unused)) int ball_cel = (50 - ((update_cnt / 3) % 50)) % 50;
@@ -1946,8 +2010,8 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     } else {
         /* PHASE 3: Balls fully cleared (Clear!) */
         if (fontBody) {
-            int clear_x = (cfg && cfg->dev_help_demo_clear_x) ? D_LX(cfg->dev_help_demo_clear_x) : ball_center_x;
-            int clear_y = D_LY((cfg && cfg->dev_help_demo_clear_y) ? cfg->dev_help_demo_clear_y : 303);
+            int clear_x = (cfg && cfg->dev_help_demo_clear_x > 0) ? cfg->dev_help_demo_clear_x : ball_center_x;
+            int clear_y = D_CFG_Y(dev_help_demo_clear_y, 303);
             ztk_draw_text_centered(graphics, fontBody, "STAGE CLEARED!", clear_x, clear_y, &colGold);
         }
     }
@@ -1955,10 +2019,10 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     /* Mouse animation icon centered beneath 5 balls (Sprite tut_mouse_m unscaled 40x29) */
     if (imgTutMouseM) {
         int cel = is_clicking ? 1 : 0;
-        int mouse_x = (cfg && cfg->dev_help_demo_mouse_x) ? D_LX(cfg->dev_help_demo_mouse_x) : (ball_center_x + 30);
-        int mouse_y = D_LY((cfg && cfg->dev_help_demo_mouse_y) ? cfg->dev_help_demo_mouse_y : 350);
-        int click_x = (cfg && cfg->dev_help_demo_click_x) ? D_LX(cfg->dev_help_demo_click_x) : (mouse_x - 50);
-        int click_y = D_LY((cfg && cfg->dev_help_demo_click_y) ? cfg->dev_help_demo_click_y : 362);
+        int mouse_x = (cfg && cfg->dev_help_demo_mouse_x > 0) ? cfg->dev_help_demo_mouse_x : (ball_center_x + D_LX(30));
+        int mouse_y = D_CFG_Y(dev_help_demo_mouse_y, 350);
+        int click_x = (cfg && cfg->dev_help_demo_click_x > 0) ? cfg->dev_help_demo_click_x : (mouse_x - D_LX(50));
+        int click_y = D_CFG_Y(dev_help_demo_click_y, 362);
 
         /* Animation status label above mouse: Arial CLICK! when middle button is pressed */
         if (is_clicking && fontPlain) {
@@ -1967,6 +2031,8 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
 
         drawImageCel(graphics, imgTutMouseM, mouse_x, mouse_y, cel);
     }
+    #undef D_CFG_Y
+    #undef D_CFG_X
     #undef D_LX
     #undef D_LY
 

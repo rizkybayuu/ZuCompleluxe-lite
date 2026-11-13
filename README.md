@@ -1,4 +1,4 @@
-﻿# ZuCompleluxe Lite (v0.7)
+# ZuCompleluxe Lite (v0.7)
 
 > **Version:** 0.7 (Lite Edition)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 (GameHouse / PopCap / Regional PE Builds)  
@@ -52,6 +52,10 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
 
 ## Key Features
 
+- **Native Standalone Executable & Modernized Clay UI (`ZuCompleluxe-lite.exe`)** *(New in v0.7)*:
+  - Pure C99 Win32 desktop patcher powered by `nicbarker/clay` with zero Python/Pip runtime dependencies, embedded Atkinson Hyperlegible & JetBrains Mono fonts, and automatic Windows DWM Light/Dark theming.
+  - **Separated Preferences & Patch Presets**: Independent **Preferences** (theme, auto-update, console behavior, safeguards, optional GitHub account sign-in) and **Patch Presets** dialogs matching ZuPather styling.
+  - **Detailed Diagnostic Console & Active Game Process Safeguard**: Automatically verifies `Zuma.exe` (PE32 + size), all 5 core asset directories, and `.zdata/.zldr` patch signatures at startup and `Browse...`; monitors running `Zuma.exe` instances (`Quit Game` red button + 50% opacity `Patch Zuma Deluxe` with `Patch Anyway` / `Go Back` confirmation) and preserves omitted `CompMask` component states across `Full <-> Lite <-> Full` sessions.
 - **Arbitrary Custom Resolution Engine (`zumareshandler.dll` & `.zres`)** *(New in v0.5.1)*:
   - Scales all UI coordinates, fonts, and gameplay viewports uniformly to any target resolution $\ge 480 \times 320$ (e.g. 800×600 SVGA, 1080p, 1440p, 4K, 21:9 Ultrawide).
   - Letterboxed aspect-ratio fit: `scale = min(W/640, H/480)` with symmetric `X_offset`/`Y_offset` pillarbox margins.
@@ -240,7 +244,7 @@ The builder pipeline automatically handles the entire installation process:
 1. Open your *Zuma Deluxe* game folder.
 2. Launch **`Zuma.exe`**.
 3. The **ZuCompleluxe Pre-Launch Gatekeeper** (`zumadllchecker.dll`) dialog will appear:
-   - It displays detected game metadata, patch version (`ZuCompleluxe v0.6.2 Lite`), and the real-time presence of all modules in `modules\`.
+   - It displays detected game metadata, patch version (`ZuCompleluxe v0.7 Lite`), and the real-time presence of all modules in `modules\`.
    - Click **Run** to start the game!
 
 ---
