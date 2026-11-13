@@ -944,9 +944,9 @@ static void pref_sync_size_strings(PrefModalData *data) {
 static void pref_commit_numeric_draft(PrefModalData *data) {
     if (!data) return;
     if (data->draft.full_game_mode) {
-        data->draft.res_preset = ZC_RES_PRESET_640x480;
-        data->draft.custom_w = 640;
-        data->draft.custom_h = 480;
+        data->draft.res_preset = ZC_RES_PRESET_1200x675;
+        data->draft.custom_w = 1200;
+        data->draft.custom_h = 675;
         pref_sync_size_strings(data);
         return;
     }
@@ -1433,9 +1433,9 @@ static LRESULT CALLBACK PresetsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 if (data->draft.full_game_mode != want_full) {
                     data->draft.full_game_mode = want_full;
                     if (want_full) {
-                        data->draft.res_preset = ZC_RES_PRESET_640x480;
-                        data->draft.custom_w = 640;
-                        data->draft.custom_h = 480;
+                        data->draft.res_preset = ZC_RES_PRESET_1200x675;
+                        data->draft.custom_w = 1200;
+                        data->draft.custom_h = 675;
                         data->draft.official_spheres = true;
                         pref_sync_size_strings(data);
                     }

@@ -125,7 +125,7 @@
 	repeat="50" 
 	/>
 	
-<Settings id="dmylvl" speed="1" start="35"  score="10" partime="60" repeat="100" />
+<Settings id="dmylvl" speed="2" start="35"  score="10" partime="60" repeat="100" destroyall="true" />
 
 <Settings id="lvl11" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="35" />
 <Settings id="lvl12" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="45" />
@@ -328,32 +328,32 @@
     diffi1 = "lvl11,lvl12,lvl13,lvl14,lvl15,lvl16"
 	stage2 = "tiltspiralc,underoverc,warshakc"
 	diffi2 = "lvl21,lvl22,lvl23"
-	stage3 = "dmylvl"
-	diffi3 = "lvl31"
+	stage3 = "dummy"
+	diffi3 = "dmylvl"
 
 	stage4 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc"
 	diffi4 = "lvl41,lvl42,lvl43,lvl44,lvl45,lvl46"
 	stage5 = "tiltspiralc,underoverc,warshakc"
 	diffi5 = "lvl51,lvl52,lvl53"
-	stage6 = "dmylvl"
-	diffi6 = "lvl61"
+	stage6 = "dummy"
+	diffi6 = "dmylvl"
 
 	stage7 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
 	diffi7 = "lvl71,lvl72,lvl73,lvl74,lvl75,lvl76,lvl77"
 	stage8 = "tiltspiralc,underoverc,warshakc"
 	diffi8 = "lvl81,lvl82,lvl83"
-	stage9 = "dmylvl"
-	diffi9 = "lvl91"
+	stage9 = "dummy"
+	diffi9 = "dmylvl"
 
 	stage10 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
 	diffi10 = "lvl101,lvl102,lvl103,lvl104,lvl105,lvl106,lvl107"
 	stage11 = "tiltspiralc,underoverc,warshakc"
 	diffi11 = "lvl111,lvl112,lvl113"
-	stage12 = "dmylvl"
-	diffi12 = "lvl121"
+	stage12 = "dummy"
+	diffi12 = "dmylvl"
 
-	stage13 = "dmylvl"
-	diffi13 = "lvl131"	
+	stage13 = "dummy"
+	diffi13 = "dmylvl"	
 	/>
 	
 </Levels>

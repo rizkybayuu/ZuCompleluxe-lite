@@ -559,9 +559,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         if (full_game_set) {
             g_ui_state.full_game_mode = full_game_mode;
             if (full_game_mode) {
-                g_ui_state.res_preset = g_is_lite_edition ? ZC_RES_PRESET_640x480 : ZC_RES_PRESET_1200x675;
-                g_ui_state.custom_w = g_is_lite_edition ? 640 : 1200;
-                g_ui_state.custom_h = g_is_lite_edition ? 480 : 675;
+                g_ui_state.res_preset = ZC_RES_PRESET_1200x675;
+                g_ui_state.custom_w = 1200;
+                g_ui_state.custom_h = 675;
                 g_ui_state.official_spheres = true;
                 for (int i = 0; i < ZC_COMP_COUNT; ++i) {
                     g_ui_state.comp_checked[i] = true;
@@ -639,8 +639,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         memset(&opts, 0, sizeof(opts));
         strncpy(opts.target_zuma_dir, target_dir, sizeof(opts.target_zuma_dir) - 1);
         if (full_game_mode) {
-            opts.width = g_is_lite_edition ? 640 : 1200;
-            opts.height = g_is_lite_edition ? 480 : 675;
+            opts.width = 1200;
+            opts.height = 675;
             opts.official_spheres = true;
         } else {
             opts.width = custom_w;

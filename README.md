@@ -54,7 +54,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
 
 - **Native Standalone Executable & Modernized Clay UI (`ZuCompleluxe-lite.exe`)** *(New in v0.7)*:
   - Pure C99 Win32 desktop patcher powered by `nicbarker/clay` with zero Python/Pip runtime dependencies, embedded Atkinson Hyperlegible & JetBrains Mono fonts, and automatic Windows DWM Light/Dark theming.
-  - **Separated Preferences & Patch Presets**: Independent **Preferences** (theme, auto-update, console behavior, safeguards, optional GitHub account sign-in) and **Patch Presets** dialogs matching ZuPather styling.
+  - **Separated Preferences & Patch Presets**: Independent **Preferences** (theme, auto-update, console behavior, safeguards) and **Patch Presets** dialogs matching ZuPather styling.
   - **Detailed Diagnostic Console & Active Game Process Safeguard**: Automatically verifies `Zuma.exe` (PE32 + size), all 5 core asset directories, and `.zdata/.zldr` patch signatures at startup and `Browse...`; monitors running `Zuma.exe` instances (`Quit Game` red button + 50% opacity `Patch Zuma Deluxe` with `Patch Anyway` / `Go Back` confirmation) and preserves omitted `CompMask` component states across `Full <-> Lite <-> Full` sessions.
 - **Arbitrary Custom Resolution Engine (`zumareshandler.dll` & `.zres`)** *(New in v0.5.1)*:
   - Scales all UI coordinates, fonts, and gameplay viewports uniformly to any target resolution $\ge 480 \times 320$ (e.g. 800×600 SVGA, 1080p, 1440p, 4K, 21:9 Ultrawide).

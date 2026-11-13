@@ -2536,7 +2536,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_ui_state.font_primary_regular);
             const char *desc = (data && data->is_lite)
-                ? "A native modding utility for patching custom resolutions, multi-path tracks, priority layers, and custom level progressions into Zuma Deluxe."
+                ? "A native modding utility for patching custom resolutions, priority layers & Affinity blend modes, custom maps, and custom level progressions into Zuma Deluxe."
                 : "A native modding utility for patching custom resolutions, extra color expansion spheres, WebP/RGBA assets, and custom level features into Zuma Deluxe.";
             DrawTextA(mem_dc, desc, -1, &clay.rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 

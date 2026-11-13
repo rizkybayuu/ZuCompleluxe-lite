@@ -882,9 +882,9 @@ static void auto_detect_zuma_dir(void) {
 
 void zc_ui_sanitize_omitted_components(void) {
     if (g_ui_state.full_game_mode) {
-        g_ui_state.res_preset = g_ui_state.is_lite ? ZC_RES_PRESET_640x480 : ZC_RES_PRESET_1200x675;
-        g_ui_state.custom_w = g_ui_state.is_lite ? 640 : 1200;
-        g_ui_state.custom_h = g_ui_state.is_lite ? 480 : 675;
+        g_ui_state.res_preset = ZC_RES_PRESET_1200x675;
+        g_ui_state.custom_w = 1200;
+        g_ui_state.custom_h = 675;
         g_ui_state.official_spheres = true;
         for (int i = 0; i < ZC_COMP_COUNT; ++i) {
             g_ui_state.comp_checked[i] = true;
@@ -920,9 +920,9 @@ bool zc_ui_init(HWND hwnd, bool is_lite) {
         g_ui_state.zuma_dir[0] = '\0';
         g_ui_state.full_game_mode = false;
         g_ui_state.official_spheres = true;
-        g_ui_state.res_preset = is_lite ? ZC_RES_PRESET_640x480 : ZC_RES_PRESET_1200x675;
-        g_ui_state.custom_w = is_lite ? 640 : 1200;
-        g_ui_state.custom_h = is_lite ? 480 : 675;
+        g_ui_state.res_preset = ZC_RES_PRESET_1200x675;
+        g_ui_state.custom_w = 1200;
+        g_ui_state.custom_h = 675;
         for (int i = 0; i < ZC_COMP_COUNT; ++i) {
             g_ui_state.comp_checked[i] = true;
         }
@@ -1769,9 +1769,9 @@ void zc_ui_handle_click(int x, int y) {
             zc_snapshot_patch_only_state();
             g_ui_state.full_game_mode = true;
             g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
-            g_ui_state.res_preset = g_ui_state.is_lite ? ZC_RES_PRESET_640x480 : ZC_RES_PRESET_1200x675;
-            g_ui_state.custom_w = g_ui_state.is_lite ? 640 : 1200;
-            g_ui_state.custom_h = g_ui_state.is_lite ? 480 : 675;
+            g_ui_state.res_preset = ZC_RES_PRESET_1200x675;
+            g_ui_state.custom_w = 1200;
+            g_ui_state.custom_h = 675;
             g_ui_state.official_spheres = true;
             for (int i = 0; i < ZC_COMP_COUNT; ++i) {
                 g_ui_state.comp_checked[i] = true;
@@ -2614,9 +2614,7 @@ void zc_ui_render(HDC hdc) {
         SelectObject(mem, g_ui_state.font_primary_regular);
         SetTextColor(mem, th->text_dim);
         const char *tb_hint_txt = g_ui_state.full_game_mode
-            ? (g_ui_state.is_lite
-               ? "Full-Game: Standard Zuma Deluxe 640x480 experience with bundled custom levels (1-1 to 1-6)"
-               : "Full-Game: Standard 1200x675 experience with bundled custom levels (1-1 to 1-6)")
+            ? "Full-Game: Standard 1200x675 experience with bundled custom levels (1-1 to 1-6)"
             : "Patch-Only: Freely customize resolutions, ball spheres, and select individual patch components";
         DrawTextA(mem, tb_hint_txt, -1, &rc_tb_hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
@@ -2710,11 +2708,7 @@ void zc_ui_render(HDC hdc) {
 
     char res_display_str[128];
     if (is_locked_mode) {
-        if (g_ui_state.is_lite) {
-            snprintf(res_display_str, sizeof(res_display_str), "640x480 - Zuma Deluxe (Vanilla 4:3) [Locked]");
-        } else {
-            snprintf(res_display_str, sizeof(res_display_str), "1200x675 - Zuma Compleluxe (16:9 HD) [Locked]");
-        }
+        snprintf(res_display_str, sizeof(res_display_str), "1200x675 - Zuma Compleluxe (16:9 HD) [Locked]");
     } else {
         if (g_ui_state.res_preset == ZC_RES_PRESET_640x480) {
             snprintf(res_display_str, sizeof(res_display_str), "1. Vanilla Default (640x480) [Default]");

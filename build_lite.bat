@@ -240,7 +240,7 @@ echo.
 
 REM =======================================================================
 REM [PRIORITY 2.5] Target Game Resolution Selection
-REM Default: 640x480 (Vanilla baseline - Custom resolution omitted)
+REM Default: 640x480 (Vanilla baseline unless overridden by CLI flags or prompt)
 REM =======================================================================
 set "CUSTOM_W=640"
 set "CUSTOM_H=480"
@@ -249,6 +249,13 @@ if defined CLI_CUSTOM_H set "CUSTOM_H=!CLI_CUSTOM_H!"
 
 if "!NON_INTERACTIVE!"=="1" (
     if not defined CLI_CUSTOM_W (
+        echo [ERROR] Non-interactive build requires explicit resolution flags: -w 1200 -h 675 ^(or --res 1200x675^).
+        echo [ERROR] Omission of resolution flags risks silent regression to 640x480.
+        echo [ERROR] Official build command:
+        echo         !SCRIPT_NAME! --dir "!TARGET_ZUMA_DIR!" --non-interactive -w 1200 -h 675
+        exit /b 1
+    )
+    if not defined CLI_CUSTOM_H (
         echo [ERROR] Non-interactive build requires explicit resolution flags: -w 1200 -h 675 ^(or --res 1200x675^).
         echo [ERROR] Omission of resolution flags risks silent regression to 640x480.
         echo [ERROR] Official build command:
@@ -298,7 +305,7 @@ if not "!CUSTOM_H!"=="480" set "CUSTOM_RES=1"
 if "!CUSTOM_RES!"=="1" (
     echo [RESOLUTION] Target: !CUSTOM_W!x!CUSTOM_H! ^(Custom resolution engine enabled^)
 ) else (
-    echo [RESOLUTION] Target: 640x480 ^(Vanilla default - Custom resolution omitted^)
+    echo [RESOLUTION] Target: 640x480 ^(Vanilla default - Custom resolution skipped^)
 )
 echo.
 
