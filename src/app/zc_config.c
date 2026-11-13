@@ -31,7 +31,8 @@ static const char *s_safeguard_names[ZC_SAFEGUARD_COUNT] = {
     "2. Restore Original Confirmation Prompt",
     "3. Delete Saved Preset Confirmation",
     "4. 640x480 Omitted Modules Warning",
-    "5. Completion Sound & Alert Beeps"
+    "5. Completion Sound & Alert Beeps",
+    "6. Active Game Process Warning (Patch / Restore)"
 };
 
 static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
@@ -39,7 +40,8 @@ static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
     "MuteRestorePerm",
     "MuteDeletePresetPerm",
     "MuteLowResOmitPerm",
-    "MuteSoundsPerm"
+    "MuteSoundsPerm",
+    "MuteActiveGamePerm"
 };
 
 static char s_gh_username[64] = {0};

@@ -1,0 +1,38 @@
+# Explicit C source and header lists for ZuCompleluxe Lite Edition.
+# Sidecar DLLs inject into Zuma.exe (32-bit x86 PE); zumareshandler.dll.c includes
+# src/zrh_layout.c inline rather than linking it as a separate translation unit.
+
+set(ZC_APP_SOURCES
+    src/app/zc_main.c
+    src/app/zc_clay_ui.c
+    src/app/zc_config.c
+    src/app/zc_menu.c
+    src/app/zc_update.c
+    src/app/zc_pe_patcher.c
+    src/app/zc_pe_core.c
+    src/app/zc_pe_verifier.c
+    src/app/zc_resource.c
+    src/app/zc_asset_patcher.c
+    src/app/zc_image_scaler.c
+)
+
+set(ZC_APP_HEADERS
+    src/app/clay.h
+    src/app/zc_asset_patcher.h
+    src/app/zc_clay_ui.h
+    src/app/zc_color_tables.h
+    src/app/zc_config.h
+    src/app/zc_image_scaler.h
+    src/app/zc_menu.h
+    src/app/zc_pe_core.h
+    src/app/zc_pe_patcher.h
+    src/app/zc_pe_verifier.h
+    src/app/zc_resource.h
+    src/app/zc_update.h
+)
+
+set(ZC_SIDECAR_SHARED_HEADERS
+    src/outscreen_data.h
+    src/zrh_layout.h
+    src/zumapriolayer.h
+)

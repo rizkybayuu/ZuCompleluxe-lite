@@ -81,3 +81,9 @@ src/*.lib
 src/*.exp
 src/*.pdb
 build/
+
+# Python packaging build artifacts
+dist/
+*.egg-info/
+.eggs/
+.venv/

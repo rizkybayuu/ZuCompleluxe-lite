@@ -74,7 +74,7 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumadllchecker.dll", "modules/", 0, ZC_COMP_TYPE_CORE, false, -1,
       "Core DLL Checker - Validates integrity and prerequisites for all loaded sidecars." },
     { "zumaextracolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
-      "11-Ball Color Expansion Module - Enables 5 extra ball colors and corresponding powerups." },
+      "12-Ball Color Expansion Module - Enables 6 extra ball colors and corresponding powerups." },
     { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
       "Extra Path Track Engine - Unlocks multi-track and custom path curve loading." },
     { "zumapriolayer.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
@@ -1524,7 +1524,6 @@ void zc_ui_trigger_patch(void) {
 
     zc_ui_poll_game_status();
     if (g_ui_state.is_game_running) {
-        zc_safeguard_beep(MB_ICONWARNING);
         if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
             const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
             char warn_body[512];
@@ -1533,11 +1532,12 @@ void zc_ui_trigger_patch(void) {
                      "Patching while the game is active will fail due to locked files. "
                      "Do you want to terminate %s and continue patching anyway?",
                      exe_name, (unsigned long)g_ui_state.game_pid, exe_name);
-            if (!zc_show_themed_notice_action_dialog(
+            if (!zc_show_safeguard_action_dialog(
                     g_ui_state.hwnd,
+                    ZC_SAFE_ACTIVE_GAME,
                     "Active Game Process",
                     "Zuma Deluxe Is Still Running",
-                    warn_body, 520,
+                    warn_body, 540,
                     "Patch Anyway", "Go Back", 126, 96)) {
                 zc_ui_log("[PATCH] Patch aborted: Zuma.exe is still active.");
                 return;
@@ -1633,7 +1633,44 @@ void zc_ui_trigger_restore(void) {
         zc_ui_log("[ERROR] Cannot restore: Invalid Zuma Deluxe directory.");
         return;
     }
-    if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+
+    zc_ui_poll_game_status();
+    if (g_ui_state.is_game_running) {
+        if (zc_safeguard_is_muted(ZC_SAFE_ACTIVE_GAME)) {
+            if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+                if (!zc_show_safeguard_confirm_dialog(g_ui_state.hwnd, ZC_SAFE_RESTORE_ORIG,
+                                                      "Restore Original Files",
+                                                      "Restore Original Zuma Deluxe?",
+                                                      "This will remove all patch files and restore your original Zuma Deluxe executable and game files. Continue?")) {
+                    return;
+                }
+            }
+        } else if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+            const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
+            char warn_body[512];
+            snprintf(warn_body, sizeof(warn_body),
+                     "%s (PID %lu) is currently running.\n\n"
+                     "Restoring original files while the game is active will fail due to locked files. "
+                     "Do you want to terminate %s and continue restoring anyway?",
+                     exe_name, (unsigned long)g_ui_state.game_pid, exe_name);
+            if (!zc_show_safeguard_action_dialog(
+                    g_ui_state.hwnd,
+                    ZC_SAFE_ACTIVE_GAME,
+                    "Active Game Process",
+                    "Zuma Deluxe Is Still Running",
+                    warn_body, 540,
+                    "Restore Anyway", "Go Back", 136, 96)) {
+                zc_ui_log("[RESTORE] Restore aborted: Zuma.exe is still active.");
+                return;
+            }
+        }
+        zc_ui_log("[RESTORE] Terminating active Zuma.exe process before restoring...");
+        if (!zc_terminate_running_zuma_processes()) {
+            zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
+            return;
+        }
+        zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing restore...");
+    } else if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
         if (!zc_show_safeguard_confirm_dialog(g_ui_state.hwnd, ZC_SAFE_RESTORE_ORIG,
                                               "Restore Original Files",
                                               "Restore Original Zuma Deluxe?",
@@ -3262,13 +3299,15 @@ void zc_ui_render(HDC hdc) {
     SetTextColor(mem, led_color);
     DrawTextA(mem, line_str, -1, &rc_status_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    // Restore Original Button
-    draw_zupather_button(mem, &s_rc_btn_restore, "Restore Original", false,
-                         pt_in_rc(&s_rc_btn_restore, g_ui_state.mouse_x, g_ui_state.mouse_y) && g_ui_state.mouse_down,
-                         pt_in_rc(&s_rc_btn_restore, g_ui_state.mouse_x, g_ui_state.mouse_y), g_ui_state.is_patching, th, g_ui_state.font_primary_regular);
+    bool is_running = g_ui_state.is_game_running;
+
+    // Restore Original Button (50% Opacity while Zuma.exe is running)
+    draw_zupather_button_ex(mem, &s_rc_btn_restore, "Restore Original", false,
+                            pt_in_rc(&s_rc_btn_restore, g_ui_state.mouse_x, g_ui_state.mouse_y) && g_ui_state.mouse_down,
+                            pt_in_rc(&s_rc_btn_restore, g_ui_state.mouse_x, g_ui_state.mouse_y), g_ui_state.is_patching, th,
+                            g_ui_state.font_primary_regular, is_running && !g_ui_state.is_patching);
 
     // Launch Game / Quit Game Button (Green Accent when idle, Red Accent when Zuma.exe active)
-    bool is_running = g_ui_state.is_game_running;
     bool can_launch = (g_ui_state.is_valid_dir || is_running) && !g_ui_state.is_patching;
     bool launch_hov = pt_in_rc(&s_rc_btn_launch, g_ui_state.mouse_x, g_ui_state.mouse_y);
     bool launch_prs = launch_hov && g_ui_state.mouse_down;

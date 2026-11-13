@@ -1265,6 +1265,34 @@ bool zc_show_safeguard_confirm_dialog(HWND parent_hwnd, int safeguard_id, const 
     return ok;
 }
 
+bool zc_show_safeguard_action_dialog(
+    HWND parent_hwnd,
+    int safeguard_id,
+    const char *title,
+    const char *header,
+    const char *body,
+    int dlg_w,
+    const char *ok_label,
+    const char *cancel_label,
+    int ok_w,
+    int cancel_w
+) {
+    if (zc_safeguard_is_muted(safeguard_id)) {
+        return true;
+    }
+    zc_safeguard_beep(MB_ICONWARNING);
+    bool chk_sess = false;
+    bool chk_perm = false;
+    bool ok = zc_show_themed_notice_dialog_internal(
+        parent_hwnd, title, header, body, dlg_w, true,
+        ok_label, cancel_label, ok_w, cancel_w, safeguard_id, &chk_sess, &chk_perm
+    );
+    if (ok) {
+        zc_safeguard_mute(safeguard_id, chk_sess, chk_perm, g_ui_state.is_lite);
+    }
+    return ok;
+}
+
 static void show_themed_notice_dialog(HWND parent_hwnd, const char *title, const char *heading, const char *msg) {
     zc_show_themed_notice_dialog(parent_hwnd, title, heading, msg);
 }

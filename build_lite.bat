@@ -563,7 +563,7 @@ echo -------------------------------------------------------
 echo  [LITE] Omitted Feature Sidecars in Lite Edition:
 echo  - zumawebpbg.dll / zumawebpsprite.dll (Animated WebP Engine)
 echo  - zumaextrapath.dll (Multi-Path Subsystem)
-echo  - zumaextracolor.dll (11-Ball Color Palettes)
+echo  - zumaextracolor.dll (12-Ball Color Palettes)
 echo -------------------------------------------------------
 echo.
 

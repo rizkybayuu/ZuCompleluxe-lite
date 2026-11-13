@@ -44,7 +44,7 @@ static ModuleDep g_modules[] = {
     { "zumawebpbg.dll",     "zumawebpbg.dll",     "Animated WebP Background Canvas",     false, false, true,  true,  {0}, {0}, false },
     { "zumawebpsprite.dll", "zumawebpsprite.dll", "Multi-Layer Animated Sprite Engine",  false, false, true,  true,  {0}, {0}, false },
     { "zumaextrapath.dll",  "zumaextrapath.dll",  "Multi-Path Curve Engine (4-10)",      false, false, true,  true,  {0}, {0}, false },
-    { "zumaextracolor.dll", "zumaextracolor.dll", "11-Ball Color Pipeline Engine",       false, false, true,  true,  {0}, {0}, false },
+    { "zumaextracolor.dll", "zumaextracolor.dll", "12-Ball Color Pipeline Engine",       false, false, true,  true,  {0}, {0}, false },
     { "zumapriolayer.dll",  "zumapriolayer.dll",  "High-Prio Sprite & Earthquake Bake",  false, false, false, true,  {0}, {0}, false },
     { "zumapathattr.dll",   "zumapathattr.dll",   "Curve Engine & Teleport Driver",      false, false, false, true,  {0}, {0}, false },
     /* Category 3: Resolution & Display Driver Modules (10..11) */
@@ -921,7 +921,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         SelectObject(hdc, hFontNote);
         SetTextColor(hdc, colTextSec);
 #ifdef ZUCOMPLELUXE_LITE
-        TextOutA(hdc, 20, 497, "Lite Edition: WebP, Multi-Path & 11-Colors omitted. Press F11 for borderless fullscreen.", 88);
+        TextOutA(hdc, 20, 497, "Lite Edition: WebP, Multi-Path & 12-Colors omitted. Press F11 for borderless fullscreen.", 88);
         TextOutA(hdc, 20, 513, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
 #else
         TextOutA(hdc, 20, 497, "Tip: Click checkboxes to toggle optional sidecars. Press F11 for borderless fullscreen.", 87);

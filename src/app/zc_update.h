@@ -50,6 +50,9 @@ bool zc_show_themed_notice_action_dialog(HWND parent_hwnd, const char *title, co
 void zc_show_themed_notice_dialog(HWND parent_hwnd, const char *title, const char *header, const char *body);
 bool zc_show_themed_confirm_dialog(HWND parent_hwnd, const char *title, const char *header, const char *body);
 bool zc_show_safeguard_confirm_dialog(HWND parent_hwnd, int safeguard_id, const char *title, const char *header, const char *body);
+bool zc_show_safeguard_action_dialog(HWND parent_hwnd, int safeguard_id, const char *title, const char *header, const char *body,
+                                     int dlg_w, const char *ok_label, const char *cancel_label,
+                                     int ok_w, int cancel_w);
 bool zc_show_github_connect_dialog(HWND parent_hwnd);
 void zc_open_kofi(HWND hwnd);
 void zc_open_github(HWND hwnd, bool is_lite);

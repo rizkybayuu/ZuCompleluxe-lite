@@ -73,14 +73,15 @@ bool zc_preset_rename(int idx, const char *new_name);
 bool zc_preset_delete(int idx);
 
 /* Notifications & Safeguards (Synced with ZuPather Standard) */
-#define ZC_SAFEGUARD_COUNT 5
+#define ZC_SAFEGUARD_COUNT 6
 
 typedef enum {
     ZC_SAFE_COMP_CONFLICT = 0,
     ZC_SAFE_RESTORE_ORIG  = 1,
     ZC_SAFE_DELETE_PRESET = 2,
     ZC_SAFE_LOWRES_OMIT   = 3,
-    ZC_SAFE_SOUND_ALERTS  = 4
+    ZC_SAFE_SOUND_ALERTS  = 4,
+    ZC_SAFE_ACTIVE_GAME   = 5
 } zc_safeguard_id_t;
 
 extern bool g_zc_warn_session[ZC_SAFEGUARD_COUNT];
