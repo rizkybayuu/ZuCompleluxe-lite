@@ -4603,3 +4603,87 @@ bool zc_clay_layout_update_prompt(
     out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : 330;
     return true;
 }
+
+/* ========================================================================= */
+/* Declarative Connect to GitHub Modal Layout via Clay                       */
+/* ========================================================================= */
+bool zc_clay_layout_github_connect(
+    int width,
+    bool show_code_box,
+    int detail_h,
+    ZCClayGitHubConnectLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+    if (width <= 0) width = 540;
+    if (detail_h < 68) detail_h = 68;
+
+    ensure_clay_ready(width, 420);
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("GhRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT() },
+            .padding = { 22, 22, 18, 18 },
+            .childGap = 12
+        }
+    }) {
+        CLAY(CLAY_ID("GhHdr"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("GhTitle"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+            CLAY(CLAY_ID("GhSubtitle"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } } }) {}
+        }
+
+        CLAY(CLAY_ID("GhCard"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 16, 16, 14, 14 },
+                .childGap = 8
+            }
+        }) {
+            CLAY(CLAY_ID("GhStatus"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } } }) {}
+            if (show_code_box) {
+                CLAY(CLAY_ID("GhCodeBox"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(40) } } }) {}
+            }
+            CLAY(CLAY_ID("GhDetail"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)detail_h) } } }) {}
+        }
+
+        CLAY(CLAY_ID("GhBtnRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) },
+                .childGap = 10
+            }
+        }) {
+            CLAY(CLAY_ID("GhBtnPrimary"), { .layout = { .sizing = { CLAY_SIZING_FIXED(178), CLAY_SIZING_FIXED(30) } } }) {}
+            CLAY(CLAY_ID("GhBtnSecondary"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) } } }) {}
+            CLAY(CLAY_ID("GhBtnClose"), { .layout = { .sizing = { CLAY_SIZING_FIXED(96), CLAY_SIZING_FIXED(30) } } }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    out_layout->rc_title = zc_get_clay_rect(CLAY_ID("GhTitle"));
+    out_layout->rc_subtitle = zc_get_clay_rect(CLAY_ID("GhSubtitle"));
+    out_layout->rc_card = zc_get_clay_rect(CLAY_ID("GhCard"));
+    out_layout->rc_status = zc_get_clay_rect(CLAY_ID("GhStatus"));
+    if (show_code_box) {
+        out_layout->rc_code_box = zc_get_clay_rect(CLAY_ID("GhCodeBox"));
+    }
+    out_layout->rc_detail = zc_get_clay_rect(CLAY_ID("GhDetail"));
+    out_layout->rc_btn_primary = zc_get_clay_rect(CLAY_ID("GhBtnPrimary"));
+    out_layout->rc_btn_secondary = zc_get_clay_rect(CLAY_ID("GhBtnSecondary"));
+    out_layout->rc_btn_close = zc_get_clay_rect(CLAY_ID("GhBtnClose"));
+
+    RECT rc_root = zc_get_clay_rect(CLAY_ID("GhRoot"));
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : 310;
+    return true;
+}

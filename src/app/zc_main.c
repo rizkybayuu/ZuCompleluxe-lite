@@ -103,6 +103,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                     InvalidateRect(hwnd, NULL, FALSE);
                     return 0;
 
+#ifndef ZC_BUILD_LITE
+                case ID_MENU_HELP_GITHUB_CONNECT:
+                    if (!g_is_lite_edition) {
+                        zc_show_github_connect_dialog(hwnd);
+                        zc_update_menu_checks(hwnd);
+                    }
+                    return 0;
+#endif
+
                 case ID_MENU_HELP_SHORTCUTS:
                     zc_show_keyboard_shortcuts_dialog(hwnd);
                     return 0;

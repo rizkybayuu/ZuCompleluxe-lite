@@ -34,6 +34,7 @@ extern "C" {
 #define ID_MENU_HELP_AUTO_SILENT     1024
 #define ID_MENU_HELP_BUY_COFFEE      1025
 #define ID_MENU_HELP_ABOUT           1026
+#define ID_MENU_HELP_GITHUB_CONNECT  1027
 
 /* Undocumented UAH (User32 Aero Hooks) Window Messages & Structures for Dark Menu Bar */
 #ifndef WM_UAHDRAWMENU

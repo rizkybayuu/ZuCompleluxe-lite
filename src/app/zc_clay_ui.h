@@ -339,6 +339,27 @@ bool zc_clay_layout_update_prompt(
 );
 
 typedef struct {
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_card;
+    RECT rc_status;
+    RECT rc_code_box;
+    RECT rc_detail;
+    RECT rc_btn_primary;
+    RECT rc_btn_secondary;
+    RECT rc_btn_close;
+    int  dialog_width;
+    int  dialog_height;
+} ZCClayGitHubConnectLayout;
+
+bool zc_clay_layout_github_connect(
+    int width,
+    bool show_code_box,
+    int detail_h,
+    ZCClayGitHubConnectLayout *out_layout
+);
+
+typedef struct {
     RECT rc_icon;
     RECT rc_title;
     RECT rc_subtitle;

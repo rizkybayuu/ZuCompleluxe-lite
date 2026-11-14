@@ -5,6 +5,9 @@
 #include <shlobj.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#ifndef ZC_BUILD_LITE
+#include <wincred.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +45,55 @@ static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
     "MuteSoundsPerm",
     "MuteActiveGamePerm"
 };
+
+#ifndef ZC_BUILD_LITE
+#define ZC_CRED_TARGET_GITHUB  "ZuCompleluxe/GitHubSession"
+#define ZC_CRED_TARGET_GIT_GCM "git:https://github.com"
+
+static char s_gh_username[64] = {0};
+static char s_gh_token[512] = {0};
+static char s_gh_oauth_client_id[128] = {0};
+
+static bool cred_extract_blob_utf8(const CREDENTIALA *cred, char *out_tok, size_t tok_sz) {
+    if (!cred || !cred->CredentialBlob || cred->CredentialBlobSize == 0 || !out_tok || tok_sz == 0) {
+        return false;
+    }
+    out_tok[0] = '\0';
+    DWORD bsz = cred->CredentialBlobSize;
+    const BYTE *b = cred->CredentialBlob;
+    if (bsz >= 4 && (bsz % 2) == 0 && b[1] == 0 && b[3] == 0) {
+        int wlen = (int)(bsz / 2);
+        int n = WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)b, wlen, out_tok, (int)(tok_sz - 1), NULL, NULL);
+        if (n <= 0) return false;
+        out_tok[n] = '\0';
+    } else {
+        size_t cpy = (bsz < tok_sz - 1) ? (size_t)bsz : (tok_sz - 1);
+        memcpy(out_tok, b, cpy);
+        out_tok[cpy] = '\0';
+    }
+    size_t len = strlen(out_tok);
+    while (len > 0 && (out_tok[len - 1] == '\0' || out_tok[len - 1] == '\r' ||
+                       out_tok[len - 1] == '\n' || out_tok[len - 1] == ' ' || out_tok[len - 1] == '\t')) {
+        out_tok[--len] = '\0';
+    }
+    return (out_tok[0] != '\0');
+}
+
+static bool wincred_save_github_session(const char *username, const char *token) {
+    if (!token || !token[0]) return false;
+    DWORD tok_len = (DWORD)strlen(token);
+    if (tok_len > 480) tok_len = 480;
+    CREDENTIALA cred;
+    memset(&cred, 0, sizeof(cred));
+    cred.Type = CRED_TYPE_GENERIC;
+    cred.TargetName = (LPSTR)ZC_CRED_TARGET_GITHUB;
+    cred.CredentialBlobSize = tok_len;
+    cred.CredentialBlob = (LPBYTE)token;
+    cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    cred.UserName = (LPSTR)((username && username[0]) ? username : "github-user");
+    return (CredWriteA(&cred, 0) != FALSE);
+}
+#endif
 
 typedef enum {
     AppMode_Default = 0,
@@ -299,6 +351,29 @@ void load_zc_config(bool is_lite) {
         memcpy(g_ui_state.patch_only_comp_checked, g_ui_state.comp_checked, sizeof(g_ui_state.comp_checked));
     }
 
+#ifndef ZC_BUILD_LITE
+    /* Load GitHub session cleanly from Windows Credential Manager (Full Edition) */
+    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
+    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
+    GetPrivateProfileStringA("GitHubAuth", "OAuthClientId", "", s_gh_oauth_client_id, sizeof(s_gh_oauth_client_id), read_path);
+    if (!is_lite) {
+        PCREDENTIALA cred = NULL;
+        if (CredReadA(ZC_CRED_TARGET_GITHUB, CRED_TYPE_GENERIC, 0, &cred) && cred) {
+            char tmp_tok[512] = {0};
+            if (cred_extract_blob_utf8(cred, tmp_tok, sizeof(tmp_tok))) {
+                strncpy(s_gh_token, tmp_tok, sizeof(s_gh_token) - 1);
+                if (cred->UserName && cred->UserName[0]) {
+                    strncpy(s_gh_username, cred->UserName, sizeof(s_gh_username) - 1);
+                } else {
+                    GetPrivateProfileStringA("GitHubAuth", "Username", "github-user", s_gh_username, sizeof(s_gh_username), read_path);
+                }
+            }
+            SecureZeroMemory(tmp_tok, sizeof(tmp_tok));
+            CredFree(cred);
+        }
+    }
+#endif
+
     /* Load Saved Patch Presets */
     int pcount = (int)GetPrivateProfileIntA("Presets", "Count", 0, read_path);
     if (pcount < 0) pcount = 0;
@@ -399,6 +474,21 @@ void save_zc_config(bool is_lite) {
     encode_comp_mask(g_ui_state.patch_only_comp_checked, comp_mask);
     WritePrivateProfileStringA("PatchOnly", "CompMask", comp_mask, inf_path);
 
+#ifndef ZC_BUILD_LITE
+    if (!is_lite) {
+        if (s_gh_oauth_client_id[0]) {
+            WritePrivateProfileStringA("GitHubAuth", "OAuthClientId", s_gh_oauth_client_id, inf_path);
+        }
+        /* Clear any legacy SessionBlob entry from .inf; token secret lives in Windows Credential Manager */
+        WritePrivateProfileStringA("GitHubAuth", "SessionBlob", NULL, inf_path);
+        if (s_gh_token[0]) {
+            WritePrivateProfileStringA("GitHubAuth", "Username", s_gh_username, inf_path);
+        } else {
+            WritePrivateProfileStringA("GitHubAuth", "Username", NULL, inf_path);
+        }
+    }
+#endif
+
     snprintf(num_buf, sizeof(num_buf), "%d", g_zc_preset_count);
     WritePrivateProfileStringA("Presets", "Count", num_buf, inf_path);
 
@@ -459,6 +549,98 @@ void toggle_zc_theme(HWND hwnd) {
     bool curr_dark = (g_ui_state.theme == ZC_THEME_DARK);
     apply_zc_theme_preference(hwnd, curr_dark ? ZC_THEME_PREF_LIGHT : ZC_THEME_PREF_DARK);
 }
+
+#ifndef ZC_BUILD_LITE
+/* ========================================================================= */
+/* GitHub Session Helpers (Windows Credential Manager Vault)                 */
+/* ========================================================================= */
+bool zc_config_has_github_session(void) {
+    return (s_gh_token[0] != '\0');
+}
+
+bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz) {
+    if (!s_gh_token[0]) {
+        if (out_username && user_sz > 0) out_username[0] = '\0';
+        if (out_token && tok_sz > 0) out_token[0] = '\0';
+        return false;
+    }
+    if (out_username && user_sz > 0) {
+        strncpy(out_username, s_gh_username, user_sz - 1);
+        out_username[user_sz - 1] = '\0';
+    }
+    if (out_token && tok_sz > 0) {
+        strncpy(out_token, s_gh_token, tok_sz - 1);
+        out_token[tok_sz - 1] = '\0';
+    }
+    return true;
+}
+
+bool zc_config_set_github_session(const char *username, const char *token) {
+    if (!token || !token[0]) return false;
+    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
+    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
+    if (username && username[0]) {
+        strncpy(s_gh_username, username, sizeof(s_gh_username) - 1);
+    } else {
+        strncpy(s_gh_username, "github-user", sizeof(s_gh_username) - 1);
+    }
+    strncpy(s_gh_token, token, sizeof(s_gh_token) - 1);
+    wincred_save_github_session(s_gh_username, s_gh_token);
+    save_zc_config(g_ui_state.is_lite);
+    return true;
+}
+
+void zc_config_clear_github_session(void) {
+    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
+    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
+    CredDeleteA(ZC_CRED_TARGET_GITHUB, CRED_TYPE_GENERIC, 0);
+    save_zc_config(g_ui_state.is_lite);
+}
+
+bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz) {
+    if (!out_cid || cid_sz == 0) return false;
+    out_cid[0] = '\0';
+
+    char inf_path[MAX_PATH] = {0};
+    zc_config_get_file_path(g_ui_state.is_lite, inf_path, sizeof(inf_path));
+    if (inf_path[0]) {
+        char live_cid[128] = {0};
+        GetPrivateProfileStringA("GitHubAuth", "OAuthClientId", "", live_cid, sizeof(live_cid), inf_path);
+        if (live_cid[0]) {
+            snprintf(s_gh_oauth_client_id, sizeof(s_gh_oauth_client_id), "%s", live_cid);
+        }
+    }
+
+    if (s_gh_oauth_client_id[0]) {
+        strncpy(out_cid, s_gh_oauth_client_id, cid_sz - 1);
+        return true;
+    }
+    if (ZC_GITHUB_OAUTH_CLIENT_ID[0]) {
+        strncpy(out_cid, ZC_GITHUB_OAUTH_CLIENT_ID, cid_sz - 1);
+        return true;
+    }
+    return false;
+}
+
+bool zc_config_read_local_git_credential(char *out_username, size_t user_sz, char *out_token, size_t tok_sz) {
+    if (out_username && user_sz > 0) out_username[0] = '\0';
+    if (out_token && tok_sz > 0) out_token[0] = '\0';
+    if (!out_token || tok_sz == 0) return false;
+
+    PCREDENTIALA cred = NULL;
+    if (!CredReadA(ZC_CRED_TARGET_GIT_GCM, CRED_TYPE_GENERIC, 0, &cred) || !cred) {
+        return false;
+    }
+
+    bool ok = cred_extract_blob_utf8(cred, out_token, tok_sz);
+    if (ok && cred->UserName && cred->UserName[0] && out_username && user_sz > 0) {
+        strncpy(out_username, cred->UserName, user_sz - 1);
+        out_username[user_sz - 1] = '\0';
+    }
+    CredFree(cred);
+    return ok;
+}
+#endif
 
 /* ========================================================================= */
 /* Patch Preset CRUD APIs                                                    */

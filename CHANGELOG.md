@@ -28,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Bumped version metadata to `v0.7.1` across `src/app/zc_update.h`, `src/zumadllchecker.dll.c`, `res/zucompleluxe_lite.rc`, `res/app_lite.manifest`, `CMakeLists.txt`, `cmake/sources.cmake`, `pyproject.toml`, `builder/__init__.py`, `build_app_lite.bat`, `README.md`, and `CHANGELOG.md`.
 
 ### Removed
-- **Antivirus False-Positive Triggers (`zc_update.*`, `zc_config.*`, `zc_clay_ui.*`, `zc_menu.*`, `zc_main.c`, `res/zucompleluxe_lite.rc`, `CMakeLists.txt`, `build_app_lite.bat`)**:
+- **Antivirus False-Positive Triggers (`zc_config.*`, `res/zucompleluxe_lite.rc`, `CMakeLists.txt`, `build_app_lite.bat`)**:
   - Removed embedded retail template (`IDR_EXE_ZUMA_LITE` / `bin/Zuma_lite.exe`) from `.rsrc`.
-  - Removed `-lcrypt32` / Windows DPAPI encrypted token storage, GitHub OAuth sign-in flow, and `git credential fill` process invocation to eliminate Windows Defender Trojan false positives.
+  - Removed `-lcrypt32` DPAPI linkage from link targets (`Lite` requires no GitHub login).
   - Removed `-Wl,--no-insert-timestamp` from link steps so PE headers retain real build timestamps.
 
 ### Fixed
