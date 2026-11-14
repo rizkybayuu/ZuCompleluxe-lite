@@ -65,7 +65,6 @@ bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_
 bool zc_config_set_github_session(const char *username, const char *token);
 void zc_config_clear_github_session(void);
 bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz);
-bool zc_config_read_local_git_credential(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
 #endif
 
 /* Patch Preset Management */

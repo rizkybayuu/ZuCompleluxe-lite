@@ -3016,50 +3016,6 @@ static void gh_commit_verified_session(
     gh_post_ui_refresh(st);
 }
 
-static DWORD WINAPI gh_local_git_thread(LPVOID lp) {
-    ZCGHAuthState *st = (ZCGHAuthState*)lp;
-    LONG my_id = st->worker_id;
-
-    char uname[128] = {0}, tok[512] = {0};
-    bool got = zc_config_read_local_git_credential(uname, sizeof(uname), tok, sizeof(tok));
-
-    if (!st->cancelled && st->worker_id == my_id) {
-        if (!got || !tok[0]) {
-            EnterCriticalSection(&st->lock);
-            st->mode = GH_UI_IDLE;
-            snprintf(st->status_line, sizeof(st->status_line), "No Local Git Session Found");
-            snprintf(st->detail_line, sizeof(st->detail_line),
-                     "No cached github.com credentials were found in Windows Credential Manager. Click 'Sign in via Browser' to connect.");
-            LeaveCriticalSection(&st->lock);
-            gh_post_ui_refresh(st);
-        } else {
-            char login[64] = {0};
-            bool repo_ok = false;
-            DWORD repo_st = 0, user_st = 0;
-            bool user_ok = gh_verify_token_and_repo(tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
-
-            if (!st->cancelled && st->worker_id == my_id) {
-                if (user_ok && login[0]) {
-                    gh_commit_verified_session(st, my_id, login, tok, repo_ok, repo_st,
-                                               "Connected as @%s (Credential Vault Saved)");
-                } else {
-                    EnterCriticalSection(&st->lock);
-                    st->mode = GH_UI_IDLE;
-                    snprintf(st->status_line, sizeof(st->status_line), "Local Git Session Rejected (HTTP %lu)", (unsigned long)user_st);
-                    snprintf(st->detail_line, sizeof(st->detail_line),
-                             "Cached local Git credentials could not authenticate with GitHub API. Try 'Sign in via Browser' to authenticate cleanly.");
-                    LeaveCriticalSection(&st->lock);
-                    gh_post_ui_refresh(st);
-                }
-            }
-        }
-    }
-
-    SecureZeroMemory(tok, sizeof(tok));
-    gh_state_release(st);
-    return 0;
-}
-
 static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
     ZCGHAuthState *st = (ZCGHAuthState*)lp;
     LONG my_id = st->worker_id;
@@ -3383,7 +3339,7 @@ static void gh_sync_buttons(ZCGHAuthState *st) {
 
     if (m == GH_UI_IDLE) {
         SetWindowTextA(st->btn_primary, "Sign in via Browser");
-        SetWindowTextA(st->btn_secondary, "Use Local Git Session");
+        SetWindowTextA(st->btn_secondary, "Enter Access Token");
         SetWindowTextA(st->btn_close, "Close");
         EnableWindow(st->btn_primary, TRUE);
         EnableWindow(st->btn_secondary, TRUE);
@@ -3463,7 +3419,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             st->btn_primary = CreateWindowA("BUTTON", "Sign in via Browser",
                                             WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                                             0, 0, 178, 30, hwnd, (HMENU)(UINT_PTR)ID_GH_BTN_PRIMARY, hinst, NULL);
-            st->btn_secondary = CreateWindowA("BUTTON", "Use Local Git Session",
+            st->btn_secondary = CreateWindowA("BUTTON", "Enter Access Token",
                                               WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                                               0, 0, 178, 30, hwnd, (HMENU)(UINT_PTR)ID_GH_BTN_SECONDARY, hinst, NULL);
             st->btn_close = CreateWindowA("BUTTON", "Close",
@@ -3716,12 +3672,15 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 snprintf(code, sizeof(code), "%s", st->user_code);
                 snprintf(uri, sizeof(uri), "%s", st->verification_uri);
                 if (m == GH_UI_IDLE) {
-                    st->mode = GH_UI_BUSY;
-                    snprintf(st->status_line, sizeof(st->status_line), "Importing Local Git Account...");
-                    snprintf(st->detail_line, sizeof(st->detail_line), "Reading Windows Credential Manager session for github.com...");
+                    st->mode = GH_UI_TOKEN_INPUT;
+                    snprintf(st->status_line, sizeof(st->status_line), "Enter GitHub Personal Access Token");
+                    snprintf(st->detail_line, sizeof(st->detail_line),
+                             "Click 'Open Token Page' to generate a token with repo access, paste it below, and click 'Verify & Connect'.");
+                    if (st->edit_token && IsWindow(st->edit_token)) {
+                        SetWindowTextA(st->edit_token, "");
+                    }
                     LeaveCriticalSection(&st->lock);
                     gh_sync_buttons(st);
-                    gh_launch_worker(st, gh_local_git_thread);
                 } else if (m == GH_UI_DEVICE_WAIT) {
                     LeaveCriticalSection(&st->lock);
                     gh_copy_to_clipboard(hwnd, code);
@@ -3762,7 +3721,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
                     st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
                     if (!st->authenticated) {
                         snprintf(st->status_line, sizeof(st->status_line), "Sign-In Cancelled");
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Choose Sign in via Browser or Use Local Git Session to connect.");
+                        snprintf(st->detail_line, sizeof(st->detail_line), "Choose Sign in via Browser or Enter Access Token to connect.");
                     }
                     LeaveCriticalSection(&st->lock);
                     gh_sync_buttons(st);

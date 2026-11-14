@@ -48,7 +48,6 @@ static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
 
 #ifndef ZC_BUILD_LITE
 #define ZC_CRED_TARGET_GITHUB  "ZuCompleluxe/GitHubSession"
-#define ZC_CRED_TARGET_GIT_GCM "git:https://github.com"
 
 static char s_gh_username[64] = {0};
 static char s_gh_token[512] = {0};
@@ -620,25 +619,6 @@ bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz) {
         return true;
     }
     return false;
-}
-
-bool zc_config_read_local_git_credential(char *out_username, size_t user_sz, char *out_token, size_t tok_sz) {
-    if (out_username && user_sz > 0) out_username[0] = '\0';
-    if (out_token && tok_sz > 0) out_token[0] = '\0';
-    if (!out_token || tok_sz == 0) return false;
-
-    PCREDENTIALA cred = NULL;
-    if (!CredReadA(ZC_CRED_TARGET_GIT_GCM, CRED_TYPE_GENERIC, 0, &cred) || !cred) {
-        return false;
-    }
-
-    bool ok = cred_extract_blob_utf8(cred, out_token, tok_sz);
-    if (ok && cred->UserName && cred->UserName[0] && out_username && user_sz > 0) {
-        strncpy(out_username, cred->UserName, user_sz - 1);
-        out_username[user_sz - 1] = '\0';
-    }
-    CredFree(cred);
-    return ok;
 }
 #endif
 
