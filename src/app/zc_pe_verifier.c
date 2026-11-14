@@ -9,6 +9,7 @@ bool zc_verify_pe_integrity(
     zc_verify_result_t *out_result,
     zc_log_fn logger
 ) {
+    (void)is_lite;
     if (out_result) memset(out_result, 0, sizeof(zc_verify_result_t));
     if (!target_pe || !target_pe->nt) return false;
 

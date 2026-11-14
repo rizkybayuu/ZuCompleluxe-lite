@@ -20,8 +20,7 @@ extern "C" {
 #define ZC_GITHUB_API_FULL_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe/releases/latest"
 #define ZC_GITHUB_API_LITE_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe-lite/releases/latest"
 
-#define ZC_APP_VERSION_STR "v0.7"
-#define ZC_GITHUB_OAUTH_CLIENT_ID ""
+#define ZC_APP_VERSION_STR "v0.7.1"
 
 typedef struct {
     HWND parent_hwnd;
@@ -53,7 +52,6 @@ bool zc_show_safeguard_confirm_dialog(HWND parent_hwnd, int safeguard_id, const 
 bool zc_show_safeguard_action_dialog(HWND parent_hwnd, int safeguard_id, const char *title, const char *header, const char *body,
                                      int dlg_w, const char *ok_label, const char *cancel_label,
                                      int ok_w, int cancel_w);
-bool zc_show_github_connect_dialog(HWND parent_hwnd);
 void zc_open_kofi(HWND hwnd);
 void zc_open_github(HWND hwnd, bool is_lite);
 

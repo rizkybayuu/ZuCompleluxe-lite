@@ -1,7 +1,8 @@
-# ZuCompleluxe Lite (v0.7)
+# ZuCompleluxe Lite (v0.7.1)
 
-> **Version:** 0.7 (Lite Edition)  
-> **Target Game:** *Zuma Deluxe* v1.0.0.1 (GameHouse / PopCap / Regional PE Builds)  
+> **Version:** 0.7.1 (Lite Edition)  
+> **Target Game:** *Zuma Deluxe* v1.0.0.1 (GameHouse / PopCap / Steam / RealArcade / UPX PE Builds)  
+> **Architecture:** 32-bit x86 Pure-C Dynamic PE Binary Patching + Modular Sidecar DLLs  
 > **Project Scope:** Lightweight Core Engine Framework for Zuma Deluxe Modding  
 > **Developer:** [Rizky Bayuu](https://github.com/rizkybayuu)  
 > **Full Edition:** [ZuCompleluxe (Full Edition)](https://github.com/rizkybayuu/ZuCompleluxe)  
@@ -10,7 +11,7 @@
 
 **ZuCompleluxe Lite** is the official lightweight edition of the ZuCompleluxe reverse-engineering and modding framework for *Zuma Deluxe* (v1.0.0.1). It delivers the core engine enhancements—the pre-launch integrity gatekeeper (`zumadllchecker.dll`), Gauntlet custom map subsystem (`zumacustommap.dll`), developer credits mod (`zumacplxcredit.dll`), developer testing kit (`zumatestingkit.dll`), display driver with F11 borderless fullscreen (`zumadisplay.dll`), arbitrary custom resolution engine (`zumareshandler.dll`), high-priority sprite & cutout rendering layer (`zumapriolayer.dll`), and curve engine & portal teleportation driver (`zumapathattr.dll`)—while omitting experimental multi-path, 12-ball color palettes, and animated WebP rendering.
 
-This framework represents the foundational engine layer (**v0.7**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
+This framework represents the foundational engine layer (**v0.7.1**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
 
 > [!NOTE]
 > **Full Edition Status & Availability:**  
@@ -26,17 +27,17 @@ The Lite framework is built upon four core reverse-engineering pillars:
 Modifications are isolated cleanly from vanilla game files:
 - **Exclusive Executable Modifications**: All engine modifications, hook stubs, and feature extensions are concentrated 100% within `Zuma.exe` through native PE section injection (`.zdata`, `.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`).
 - **Dedicated `modules\` Subdirectory**: All 8 modular sidecar DLLs (`zumadllchecker.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapriolayer.dll`, `zumapathattr.dll`) are housed inside `modules\` to keep the root game directory clean, while original vanilla files are backed up automatically to `modules\bak\`.
-- **Untouched Commercial Dependencies**: Third-party commercial retail dependencies—specifically `zumares.dll` (GameHouse DRM handshake and CRT startup decoder) and `bass.dll` (Un4seen audio engine)—remain 100% untouched vanilla.
+- **Untouched Commercial Dependencies**: Third-party commercial retail dependencies—including `bass.dll` (Un4seen audio engine) and optional `zumares.dll` (GameHouse DRM handshake, when present)—remain 100% untouched vanilla. When `zumares.dll` is absent (PopCap retail, Steam, RealArcade, or standalone GameHouse executables), `ZuCompleluxe Lite` automatically strips `zumares.dll` + `GARR`-scoped thunks and adapts the GameHouse wrapper directly to `OEP_CRT` so `zumares.dll` is never required at launch.
 
 ### 2. Mandatory Gatekeeper (`zumadllchecker.dll`) & Pre-Launch Diagnostics
 Unlike the optional feature sidecars, `modules\zumadllchecker.dll` is a **strictly binding dependency**:
 - **Hard Gatekeeper Enforcement in `.zldr` (`0x0058C000`)**: Before loading any optional feature modules or executing game code, `.zldr` enforces `modules\zumadllchecker.dll`. If `zumadllchecker.dll` is missing or fails to load, `Zuma.exe` displays a modal error dialog and immediately terminates via `ExitProcess(1)`.
 - **Dynamic PE Version Metadata Extraction**: Reads `ProductName`, `CompanyName`, `FileVersion`, `SpecialBuild`, and `FileName` dynamically from `Zuma.exe`'s Win32 PE Version Resource (`VS_FIXEDFILEINFO` and `\VarFileInfo\Translation`) with zero hardcoded game strings.
-- **Classic Adaptive Diagnostic Dialog**: Displays game metadata, patch version (`ZuCompleluxe v0.7 Lite`), developer link (**Rizky Bayuu** -> `https://github.com/rizkybayuu`), license (`MIT License`), aspect ratio, resolution, and real-time presence checks for all 8 sidecars in `modules\`, adapting automatically to Windows Light/Dark mode (`AppsUseLightTheme` + DWM Immersive Dark Mode).
+- **Classic Adaptive Diagnostic Dialog**: Displays game metadata, patch version (`ZuCompleluxe v0.7.1 Lite`), developer link (**Rizky Bayuu** -> `https://github.com/rizkybayuu`), license (`MIT License`), aspect ratio, resolution, and real-time presence checks for all 8 sidecars in `modules\`, adapting automatically to Windows Light/Dark mode (`AppsUseLightTheme` + DWM Immersive Dark Mode).
 
 ### 3. 100% Independent & Optional Feature Sidecars (Zero-Dependency Graceful Degradation)
 Every feature sidecar DLL in ZuCompleluxe Lite is completely optional and independent:
-- **Dynamic Runtime Sidecar Loader (`.zldr` @ `0x0058C000`)**: `DataDirectory[1]` (Import Directory) is terminated immediately after the vanilla DLL descriptors so the Windows PE loader never aborts startup if optional feature sidecars are removed. At startup (after `zumadllchecker.dll` approval), `.zldr` dynamically loads present feature DLLs from `modules\` via `LoadLibraryA` and populates `.zdata` IAT slots via `GetProcAddress` before jumping to the original PopCap entry point (`0x00589000`).
+- **Dynamic Runtime Sidecar Loader (`.zldr`)**: `DataDirectory[1]` (Import Directory) preserves only valid vanilla DLL descriptors (omitting `zumares.dll` and `GARR`-scoped thunks when bypassing a missing `zumares.dll`) so the Windows PE loader never aborts startup if optional feature sidecars or `zumares.dll` are removed. At startup (after `zumadllchecker.dll` approval), `.zldr` dynamically loads present feature DLLs from `modules\` via `LoadLibraryA` and populates `.zdata` IAT slots via `GetProcAddress` before transferring execution cleanly to the `GARR` stub or `OEP_CRT`.
 - **Airtight Per-Hook IAT Fallbacks**: Every code cave across `.zcm`, `.zcc`, `.ztk`, and `.zprio` performs a null-check on its `.zdata` IAT pointer before calling into any sidecar:
   - **Missing `zumacustommap.dll`**: Gauntlet mode falls back to the 12 vanilla stages and standard level pickers.
   - **Missing `zumacplxcredit.dll`**: Credits roll falls back to the vanilla credit table (`0x00503A08` / `0x0054948C`) and standard fonts.
@@ -52,9 +53,10 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
 
 ## Key Features
 
-- **Native Standalone Executable & Modernized Clay UI (`ZuCompleluxe-lite.exe`)** *(New in v0.7)*:
-  - Pure C99 Win32 desktop executable with zero external Python or Pip runtime dependencies.
-  - Powered by the `nicbarker/clay` high-performance UI layout engine with custom double-buffered GDI rendering.
+- **Native Standalone Executable & Modernized Clay UI (`ZuCompleluxe-lite.exe`)**:
+  - Pure C99 Win32 desktop executable with zero external Python, Pip, or embedded retail PE template dependencies.
+  - Powered by the `nicbarker/clay` high-performance UI layout engine with custom double-buffered GDI rendering, zlib-compressed `.zdll` resources, and valid PE timestamps/checksums for clean antivirus compatibility.
+  - Pure-C dynamic PE patching engine (`zc_pe_upx`, `zc_x86`, `zc_site_resolver`, `zc_pe_stages`, `zc_pe_stages_ext`) that unpacks UPX binaries in-RAM (`NRV2B`/`NRV2D`/`NRV2E`/`LZMA`), resolves engine sites dynamically from the user's `bak\Zuma.exe`, and adaptively handles GameHouse (with or without `zumares.dll`), PopCap, Steam, and RealArcade builds.
   - Typographic integration: embedded Atkinson Hyperlegible (regular/bold) for interface text and JetBrains Mono (regular/bold) for numeric inputs and diagnostic logs.
   - Native Windows DWM theming: automatic light/dark mode adaptation with Windows 11 rounded window corners (`DWMWCP_ROUNDSMALL`), border color synchronization, and owner-drawn menus matching ZuPather styling with 0px discrepancy.
   - Dual segmented operational modes:
@@ -78,7 +80,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Completely eliminates cursor movement lag and top-right ghost cursor artifacts in fullscreen.
 - **Pre-Launch Module & Dependency Checker (`zumadllchecker.dll`)**:
   - Mandatory gatekeeper dialog executed prior to engine initialization.
-  - Dynamically queries PE version resources alongside `ZuCompleluxe v0.7 Lite` metadata, `MIT License` notice, and an interactive hyperlink to [Rizky Bayuu](https://github.com/rizkybayuu).
+  - Dynamically queries PE version resources alongside `ZuCompleluxe v0.7.1 Lite` metadata, `MIT License` notice, and an interactive hyperlink to [Rizky Bayuu](https://github.com/rizkybayuu).
   - Verifies presence and health of all sidecars in `modules\` with interactive checkbox toggles.
 - **Legacy 1-Click Batch Patcher (`build_lite.bat`) — *Deprecated***:
   - *(Scheduled for removal in the next major release in favor of standalone **`ZuCompleluxe-lite.exe`** built via `build_app_lite.bat`.)*
@@ -222,7 +224,7 @@ ZuCompleluxe-lite/
 
 > [!IMPORTANT]
 > **Do NOT extract the patcher files directly into your Zuma Deluxe folder!**  
-> Extract the downloaded release archive (`ZuCompleluxe-lite-v0.7-windows.zip`) into its own separate folder (e.g. `Downloads\ZuCompleluxe-lite\` or `Desktop\ZuCompleluxe-lite\`). The patcher will safely inject the necessary modules, assets, and code caves into your target game directory.
+> Extract the downloaded release archive (`ZuCompleluxe-lite-v0.7.1-windows.zip`) into its own separate folder (e.g. `Downloads\ZuCompleluxe-lite\` or `Desktop\ZuCompleluxe-lite\`). The patcher will safely inject the necessary modules, assets, and code caves into your target game directory.
 
 #### Step 1: Close the Game
 Ensure *Zuma Deluxe* (`Zuma.exe`) is completely closed and not running in the background.
@@ -271,7 +273,7 @@ The builder pipeline automatically handles the entire installation process:
 1. Open your *Zuma Deluxe* game folder.
 2. Launch **`Zuma.exe`**.
 3. The **ZuCompleluxe Pre-Launch Gatekeeper** (`zumadllchecker.dll`) dialog will appear:
-   - It displays detected game metadata, patch version (`ZuCompleluxe v0.7 Lite`), and the real-time presence of all modules in `modules\`.
+   - It displays detected game metadata, patch version (`ZuCompleluxe v0.7.1 Lite`), and the real-time presence of all modules in `modules\`.
    - Click **Run** to start the game!
 
 ---
@@ -297,13 +299,13 @@ build_app_lite.bat
 ```
 
 #### 2. Standard CMake Build (C99 + Win32 Resources)
-Uses [CMakeLists.txt](CMakeLists.txt) and [cmake/sources.cmake](cmake/sources.cmake) to build the 8 32-bit x86 Lite sidecar DLLs and the standalone `ZuCompleluxe-lite.exe`:
+Uses [CMakeLists.txt](CMakeLists.txt) and [cmake/sources.cmake](cmake/sources.cmake) to pack zlib-compressed `.zdll` sidecar bundles, build the 8 32-bit x86 Lite sidecar DLLs and the standalone `ZuCompleluxe-lite.exe`, and stamp valid PE timestamps/checksums:
 ```bat
 :: Configure with 32-bit MinGW Makefiles and build
 cmake -S . -B build -G "MinGW Makefiles"
 cmake --build build --parallel
 ```
-*(Note: Embedding the turnkey executable resource requires `bin/Zuma_lite.exe`, generated by running `build_lite.bat` once against your legal retail copy of `Zuma.exe`. Pass `-DZUCOMPLELUXE_BUILD_SIDECARS=OFF` if you only want to recompile `ZuCompleluxe-lite.exe` against existing sidecar DLLs.)*
+*(Pass `-DZUCOMPLELUXE_BUILD_SIDECARS=OFF` if you only want to recompile `ZuCompleluxe-lite.exe` against existing sidecar DLLs.)*
 
 #### 3. Python Builder Package (`pyproject.toml`)
 The `builder/` PE-patching and asset toolkit includes PEP 621 / PEP 517 metadata ([pyproject.toml](pyproject.toml)) aligned with [builder/requirements.txt](builder/requirements.txt) (Python `>= 3.11`):

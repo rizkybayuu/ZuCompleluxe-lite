@@ -502,9 +502,6 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
     HMENU hhelp = CreatePopupMenu();
     add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_SHORTCUTS,     "&Keyboard Shortcuts...\tCtrl+H");
     add_custom_menu_item(hhelp, MF_SEPARATOR, 0, NULL);
-    if (!is_lite) {
-        add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_GITHUB_CONNECT, "&Connect to GitHub...");
-    }
     add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_CHECK_UPDATES, "&Check for Updates...");
 
     HMENU hauto = CreatePopupMenu();
@@ -525,16 +522,6 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
     zc_install_menu_cbt_hook();
 }
 
-static void update_ownerdraw_menu_label(HMENU hmenu, UINT id, const char *raw_text) {
-    for (int i = 0; i < s_static_menu_item_count; ++i) {
-        if (s_static_menu_items[i].id == id && !s_static_menu_items[i].is_separator) {
-            snprintf(s_static_menu_items[i].name, sizeof(s_static_menu_items[i].name), "%s", raw_text);
-            ModifyMenuA(hmenu, id, MF_BYCOMMAND | MF_OWNERDRAW, id, (LPCSTR)&s_static_menu_items[i]);
-            break;
-        }
-    }
-}
-
 void zc_update_menu_checks(HWND hwnd) {
     if (!hwnd) return;
     HMENU hmenu = GetMenu(hwnd);
@@ -547,17 +534,4 @@ void zc_update_menu_checks(HWND hwnd) {
     CheckMenuItem(hmenu, ID_MENU_HELP_AUTO_DISABLED, (g_zc_auto_update_mode == ZC_AUTO_UPDATE_DISABLED) ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(hmenu, ID_MENU_HELP_AUTO_ASK,      (g_zc_auto_update_mode == ZC_AUTO_UPDATE_ASK)      ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(hmenu, ID_MENU_HELP_AUTO_SILENT,   (g_zc_auto_update_mode == ZC_AUTO_UPDATE_SILENT)   ? MF_CHECKED : MF_UNCHECKED);
-
-    if (!g_ui_state.is_lite) {
-        char gh_user[64] = {0};
-        if (zc_config_get_github_session(gh_user, sizeof(gh_user), NULL, 0) && gh_user[0]) {
-            char label[96];
-            snprintf(label, sizeof(label), "&GitHub Connected (@%s)...", gh_user);
-            update_ownerdraw_menu_label(hmenu, ID_MENU_HELP_GITHUB_CONNECT, label);
-            CheckMenuItem(hmenu, ID_MENU_HELP_GITHUB_CONNECT, MF_CHECKED);
-        } else {
-            update_ownerdraw_menu_label(hmenu, ID_MENU_HELP_GITHUB_CONNECT, "&Connect to GitHub...");
-            CheckMenuItem(hmenu, ID_MENU_HELP_GITHUB_CONNECT, MF_UNCHECKED);
-        }
-    }
 }

@@ -1,8 +1,10 @@
 #include "zc_resource.h"
 #include "zc_image_scaler.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 const void *zc_resource_get_bytes(int res_id, size_t *out_size) {
     if (out_size) *out_size = 0;
@@ -58,9 +60,29 @@ bool zc_resource_extract_to_file(int res_id, const char *dest_path) {
 
     FILE *f = fopen(dest_path, "wb");
     if (!f) return false;
-    size_t written = fwrite(bytes, 1, sz, f);
+
+    bool ok = false;
+    if (sz >= 8 && memcmp(bytes, "ZCZL", 4) == 0) {
+        uint32_t raw_sz = 0;
+        memcpy(&raw_sz, (const uint8_t *)bytes + 4, 4);
+        if (raw_sz > 0 && raw_sz <= 32u * 1024u * 1024u) {
+            uint8_t *raw_buf = (uint8_t *)malloc((size_t)raw_sz);
+            if (raw_buf) {
+                uLongf dest_len = (uLongf)raw_sz;
+                int zrc = uncompress(raw_buf, &dest_len, (const Bytef *)bytes + 8, (uLong)(sz - 8));
+                if (zrc == Z_OK && dest_len == (uLongf)raw_sz) {
+                    ok = (fwrite(raw_buf, 1, (size_t)dest_len, f) == (size_t)dest_len);
+                }
+                free(raw_buf);
+            }
+        }
+    } else {
+        ok = (fwrite(bytes, 1, sz, f) == sz);
+    }
+
     fclose(f);
-    return (written == sz);
+    if (!ok) DeleteFileA(dest_path);
+    return ok;
 }
 
 bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, const bool *comp_checked, zc_log_fn logger) {

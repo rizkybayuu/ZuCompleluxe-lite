@@ -218,6 +218,30 @@
 <Settings id="lvl131" speed="0.85" start="50" score="10000" slowfactor="3" partime="240"/>
 
 <!-- ZuPather Exported Settings -->
+<Settings id="zupath1_dev_1" speed="2.50" start="30" score="1000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_2" speed="2.50" start="30" score="1500" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_3" speed="2.50" start="30" score="2000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_4" speed="2.50" start="30" score="2500" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_5" speed="2.50" start="30" score="3000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_6" speed="2.50" start="30" score="3500" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_7" speed="2.50" start="30" score="4000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_8" speed="2.50" start="30" score="4500" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_9" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_10" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_11" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_12" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_13" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_14" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_15" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_16" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_17" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_18" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_19" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_20" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_21" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_22" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_23" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
+<Settings id="zupath1_dev_24" speed="2.50" start="30" score="5000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
 <Settings id="zupath1_med_1" speed="0.50" start="35" score="1000" />
 <Settings id="zupath1_med_2" speed="0.60" start="40" score="1500" />
 <Settings id="zupath1_med_3" speed="0.70" start="45" score="2000" />
@@ -293,6 +317,11 @@
 
 <!-- ZuPather Exported LevelProgression -->
 <LevelProgression
+	id="zupath1-dev-test"
+	settings="zupath1_dev_1,zupath1_dev_2,zupath1_dev_3,zupath1_dev_4,zupath1_dev_5,zupath1_dev_6,zupath1_dev_7,zupath1_dev_8,zupath1_dev_9,zupath1_dev_10,zupath1_dev_11,zupath1_dev_12,zupath1_dev_13,zupath1_dev_14,zupath1_dev_15,zupath1_dev_16,zupath1_dev_17,zupath1_dev_18,zupath1_dev_19,zupath1_dev_20,zupath1_dev_21,zupath1_dev_22,zupath1_dev_23,zupath1_dev_24"
+	difficulty="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
+	/>
+<LevelProgression
 	id="zupath1-medium"
 	settings="zupath1_med_1,zupath1_med_2,zupath1_med_3,zupath1_med_4,zupath1_med_5,zupath1_med_6,zupath1_med_7,zupath1_med_8,zupath1_med_9,zupath1_med_10,zupath1_med_11,zupath1_med_12,zupath1_med_13,zupath1_med_14,zupath1_med_15,zupath1_med_16,zupath1_med_17,zupath1_med_18,zupath1_med_19,zupath1_med_20,zupath1_med_21,zupath1_med_22,zupath1_med_23,zupath1_med_24"
 	difficulty="1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24"
@@ -309,7 +338,7 @@
 	/>
 
 <!-- ZuPather Exported Level -->
-<Level graphics="dummy" progression="zupath1-medium" />
+<Level graphics="dummy" progression="zupath1-dev-test" />
 
 <Level graphics="spiralc" progression="zupath1-medium" />
 <Level graphics="clawc" progression="zupath1-medium" />

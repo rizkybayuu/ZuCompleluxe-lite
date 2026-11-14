@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ZuCompleluxeLite
-    VERSION 0.7.0
+    VERSION 0.7.1
     DESCRIPTION "ZuCompleluxe Lite - Lightweight Core Engine Framework & Standalone Patcher for Zuma Deluxe"
     LANGUAGES C RC
 )
@@ -17,7 +17,7 @@ endif()
 option(ZUCOMPLELUXE_BUILD_SIDECARS "Build 32-bit Lite sidecar DLL modules" ON)
 set(ZUCOMPLELUXE_TARGET_W "1200" CACHE STRING "Default custom viewport width")
 set(ZUCOMPLELUXE_TARGET_H "675" CACHE STRING "Default custom viewport height")
-set(ZUCOMPLELUXE_VERSION_STR "v0.7" CACHE STRING "Embedded sidecar version string")
+set(ZUCOMPLELUXE_VERSION_STR "v0.7.1" CACHE STRING "Embedded sidecar version string")
 
 include(cmake/sources.cmake)
 
@@ -44,7 +44,6 @@ function(zc_add_sidecar_dll TARGET_NAME OUT_DIR)
         target_link_options(${TARGET_NAME} PRIVATE
             -m32 -static -s
             -Wl,--kill-at
-            -Wl,--no-insert-timestamp
             -Wl,--enable-stdcall-fixup
         )
     endif()
@@ -97,62 +96,114 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
     )
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bin/Zuma_lite.exe")
-    add_executable(ZuCompleluxeLite WIN32
-        ${ZC_APP_SOURCES}
-        ${ZC_APP_HEADERS}
-        res/zucompleluxe_lite.rc
-    )
-
-    set_target_properties(ZuCompleluxeLite PROPERTIES
-        OUTPUT_NAME "ZuCompleluxe-lite"
-        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-
-    target_compile_definitions(ZuCompleluxeLite PRIVATE
-        ZC_BUILD_LITE
-        _WIN32_WINNT=0x0600
-    )
-
-    if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(ZuCompleluxeLite PRIVATE -O2 -s)
-        target_link_options(ZuCompleluxeLite PRIVATE -s -mwindows)
-    endif()
-
-    target_link_libraries(ZuCompleluxeLite PRIVATE
-        user32
-        gdi32
-        comctl32
-        shell32
-        ole32
-        uuid
-        dwmapi
-        uxtheme
-        wininet
-        z
-        gdiplus
-        shlwapi
-        crypt32
-        advapi32
-    )
-
-    if(ZC_CORE_SIDECAR_TARGETS)
-        add_dependencies(ZuCompleluxeLite ${ZC_CORE_SIDECAR_TARGETS})
-    endif()
-else()
-    message(STATUS "bin/Zuma_lite.exe not found (retail binary omitted from Git). Compiling app C sources as ZuCompleluxeLiteAppObjs; run build_lite.bat against your retail Zuma.exe to enable full standalone .exe resource linking.")
-    add_library(ZuCompleluxeLiteAppObjs OBJECT
-        ${ZC_APP_SOURCES}
-        ${ZC_APP_HEADERS}
-    )
-    target_compile_definitions(ZuCompleluxeLiteAppObjs PRIVATE
-        ZC_BUILD_LITE
-        _WIN32_WINNT=0x0600
-    )
-    if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(ZuCompleluxeLiteAppObjs PRIVATE -O2)
-    endif()
-    if(ZC_CORE_SIDECAR_TARGETS)
-        add_dependencies(ZuCompleluxeLiteAppObjs ${ZC_CORE_SIDECAR_TARGETS})
-    endif()
+add_executable(zc_zdll_pack builder/zc_zdll_pack.c)
+set_target_properties(zc_zdll_pack PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+)
+if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(zc_zdll_pack PRIVATE -O2 -s -Wall -Wextra -Werror)
+    target_link_options(zc_zdll_pack PRIVATE -s)
 endif()
+target_link_libraries(zc_zdll_pack PRIVATE z)
+
+set(ZC_PACKED_LITE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.build/packed_lite_modules")
+set(ZC_LITE_SPECIFIC_MODULES
+    zumadllchecker zumacplxcredit zumatestingkit zumareshandler
+)
+set(ZC_LITE_SHARED_MODULES
+    zumacustommap zumadisplay zumapriolayer zumapathattr
+)
+set(ZC_PACKED_ZDLL_OUTPUTS "")
+
+foreach(_mod IN LISTS ZC_LITE_SPECIFIC_MODULES)
+    set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/.build/lite_modules/${_mod}.dll")
+    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
+    set(_cmd_deps zc_zdll_pack)
+    if(TARGET ${_mod})
+        set(_in_dll "$<TARGET_FILE:${_mod}>")
+        list(APPEND _cmd_deps ${_mod})
+    else()
+        list(APPEND _cmd_deps "${_in_dll}")
+    endif()
+    add_custom_command(
+        OUTPUT "${_out_zdll}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
+        COMMAND $<TARGET_FILE:zc_zdll_pack> pack "${_in_dll}" "${_out_zdll}"
+        DEPENDS ${_cmd_deps}
+        COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
+        VERBATIM
+    )
+    list(APPEND ZC_PACKED_ZDLL_OUTPUTS "${_out_zdll}")
+endforeach()
+
+foreach(_mod IN LISTS ZC_LITE_SHARED_MODULES)
+    set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/bin/modules/${_mod}.dll")
+    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
+    set(_cmd_deps zc_zdll_pack)
+    if(TARGET ${_mod})
+        set(_in_dll "$<TARGET_FILE:${_mod}>")
+        list(APPEND _cmd_deps ${_mod})
+    else()
+        list(APPEND _cmd_deps "${_in_dll}")
+    endif()
+    add_custom_command(
+        OUTPUT "${_out_zdll}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
+        COMMAND $<TARGET_FILE:zc_zdll_pack> pack "${_in_dll}" "${_out_zdll}"
+        DEPENDS ${_cmd_deps}
+        COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
+        VERBATIM
+    )
+    list(APPEND ZC_PACKED_ZDLL_OUTPUTS "${_out_zdll}")
+endforeach()
+
+add_custom_target(ZcPackZdlls DEPENDS ${ZC_PACKED_ZDLL_OUTPUTS})
+
+add_executable(ZuCompleluxeLite WIN32
+    ${ZC_APP_SOURCES}
+    ${ZC_APP_HEADERS}
+    res/zucompleluxe_lite.rc
+)
+
+set_source_files_properties(res/zucompleluxe_lite.rc PROPERTIES
+    OBJECT_DEPENDS "${ZC_PACKED_ZDLL_OUTPUTS}"
+)
+
+set_target_properties(ZuCompleluxeLite PROPERTIES
+    OUTPUT_NAME "ZuCompleluxe-lite"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_compile_definitions(ZuCompleluxeLite PRIVATE
+    ZC_BUILD_LITE
+    _WIN32_WINNT=0x0600
+)
+
+if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(ZuCompleluxeLite PRIVATE -O2 -s)
+    target_link_options(ZuCompleluxeLite PRIVATE -s -mwindows)
+endif()
+
+target_link_libraries(ZuCompleluxeLite PRIVATE
+    user32
+    gdi32
+    comctl32
+    shell32
+    ole32
+    uuid
+    dwmapi
+    uxtheme
+    wininet
+    z
+    gdiplus
+    shlwapi
+    advapi32
+)
+
+add_dependencies(ZuCompleluxeLite ZcPackZdlls ${ZC_CORE_SIDECAR_TARGETS})
+
+add_custom_command(TARGET ZuCompleluxeLite POST_BUILD
+    COMMAND $<TARGET_FILE:zc_zdll_pack> stamp $<TARGET_FILE:ZuCompleluxeLite>
+    COMMENT "Stamping PE TimeDateStamp and CheckSum on $<TARGET_FILE_NAME:ZuCompleluxeLite>"
+    VERBATIM
+)

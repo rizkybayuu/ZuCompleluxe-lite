@@ -41,9 +41,11 @@ jobs:
             mingw-w64-i686-gcc
             mingw-w64-i686-cmake
             mingw-w64-i686-make
+            mingw-w64-i686-zlib
 
       - name: Configure and build CMake targets
         shell: msys2 {0}
         run: |
           cmake -S . -B build -G "MinGW Makefiles"
           cmake --build build --parallel
+          test -f ZuCompleluxe-lite.exe

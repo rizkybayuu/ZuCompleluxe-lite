@@ -6,7 +6,7 @@ REM Close previous running instances if any
 taskkill /f /im ZuCompleluxe-lite.exe >nul 2>&1
 
 echo =======================================================
-echo    ZuCompleluxe v0.7 Lite - Native Standalone App Builder
+echo    ZuCompleluxe v0.7.1 Lite - Native Standalone App Builder
 echo    Zero Python Runtime - Self-Contained Binary
 echo =======================================================
 echo.
@@ -39,40 +39,70 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [0/3] Rebuilding Lite core sidecar modules (.build\lite_modules\...)...
+echo [0/4] Rebuilding Lite sidecar modules and .zdll packer...
 if not exist ".build\lite_modules" mkdir ".build\lite_modules" >nul 2>&1
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.7\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup
+if not exist ".build\packed_lite_modules" mkdir ".build\packed_lite_modules" >nul 2>&1
+
+gcc.exe -O2 -s -Wall -Wextra -Werror builder\zc_zdll_pack.c -o .build\zc_zdll_pack.exe -lz
+if errorlevel 1 (
+    echo [ERROR] Failed to build zc_zdll_pack helper
+    if "%~1"=="" pause
+    exit /b 1
+)
+
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.7.1\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumadllchecker.dll
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -o ".build\lite_modules\zumacplxcredit.dll" "src\zumacplxcredit.dll.c" -static -Wl,--kill-at -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -o ".build\lite_modules\zumacplxcredit.dll" "src\zumacplxcredit.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumacplxcredit.dll
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o ".build\lite_modules\zumatestingkit.dll" "src\zumatestingkit.dll.c" -static -Wl,--kill-at -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o ".build\lite_modules\zumatestingkit.dll" "src\zumatestingkit.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumatestingkit.dll
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumareshandler.dll" "src\zumareshandler.dll.c" -static -luser32 -lgdi32 -Wl,--kill-at -Wl,--no-insert-timestamp -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumareshandler.dll" "src\zumareshandler.dll.c" -static -luser32 -lgdi32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumareshandler.dll
     if "%~1"=="" pause
     exit /b 1
 )
-if not exist "bin\Zuma_full.exe" (
-    if not exist "bin\modules" mkdir "bin\modules" >nul 2>&1
-    copy /y ".build\lite_modules\*.dll" "bin\modules\" >nul 2>&1
+if not exist "bin\modules" mkdir "bin\modules" >nul 2>&1
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumapriolayer.dll" "src\zumapriolayer.c" "src\zumapriolayer.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if errorlevel 1 (
+    echo [ERROR] Shared sidecar build failed: zumapriolayer.dll
+    if "%~1"=="" pause
+    exit /b 1
 )
-echo [OK] Lite sidecar modules updated in .build\lite_modules\.
+copy /y ".build\lite_modules\*.dll" "bin\modules\" >nul 2>&1
+
+for %%M in (zumadllchecker zumacplxcredit zumatestingkit zumareshandler) do (
+    .build\zc_zdll_pack.exe pack ".build\lite_modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
+    if errorlevel 1 (
+        echo [ERROR] Failed to pack Lite module: %%M.dll
+        if "%~1"=="" pause
+        exit /b 1
+    )
+)
+for %%M in (zumacustommap zumadisplay zumapriolayer zumapathattr) do (
+    .build\zc_zdll_pack.exe pack "bin\modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
+    if errorlevel 1 (
+        echo [ERROR] Failed to pack shared module: %%M.dll
+        if "%~1"=="" pause
+        exit /b 1
+    )
+)
+echo [OK] Lite sidecar modules updated and compressed (.zdll).
 echo.
 
-echo [1/3] Compiling embedded Lite Win32 resources (res\zucompleluxe_lite.rc)...
+echo [1/4] Compiling embedded Lite Win32 resources (res\zucompleluxe_lite.rc)...
 windres.exe -i res\zucompleluxe_lite.rc -o .build\zucompleluxe_lite_res.o
 if errorlevel 1 (
     echo [ERROR] Lite resource compilation failed.
@@ -82,7 +112,7 @@ if errorlevel 1 (
 echo [OK] Resources compiled: .build\zucompleluxe_lite_res.o
 echo.
 
-echo [2/3] Compiling standalone Lite native binary (ZuCompleluxe-lite.exe)...
+echo [2/4] Compiling standalone Lite native binary (ZuCompleluxe-lite.exe)...
 gcc.exe -O2 -s -mwindows -DZC_BUILD_LITE -D_WIN32_WINNT=0x0600 ^
     src\app\zc_main.c ^
     src\app\zc_clay_ui.c ^
@@ -91,13 +121,18 @@ gcc.exe -O2 -s -mwindows -DZC_BUILD_LITE -D_WIN32_WINNT=0x0600 ^
     src\app\zc_update.c ^
     src\app\zc_pe_patcher.c ^
     src\app\zc_pe_core.c ^
+    src\app\zc_pe_upx.c ^
+    src\app\zc_x86.c ^
+    src\app\zc_site_resolver.c ^
+    src\app\zc_pe_stages.c ^
+    src\app\zc_pe_stages_ext.c ^
     src\app\zc_pe_verifier.c ^
     src\app\zc_resource.c ^
     src\app\zc_asset_patcher.c ^
     src\app\zc_image_scaler.c ^
     .build\zucompleluxe_lite_res.o ^
     -o "ZuCompleluxe-lite.exe" ^
-    -luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -luuid -ldwmapi -luxtheme -lwininet -lz -lgdiplus -lshlwapi -lcrypt32 -ladvapi32
+    -luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -luuid -ldwmapi -luxtheme -lwininet -lz -lgdiplus -lshlwapi -ladvapi32
 
 if errorlevel 1 (
     echo [ERROR] Native Lite application compilation failed.
@@ -105,7 +140,15 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/3] Verifying generated executable...
+echo [3/4] Stamping PE TimeDateStamp and CheckSum...
+.build\zc_zdll_pack.exe stamp "ZuCompleluxe-lite.exe"
+if errorlevel 1 (
+    echo [ERROR] PE stamp failed.
+    if "%~1"=="" pause
+    exit /b 1
+)
+
+echo [4/4] Verifying generated executable...
 if not exist "ZuCompleluxe-lite.exe" (
     echo [ERROR] Output file ZuCompleluxe-lite.exe was not created.
     if "%~1"=="" pause

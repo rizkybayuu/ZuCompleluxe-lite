@@ -51,18 +51,31 @@ static ZPL_Sites g_sites = {
 
 static int s_level_log_count = 0;
 
+/* Write diagnostics only if a zumatest.log sentinel already exists; never auto-create it. */
+static FILE *open_priolayer_log(void)
+{
+    char logpath[MAX_PATH];
+    DWORD len = GetModuleFileNameA(NULL, logpath, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+        char *slash = strrchr(logpath, '\\');
+        if (slash && (size_t)(slash + 1 - logpath) + sizeof("zumatest.log") <= MAX_PATH) {
+            strcpy(slash + 1, "zumatest.log");
+            if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) {
+                return fopen(logpath, "a");
+            }
+        }
+    }
+    if (GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
+        return fopen("zumatest.log", "a");
+    }
+    return NULL;
+}
+
 static void logf_(const char *fmt, ...)
 {
     if (s_level_log_count >= 50) return;
 
-    char logpath[MAX_PATH];
-    GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    char *slash = strrchr(logpath, '\\');
-    if (slash) *(slash + 1) = '\0';
-    strcat(logpath, "zumatest.log");
-
-    FILE *f = fopen(logpath, "a");
-    if (!f) f = fopen("zumatest.log", "a");
+    FILE *f = open_priolayer_log();
     if (!f) return;
 
     s_level_log_count++;
@@ -81,14 +94,7 @@ static void logf_(const char *fmt, ...)
 
 static void logf_always(const char *fmt, ...)
 {
-    char logpath[MAX_PATH];
-    GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    char *slash = strrchr(logpath, '\\');
-    if (slash) *(slash + 1) = '\0';
-    strcat(logpath, "zumatest.log");
-
-    FILE *f = fopen(logpath, "a");
-    if (!f) f = fopen("zumatest.log", "a");
+    FILE *f = open_priolayer_log();
     if (!f) return;
 
     fprintf(f, "[%8lu][PrioLayer] ", (unsigned long)GetTickCount());
@@ -469,19 +475,6 @@ static Set *find_set(void *hm, int create)
     set_destroy(&g_sets[i]);
     set_create(&g_sets[i], hm);
     return &g_sets[i];
-}
-
-static void draw_set(Set *s, void *g)
-{
-    int i;
-    DrawXmlFn fn = (DrawXmlFn)g_sites.xml_draw;
-    if (!s || !g) return;
-    for (i = 0; i < ZPL_NSLOTS; i++) {
-        if (s->slot[i].size == 0) continue;
-        g_current_draw_pri = ZPL_PRI_MIN + i;  /* 10..19 */
-        fn(&s->slot[i], g, 0);             /* this = &Slot, prio = 0 -> list = &Slot+4 */
-    }
-    g_current_draw_pri = 0;
 }
 
 /* ------------------------------ Software Blend Blitter ------------------------------ */

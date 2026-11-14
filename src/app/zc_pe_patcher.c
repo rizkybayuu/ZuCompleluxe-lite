@@ -1,5 +1,8 @@
 #include "zc_pe_patcher.h"
 #include "zc_pe_core.h"
+#include "zc_pe_upx.h"
+#include "zc_site_resolver.h"
+#include "zc_pe_stages.h"
 #include "zc_pe_verifier.h"
 #include "zc_asset_patcher.h"
 #include <stdio.h>
@@ -476,80 +479,53 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         logger("[BACKUP] Verified existing immutable backup in bak\\Zuma.exe.");
     }
 
-    // 2. Obtain master patched template binary
-    int tmpl_res_id = opts->is_lite ? IDR_EXE_ZUMA_LITE : IDR_EXE_ZUMA_FULL;
-    size_t tmpl_size = 0;
-    const void *tmpl_res_data = zc_resource_get_bytes(tmpl_res_id, &tmpl_size);
-
-    uint8_t *pe_buf = NULL;
-    size_t pe_size = 0;
-
-    if (tmpl_res_data && tmpl_size > 0) {
-        pe_size = tmpl_size;
-        pe_buf = (uint8_t *)malloc(pe_size);
-        if (!pe_buf) {
-            logger("[ERROR] Memory allocation failed for PE buffer.");
-            return false;
-        }
-        memcpy(pe_buf, tmpl_res_data, pe_size);
-        logger("[INFO] Loaded master template executable from embedded resources.");
-    } else {
-        // Developer fallback: check local bin/Zuma.exe or bin/Zuma_lite.exe
-        const char *fallback_name = opts->is_lite ? "bin\\Zuma_lite.exe" : "bin\\Zuma.exe";
-        FILE *f = fopen(fallback_name, "rb");
-        if (!f && opts->is_lite) f = fopen("bin\\Zuma.exe", "rb"); // secondary fallback
-        if (f) {
-            fseek(f, 0, SEEK_END);
-            pe_size = (size_t)ftell(f);
-            fseek(f, 0, SEEK_SET);
-            pe_buf = (uint8_t *)malloc(pe_size);
-            if (pe_buf) {
-                fread(pe_buf, 1, pe_size, f);
-            }
-            fclose(f);
-            logger("[INFO] Loaded master template executable from local disk fallback.");
-        }
-    }
-
-    if (!pe_buf || pe_size < 0x1000) {
-        const char *err = "Failed to acquire master patched executable template.";
-        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
-        logger("[ERROR] Master patched template not found in resources or disk.");
-        if (pe_buf) free(pe_buf);
-        return false;
-    }
-
-    // 3. Parse PE and inject custom resolution values
+    // 2. Load vanilla executable, unpack UPX if present, and dynamically resolve sites
     zc_pe_t pe;
-    if (!zc_pe_load_memory(pe_buf, pe_size, &pe)) {
-        logger("[ERROR] Failed to parse PE structure of master template.");
-        free(pe_buf);
+    if (!zc_pe_load(bak_path, &pe)) {
+        const char *err = "Failed to load vanilla executable from bak\\Zuma.exe.";
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
+        logger("[ERROR] Failed to parse PE structure of bak\\Zuma.exe.");
         return false;
     }
 
-    IMAGE_SECTION_HEADER *sec_zdata = zc_pe_find_section(&pe, ".zdata");
-    IMAGE_SECTION_HEADER *sec_zres  = zc_pe_find_section(&pe, ".zres");
-
-    if (!sec_zdata) {
-        logger("[ERROR] Section .zdata missing from master template.");
+    bool was_upx = false;
+    if (!zc_pe_ensure_unpacked(&pe, logger, &was_upx)) {
+        const char *err = "Failed to unpack UPX-compressed vanilla executable.";
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
+        logger("[ERROR] UPX unpacking failed on vanilla executable.");
         zc_pe_free(&pe);
         return false;
     }
 
-    // Inject target resolution into .zdata + 0x1848
-    DWORD zdata_raw = sec_zdata->PointerToRawData;
-    if (zdata_raw + 0x1850 <= pe.size) {
-        *(uint32_t *)(pe.data + zdata_raw + 0x1848) = (uint32_t)target_w;
-        *(uint32_t *)(pe.data + zdata_raw + 0x184C) = (uint32_t)target_h;
+    char stage_err[512] = {0};
+    zc_resolved_sites_t sites;
+    logger("[ANALYZE] Scanning vanilla executable for dynamic engine signatures...");
+    if (!zc_resolve_all_sites(&pe, opts->is_lite, &sites, stage_err, sizeof(stage_err))) {
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s",
+                                 stage_err[0] ? stage_err : "Dynamic site resolution failed.");
+        snprintf(log_buf, sizeof(log_buf), "[ERROR] Signature scan failed: %.180s", stage_err);
+        logger(log_buf);
+        zc_pe_free(&pe);
+        return false;
     }
+    snprintf(log_buf, sizeof(log_buf), "  [OK] Resolved engine sites (GARR=%d, zumares_imp=%d, OEP=0x%08X)",
+             sites.has_garr ? 1 : 0, sites.has_zumares_import ? 1 : 0, (unsigned int)sites.oep_crt);
+    logger(log_buf);
 
-    // Inject target resolution into .zres + 0x48 if present
-    if (sec_zres) {
-        DWORD zres_raw = sec_zres->PointerToRawData;
-        if (zres_raw + 0x50 <= pe.size) {
-            *(uint32_t *)(pe.data + zres_raw + 0x48) = (uint32_t)target_w;
-            *(uint32_t *)(pe.data + zres_raw + 0x4C) = (uint32_t)target_h;
-        }
+    // Detect physical presence of zumares.dll in target game folder (adaptively strips or keeps GameHouse wrapper)
+    char zumares_path[MAX_PATH];
+    snprintf(zumares_path, sizeof(zumares_path), "%s\\zumares.dll", opts->target_zuma_dir);
+    bool has_zumares_file = (GetFileAttributesA(zumares_path) != INVALID_FILE_ATTRIBUTES);
+
+    // 3. Apply all PE stages & dynamic custom resolution hooks
+    logger("[BUILD] Dynamically assembling ZuCompleluxe PE stages...");
+    if (!zc_pe_apply_all_stages(&pe, &sites, opts->is_lite, has_zumares_file, target_w, target_h, logger, stage_err, sizeof(stage_err))) {
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s",
+                                 stage_err[0] ? stage_err : "Dynamic PE patching failed.");
+        snprintf(log_buf, sizeof(log_buf), "[ERROR] Stage patching failed: %.180s", stage_err);
+        logger(log_buf);
+        zc_pe_free(&pe);
+        return false;
     }
 
     // 4. Update Microsoft PE Checksum
@@ -734,6 +710,9 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
     bool vanilla_loaded  = zc_pe_load(bak_path, &vanilla_pe);
 
     if (verified_loaded && vanilla_loaded) {
+        if (was_upx) {
+            zc_pe_ensure_unpacked(&vanilla_pe, NULL, NULL);
+        }
         zc_verify_result_t vres;
         memset(&vres, 0, sizeof(vres));
         if (zc_verify_pe_integrity(&verified_pe, &vanilla_pe, opts->is_lite, &vres, logger)) {

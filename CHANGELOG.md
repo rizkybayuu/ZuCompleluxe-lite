@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.1] - 2026-11-14
+
+### Added
+- **Pure-C Dynamic PE Patching Engine (`src/app/zc_pe_upx.*`, `zc_x86.*`, `zc_site_resolver.*`, `zc_pe_stages.*`, `zc_pe_stages_ext.c`, `zc_pe_stages_int.h`)**:
+  - Replaced static/embedded master PE template extraction (`IDR_EXE_ZUMA_LITE`) with pure-C runtime PE construction directly from the user's retail `bak\Zuma.exe`.
+  - Added native in-RAM UPX decompressor (`zc_pe_upx.c`: `NRV2B`, `NRV2D`, `NRV2E`, `LZMA`, plus `.upximp` import table reconstruction) so UPX-packed retail builds unpack transparently without spawning external UPX binaries.
+  - Added dynamic AOB + x86 instruction analyzer (`zc_site_resolver.c`, `zc_x86.c`) and Lite PE cave section builders (`zc_pe_stages.c`, `zc_pe_stages_ext.c`) for `.zdata`/`.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, and `.zres`.
+- **Zlib-Compressed Sidecar Bundler & PE Timestamp/Checksum Tool (`builder/zc_zdll_pack.c`, `src/app/zc_resource.*`)**:
+  - Packed sidecar DLLs as deflate-compressed `.zdll` resources (`ZDLL` container) instead of raw executables in `.rsrc`, decompressed cleanly in memory at patch time, and stamped valid PE `TimeDateStamp` + `OptionalHeader.CheckSum` values onto `ZuCompleluxe-lite.exe`.
+
+### Changed
+- **Adaptive Distributor & `zumares.dll` / `GARR` Handling (`zc_site_resolver.c`, `zc_pe_stages.c`, `zc_pe_patcher.c`)**:
+  - **Case A (`GARR` + `zumares.dll` on disk)**: Preserves `zumares.dll` import and `GARR [RWX]`, routing `.zldr` execution cleanly into the GameHouse wrapper.
+  - **Case B (No `GARR` / PopCap / Steam / RealArcade builds)**: Injects `.zdata` + `.zldr` directly around the resolved entry point and chains straight to `OEP_CRT` with zero `zumares.dll` dependency.
+  - **Case C (`GARR` + `zumares.dll` import present, DLL missing)**: Bypasses GameHouse DRM wrapper cleanly without requiring `zumares.dll`.
+- **Custom Stage & Curve Updates (`assets/full-game/levels/levels.xml`, `clawc/clawc.dat`)**:
+  - Updated `clawc/clawc.dat` curve data and added `zupath1_dev_1..24` / `zupath1-dev-test` progression in `levels.xml` (`dummy` stage).
+- **Build & Version Synchronization**:
+  - Bumped version metadata to `v0.7.1` across `src/app/zc_update.h`, `src/zumadllchecker.dll.c`, `res/zucompleluxe_lite.rc`, `res/app_lite.manifest`, `CMakeLists.txt`, `cmake/sources.cmake`, `pyproject.toml`, `builder/__init__.py`, `build_app_lite.bat`, `README.md`, and `CHANGELOG.md`.
+
+### Removed
+- **Antivirus False-Positive Triggers (`zc_update.*`, `zc_config.*`, `zc_clay_ui.*`, `zc_menu.*`, `zc_main.c`, `res/zucompleluxe_lite.rc`, `CMakeLists.txt`, `build_app_lite.bat`)**:
+  - Removed embedded retail template (`IDR_EXE_ZUMA_LITE` / `bin/Zuma_lite.exe`) from `.rsrc`.
+  - Removed `-lcrypt32` / Windows DPAPI encrypted token storage, GitHub OAuth sign-in flow, and `git credential fill` process invocation to eliminate Windows Defender Trojan false positives.
+  - Removed `-Wl,--no-insert-timestamp` from link steps so PE headers retain real build timestamps.
+
+### Fixed
+- **`zumares.dll was not found` & `0xC0000005` Startup Crash Across Retail Distributions (`zc_pe_stages.c`)**:
+  - Fixed `zumares.dll was not found` errors when applying v0.7 builds to PopCap, RealArcade, Steam, UPX-packed, or standalone GameHouse folders lacking `zumares.dll`.
+  - Stripped not only `zumares.dll` but also `GARR`-scoped import descriptors (such as GameHouse's `kernel32.dll` `GetModuleHandleA` thunk at `0x001895D8`) when adapting `GARR` -> `OEP_CRT` and marking `GARR` read-execute (`[RX]`), covering both static `zumares.dll` imports and dynamic `LoadLibraryA` `GARR` wrappers without `0xC0000005` crashes.
+  - Updated `zc_pe_verifier.c` and PE stage compilation to build cleanly under `-O2 -Wall -Wextra -Werror`.
+- **Unwanted `zumatest.log` Auto-Creation & CLI `--restore` (`src/zumapriolayer.c`, `src/app/zc_main.c`)**:
+  - Guarded `open_priolayer_log()` in `zumapriolayer.c` so `zumapriolayer.dll` only appends diagnostics when an opt-in `zumatest.log` sentinel already exists on disk (matching all other sidecar DLLs and eliminating automatic `zumatest.log` creation in end-user game folders).
+  - Updated CLI `--restore` handling to automatically enable non-interactive execution without opening the GUI window.
+
 ## [0.7] - 2026-11-13
 
 ### Added

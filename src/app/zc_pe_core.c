@@ -225,7 +225,8 @@ IMAGE_SECTION_HEADER *zc_pe_add_section(
     /* 4. Write section header (40 bytes) */
     IMAGE_SECTION_HEADER *new_sec = (IMAGE_SECTION_HEADER *)(pe->data + new_hdr_pos);
     memset(new_sec, 0, sizeof(IMAGE_SECTION_HEADER));
-    strncpy((char *)new_sec->Name, name, 8);
+    size_t nlen = strlen(name);
+    memcpy(new_sec->Name, name, nlen > 8 ? 8 : nlen);
     new_sec->Misc.VirtualSize = v_size;
     new_sec->VirtualAddress = new_vaddr;
     new_sec->SizeOfRawData = aligned_raw_sz;

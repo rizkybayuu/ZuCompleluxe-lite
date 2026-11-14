@@ -32,9 +32,7 @@ extern "C" {
 #define IDR_DLL_PRIOLAYER   2011
 #define IDR_DLL_PATHATTR    2012
 
-/* Executable Templates & Layout */
-#define IDR_EXE_ZUMA_FULL   2060
-#define IDR_EXE_ZUMA_LITE   2061
+/* Layout XML */
 #define IDR_XML_LAYOUT      2100
 
 /* Core Handcrafted Media Assets (2201 - 2217) */

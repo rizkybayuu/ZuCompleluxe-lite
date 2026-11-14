@@ -58,13 +58,6 @@ void save_zc_config(bool is_lite);
 void apply_zc_theme_preference(HWND hwnd, zc_theme_pref_t pref);
 void toggle_zc_theme(HWND hwnd);
 
-/* Encrypted GitHub Session Cache (DPAPI) */
-bool zc_config_has_github_session(void);
-bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
-bool zc_config_set_github_session(const char *username, const char *token);
-void zc_config_clear_github_session(void);
-bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz);
-
 /* Patch Preset Management */
 int  zc_preset_create(const char *name);
 bool zc_preset_apply(int idx);

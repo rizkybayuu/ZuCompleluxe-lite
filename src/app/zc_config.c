@@ -5,7 +5,6 @@
 #include <shlobj.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
-#include <wincrypt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,10 +42,6 @@ static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
     "MuteSoundsPerm",
     "MuteActiveGamePerm"
 };
-
-static char s_gh_username[64] = {0};
-static char s_gh_token[512] = {0};
-static char s_gh_oauth_client_id[128] = {0};
 
 typedef enum {
     AppMode_Default = 0,
@@ -196,84 +191,6 @@ void zc_config_get_file_path(bool is_lite, char *out_path, size_t sz) {
 }
 
 /* ========================================================================= */
-/* DPAPI Encryption & Hex Encoding for GitHub Auth Session                   */
-/* ========================================================================= */
-static bool dpapi_protect_to_hex(const char *plaintext, char *out_hex, size_t hex_sz) {
-    if (!plaintext || !*plaintext || !out_hex || hex_sz < 4) return false;
-    DATA_BLOB in_blob;
-    in_blob.pbData = (BYTE*)plaintext;
-    in_blob.cbData = (DWORD)(strlen(plaintext) + 1);
-
-    DATA_BLOB out_blob;
-    memset(&out_blob, 0, sizeof(out_blob));
-    if (!CryptProtectData(&in_blob, L"ZuCompleluxeGitHubSession", NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob)) {
-        return false;
-    }
-
-    if ((size_t)out_blob.cbData * 2 + 1 > hex_sz) {
-        SecureZeroMemory(out_blob.pbData, out_blob.cbData);
-        LocalFree(out_blob.pbData);
-        return false;
-    }
-
-    static const char hex_chars[] = "0123456789ABCDEF";
-    for (DWORD i = 0; i < out_blob.cbData; ++i) {
-        out_hex[i * 2]     = hex_chars[(out_blob.pbData[i] >> 4) & 0x0F];
-        out_hex[i * 2 + 1] = hex_chars[out_blob.pbData[i] & 0x0F];
-    }
-    out_hex[out_blob.cbData * 2] = '\0';
-
-    SecureZeroMemory(out_blob.pbData, out_blob.cbData);
-    LocalFree(out_blob.pbData);
-    return true;
-}
-
-static int hex_nibble(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
-}
-
-static bool dpapi_unprotect_from_hex(const char *hex, char *out_plain, size_t plain_sz) {
-    if (!hex || !*hex || !out_plain || plain_sz == 0) return false;
-    size_t hex_len = strlen(hex);
-    if ((hex_len & 1) != 0 || hex_len < 16) return false;
-
-    DWORD byte_len = (DWORD)(hex_len / 2);
-    BYTE *cipher_bytes = (BYTE*)malloc(byte_len);
-    if (!cipher_bytes) return false;
-
-    for (DWORD i = 0; i < byte_len; ++i) {
-        int hi = hex_nibble(hex[i * 2]);
-        int lo = hex_nibble(hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0) {
-            free(cipher_bytes);
-            return false;
-        }
-        cipher_bytes[i] = (BYTE)((hi << 4) | lo);
-    }
-
-    DATA_BLOB in_blob = { byte_len, cipher_bytes };
-    DATA_BLOB out_blob = { 0, NULL };
-    bool ok = CryptUnprotectData(&in_blob, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &out_blob) != FALSE;
-    free(cipher_bytes);
-
-    if (!ok || !out_blob.pbData || out_blob.cbData == 0) {
-        if (out_blob.pbData) LocalFree(out_blob.pbData);
-        return false;
-    }
-
-    size_t cpy = (out_blob.cbData < plain_sz) ? (size_t)out_blob.cbData : plain_sz - 1;
-    memcpy(out_plain, out_blob.pbData, cpy);
-    out_plain[plain_sz - 1] = '\0';
-
-    SecureZeroMemory(out_blob.pbData, out_blob.cbData);
-    LocalFree(out_blob.pbData);
-    return (out_plain[0] != '\0');
-}
-
-/* ========================================================================= */
 /* Component Mask Helpers                                                    */
 /* ========================================================================= */
 static void encode_comp_mask(const bool comp[ZC_COMP_COUNT], char out_mask[ZC_COMP_COUNT + 1]) {
@@ -382,25 +299,6 @@ void load_zc_config(bool is_lite) {
         memcpy(g_ui_state.patch_only_comp_checked, g_ui_state.comp_checked, sizeof(g_ui_state.comp_checked));
     }
 
-    /* Load DPAPI-protected GitHub session cache (Full Edition) */
-    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
-    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
-    GetPrivateProfileStringA("GitHubAuth", "OAuthClientId", "", s_gh_oauth_client_id, sizeof(s_gh_oauth_client_id), read_path);
-    if (!is_lite) {
-        char enc_hex[4096] = {0};
-        char tmp_user[64] = {0};
-        GetPrivateProfileStringA("GitHubAuth", "Username", "", tmp_user, sizeof(tmp_user), read_path);
-        GetPrivateProfileStringA("GitHubAuth", "SessionBlob", "", enc_hex, sizeof(enc_hex), read_path);
-        if (enc_hex[0]) {
-            char tmp_tok[512] = {0};
-            if (dpapi_unprotect_from_hex(enc_hex, tmp_tok, sizeof(tmp_tok))) {
-                strncpy(s_gh_token, tmp_tok, sizeof(s_gh_token) - 1);
-                strncpy(s_gh_username, tmp_user, sizeof(s_gh_username) - 1);
-                SecureZeroMemory(tmp_tok, sizeof(tmp_tok));
-            }
-        }
-    }
-
     /* Load Saved Patch Presets */
     int pcount = (int)GetPrivateProfileIntA("Presets", "Count", 0, read_path);
     if (pcount < 0) pcount = 0;
@@ -501,23 +399,6 @@ void save_zc_config(bool is_lite) {
     encode_comp_mask(g_ui_state.patch_only_comp_checked, comp_mask);
     WritePrivateProfileStringA("PatchOnly", "CompMask", comp_mask, inf_path);
 
-    if (!is_lite) {
-        if (s_gh_oauth_client_id[0]) {
-            WritePrivateProfileStringA("GitHubAuth", "OAuthClientId", s_gh_oauth_client_id, inf_path);
-        }
-        if (s_gh_token[0]) {
-            char enc_hex[4096] = {0};
-            if (dpapi_protect_to_hex(s_gh_token, enc_hex, sizeof(enc_hex))) {
-                WritePrivateProfileStringA("GitHubAuth", "Username", s_gh_username, inf_path);
-                WritePrivateProfileStringA("GitHubAuth", "SessionBlob", enc_hex, inf_path);
-                SecureZeroMemory(enc_hex, sizeof(enc_hex));
-            }
-        } else {
-            WritePrivateProfileStringA("GitHubAuth", "Username", NULL, inf_path);
-            WritePrivateProfileStringA("GitHubAuth", "SessionBlob", NULL, inf_path);
-        }
-    }
-
     snprintf(num_buf, sizeof(num_buf), "%d", g_zc_preset_count);
     WritePrivateProfileStringA("Presets", "Count", num_buf, inf_path);
 
@@ -577,75 +458,6 @@ void apply_zc_theme_preference(HWND hwnd, zc_theme_pref_t pref) {
 void toggle_zc_theme(HWND hwnd) {
     bool curr_dark = (g_ui_state.theme == ZC_THEME_DARK);
     apply_zc_theme_preference(hwnd, curr_dark ? ZC_THEME_PREF_LIGHT : ZC_THEME_PREF_DARK);
-}
-
-/* ========================================================================= */
-/* Encrypted GitHub Session Helpers                                          */
-/* ========================================================================= */
-bool zc_config_has_github_session(void) {
-    return (s_gh_token[0] != '\0');
-}
-
-bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz) {
-    if (!s_gh_token[0]) {
-        if (out_username && user_sz > 0) out_username[0] = '\0';
-        if (out_token && tok_sz > 0) out_token[0] = '\0';
-        return false;
-    }
-    if (out_username && user_sz > 0) {
-        strncpy(out_username, s_gh_username, user_sz - 1);
-        out_username[user_sz - 1] = '\0';
-    }
-    if (out_token && tok_sz > 0) {
-        strncpy(out_token, s_gh_token, tok_sz - 1);
-        out_token[tok_sz - 1] = '\0';
-    }
-    return true;
-}
-
-bool zc_config_set_github_session(const char *username, const char *token) {
-    if (!token || !token[0]) return false;
-    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
-    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
-    if (username && username[0]) {
-        strncpy(s_gh_username, username, sizeof(s_gh_username) - 1);
-    } else {
-        strncpy(s_gh_username, "github-user", sizeof(s_gh_username) - 1);
-    }
-    strncpy(s_gh_token, token, sizeof(s_gh_token) - 1);
-    save_zc_config(g_ui_state.is_lite);
-    return true;
-}
-
-void zc_config_clear_github_session(void) {
-    SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
-    SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
-    save_zc_config(g_ui_state.is_lite);
-}
-
-bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz) {
-    if (!out_cid || cid_sz == 0) return false;
-    out_cid[0] = '\0';
-
-    char inf_path[MAX_PATH] = {0};
-    zc_config_get_file_path(g_ui_state.is_lite, inf_path, sizeof(inf_path));
-    if (inf_path[0]) {
-        char live_cid[128] = {0};
-        GetPrivateProfileStringA("GitHubAuth", "OAuthClientId", "", live_cid, sizeof(live_cid), inf_path);
-        if (live_cid[0]) {
-            snprintf(s_gh_oauth_client_id, sizeof(s_gh_oauth_client_id), "%s", live_cid);
-        }
-    }
-
-    if (s_gh_oauth_client_id[0]) {
-        strncpy(out_cid, s_gh_oauth_client_id, cid_sz - 1);
-        return true;
-    }
-    if (ZC_GITHUB_OAUTH_CLIENT_ID[0]) {
-        strncpy(out_cid, ZC_GITHUB_OAUTH_CLIENT_ID, cid_sz - 1);
-        return true;
-    }
-    return false;
 }
 
 /* ========================================================================= */

@@ -10,6 +10,11 @@ set(ZC_APP_SOURCES
     src/app/zc_update.c
     src/app/zc_pe_patcher.c
     src/app/zc_pe_core.c
+    src/app/zc_pe_upx.c
+    src/app/zc_x86.c
+    src/app/zc_site_resolver.c
+    src/app/zc_pe_stages.c
+    src/app/zc_pe_stages_ext.c
     src/app/zc_pe_verifier.c
     src/app/zc_resource.c
     src/app/zc_asset_patcher.c
@@ -26,9 +31,14 @@ set(ZC_APP_HEADERS
     src/app/zc_menu.h
     src/app/zc_pe_core.h
     src/app/zc_pe_patcher.h
+    src/app/zc_pe_stages.h
+    src/app/zc_pe_stages_int.h
+    src/app/zc_pe_upx.h
     src/app/zc_pe_verifier.h
     src/app/zc_resource.h
+    src/app/zc_site_resolver.h
     src/app/zc_update.h
+    src/app/zc_x86.h
 )
 
 set(ZC_SIDECAR_SHARED_HEADERS
