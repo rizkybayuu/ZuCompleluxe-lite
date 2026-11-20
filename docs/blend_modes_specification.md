@@ -2,25 +2,24 @@
 
 ## Overview
 
-ZuCompleluxe introduces an industry-grade, mathematically verified blending engine implemented directly in `modules/zumapriolayer.dll`. It provides 100% exact numerical and visual parity with **Serif Affinity**, the **W3C Compositing and Blending Level 1/2 Specifications**, and **Adobe Photoshop**.
+ZuCompleluxe introduces an industry-grade, mathematically verified blending engine implemented directly in `modules/zumablends.dll` (and paired with `modules/zumapriority.dll` for Priority `0..20` layers and `modules/zumaoverlay.dll` for companion overlay stacks). It provides 100% exact numerical and visual parity with **Serif Affinity**, the **W3C Compositing and Blending Level 1/2 Specifications**, and **Adobe Photoshop**.
 
 All **33 Affinity blending modes** are supported natively in 32-bit color space with zero visual artifacts, proper alpha compositing, and complete immunity to integer overflow or division-by-zero exceptions.
 
 ---
 
-## Architectural Implementation (DirectDraw Surface Lock Pipeline)
+## Architectural Implementation (Hybrid D3D7 GPU, Runtime SSE2 SIMD & Surface Lock Pipeline)
 
 ### The Direct3D 7 Fixed-Function Limitation
-Vanilla *Zuma Deluxe* (v1.0.0.1) relies on the legacy Direct3D 7 fixed-function pipeline. Without programmable pixel shaders, Direct3D 7 render states (`D3DRENDERSTATE_SRCBLEND` and `D3DRENDERSTATE_DESTBLEND`) cannot execute non-linear, quadratic, or conditional color blending (such as Color Burn, Overlay, Soft Light, Negation, Reflect, Glow, or HSL transfers). Furthermore, attempting to emulate Multiply or Screen through hardware render states with straight-alpha textures introduces additive light leaks or black alpha halos.
+Vanilla *Zuma Deluxe* (v1.0.0.1) relies on the legacy Direct3D 7 fixed-function pipeline. Without programmable pixel shaders, standard single-pass Direct3D 7 render states (`D3DRENDERSTATE_SRCBLEND` and `D3DRENDERSTATE_DESTBLEND`) cannot directly execute non-linear or conditional blend formulas (such as Color Burn, Overlay, Soft Light, Negation, Reflect, Glow, or HSL transfers), and naive alpha textures introduce black halos or additive leaks without pre-modulated surface math.
 
-### The Pure 32-bit Surface Blitter Pipeline
-`zumapriolayer.dll` solves this by acquiring the true D3D7 render target surface (`IDirectDrawSurface7`), flushing pending draw calls via `EndScene`, and executing a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`):
-1. **Direct VRAM Access**: Reads actual 32-bit XRGB / ARGB destination pixels directly from the display backbuffer.
-2. **Sub-Pixel Precision**: Computes the exact mathematical blend equation per channel with 32-bit intermediate integer math.
-3. **W3C Alpha Compositing**: Blends the result onto the backdrop using source sprite alpha with half-up rounding (`+ 127`).
-4. **Resumed Scene**: Performs `Unlock` and resumes the Direct3D scene via `BeginScene`.
+### 3-Tier Hybrid Execution Pipeline (`zumablends.dll`)
+`zumablends.dll` automatically selects the fastest bit-exact execution path supported by the active graphics mode and CPU:
+1. **Tier 1 — Native D3D7 GPU Hardware Acceleration (`HardLight`, `Multiply`, `Screen`)**: When hardware 3D acceleration is enabled (`is_3d == 1`) and `IDirect3DDevice7::ValidateDevice` confirms fixed-function multipass support (`ZBL_HwBlendHook` via `.zprio` Cave G), `zumablends.dll` pre-modulates cached source textures inside an **8-slot LRU managed `DDImage*` cache** (with automatic eviction hooked on `DDImage::~DDImage`) and executes GPU-native **1-pass** (`Multiply`, `Screen`) or **2-pass** (`HardLight`: Multiply pass + Additive pass) D3D7 draws with zero CPU backbuffer locking.
+2. **Tier 2 — Runtime 128-bit SSE2 SIMD Surface Pipeline (`HardLight`, `Multiply`, `Screen`)**: Whenever DirectDraw software locking is active (`is_3d == 0`, 2D compatibility mode, or D3D7 drivers without legacy fixed-function multipass HAL support such as Windows 11 / modern IGPs), CPUID-detected SSE2 intrinsics (`sse2_blend_rect_32_fast`) process 4 pixels per iteration via `_mm_mullo_epi16`, branchless `(t + (t >> 8)) >> 8` `div255` scaling, and 4-pixel `sa == 0` transparent block skipping with bit-exact parity (`0` pixel diffs).
+3. **Tier 3 — Pure 32-bit Scalar Surface Blitter (All Remaining Affinity Modes)**: Acquires the render target surface (`IDirectDrawSurface7`), flushes pending draws via `EndScene`, executes a surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`), computes exact 32-bit integer blend & half-up W3C alpha compositing per channel, performs `Unlock`, and resumes `BeginScene`.
 
-Performance remains at a locked **60 FPS** at modern resolutions (such as 1200x675 or 1920x1080).
+Performance remains smooth at modern resolutions (such as 1200x675 or 1920x1080) across both D3D7 hardware and modern 2D/IGP environments.
 
 ---
 
@@ -44,11 +43,11 @@ Performance remains at a locked **60 FPS** at modern resolutions (such as 1200x6
    * `<Cutout ...>` in PopCap's engine is reserved for static board geometry, hole cutouts, and tunnel underpasses. Cutouts are permanently drawn early in the lower background render passes (priorities `0` through `4`), below moving spheres, coins, and the frog.
    * `<Sprite ...>` is designed for decorative sprites, environmental overlays, atmospheric particles, and lighting passes.
 2. **High-Priority Layering (`pri="10"` through `pri="19"`)**:
-   * `zumapriolayer.dll` intercepts `<Sprite ...>` elements assigned priority `10`–`19`. These elements are elevated to **High-Priority Layers** that render dynamically above the frog, curve tracks, moving marbles, and coins.
+   * `zumapriority.dll` intercepts `<Sprite ...>` elements assigned priority `10`–`19`. These elements are elevated to **High-Priority Layers** that render dynamically above the frog, curve tracks, moving marbles, and coins.
 3. **Stage Earthquake Crumbling (State 5)**:
    * During level completion earthquakes, high-priority `<Sprite ...>` layers participate in the whole-board dynamic shake-and-bake, crumbling smoothly into the abyss alongside the background and skull traps.
 4. **Hardware Hook Routing**:
-   * The custom 32-bit DirectDraw lock pipeline hooks into `ZPL_DrawNode`, which specifically binds to `<Sprite>` nodes. `<Cutout>` elements bypass this high-priority node dispatcher.
+   * High-priority `<Sprite>` nodes route through `ZPR_DrawHigh` / `ZBL_DrawNode`, while companion overlays route through `ZOV_DrawAttached` -> `ZBL_BlendImage` (engaging Tier 1 D3D7 GPU, Tier 2 SSE2 SIMD, or Tier 3 32-bit Lock/Unlock). `<Cutout>` elements remain on static low-priority layer passes (`pri="0"`–`"4"`).
 
 ---
 

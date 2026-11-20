@@ -61,20 +61,30 @@ def verify_pe(target_exe_path, vanilla_exe_path, binary_dir, is_lite=False):
 
     # 4. Check import resolution against built DLLs
     target_imports = pe.get_imports()
-    lite_excluded = {'zumaextrapath.dll', 'zumawebpbg.dll', 'zumawebpsprite.dll', 'zumaextracolor.dll'}
+    lite_excluded = {
+        'zumaextrapath.dll',
+        'zumawebploader.dll',
+        'zumawebpplayer.dll',
+        'zumaoverlay.dll',
+        'zumatransition.dll',
+        'zumaextracolor.dll',
+    }
     check_dlls = [
         'zumadllchecker.dll',
         'zumaextrapath.dll',
-        'zumawebpbg.dll',
-        'zumawebpsprite.dll',
+        'zumawebploader.dll',
+        'zumawebpplayer.dll',
+        'zumaoverlay.dll',
+        'zumatransition.dll',
         'zumaextracolor.dll',
         'zumacustommap.dll',
         'zumacplxcredit.dll',
         'zumatestingkit.dll',
         'zumadisplay.dll',
         'zumareshandler.dll',
-        'zumapriolayer.dll',
-        'zumapathattr.dll'
+        'zumapriority.dll',
+        'zumablends.dll',
+        'zumapathattr.dll',
     ]
 
     for dll_name in check_dlls:
@@ -85,7 +95,7 @@ def verify_pe(target_exe_path, vanilla_exe_path, binary_dir, is_lite=False):
         if not os.path.exists(dll_path):
             dll_path = os.path.join(binary_dir, dll_name)
         if not os.path.exists(dll_path):
-            if dll_name in ("zumawebpbg.dll", "zumawebpsprite.dll", "zumapathattr.dll"):
+            if dll_name in ("zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll", "zumatransition.dll", "zumapathattr.dll"):
                 print(f"  [INFO] Optional sidecar {dll_name} not present (clean fallback).")
                 continue
             errors.append(f"Required sidecar DLL not found: {dll_path}")

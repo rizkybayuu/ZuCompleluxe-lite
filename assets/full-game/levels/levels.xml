@@ -5,7 +5,7 @@
 <Graphics id="dummy" image="dummy" curve="dummy" dispname="Still Under Development" gx="600" gy="337" drawcurve="true" drawtunnels="true" curvecolor="0x00FFFF" bgcolor="0xCFCFCF">
     </Graphics>
 	
-<Graphics id="spiralc" image="spiralc" curve="spiralc" dispname="Spiral of Perplexity" gx="598" gy="374" skullrot="0.0">
+<Graphics id="spiral" image="spiral" curve="spiral" dispname="Spiral of Perplexity" gx="598" gy="374" skullrot="0.0">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
@@ -14,7 +14,7 @@
         <TreasurePoint x="69" y="599" dist1="35" />
         <TreasurePoint x="68" y="100" dist1="35" />
     </Graphics>
-<Graphics id="clawc" image="clawc" curve="clawc" dispname="Intricate Talon" gx="589" gy="353">
+<Graphics id="claw" image="claw" curve="claw" dispname="Intricate Talon" gx="589" gy="353">
         <Sprite pri="1" image="sprite" x="0" y="0" />
         <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
         <TreasurePoint x="1153" y="64" dist1="35" />
@@ -22,7 +22,7 @@
         <TreasurePoint x="63" y="619" dist1="35" />
         <TreasurePoint x="62" y="59" dist1="35" />
     </Graphics>
-<Graphics id="riverbedc" image="riverbedc" curve="riverbedc" dispname="Riverbed Tessellation" gx="592" gy="382">
+<Graphics id="riverbed" image="riverbed" curve="riverbed" dispname="Riverbed Tessellation" gx="592" gy="382">
         <BackgroundAlpha image="quake1" x="0" y="0" vx="-1" vy="-1" />
         <BackgroundAlpha image="quake2" x="683" y="0" vx="1" vy="-1" />
         <BackgroundAlpha image="quake3" x="0" y="212" vx="-1" vy="1" />
@@ -38,7 +38,7 @@
         <TreasurePoint x="70" y="619" dist1="35" />
         <TreasurePoint x="1124" y="81" dist1="35" />
     </Graphics>
-<Graphics id="targetglyphc" image="targetglyphc" curve="targetglyphc" dispname="Tempest of Ehecatl" gx="649" gy="324">
+<Graphics id="targetglyph" image="targetglyph" curve="targetglyph" dispname="Tempest of Ehecatl" gx="649" gy="324">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
@@ -46,7 +46,7 @@
         <TreasurePoint x="77" y="84" dist1="35" />
         <TreasurePoint x="1117" y="96" dist1="35" />
     </Graphics>
-<Graphics id="blackswirleyc" image="blackswirleyc" curve="blackswirleyc-1" curve2="blackswirleyc-2" dispname="Singularity Vortex" gx="598" gy="350">
+<Graphics id="blackswirley" image="blackswirley" curve="blackswirley-1" curve2="blackswirley-2" dispname="Singularity Vortex" gx="598" gy="350">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
@@ -54,7 +54,7 @@
         <TreasurePoint x="68" y="620" dist1="35" />
         <TreasurePoint x="1139" y="65" dist1="35" />
     </Graphics>
-<Graphics id="turnaroundc" image="turnaroundc" curve="turnaroundc" dispname="Switchplex" gx="581" gy="326">
+<Graphics id="turnaround" image="turnaround" curve="turnaround" dispname="Switchplex" gx="581" gy="326">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
@@ -63,7 +63,7 @@
         <TreasurePoint x="1142" y="84" dist1="35" />
         <TreasurePoint x="70" y="81" dist1="35" />
     </Graphics>
-<Graphics id="longrangec" image="longrangec" curve="longrangec" dispname="Distant Range" gx="1006" gy="343">
+<Graphics id="longrange" image="longrange" curve="longrange" dispname="Distant Range" gx="1006" gy="343">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
@@ -85,7 +85,7 @@
         <TreasurePoint x="74" y="86" dist1="35" />
         <TreasurePoint x="1133" y="83" dist1="35" />
     </Graphics>
-<Graphics id="tiltspiralc" image="tiltspiralc" curve="tiltspiralc" dispname="When Spirals Converge" gx="486" gy="346">
+<Graphics id="tiltspiral" image="tiltspiral" curve="tiltspiral" dispname="When Spirals Converge" gx="486" gy="346">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
@@ -94,7 +94,7 @@
         <TreasurePoint x="71" y="618" dist1="35" />
         <TreasurePoint x="81" y="68" dist1="35" />
     </Graphics>
-<Graphics id="underoverc" image="underoverc" curve="underoverc" dispname="Subterranean Slide" gx="614" gy="355">
+<Graphics id="underover" image="underover" curve="underover" dispname="Subterranean Slide" gx="614" gy="355">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
@@ -103,13 +103,66 @@
         <TreasurePoint x="86" y="608" dist1="35" />
         <TreasurePoint x="79" y="68" dist1="35" />
     </Graphics>
-<Graphics id="warshakc" image="warshakc" curve="warshakc" dispname="Complach" gx="586" gy="439">
+<Graphics id="warshak" image="warshak" curve="warshak" dispname="Complach" gx="586" gy="439">
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
         <TreasurePoint x="147" y="196" dist1="35" />
         <TreasurePoint x="1037" y="520" dist1="35" />
         <TreasurePoint x="176" y="530" dist1="35" />
+    </Graphics>
+<Graphics id="loopy" image="loopy" curve="loopy" dispname="Gorge of Centeotl" gx="607" gy="206">
+        <Sprite pri="3" image="sprite1" x="0" y="0" />
+        <Sprite pri="4" image="sprite2" x="0" y="0" />
+        <Sprite pri="2" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Cutout pri="1" image="tunnel" x="0" y="0" />
+        <TreasurePoint x="114" y="606" dist1="35" />
+        <TreasurePoint x="97" y="75" dist1="35" />
+        <TreasurePoint x="1114" y="108" dist1="35" />
+        <TreasurePoint x="233" y="115" dist1="35" />
+        <TreasurePoint x="958" y="142" dist1="35" />
+    </Graphics>
+<Graphics id="snakepit" image="snakepit" curve="snakepit-1" curve2="snakepit-2" dispname="Snake Catacomb" gx="600" gy="337">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1133" y="609" dist1="35" />
+        <TreasurePoint x="66" y="85" dist1="35" />
+        <TreasurePoint x="1000" y="273" dist1="35" />
+        <TreasurePoint x="206" y="402" dist1="35" />
+    </Graphics>
+<Graphics id="groovefest" image="groovefest" curve="groovefest" dispname="Dune Sanctuary" gx="507" gy="330">
+        <Cutout pri="1" image="tunnel1" x="0" y="0" />
+        <Cutout pri="2" image="tunnel2" x="0" y="0" />
+        <Sprite pri="2" image="sprite1" x="0" y="0" />
+        <Sprite pri="3" image="sprite2" x="0" y="0" />
+        <Sprite pri="4" image="sprite3" x="0" y="0" />
+        <Sprite pri="1" image="sprite4" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1089" y="174" dist1="35" />
+        <TreasurePoint x="98" y="85" dist1="35" />
+        <TreasurePoint x="108" y="594" dist1="35" />
+    </Graphics>
+<Graphics id="spaceinvaders" image="spaceinvaders" curve="spaceinvaders" dispname="Domain of the Mud Snake" gx="549" gy="558">
+        <Cutout pri="1" image="tunnel" x="0" y="0" />
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1101" y="109" dist1="35" />
+        <TreasurePoint x="105" y="169" dist1="35" />
+        <TreasurePoint x="1033" y="380" dist1="35" />
+    </Graphics>
+<Graphics id="triangle" image="triangle" curve="triangle" dispname="Landing Sanctuary" gx="656" gy="421">
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="1091" y="154" dist1="35" />
+        <TreasurePoint x="1068" y="581" dist1="35" />
+        <TreasurePoint x="131" y="342" dist1="35" />
     </Graphics>
 
 <Settings 
@@ -340,46 +393,51 @@
 <!-- ZuPather Exported Level -->
 <Level graphics="dummy" progression="zupath1-dev-test" />
 
-<Level graphics="spiralc" progression="zupath1-medium" />
-<Level graphics="clawc" progression="zupath1-medium" />
-<Level graphics="riverbedc" progression="zupath1-medium" />
-<Level graphics="targetglyphc" progression="zupath1-medium" />
-<Level graphics="blackswirleyc" progression="zupath2-medium" />
-<Level graphics="turnaroundc" progression="zupath1-medium" />
-<Level graphics="longrangec" progression="zupath1-medium" />
+<Level graphics="spiral" progression="zupath1-medium" />
+<Level graphics="claw" progression="zupath1-medium" />
+<Level graphics="riverbed" progression="zupath1-medium" />
+<Level graphics="targetglyph" progression="zupath1-medium" />
+<Level graphics="blackswirley" progression="zupath2-medium" />
+<Level graphics="turnaround" progression="zupath1-medium" />
+<Level graphics="longrange" progression="zupath1-medium" />
 <Level graphics="tzompantli" progression="zupath3-medium" />
-<Level graphics="tiltspiralc" progression="zupath1-medium" />
-<Level graphics="underoverc" progression="zupath1-medium" />
-<Level graphics="warshakc" progression="zupath1-medium" />
+<Level graphics="tiltspiral" progression="zupath1-medium" />
+<Level graphics="underover" progression="zupath1-medium" />
+<Level graphics="warshak" progression="zupath1-medium" />
+<Level graphics="loopy" progression="zupath1-medium" />
+<Level graphics="snakepit" progression="zupath2-medium" />
+<Level graphics="groovefest" progression="zupath1-medium" />
+<Level graphics="spaceinvaders" progression="zupath1-medium" />
+<Level graphics="triangle" progression="zupath1-medium" />
 
 <StageProgression
-    stage1 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,tzompantli"
+    stage1 = "spiral,claw,riverbed,targetglyph,blackswirley,tzompantli"
     diffi1 = "lvl11,lvl12,lvl13,lvl14,lvl15,lvl16"
-	stage2 = "tiltspiralc,underoverc,warshakc"
-	diffi2 = "lvl21,lvl22,lvl23"
-	stage3 = "dummy"
-	diffi3 = "dmylvl"
+	stage2 = "tiltspiral,underover,warshak,loopy,snakepit"
+	diffi2 = "lvl21,lvl22,lvl23,lvl24,lvl25"
+	stage3 = "triangle"
+	diffi3 = "lvl31"
 
-	stage4 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc"
+	stage4 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround"
 	diffi4 = "lvl41,lvl42,lvl43,lvl44,lvl45,lvl46"
-	stage5 = "tiltspiralc,underoverc,warshakc"
-	diffi5 = "lvl51,lvl52,lvl53"
-	stage6 = "dummy"
-	diffi6 = "dmylvl"
+	stage5 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest"
+	diffi5 = "lvl51,lvl52,lvl53,lvl54,lvl55,lvl56"
+	stage6 = "triangle"
+	diffi6 = "lvl61"
 
-	stage7 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
+	stage7 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi7 = "lvl71,lvl72,lvl73,lvl74,lvl75,lvl76,lvl77"
-	stage8 = "tiltspiralc,underoverc,warshakc"
-	diffi8 = "lvl81,lvl82,lvl83"
-	stage9 = "dummy"
-	diffi9 = "dmylvl"
+	stage8 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
+	diffi8 = "lvl81,lvl82,lvl83,lvl84,lvl85,lvl86,lvl87"
+	stage9 = "triangle"
+	diffi9 = "lvl91"
 
-	stage10 = "spiralc,clawc,riverbedc,targetglyphc,blackswirleyc,turnaroundc,longrangec"
+	stage10 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi10 = "lvl101,lvl102,lvl103,lvl104,lvl105,lvl106,lvl107"
-	stage11 = "tiltspiralc,underoverc,warshakc"
-	diffi11 = "lvl111,lvl112,lvl113"
-	stage12 = "dummy"
-	diffi12 = "dmylvl"
+	stage11 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
+	diffi11 = "lvl111,lvl112,lvl113,lvl114,lvl115,lvl116,lvl117"
+	stage12 = "triangle"
+	diffi12 = "lvl121"
 
 	stage13 = "dummy"
 	diffi13 = "dmylvl"	

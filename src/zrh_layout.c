@@ -77,7 +77,60 @@ void ZRH_InitLayoutDefaults(void) {
     g_layout.dev_dialog_min_top          = 10;
     g_layout.dev_dialog_align            = 5;
 
+    /* Element visibility defaults: all enabled (1) */
+    g_layout.mm_sky_visible              = 1;
+    g_layout.mm_btn1_visible             = 1;
+    g_layout.mm_btn2_visible             = 1;
+    g_layout.mm_btn3_visible             = 1;
+    g_layout.mm_btn4_visible             = 1;
+    g_layout.mm_btn5_visible             = 1;
+    g_layout.mm_welcome_visible          = 1;
+    g_layout.mm_user_switch_visible      = 1;
+    g_layout.mm_eyes_visible             = 1;
+    g_layout.mm_hat_visible              = 1;
+    g_layout.mm_sun_visible              = 1;
+    g_layout.mm_sun_face_visible         = 1;
+
+    g_layout.adv_back_visible            = 1;
+    g_layout.adv_temple1_visible         = 1;
+    g_layout.adv_temple2_visible         = 1;
+    g_layout.adv_temple2v_visible        = 1;
+    g_layout.adv_temple3_visible         = 1;
+    g_layout.adv_temple3v_visible        = 1;
+    g_layout.adv_temple4_visible         = 1;
+    g_layout.adv_middle_visible          = 1;
+    g_layout.adv_btn_mainmenu_visible    = 1;
+    g_layout.adv_btn_play_visible        = 1;
+    g_layout.adv_hs_title_visible        = 1;
+    g_layout.adv_hs_scores_visible       = 1;
+    g_layout.adv_hs_names_visible        = 1;
+
+    g_layout.gaunt_btn_practice_visible  = 1;
+    g_layout.gaunt_btn_survival_visible  = 1;
+    g_layout.gaunt_btn_back_visible      = 1;
+    g_layout.gaunt_btn_mainmenu_visible  = 1;
+    g_layout.gaunt_btn_next_visible      = 1;
+    g_layout.gaunt_btn_play_visible      = 1;
+    g_layout.gaunt_title_visible         = 1;
+    g_layout.gaunt_hs_title_visible      = 1;
+    g_layout.gaunt_hs_scores_visible     = 1;
+    g_layout.gaunt_hs_names_visible      = 1;
+
+    g_layout.mg_t0_visible               = 1;
+    g_layout.mg_t1_visible               = 1;
+    g_layout.mg_t2_visible               = 1;
+    g_layout.mg_t3_visible               = 1;
+    g_layout.mg_btn_back_visible         = 1;
+
+    memset(g_layout.mm_composites, 0, sizeof(g_layout.mm_composites));
+    g_layout.mm_composite_count = 0;
+
     g_layout.has_frog_shooter = false;
+}
+
+static int zrh_is_ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
 }
 
 /* Fast XML attribute parser */
@@ -86,13 +139,26 @@ static int parse_xml_attr_str(const char *tag_start, const char *tag_end, const 
     snprintf(p1, sizeof(p1), "%s=\"", attr_name);
     snprintf(p2, sizeof(p2), "%s='", attr_name);
 
-    const char *p = strstr(tag_start, p1);
+    const char *p = NULL;
     char quote = '"';
     size_t plen = strlen(p1);
-    if (!p || p >= tag_end) {
-        p = strstr(tag_start, p2);
+    const char *scan = tag_start;
+    while (scan < tag_end) {
+        const char *m = strstr(scan, p1);
+        if (!m || m >= tag_end) break;
+        if (m == tag_start || !zrh_is_ident_char(m[-1])) { p = m; break; }
+        scan = m + 1;
+    }
+    if (!p) {
         quote = '\'';
         plen = strlen(p2);
+        scan = tag_start;
+        while (scan < tag_end) {
+            const char *m = strstr(scan, p2);
+            if (!m || m >= tag_end) break;
+            if (m == tag_start || !zrh_is_ident_char(m[-1])) { p = m; break; }
+            scan = m + 1;
+        }
     }
     if (p && p < tag_end) {
         p += plen;
@@ -108,6 +174,16 @@ static int parse_xml_attr_str(const char *tag_start, const char *tag_end, const 
     return 0;
 }
 
+static int parse_mm_target_slot(const char *name) {
+    if (!name || !*name) return -1;
+    if (_stricmp(name, "AdventureBtn") == 0 || _stricmp(name, "ArcadeBtn") == 0) return 0;
+    if (_stricmp(name, "GauntletBtn") == 0) return 1;
+    if (_stricmp(name, "OptionsBtn") == 0) return 2;
+    if (_stricmp(name, "MoreGamesBtn") == 0 || _stricmp(name, "AboutBtn") == 0) return 3;
+    if (_stricmp(name, "QuitBtn") == 0) return 4;
+    return -1;
+}
+
 static int parse_xml_attr_align(const char *tag_start, const char *tag_end, const char *attr_name, int *out_align) {
     char str[32];
     if (parse_xml_attr_str(tag_start, tag_end, attr_name, str, sizeof(str))) {
@@ -117,36 +193,36 @@ static int parse_xml_attr_align(const char *tag_start, const char *tag_end, cons
     return 0;
 }
 
-static int parse_xml_attr(const char *tag_start, const char *tag_end, const char *attr_name, int *out_val) {
-    char p1[64], p2[64];
-    snprintf(p1, sizeof(p1), "%s=\"", attr_name);
-    snprintf(p2, sizeof(p2), "%s='", attr_name);
-
-    const char *p = strstr(tag_start, p1);
-    char quote = '"';
-    size_t plen = strlen(p1);
-    if (!p || p >= tag_end) {
-        p = strstr(tag_start, p2);
-        quote = '\'';
-        plen = strlen(p2);
-    }
-    if (p && p < tag_end) {
-        p += plen;
-        char *end_val = strchr(p, quote);
-        if (end_val && end_val <= tag_end) {
-            const char *val_cur = p;
-            while (val_cur < end_val && (*val_cur == ' ' || *val_cur == '\t')) val_cur++;
-            if (val_cur >= end_val) {
-                return 0; /* Empty string attribute: leave value as ZRH_COORD_AUTO */
-            }
-            *out_val = atoi(val_cur);
-            return 1;
+static int parse_xml_attr_bool(const char *tag_start, const char *tag_end, const char *attr_name, int *out_bool) {
+    char str[32];
+    if (parse_xml_attr_str(tag_start, tag_end, attr_name, str, sizeof(str))) {
+        if (_stricmp(str, "false") == 0 || strcmp(str, "0") == 0 ||
+            _stricmp(str, "no") == 0 || _stricmp(str, "off") == 0) {
+            *out_bool = 0;
+        } else if (_stricmp(str, "true") == 0 || strcmp(str, "1") == 0 ||
+                   _stricmp(str, "yes") == 0 || _stricmp(str, "on") == 0) {
+            *out_bool = 1;
         }
+        return 1;
     }
     return 0;
 }
 
-/* Finds tag by name inside section or buffer */
+static int parse_xml_attr(const char *tag_start, const char *tag_end, const char *attr_name, int *out_val) {
+    char val_str[64];
+    if (parse_xml_attr_str(tag_start, tag_end, attr_name, val_str, sizeof(val_str))) {
+        const char *val_cur = val_str;
+        while (*val_cur == ' ' || *val_cur == '\t') val_cur++;
+        if (*val_cur == '\0') {
+            return 0; /* Empty string attribute: leave value as ZRH_COORD_AUTO */
+        }
+        *out_val = atoi(val_cur);
+        return 1;
+    }
+    return 0;
+}
+
+/* Finds tag by name inside section or buffer (skips XML comments) */
 static const char *find_tag_start(const char *buf, const char *end, const char *tag_name, const char **out_tag_end) {
     char open_tag[64];
     snprintf(open_tag, sizeof(open_tag), "<%s", tag_name);
@@ -156,6 +232,15 @@ static const char *find_tag_start(const char *buf, const char *end, const char *
     while (p < end) {
         const char *found = strstr(p, open_tag);
         if (!found || found >= end) return NULL;
+
+        /* Skip if inside an XML comment <!-- ... --> */
+        const char *cmt_open = strstr(p, "<!--");
+        if (cmt_open && cmt_open < found) {
+            const char *cmt_close = strstr(cmt_open + 4, "-->");
+            if (!cmt_close || cmt_close >= end) return NULL;
+            p = cmt_close + 3;
+            continue;
+        }
 
         /* Verify boundary after tag name (space, >, tab, newline) */
         char next = found[tag_len];
@@ -257,36 +342,45 @@ void ZRH_LoadLayoutXml(void) {
     if ((t = find_tag_start(buf, buf_end, "AdvBack", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_back_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_back_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_back_visible);
     }
     if ((t = find_tag_start(buf, buf_end, "Temple1", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple1_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple1_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple1_visible);
     }
     if ((t = find_tag_start(buf, buf_end, "Temple2", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple2_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple2_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple2_visible);
     }
     if ((t = find_tag_start(buf, buf_end, "Temple2V", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple2v_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple2v_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple2v_visible);
     } else {
         g_layout.adv_temple2v_x = g_layout.adv_temple2_x;
         g_layout.adv_temple2v_y = g_layout.adv_temple2_y;
+        g_layout.adv_temple2v_visible = g_layout.adv_temple2_visible;
     }
     if ((t = find_tag_start(buf, buf_end, "Temple3", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple3_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple3_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple3_visible);
     }
     if ((t = find_tag_start(buf, buf_end, "Temple3V", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple3v_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple3v_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple3v_visible);
     } else {
         g_layout.adv_temple3v_x = g_layout.adv_temple3_x;
         g_layout.adv_temple3v_y = g_layout.adv_temple3_y;
+        g_layout.adv_temple3v_visible = g_layout.adv_temple3_visible;
     }
     if ((t = find_tag_start(buf, buf_end, "Temple4", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple4_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_temple4_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_temple4_visible);
     }
     if ((t = find_tag_start(buf, buf_end, "Temple5", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_temple5_x);
@@ -295,6 +389,7 @@ void ZRH_LoadLayoutXml(void) {
     if ((t = find_tag_start(buf, buf_end, "Middle", &tend)) != NULL) {
         parse_xml_attr(t, tend, "x", &g_layout.adv_middle_x);
         parse_xml_attr(t, tend, "y", &g_layout.adv_middle_y);
+        parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_middle_visible);
     }
 
     /* Parse Adventure Doors (supports both explicit doorX/frogX and legacy x1/x2) */
@@ -343,11 +438,13 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_btn_mainmenu_x);
             parse_xml_attr(t, tend, "y", &g_layout.adv_btn_mainmenu_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.adv_btn_mainmenu_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_btn_mainmenu_visible);
         }
         if ((t = find_tag_start(adv_btn_sec, adv_btn_sec_end, "Play", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_btn_play_x);
             parse_xml_attr(t, tend, "y", &g_layout.adv_btn_play_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.adv_btn_play_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_btn_play_visible);
         }
     }
 
@@ -370,6 +467,7 @@ void ZRH_LoadLayoutXml(void) {
         if ((t = find_tag_start(adv_lbl_sec, adv_lbl_sec_end, "HighscoreTitle", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_hs_title_x);
             parse_xml_attr(t, tend, "y", &g_layout.adv_hs_title_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_hs_title_visible);
         }
         if ((t = find_tag_start(adv_lbl_sec, adv_lbl_sec_end, "BottomBox", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_bottom_box_x);
@@ -392,6 +490,7 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "y", &g_layout.adv_hs_base_y);
             parse_xml_attr(t, tend, "baseY", &g_layout.adv_hs_base_y);
             parse_xml_attr(t, tend, "spacing", &g_layout.adv_hs_spacing);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_hs_scores_visible);
         }
         if ((t = find_tag_start(adv_lbl_sec, adv_lbl_sec_end, "HighscoreDate", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_hs_date_x);
@@ -400,6 +499,7 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "x", &g_layout.adv_hs_names_x);
             parse_xml_attr(t, tend, "y", &g_layout.adv_hs_base_y);
             parse_xml_attr(t, tend, "baseY", &g_layout.adv_hs_base_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.adv_hs_names_visible);
         }
         if ((t = find_tag_start(adv_lbl_sec, adv_lbl_sec_end, "HighscoreRow", &tend)) != NULL) {
             parse_xml_attr(t, tend, "spacing", &g_layout.adv_hs_spacing);
@@ -486,31 +586,37 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_practice_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_practice_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_practice_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_practice_visible);
         }
         if ((t = find_tag_start(gaunt_btn_sec, gaunt_btn_sec_end, "Survival", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_survival_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_survival_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_survival_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_survival_visible);
         }
         if ((t = find_tag_start(gaunt_btn_sec, gaunt_btn_sec_end, "Back", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_back_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_back_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_back_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_back_visible);
         }
         if ((t = find_tag_start(gaunt_btn_sec, gaunt_btn_sec_end, "MainMenu", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_mainmenu_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_mainmenu_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_mainmenu_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_mainmenu_visible);
         }
         if ((t = find_tag_start(gaunt_btn_sec, gaunt_btn_sec_end, "Next", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_next_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_next_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_next_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_next_visible);
         }
         if ((t = find_tag_start(gaunt_btn_sec, gaunt_btn_sec_end, "Play", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_btn_play_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_btn_play_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.gaunt_btn_play_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_btn_play_visible);
         }
     }
 
@@ -535,10 +641,12 @@ void ZRH_LoadLayoutXml(void) {
         if ((t = find_tag_start(gaunt_lbl_sec, gaunt_lbl_sec_end, "GauntletTitle", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_title_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_title_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_title_visible);
         }
         if ((t = find_tag_start(gaunt_lbl_sec, gaunt_lbl_sec_end, "HighscoreTitle", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_hs_title_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_hs_title_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_hs_title_visible);
         }
         if ((t = find_tag_start(gaunt_lbl_sec, gaunt_lbl_sec_end, "DoorName", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_door_name_x);
@@ -562,11 +670,13 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_hs_base_y);
             parse_xml_attr(t, tend, "baseY", &g_layout.gaunt_hs_base_y);
             parse_xml_attr(t, tend, "spacing", &g_layout.gaunt_hs_spacing);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_hs_scores_visible);
         }
         if ((t = find_tag_start(gaunt_lbl_sec, gaunt_lbl_sec_end, "HighscoreNames", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.gaunt_hs_names_x);
             parse_xml_attr(t, tend, "y", &g_layout.gaunt_hs_base_y);
             parse_xml_attr(t, tend, "baseY", &g_layout.gaunt_hs_base_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.gaunt_hs_names_visible);
         }
         if ((t = find_tag_start(gaunt_lbl_sec, gaunt_lbl_sec_end, "HighscoreRow", &tend)) != NULL) {
             parse_xml_attr(t, tend, "spacing", &g_layout.gaunt_hs_spacing);
@@ -594,9 +704,23 @@ void ZRH_LoadLayoutXml(void) {
         snprintf(sp_lbl, sizeof(sp_lbl), "%dx%d", g_layout.gaunt_labels_space_w, g_layout.gaunt_labels_space_h);
     LogF("[GAUNT_LAYOUT] space doors=%s buttons=%s labels=%s", sp_doors, sp_btn, sp_lbl);
 
-    /* Parse Main Menu Buttons & Frog Elements */
-    const char *mm_sec = strstr(buf, "<MainMenu");
-    const char *mm_sec_end = mm_sec ? strstr(mm_sec, "</MainMenu>") : NULL;
+    /* Parse Main Menu Buttons & Frog Elements (skip self-closing <MainMenu ... /> buttons in earlier sections) */
+    const char *mm_sec = NULL;
+    const char *mm_sec_end = strstr(buf, "</MainMenu>");
+    if (mm_sec_end) {
+        const char *scan = buf;
+        while ((scan = strstr(scan, "<MainMenu")) != NULL && scan < mm_sec_end) {
+            char next = scan[9];
+            if (next == ' ' || next == '\t' || next == '>' || next == '\r' || next == '\n') {
+                const char *gt = strchr(scan, '>');
+                if (gt && gt < mm_sec_end && gt[-1] != '/') {
+                    mm_sec = scan;
+                    break;
+                }
+            }
+            scan += 9;
+        }
+    }
     if (mm_sec && mm_sec_end) {
         /* Parse coordinate space attribute, e.g. space="1200x675" */
         const char *open_end = strchr(mm_sec, '>');
@@ -606,50 +730,122 @@ void ZRH_LoadLayoutXml(void) {
             sscanf(sp + 7, "%dx%d", &g_layout.mm_space_w, &g_layout.mm_space_h);
         }
 
+        if ((t = find_tag_start(mm_sec, mm_sec_end, "MMSky", &tend)) != NULL) {
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_sky_visible);
+        }
+        /* Parse optional <CompositeButton ...> ... <Part ... /> ... </CompositeButton> blocks */
+        {
+            const char *cb_scan = mm_sec;
+            while (g_layout.mm_composite_count < ZRH_MAX_COMPOSITE_BUTTONS &&
+                   (t = find_tag_start(cb_scan, mm_sec_end, "CompositeButton", &tend)) != NULL) {
+                const char *cb_close = strstr(tend, "</CompositeButton>");
+                if (!cb_close || cb_close > mm_sec_end) {
+                    cb_scan = tend + 1;
+                    continue;
+                }
+                ZRH_CompositeButton cb;
+                memset(&cb, 0, sizeof(cb));
+                cb.visible = 1;
+                cb.cols = 1;
+                cb.trigger_cols = 1;
+                cb.x = ZRH_COORD_AUTO;
+                cb.y = ZRH_COORD_AUTO;
+                cb.normal_idx = 1;
+
+                parse_xml_attr_str(t, tend, "image", cb.image, sizeof(cb.image));
+                parse_xml_attr(t, tend, "cols", &cb.cols);
+                parse_xml_attr_str(t, tend, "trigger", cb.trigger, sizeof(cb.trigger));
+                parse_xml_attr(t, tend, "triggerCols", &cb.trigger_cols);
+                parse_xml_attr(t, tend, "x", &cb.x);
+                parse_xml_attr(t, tend, "y", &cb.y);
+                parse_xml_attr(t, tend, "normal", &cb.normal_idx);
+                parse_xml_attr_bool(t, tend, "visible", &cb.visible);
+
+                const char *p_scan = tend + 1;
+                const char *pt = NULL, *ptend = NULL;
+                while (cb.part_count < ZRH_MAX_COMPOSITE_PARTS &&
+                       (pt = find_tag_start(p_scan, cb_close, "Part", &ptend)) != NULL) {
+                    char target_str[64] = {0};
+                    int trig_i = 0, hover_i = 0, down_i = 0;
+                    parse_xml_attr_str(pt, ptend, "target", target_str, sizeof(target_str));
+                    parse_xml_attr(pt, ptend, "trigger", &trig_i);
+                    parse_xml_attr(pt, ptend, "hover", &hover_i);
+                    parse_xml_attr(pt, ptend, "down", &down_i);
+                    int slot = parse_mm_target_slot(target_str);
+                    if (slot >= 0) {
+                        ZRH_CompositePart *part = &cb.parts[cb.part_count++];
+                        part->target_slot = slot;
+                        part->trigger_idx = trig_i;
+                        part->hover_idx   = hover_i;
+                        part->down_idx    = down_i;
+                    }
+                    p_scan = ptend + 1;
+                }
+
+                if (cb.image[0] && cb.cols > 0 && cb.part_count > 0) {
+                    cb.enabled = 1;
+                    g_layout.mm_composites[g_layout.mm_composite_count++] = cb;
+                    LogF("[ZRES_COMP] Composite #%d: image='%s' cols=%d trigger='%s' trigCols=%d pos=(%d,%d) normal=%d vis=%d parts=%d",
+                         g_layout.mm_composite_count - 1, cb.image, cb.cols, cb.trigger, cb.trigger_cols,
+                         cb.x, cb.y, cb.normal_idx, cb.visible, cb.part_count);
+                }
+                cb_scan = cb_close + 18;
+            }
+        }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "AdventureBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_btn1_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_btn1_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.mm_btn1_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_btn1_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "GauntletBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_btn2_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_btn2_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.mm_btn2_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_btn2_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "OptionsBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_btn3_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_btn3_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.mm_btn3_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_btn3_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "MoreGamesBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_btn4_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_btn4_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.mm_btn4_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_btn4_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "QuitBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_btn5_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_btn5_y);
             parse_xml_attr_align(t, tend, "align", &g_layout.mm_btn5_align);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_btn5_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "FrogEyes", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_eyes_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_eyes_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_eyes_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "Hat", &tend)) != NULL ||
             (t = find_tag_start(mm_sec, mm_sec_end, "EyeBlink", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_hat_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_hat_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_hat_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "Sun", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_sun_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_sun_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_sun_visible);
         } else if ((t = find_tag_start(mm_sec, mm_sec_end, "Sun1", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_sun_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_sun_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_sun_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "MMSun", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_sun_face_x);
             parse_xml_attr(t, tend, "y", &g_layout.mm_sun_face_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_sun_face_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "EyeRay1", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mm_eye_ray1_x);
@@ -669,9 +865,11 @@ void ZRH_LoadLayoutXml(void) {
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "WelcomeText", &tend)) != NULL) {
             parse_xml_attr(t, tend, "y", &g_layout.mm_welcome_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_welcome_visible);
         }
         if ((t = find_tag_start(mm_sec, mm_sec_end, "UserSwitchText", &tend)) != NULL) {
             parse_xml_attr(t, tend, "y", &g_layout.mm_user_switch_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mm_user_switch_visible);
         }
     }
 
@@ -692,28 +890,33 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "y", &g_layout.mg_t0_y);
             parse_xml_attr(t, tend, "w", &g_layout.mg_t0_w);
             parse_xml_attr(t, tend, "h", &g_layout.mg_t0_h);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mg_t0_visible);
         }
         if ((t = find_tag_start(mg_sec, mg_sec_end, "Thumb1", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mg_t1_x);
             parse_xml_attr(t, tend, "y", &g_layout.mg_t1_y);
             parse_xml_attr(t, tend, "w", &g_layout.mg_t1_w);
             parse_xml_attr(t, tend, "h", &g_layout.mg_t1_h);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mg_t1_visible);
         }
         if ((t = find_tag_start(mg_sec, mg_sec_end, "Thumb2", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mg_t2_x);
             parse_xml_attr(t, tend, "y", &g_layout.mg_t2_y);
             parse_xml_attr(t, tend, "w", &g_layout.mg_t2_w);
             parse_xml_attr(t, tend, "h", &g_layout.mg_t2_h);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mg_t2_visible);
         }
         if ((t = find_tag_start(mg_sec, mg_sec_end, "Thumb3", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mg_t3_x);
             parse_xml_attr(t, tend, "y", &g_layout.mg_t3_y);
             parse_xml_attr(t, tend, "w", &g_layout.mg_t3_w);
             parse_xml_attr(t, tend, "h", &g_layout.mg_t3_h);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mg_t3_visible);
         }
         if ((t = find_tag_start(mg_sec, mg_sec_end, "BackBtn", &tend)) != NULL) {
             parse_xml_attr(t, tend, "x", &g_layout.mg_btn_back_x);
             parse_xml_attr(t, tend, "y", &g_layout.mg_btn_back_y);
+            parse_xml_attr_bool(t, tend, "visible", &g_layout.mg_btn_back_visible);
         }
     }
 
@@ -1086,6 +1289,66 @@ void ZRH_LoadLayoutXml(void) {
             parse_xml_attr(t, tend, "offsetY", &g_layout.frog_body_top_offset_y);
             parse_xml_attr(t, tend, "rotCenterX", &g_layout.frog_body_top_rot_x);
             parse_xml_attr(t, tend, "rotCenterY", &g_layout.frog_body_top_rot_y);
+        }
+    }
+
+    {
+        char hidden_buf[512];
+        size_t pos = 0;
+        int hidden_cnt = 0;
+        const struct { const char *name; int vis; } vis_items[] = {
+            { "MMSky", g_layout.mm_sky_visible },
+            { "MainMenu.AdventureBtn", g_layout.mm_btn1_visible },
+            { "MainMenu.GauntletBtn", g_layout.mm_btn2_visible },
+            { "MainMenu.OptionsBtn", g_layout.mm_btn3_visible },
+            { "MainMenu.MoreGamesBtn", g_layout.mm_btn4_visible },
+            { "MainMenu.QuitBtn", g_layout.mm_btn5_visible },
+            { "MainMenu.WelcomeText", g_layout.mm_welcome_visible },
+            { "MainMenu.UserSwitchText", g_layout.mm_user_switch_visible },
+            { "MainMenu.FrogEyes", g_layout.mm_eyes_visible },
+            { "MainMenu.Hat", g_layout.mm_hat_visible },
+            { "MainMenu.Sun", g_layout.mm_sun_visible },
+            { "MainMenu.MMSun", g_layout.mm_sun_face_visible },
+            { "AdvBack", g_layout.adv_back_visible },
+            { "Temple1", g_layout.adv_temple1_visible },
+            { "Temple2", g_layout.adv_temple2_visible },
+            { "Temple2V", g_layout.adv_temple2v_visible },
+            { "Temple3", g_layout.adv_temple3_visible },
+            { "Temple3V", g_layout.adv_temple3v_visible },
+            { "Temple4", g_layout.adv_temple4_visible },
+            { "Middle", g_layout.adv_middle_visible },
+            { "Adv.MainMenu", g_layout.adv_btn_mainmenu_visible },
+            { "Adv.Play", g_layout.adv_btn_play_visible },
+            { "Adv.HsTitle", g_layout.adv_hs_title_visible },
+            { "Adv.HsScores", g_layout.adv_hs_scores_visible },
+            { "Adv.HsNames", g_layout.adv_hs_names_visible },
+            { "Gaunt.Practice", g_layout.gaunt_btn_practice_visible },
+            { "Gaunt.Survival", g_layout.gaunt_btn_survival_visible },
+            { "Gaunt.Back", g_layout.gaunt_btn_back_visible },
+            { "Gaunt.MainMenu", g_layout.gaunt_btn_mainmenu_visible },
+            { "Gaunt.Next", g_layout.gaunt_btn_next_visible },
+            { "Gaunt.Play", g_layout.gaunt_btn_play_visible },
+            { "Gaunt.Title", g_layout.gaunt_title_visible },
+            { "Gaunt.HsTitle", g_layout.gaunt_hs_title_visible },
+            { "Gaunt.HsScores", g_layout.gaunt_hs_scores_visible },
+            { "Gaunt.HsNames", g_layout.gaunt_hs_names_visible },
+            { "MoreGames.Thumb0", g_layout.mg_t0_visible },
+            { "MoreGames.Thumb1", g_layout.mg_t1_visible },
+            { "MoreGames.Thumb2", g_layout.mg_t2_visible },
+            { "MoreGames.Thumb3", g_layout.mg_t3_visible },
+            { "MoreGames.BackBtn", g_layout.mg_btn_back_visible }
+        };
+        hidden_buf[0] = '\0';
+        for (size_t i = 0; i < sizeof(vis_items) / sizeof(vis_items[0]); i++) {
+            if (!vis_items[i].vis) {
+                int n = snprintf(hidden_buf + pos, sizeof(hidden_buf) - pos, "%s%s",
+                                 hidden_cnt > 0 ? ", " : "", vis_items[i].name);
+                if (n > 0 && pos + (size_t)n < sizeof(hidden_buf)) pos += (size_t)n;
+                hidden_cnt++;
+            }
+        }
+        if (hidden_cnt > 0) {
+            LogF("[ZRES_VIS] Hidden elements (%d): %s", hidden_cnt, hidden_buf);
         }
     }
 

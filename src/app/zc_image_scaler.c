@@ -1136,7 +1136,7 @@ static bool is_blacklisted_for_customres(const char *name) {
     return false;
 }
 
-bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target_h, zc_log_fn logger) {
+bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target_h, bool full_game_mode, zc_log_fn logger) {
     if (!zc_image_scaler_init()) return false;
     if (!zuma_dir) return false;
 
@@ -1246,6 +1246,13 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
                 const char *names[2] = { path_val, alpha_val };
                 for (int n = 0; n < 2; ++n) {
                     if (!names[n][0] || is_blacklisted_for_customres(names[n])) continue;
+                    if (full_game_mode && zc_fullgame_is_overridden_customres(names[n])) continue;
+                    if (full_game_mode && zc_fullgame_is_overridden_customres("mmbutton") &&
+                        (_stricmp(names[n], "mmarcadebutton") == 0 ||
+                         _stricmp(names[n], "mmgauntletbutton") == 0 ||
+                         _stricmp(names[n], "mmoptionsbutton") == 0)) {
+                        continue;
+                    }
 
                     char resolved[MAX_PATH];
                     if (resolve_img_file(img_dir, names[n], resolved, sizeof(resolved))) {
@@ -1291,6 +1298,7 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
         "nebula1"
     };
     for (size_t i = 0; i < sizeof(extra_bases) / sizeof(extra_bases[0]); ++i) {
+        if (full_game_mode && zc_fullgame_is_overridden_customres(extra_bases[i])) continue;
         char resolved[MAX_PATH];
         if (resolve_img_file(img_dir, extra_bases[i], resolved, sizeof(resolved))) {
             char *bname = strrchr(resolved, '\\');
@@ -1302,6 +1310,7 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
 
     int scaled_success = 0;
     for (int i = 0; i < item_count; ++i) {
+        if (full_game_mode && zc_fullgame_is_overridden_customres(items[i].rel_name)) continue;
         GpImage *src = load_image_from_file(items[i].full_path);
         if (!src) continue;
 

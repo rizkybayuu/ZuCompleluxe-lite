@@ -252,12 +252,14 @@ static void encode_comp_mask(const bool comp[ZC_COMP_COUNT], char out_mask[ZC_CO
 }
 
 static bool decode_comp_mask(const char *mask, bool comp[ZC_COMP_COUNT]) {
-    if (!mask || strlen(mask) != ZC_COMP_COUNT) return false;
-    for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+    if (!mask) return false;
+    size_t len = strlen(mask);
+    if (len < 124 || len > ZC_COMP_COUNT) return false;
+    for (size_t i = 0; i < len; ++i) {
         if (mask[i] != '0' && mask[i] != '1') return false;
     }
     for (int i = 0; i < ZC_COMP_COUNT; ++i) {
-        comp[i] = (mask[i] == '1');
+        comp[i] = (i < (int)len) ? (mask[i] == '1') : true;
     }
     return true;
 }

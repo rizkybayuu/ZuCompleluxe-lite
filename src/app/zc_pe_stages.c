@@ -177,8 +177,10 @@ static const zc_dll_import_def_t g_new_dlls[] = {
         "ZEP_SetHoleSomething", "ZEP_ExtraCount", "ZEP_GetCurveDesc",
         "ZEP_CheckHolePriority"
     } },
-    { "zumawebpbg.dll", true, 2, { "Anim_PreDraw", "Anim_LoadImage" } },
-    { "zumawebpsprite.dll", true, 2, { "ZSP_AnimateSprites", "ZSP_IsActive" } },
+    { "zumawebploader.dll", true, 1, { "ZWL_LoadImage" } },
+    { "zumawebpplayer.dll", true, 2, { "ZWP_PreDraw", "ZWP_AnimateSprites" } },
+    { "zumaoverlay.dll", true, 1, { "ZOV_IsActive" } },
+    { "zumatransition.dll", true, 1, { "ZTR_IsActive" } },
     { "zumaextracolor.dll", true, 6, {
         "ZEC_ExtractAll", "ZEC_GetBallImage", "ZEC_GetBombImage",
         "ZEC_GetLightImage", "ZEC_GetPowerupImage", "ZEC_ApplyColors"
@@ -200,11 +202,13 @@ static const zc_dll_import_def_t g_new_dlls[] = {
         "ZTK_DrawHelpScreen"
     } },
     { "zumadisplay.dll", false, 2, { "ZDISP_IsActive", "ZDISP_ScreenToGameCoords" } },
-    { "zumapriolayer.dll", false, 12, {
-        "ZPL_Init", "ZPL_OnLoadBegin", "ZPL_OnHoleMgrDestroy",
-        "ZPL_GetListBase", "ZPL_DrawHigh", "ZPL_DrawLow", "ZPL_DrawBake",
-        "ZPL_GetPriRange", "ZPL_GetList", "ZPL_DrawNode",
-        "ZPL_HwBlendHook", "ZPL_OnStateDraw"
+    { "zumapriority.dll", false, 6, {
+        "ZPR_OnLoadBegin", "ZPR_OnHoleMgrDestroy",
+        "ZPR_GetListBase", "ZPR_DrawHigh", "ZPR_DrawBake",
+        "ZPR_OnStateDraw"
+    } },
+    { "zumablends.dll", false, 2, {
+        "ZBL_DrawNode", "ZBL_HwBlendHook"
     } },
 };
 
@@ -352,9 +356,9 @@ bool zc_stage_imports(
     }
 
     size_t dll_total = sizeof(g_new_dlls) / sizeof(g_new_dlls[0]);
-    size_t active_idx[10];
+    size_t active_idx[24];
     size_t active_cnt = 0;
-    for (size_t i = 0; i < dll_total; ++i) {
+    for (size_t i = 0; i < dll_total && active_cnt < 24; ++i) {
         if (is_lite && g_new_dlls[i].lite_excluded) continue;
         active_idx[active_cnt++] = i;
     }
@@ -367,10 +371,10 @@ bool zc_stage_imports(
     for (size_t i = 0; i < num_descs * 20; ++i) zc_asm_u8(&zb, 0);
     memcpy(zb.buf, old_descs, kept_count * 20);
 
-    uint32_t dll_name_rvas[10];
-    uint32_t hn_rvas[10][20];
-    uint32_t ilt_rvas[10];
-    uint32_t iat_rvas[10];
+    uint32_t dll_name_rvas[24];
+    uint32_t hn_rvas[24][20];
+    uint32_t ilt_rvas[24];
+    uint32_t iat_rvas[24];
 
     for (size_t ai = 0; ai < active_cnt; ++ai) {
         const zc_dll_import_def_t *def = &g_new_dlls[active_idx[ai]];
@@ -522,8 +526,8 @@ bool zc_stage_imports(
         "Zuma Deluxe (ZuCompleluxe) cannot run without this required core module.");
     uint32_t str_teleport_dll = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumapathattr.dll");
 
-    uint32_t loader_dll_va[10];
-    uint32_t loader_fn_va[10][20];
+    uint32_t loader_dll_va[24];
+    uint32_t loader_fn_va[24][20];
     char path_buf[128];
     for (size_t ai = 0; ai < active_cnt; ++ai) {
         const zc_dll_import_def_t *def = &g_new_dlls[active_idx[ai]];
@@ -1028,7 +1032,62 @@ bool zc_stage_extracolor(
     return true;
 }
 
-/* ---- Stage 3: Animated WebP Hook (.anim) ---- */
+/* ---- Stage 3: Image Hierarchy (PNG->JPG->GIF) & Animated WebP Hook (.anim) ---- */
+
+static bool zc_stage_image_hierarchy(
+    zc_pe_t *pe,
+    const zc_resolved_sites_t *sites,
+    zc_upx_log_fn logger,
+    char *err,
+    size_t err_sz
+) {
+    if (!sites->has_img_hier) {
+        zc_st_err(err, err_sz, "Image hierarchy sites not resolved");
+        return false;
+    }
+
+    DWORD o_jpg_p1 = zc_pe_va_to_offset(pe, sites->img_jpg_p1_va);
+    DWORD o_jpg_p2 = zc_pe_va_to_offset(pe, sites->img_jpg_p2_va);
+    DWORD o_jpg_c  = zc_pe_va_to_offset(pe, sites->img_jpg_call_va);
+    DWORD o_png_p1 = zc_pe_va_to_offset(pe, sites->img_png_p1_va);
+    DWORD o_png_p2 = zc_pe_va_to_offset(pe, sites->img_png_p2_va);
+    DWORD o_png_c  = zc_pe_va_to_offset(pe, sites->img_png_call_va);
+    if (o_jpg_p1 == (DWORD)-1 || o_jpg_p2 == (DWORD)-1 || o_jpg_c == (DWORD)-1 ||
+        o_png_p1 == (DWORD)-1 || o_png_p2 == (DWORD)-1 || o_png_c == (DWORD)-1) {
+        zc_st_err(err, err_sz, "Image hierarchy VA->offset translation failed");
+        return false;
+    }
+
+    if (pe->data[o_jpg_c] != 0xE8 || pe->data[o_png_c] != 0xE8) {
+        zc_st_err(err, err_sz, "Image hierarchy call opcode mismatch");
+        return false;
+    }
+
+    uint32_t va_str1 = rd_u32_le(pe->data + o_jpg_p1);
+    DWORD off_str1 = zc_pe_va_to_offset(pe, va_str1);
+    if (off_str1 != (DWORD)-1 && (size_t)off_str1 + 4 <= pe->size &&
+        (pe->data[off_str1 + 1] == 'p' || pe->data[off_str1 + 1] == 'P')) {
+        return true; /* Already swapped (.png -> .jpg -> .gif) */
+    }
+
+    uint32_t va_jpg_1 = rd_u32_le(pe->data + o_jpg_p1);
+    uint32_t va_jpg_2 = rd_u32_le(pe->data + o_jpg_p2);
+    uint32_t va_png_1 = rd_u32_le(pe->data + o_png_p1);
+    uint32_t va_png_2 = rd_u32_le(pe->data + o_png_p2);
+
+    uint32_t target_jpg = sites->img_jpg_call_va + 5u + (uint32_t)rd_i32_le(pe->data + o_jpg_c + 1);
+    uint32_t target_png = sites->img_png_call_va + 5u + (uint32_t)rd_i32_le(pe->data + o_png_c + 1);
+
+    wr_u32_le(pe->data + o_jpg_p1, va_png_1);
+    wr_u32_le(pe->data + o_jpg_p2, va_png_2);
+    wr_u32_le(pe->data + o_png_p1, va_jpg_1);
+    wr_u32_le(pe->data + o_png_p2, va_jpg_2);
+    wr_i32_le(pe->data + o_jpg_c + 1, (int32_t)(target_png - (sites->img_jpg_call_va + 5u)));
+    wr_i32_le(pe->data + o_png_c + 1, (int32_t)(target_jpg - (sites->img_png_call_va + 5u)));
+
+    if (logger) logger("  [OK] ImageLib::GetImage hierarchy swapped -> .png -> .jpg -> .gif");
+    return true;
+}
 
 bool zc_stage_anim_hook(
     zc_pe_t *pe,
@@ -1043,11 +1102,11 @@ bool zc_stage_anim_hook(
         return false;
     }
 
-    uint32_t iat_predraw = zc_stage_find_iat(pe, "zumawebpbg.dll", "Anim_PreDraw");
-    uint32_t iat_loadimg = zc_stage_find_iat(pe, "zumawebpbg.dll", "Anim_LoadImage");
-    uint32_t iat_sprite = zc_stage_find_iat(pe, "zumawebpsprite.dll", "ZSP_AnimateSprites");
+    uint32_t iat_loadimg = zc_stage_find_iat(pe, "zumawebploader.dll", "ZWL_LoadImage");
+    uint32_t iat_predraw = zc_stage_find_iat(pe, "zumawebpplayer.dll", "ZWP_PreDraw");
+    uint32_t iat_sprite  = zc_stage_find_iat(pe, "zumawebpplayer.dll", "ZWP_AnimateSprites");
     if (!iat_predraw || !iat_loadimg) {
-        zc_st_err(err, err_sz, "Missing zumawebpbg.dll IAT slots");
+        zc_st_err(err, err_sz, "Missing zumawebploader.dll / zumawebpplayer.dll IAT slots");
         return false;
     }
 
@@ -1757,6 +1816,7 @@ bool zc_pe_apply_all_stages(
     err[0] = '\0';
 
     bool ok = zc_stage_imports(pe, sites, is_lite, target_has_zumares_file, logger, err, sizeof(err));
+    if (ok) ok = zc_stage_image_hierarchy(pe, sites, logger, err, sizeof(err));
     if (ok && !is_lite) {
         ok = zc_stage_extracolor(pe, sites, logger, err, sizeof(err));
         if (ok) ok = zc_stage_anim_hook(pe, sites, logger, err, sizeof(err));

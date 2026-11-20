@@ -44,5 +44,7 @@ set(ZC_APP_HEADERS
 set(ZC_SIDECAR_SHARED_HEADERS
     src/outscreen_data.h
     src/zrh_layout.h
-    src/zumapriolayer.h
+    src/zuma_hook_util.h
+    src/zumablends.h
+    src/zumapriority.h
 )

@@ -3,16 +3,21 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
+#include "zuma_hook_util.h"
 
 /*
  * zumacplxcredit.dll - Exclusive Developer Credits & Interactive Link Sidecar for Zuma Deluxe v1.0.0.1
  *
  * Implements:
- * - Extended Credits table (42 entries total) terminating with:
+ * - Extended Credits table (46 entries total) terminating with:
  *     38: "ZuCompleluxe Project" (scaled Native Alien font, 66.67% scale)
  *     39: "Developer" (FONT_HEADER / NativeAlienExtended18)
  *     40: "Rizky Bayuu \"Lamp?x\"" (FONT_NAME / NativeAlienExtended16)
- *     41: Interactive "GitHub" dialog button (IMAGE_DIALOG_BUTTON, 120x48)
+ *     41: "6 Extra Spheres Mod" (FONT_HEADER / NativeAlienExtended18)
+ *     42: "Jacob \"JCB Game Studios\"" (FONT_NAME / NativeAlienExtended16)
+ *     43: "Art Designer" (FONT_HEADER / NativeAlienExtended18)
+ *     44: "RizyDr \"OrbSlingers\"" (FONT_NAME / NativeAlienExtended16)
+ *     45: Interactive "GitHub" dialog button (IMAGE_DIALOG_BUTTON, 120x48)
  * - Interactive Button: normal (cel 0), hover with IDC_HAND cursor (cel 1), pressed (cel 2)
  * - Click handler: opens https://github.com/rizkybayuu/ZuCompleluxe (Full)
  *                  or https://github.com/rizkybayuu/ZuCompleluxe-lite (Lite) via ShellExecuteA
@@ -164,8 +169,14 @@ static int init_config_(void)
     uintptr_t b = (uintptr_t)base;
     if (cfg->rva_draw_image_rect) {
         g_fn_draw_image_rect = (DrawImageRectFn)(b + cfg->rva_draw_image_rect);
+    }
+    const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
+    if (gf && gf->draw_dst_src) {
+        g_fn_draw_image = (DrawImageFn)gf->draw_dst_src;
+        logf_("Resolved Graphics::DrawImage (dest, src) via AOB at %p", g_fn_draw_image);
+    } else if (g_fn_draw_image_rect) {
         uint8_t *p = (uint8_t *)g_fn_draw_image_rect + 0xE0;
-        if (p[0] == 0x55 && p[1] == 0x8B && p[2] == 0xEC) {
+        if ((p[0] == 0x55 && p[1] == 0x8B && p[2] == 0xEC) || p[0] == 0xE9) {
             g_fn_draw_image = (DrawImageFn)p;
             logf_("Resolved Graphics::DrawImage (dest, src) at %p", g_fn_draw_image);
         }
@@ -225,7 +236,7 @@ typedef struct {
     int spacing;       /* +0x08 */
 } ZccCreditEntry;
 
-#define ZCC_CREDITS_TOTAL 44
+#define ZCC_CREDITS_TOTAL 46
 static ZccCreditEntry g_extended_credits[ZCC_CREDITS_TOTAL];
 static int g_credits_inited = 0;
 static void *g_credits_screen = NULL;
@@ -316,13 +327,13 @@ static int get_credits_center_x_(void)
     return screenW / 2;
 }
 
-static void draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int lineY)
+static int draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int lineY)
 {
     (void)creditsScreen;
-    if (!g || !g_fn_draw_image) return;
+    if (!g || !g_fn_draw_image) return 0;
 
     void *img = get_native_alien_image_();
-    if (!img) return;
+    if (!img) return 0;
 
     /* Total scaled advance is 489 px; dynamically centered with credits text column */
     int cx = get_credits_center_x_();
@@ -351,6 +362,7 @@ static void draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int 
 
         curX += adv;
     }
+    return 1;
 }
 
 static void open_github_url_(void)
@@ -412,12 +424,22 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
         /* Entry 42: Name "Jacob \"JCB Game Studios\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
         g_extended_credits[42].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
         g_extended_credits[42].text = "Jacob \"JCB Game Studios\"";
-        g_extended_credits[42].spacing = 35;
+        g_extended_credits[42].spacing = 25;
 
-        /* Entry 43: GitHub Button -> FONT_DIALOG (style like "Whatever" button) */
-        g_extended_credits[43].font = (g_p_font_dialog && *g_p_font_dialog) ? *g_p_font_dialog : NULL;
-        g_extended_credits[43].text = "GitHub";
-        g_extended_credits[43].spacing = 60;
+        /* Entry 43: Role "Art Designer" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
+        g_extended_credits[43].font = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
+        g_extended_credits[43].text = "Art Designer";
+        g_extended_credits[43].spacing = 0;
+
+        /* Entry 44: Name "RizyDr \"OrbSlingers\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
+        g_extended_credits[44].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
+        g_extended_credits[44].text = "RizyDr \"OrbSlingers\"";
+        g_extended_credits[44].spacing = 35;
+
+        /* Entry 45: GitHub Button -> FONT_DIALOG (style like "Whatever" button) */
+        g_extended_credits[45].font = (g_p_font_dialog && *g_p_font_dialog) ? *g_p_font_dialog : NULL;
+        g_extended_credits[45].text = "GitHub";
+        g_extended_credits[45].spacing = 60;
 
         g_credits_inited = 1;
         logf_("Extended credits table initialized (total entries: %d)", ZCC_CREDITS_TOTAL);
@@ -438,9 +460,10 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
     if (!text) return;
 
     if (strcmp(text, "ZuCompleluxe Project") == 0) {
-        draw_scaled_zucompleluxe_project_(creditsScreen, g, lineY);
-        /* Suppress Zuma's default unscaled DrawString for this entry */
-        g_extended_credits[38].text = "";
+        if (draw_scaled_zucompleluxe_project_(creditsScreen, g, lineY)) {
+            /* Suppress Zuma's default unscaled DrawString for this entry */
+            g_extended_credits[38].text = "";
+        }
     } else {
         /* Restore entry 38 text so it is ready for subsequent frames */
         if (g_extended_credits[38].text[0] == '\0') {

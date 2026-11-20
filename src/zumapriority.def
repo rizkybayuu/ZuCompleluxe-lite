@@ -1,0 +1,13 @@
+EXPORTS
+    ZPR_IsActive
+    ZPR_Init
+    ZPR_OnLoadBegin
+    ZPR_OnHoleMgrDestroy
+    ZPR_GetListBase
+    ZPR_DrawHigh
+    ZPR_DrawLow
+    ZPR_DrawBake
+    ZPR_GetPriRange
+    ZPR_GetList
+    ZPR_OnStateDraw
+    ZPR_DrawLayerBalls

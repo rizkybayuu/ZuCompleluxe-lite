@@ -7,7 +7,7 @@
 #include <stdlib.h>
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.7.1"
+#define ZUCOMPLELUXE_VERSION "v0.7.3"
 #endif
 
 #ifndef TARGET_W
@@ -37,24 +37,27 @@ typedef struct {
 } ModuleDep;
 
 static ModuleDep g_modules[] = {
-    { "zumadllchecker.dll", "zumadllchecker.dll", "Core Gatekeeper & Integrity Checker", true,  false, false, true,  {0}, {0}, false },
-    { "zumacplxcredit.dll", "zumacplxcredit.dll", "Developer Credits Screen Mod",        false, false, false, true,  {0}, {0}, false },
-    { "zumacustommap.dll",  "zumacustommap.dll",  "Gauntlet Custom Map Extender",        false, false, false, true,  {0}, {0}, false },
-    { "zumatestingkit.dll", "zumatestingkit.dll", "Dev Testing Kit & Secret Temple 5",   false, false, false, true,  {0}, {0}, false },
-    { "zumawebpbg.dll",     "zumawebpbg.dll",     "Animated WebP Background Canvas",     false, false, true,  true,  {0}, {0}, false },
-    { "zumawebpsprite.dll", "zumawebpsprite.dll", "Multi-Layer Animated Sprite Engine",  false, false, true,  true,  {0}, {0}, false },
-    { "zumaextrapath.dll",  "zumaextrapath.dll",  "Multi-Path Curve Engine (4-10)",      false, false, true,  true,  {0}, {0}, false },
-    { "zumaextracolor.dll", "zumaextracolor.dll", "12-Ball Color Pipeline Engine",       false, false, true,  true,  {0}, {0}, false },
-    { "zumapriolayer.dll",  "zumapriolayer.dll",  "High-Prio Sprite & Earthquake Bake",  false, false, false, true,  {0}, {0}, false },
-    { "zumapathattr.dll",   "zumapathattr.dll",   "Curve Engine & Teleport Driver",      false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (10..11) */
-    { "zumadisplay.dll",    "zumadisplay.dll",    "Display & Window Driver (F11/DD)",    false, false, false, true,  {0}, {0}, false },
-    { "zumareshandler.dll", "zumareshandler.dll", "Resolution & UI Layout Patcher",      false, false, false, true,  {0}, {0}, false }
+    { "zumadllchecker.dll", "zumadllchecker.dll", "Core Gatekeeper & Integrity Checker",   true,  false, false, true,  {0}, {0}, false },
+    { "zumacplxcredit.dll", "zumacplxcredit.dll", "Developer Credits Screen Mod",          false, false, false, true,  {0}, {0}, false },
+    { "zumacustommap.dll",  "zumacustommap.dll",  "Gauntlet Custom Map Extender",          false, false, false, true,  {0}, {0}, false },
+    { "zumatestingkit.dll", "zumatestingkit.dll", "Dev Testing Kit & Secret Temple 5",     false, false, false, true,  {0}, {0}, false },
+    { "zumawebploader.dll", "zumawebploader.dll", "Universal WebP->PNG->JPG->GIF Loader",  false, false, true,  true,  {0}, {0}, false },
+    { "zumawebpplayer.dll", "zumawebpplayer.dll", "Universal Animated WebP Engine",        false, false, true,  true,  {0}, {0}, false },
+    { "zumaoverlay.dll",    "zumaoverlay.dll",    "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true,  {0}, {0}, false },
+    { "zumatransition.dll", "zumatransition.dll", "Hybrid WebP Screen Transition Engine",  false, false, true,  true,  {0}, {0}, false },
+    { "zumaextrapath.dll",  "zumaextrapath.dll",  "Multi-Path Curve Engine (4-10)",        false, false, true,  true,  {0}, {0}, false },
+    { "zumaextracolor.dll", "zumaextracolor.dll", "12-Ball Color Pipeline Engine",         false, false, true,  true,  {0}, {0}, false },
+    { "zumapriority.dll",   "zumapriority.dll",   "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
+    { "zumablends.dll",     "zumablends.dll",     "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
+    { "zumapathattr.dll",   "zumapathattr.dll",   "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (13..14) */
+    { "zumadisplay.dll",    "zumadisplay.dll",    "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
+    { "zumareshandler.dll", "zumareshandler.dll", "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  10
-#define RES_MODULE_START       10
+#define GAMEPLAY_MODULE_COUNT  13
+#define RES_MODULE_START       13
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -634,11 +637,11 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
 
         g_hBtnQuit = CreateWindowExA(0, "BUTTON", "Quit",
                                      WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                     484, 497, 68, 25, hwnd, (HMENU)IDC_BTN_QUIT, GetModuleHandle(NULL), NULL);
+                                     484, 535, 68, 25, hwnd, (HMENU)IDC_BTN_QUIT, GetModuleHandle(NULL), NULL);
 
         g_hBtnRun = CreateWindowExA(0, "BUTTON", "Run",
                                     WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                    562, 497, 68, 25, hwnd, (HMENU)IDC_BTN_RUN, GetModuleHandle(NULL), NULL);
+                                    562, 535, 68, 25, hwnd, (HMENU)IDC_BTN_RUN, GetModuleHandle(NULL), NULL);
         return 0;
     }
 
@@ -797,8 +800,8 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         TextOutA(hdc, 432, 68, "MIT License", 11);
         TextOutA(hdc, 432, 88, g_meta.fileName, (int)strlen(g_meta.fileName));
 
-        /* --- 2. Sidecar Module Dependencies GroupBox (Gameplay & Content: 10 Modules) --- */
-        RECT rcGroup2 = { 16, 118, 630, 357 };
+        /* --- 2. Sidecar Module Dependencies GroupBox (Gameplay & Content: 12 Modules) --- */
+        RECT rcGroup2 = { 16, 118, 630, 395 };
 #ifdef ZUCOMPLELUXE_LITE
         DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) [Lite Edition] ", colBorder, colBg, colTextPri, hFontSemibold);
 #else
@@ -821,7 +824,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         SelectObject(hdc, oldPen);
         DeleteObject(hPenSep);
 
-        /* Render 10 Gameplay & Content Sidecars (indices 0..9) */
+        /* Render 12 Gameplay & Content Sidecars (indices 0..11) */
         int rowY = 158;
         int rowGap = 19;
 
@@ -832,7 +835,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         }
 
         /* --- 3. Display & Custom Resolution System GroupBox --- */
-        RECT rcGroup3 = { 16, 363, 630, 487 };
+        RECT rcGroup3 = { 16, 401, 630, 525 };
 #ifdef ZUCOMPLELUXE_LITE
         DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) [Lite Edition] ", colBorder, colBg, colTextPri, hFontSemibold);
 #else
@@ -842,75 +845,75 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         /* Line 1: Resolution Summary Row */
         SelectObject(hdc, hFontNormal);
         SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 379, "Resolution:", 11);
+        TextOutA(hdc, 30, 417, "Resolution:", 11);
 
         char resStr[48];
         snprintf(resStr, sizeof(resStr), "%d x %d", g_res.w, g_res.h);
         SelectObject(hdc, hFontBold);
         SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 108, 379, resStr, (int)strlen(resStr));
+        TextOutA(hdc, 108, 417, resStr, (int)strlen(resStr));
 
         SelectObject(hdc, hFontNormal);
         SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 194, 379, "Aspect Ratio:", 13);
+        TextOutA(hdc, 194, 417, "Aspect Ratio:", 13);
         SelectObject(hdc, hFontSemibold);
         SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 282, 379, g_res.ratioStr, (int)strlen(g_res.ratioStr));
+        TextOutA(hdc, 282, 417, g_res.ratioStr, (int)strlen(g_res.ratioStr));
 
         SelectObject(hdc, hFontNormal);
         SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 480, 379, "Limit:", 6);
+        TextOutA(hdc, 480, 417, "Limit:", 6);
         SelectObject(hdc, hFontSemibold);
         SetTextColor(hdc, colWarning);
-        TextOutA(hdc, 524, 379, "480 x 320", 9);
+        TextOutA(hdc, 524, 417, "480 x 320", 9);
 
         /* Line 2: Asset Mode & imagescustomres/ explanation */
         SelectObject(hdc, hFontNormal);
         SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 397, "Asset Mode:", 11);
+        TextOutA(hdc, 30, 435, "Asset Mode:", 11);
 
         if (g_res.has_zres && (g_res.w != 640 || g_res.h != 480)) {
             SelectObject(hdc, hFontSemibold);
             SetTextColor(hdc, colTextPri);
-            TextOutA(hdc, 114, 397, "imagescustomres/", 16);
+            TextOutA(hdc, 114, 435, "imagescustomres/", 16);
             SelectObject(hdc, hFontNote);
             SetTextColor(hdc, colTextSec);
-            TextOutA(hdc, 236, 399, "(Auto-loads scaled UI graphics; fallback to images/)", 52);
+            TextOutA(hdc, 236, 437, "(Auto-loads scaled UI graphics; fallback to images/)", 52);
         } else {
             SelectObject(hdc, hFontSemibold);
             SetTextColor(hdc, colTextPri);
-            TextOutA(hdc, 114, 397, "images/", 7);
+            TextOutA(hdc, 114, 435, "images/", 7);
             SelectObject(hdc, hFontNote);
             SetTextColor(hdc, colTextSec);
-            TextOutA(hdc, 170, 399, "(Vanilla 640x480 standard assets)", 33);
+            TextOutA(hdc, 170, 437, "(Vanilla 640x480 standard assets)", 33);
         }
 
         /* Separator line between resolution info and table 2 */
         HPEN hPenSep2 = CreatePen(PS_SOLID, 1, colBorder);
         HPEN oldPen2 = (HPEN)SelectObject(hdc, hPenSep2);
-        MoveToEx(hdc, 26, 415, NULL);
-        LineTo(hdc, 620, 415);
+        MoveToEx(hdc, 26, 453, NULL);
+        LineTo(hdc, 620, 453);
         SelectObject(hdc, oldPen2);
         DeleteObject(hPenSep2);
 
         /* Table 2 Column Headers for Resolution Modules */
         SelectObject(hdc, hFontSemibold);
         SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 421, "Enable", 6);
-        TextOutA(hdc, 88, 421, "Module", 6);
-        TextOutA(hdc, 232, 421, "Description", 11);
-        TextOutA(hdc, 495, 421, "Status", 6);
+        TextOutA(hdc, 30, 459, "Enable", 6);
+        TextOutA(hdc, 88, 459, "Module", 6);
+        TextOutA(hdc, 232, 459, "Description", 11);
+        TextOutA(hdc, 495, 459, "Status", 6);
 
         /* Separator line under table 2 header */
         HPEN hPenSep3 = CreatePen(PS_SOLID, 1, colBorder);
         HPEN oldPen3 = (HPEN)SelectObject(hdc, hPenSep3);
-        MoveToEx(hdc, 26, 439, NULL);
-        LineTo(hdc, 620, 439);
+        MoveToEx(hdc, 26, 477, NULL);
+        LineTo(hdc, 620, 477);
         SelectObject(hdc, oldPen3);
         DeleteObject(hPenSep3);
 
-        /* Render 2 Resolution Sidecars (indices 10..11: zumadisplay.dll, zumareshandler.dll) */
-        int rowY2 = 445;
+        /* Render 2 Resolution Sidecars (indices 12..13: zumadisplay.dll, zumareshandler.dll) */
+        int rowY2 = 483;
         for (int i = RES_MODULE_START; i < RES_MODULE_START + RES_MODULE_COUNT; i++) {
             DrawModuleRow(hdc, i, rowY2, colTextPri, colTextSec, colSuccess, colError, colDisabled,
                           colBadgeBg, colBadgeBorder, colBadgeText, colBg, hFontNormal, hFontSemibold, hFontBold);
@@ -921,11 +924,11 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         SelectObject(hdc, hFontNote);
         SetTextColor(hdc, colTextSec);
 #ifdef ZUCOMPLELUXE_LITE
-        TextOutA(hdc, 20, 497, "Lite Edition: WebP, Multi-Path & 12-Colors omitted. Press F11 for borderless fullscreen.", 88);
-        TextOutA(hdc, 20, 513, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
+        TextOutA(hdc, 20, 535, "Lite: WebP, Overlay, Multi-Path & 12-Colors omitted. F11 for fullscreen.", 72);
+        TextOutA(hdc, 20, 551, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
 #else
-        TextOutA(hdc, 20, 497, "Tip: Click checkboxes to toggle optional sidecars. Press F11 for borderless fullscreen.", 87);
-        TextOutA(hdc, 20, 513, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
+        TextOutA(hdc, 20, 535, "Tip: Click checkboxes to toggle optional sidecars. Press F11 for borderless fullscreen.", 87);
+        TextOutA(hdc, 20, 551, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
 #endif
 
         DeleteObject(hFontBold);
@@ -1152,7 +1155,7 @@ __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     wc.hbrBackground = NULL;
     RegisterClassExA(&wc);
 
-    RECT rc = { 0, 0, 646, 539 };
+    RECT rc = { 0, 0, 646, 577 };
     DWORD dwStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     DWORD dwExStyle = WS_EX_DLGMODALFRAME;
     AdjustWindowRectEx(&rc, dwStyle, FALSE, dwExStyle);

@@ -32,7 +32,7 @@ typedef enum {
     ZC_DROPDOWN_SPHERES = 2
 } zc_dropdown_t;
 
-#define ZC_COMP_COUNT 130
+#define ZC_COMP_COUNT 135
 
 typedef enum {
     ZC_COMP_TYPE_CORE = 0,               /* Blue: Core / Required */
@@ -338,12 +338,22 @@ bool zc_clay_layout_update_prompt(
     ZCClayUpdatePromptLayout *out_layout
 );
 
+typedef enum {
+    ZC_GH_CLAY_MODE_TEXT = 0,
+    ZC_GH_CLAY_MODE_DEVICE_CODE = 1,
+    ZC_GH_CLAY_MODE_TOKEN_INPUT = 2
+} ZCClayGitHubMode;
+
 typedef struct {
     RECT rc_title;
     RECT rc_subtitle;
     RECT rc_card;
     RECT rc_status;
+    RECT rc_code_lbl;
     RECT rc_code_box;
+    RECT rc_token_lbl;
+    RECT rc_token_box;
+    RECT rc_token_paste;
     RECT rc_detail;
     RECT rc_btn_primary;
     RECT rc_btn_secondary;
@@ -354,8 +364,8 @@ typedef struct {
 
 bool zc_clay_layout_github_connect(
     int width,
-    bool show_code_box,
-    int detail_h,
+    int height,
+    ZCClayGitHubMode mode,
     ZCClayGitHubConnectLayout *out_layout
 );
 

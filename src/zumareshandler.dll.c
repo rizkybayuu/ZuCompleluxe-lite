@@ -15,6 +15,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include "zuma_hook_util.h"
 
 #ifndef TARGET_W
 #define TARGET_W 800
@@ -1440,16 +1441,42 @@ static inline int GauntInfoBoxH(void)     { return ProjectCoord1to1Dim(g_layout.
 static inline int GauntInfoBoxLineSpacing(void) { return ProjectCoord1to1Dim(g_layout.gaunt_infobox_line_spacing, g_eng.gaunt_infobox_line_spacing); }
 
 /* MainMenu */
-static inline int MainMenuBtn1X(void)     { return ProjectCoord1to1X(g_layout.mm_btn1_x, g_eng.mm_btn1_x); }
-static inline int MainMenuBtn1Y(void)     { return ProjectCoord1to1Y(g_layout.mm_btn1_y, g_eng.mm_btn1_y); }
-static inline int MainMenuBtn2X(void)     { return ProjectCoord1to1X(g_layout.mm_btn2_x, g_eng.mm_btn2_x); }
-static inline int MainMenuBtn2Y(void)     { return ProjectCoord1to1Y(g_layout.mm_btn2_y, g_eng.mm_btn2_y); }
-static inline int MainMenuBtn3X(void)     { return ProjectCoord1to1X(g_layout.mm_btn3_x, g_eng.mm_btn3_x); }
-static inline int MainMenuBtn3Y(void)     { return ProjectCoord1to1Y(g_layout.mm_btn3_y, g_eng.mm_btn3_y); }
-static inline int MainMenuBtn4X(void)     { return ProjectCoord1to1X(g_layout.mm_btn4_x, g_eng.mm_btn4_x); }
-static inline int MainMenuBtn4Y(void)     { return ProjectCoord1to1Y(g_layout.mm_btn4_y, g_eng.mm_btn4_y); }
-static inline int MainMenuBtn5X(void)     { return ProjectCoord1to1X(g_layout.mm_btn5_x, g_eng.mm_btn5_x); }
-static inline int MainMenuBtn5Y(void)     { return ProjectCoord1to1Y(g_layout.mm_btn5_y, g_eng.mm_btn5_y); }
+static inline int MainMenuSpaceX(int xml_x, int eng_x) {
+    if (xml_x == ZRH_COORD_AUTO) return SDIM_VAL(eng_x);
+    if (g_layout.mm_space_w > 0 && g_layout.mm_space_h > 0) {
+        int W = g_W > 0 ? g_W : TARGET_W;
+        int H = g_H > 0 ? g_H : TARGET_H;
+        int xo = 0, yo = 0, cw = W, ch = H;
+        Offsets(W, H, &xo, &yo, &cw, &ch);
+        float sx = (float)W / (float)g_layout.mm_space_w;
+        int screen_x = (int)((float)xml_x * sx + (xml_x < 0 ? -0.5f : 0.5f));
+        return screen_x - xo;
+    }
+    return xml_x;
+}
+static inline int MainMenuSpaceY(int xml_y, int eng_y) {
+    if (xml_y == ZRH_COORD_AUTO) return SDIM_VAL(eng_y);
+    if (g_layout.mm_space_w > 0 && g_layout.mm_space_h > 0) {
+        int W = g_W > 0 ? g_W : TARGET_W;
+        int H = g_H > 0 ? g_H : TARGET_H;
+        int xo = 0, yo = 0, cw = W, ch = H;
+        Offsets(W, H, &xo, &yo, &cw, &ch);
+        float sy = (float)H / (float)g_layout.mm_space_h;
+        int screen_y = (int)((float)xml_y * sy + (xml_y < 0 ? -0.5f : 0.5f));
+        return screen_y - yo;
+    }
+    return xml_y;
+}
+static inline int MainMenuBtn1X(void)     { return MainMenuSpaceX(g_layout.mm_btn1_x, g_eng.mm_btn1_x); }
+static inline int MainMenuBtn1Y(void)     { return MainMenuSpaceY(g_layout.mm_btn1_y, g_eng.mm_btn1_y); }
+static inline int MainMenuBtn2X(void)     { return MainMenuSpaceX(g_layout.mm_btn2_x, g_eng.mm_btn2_x); }
+static inline int MainMenuBtn2Y(void)     { return MainMenuSpaceY(g_layout.mm_btn2_y, g_eng.mm_btn2_y); }
+static inline int MainMenuBtn3X(void)     { return MainMenuSpaceX(g_layout.mm_btn3_x, g_eng.mm_btn3_x); }
+static inline int MainMenuBtn3Y(void)     { return MainMenuSpaceY(g_layout.mm_btn3_y, g_eng.mm_btn3_y); }
+static inline int MainMenuBtn4X(void)     { return MainMenuSpaceX(g_layout.mm_btn4_x, g_eng.mm_btn4_x); }
+static inline int MainMenuBtn4Y(void)     { return MainMenuSpaceY(g_layout.mm_btn4_y, g_eng.mm_btn4_y); }
+static inline int MainMenuBtn5X(void)     { return MainMenuSpaceX(g_layout.mm_btn5_x, g_eng.mm_btn5_x); }
+static inline int MainMenuBtn5Y(void)     { return MainMenuSpaceY(g_layout.mm_btn5_y, g_eng.mm_btn5_y); }
 static inline int MainMenuWelcomeY(void)  { return ProjectCoord1to1Y(g_layout.mm_welcome_y, g_eng.mm_welcome_y); }
 static inline int MainMenuUserSwitchY(void) { return ProjectCoord1to1Y(g_layout.mm_user_switch_y, g_eng.mm_user_switch_y); }
 static inline int MainMenuEyesX(void)     { return ProjectCoord1to1X(g_layout.mm_eyes_x, g_eng.mm_eyes_x); }
@@ -1649,6 +1676,9 @@ static inline void CheckGauntBounds(const char *name, int x, int y) {
 }
 
 typedef void (THISCALL *fWidgetResize)(void *w, int x, int y, int width, int height);
+typedef void (THISCALL *fWidgetSetVisible)(void *w, int visible);
+typedef void (THISCALL *fAddWidget)(void *container, void *widget);
+typedef void (THISCALL *fDrawImageRotated)(void *g, void *img, int x, int y, double rot, void *srcRect);
 typedef void (THISCALL *fDrawDoors)(void *this, void *g, int start, int end);
 typedef void (THISCALL *fSetDrawMode)(void *g, int mode);
 typedef void *(THISCALL *fColorCtor)(void *color, int r, int g, int b, int a);
@@ -1661,6 +1691,15 @@ static fSetColor         g_pfnSetColor = NULL;
 static fColorCtor        g_pfnColorCtor = NULL;
 static fTranslate        g_pfnTranslate = NULL;
 static fWidgetResize     g_pfnWidgetResize = NULL;
+static fAddWidget        g_pfnAddWidget = NULL;
+static fDrawImageRotated g_pfnDrawImageRotated = NULL;
+
+static void ApplyWidgetVisibility(void *w, int visible) {
+    if (!w || visible) return;
+    (*(fWidgetSetVisible *)(*(void ***)w + 0x10 / 4))(w, 0);
+    *(char *)((char *)w + 0x19) = 0; /* mVisible */
+    *(char *)((char *)w + 0x1A) = 0; /* mMouseVisible */
+}
 
 /* g_pImgAdvTemple1 defined above */
 static void **g_pImgAdvTemple2  = NULL;
@@ -1783,8 +1822,11 @@ static void THISCALL hk_DrawLoadingScreenBack(void *g, void *img, int x, int y) 
     DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
 }
 
+static uint32_t g_mm_draw_gen = 0;
+
 static void THISCALL hk_DrawMainMenuBack(void *g, void *img, int x, int y) {
     (void)x; (void)y;
+    g_mm_draw_gen++;
     DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
 }
 
@@ -1915,12 +1957,334 @@ static void THISCALL hk_DrawAdvSkyTiled(void *g, void *img, int x, int y) {
 }
 
 static void THISCALL hk_DrawMMSkyTiled(void *g, void *img, int x, int y) {
+    if (!g_layout.mm_sky_visible) return;
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
     DrawBoundedSkyTiledRange(g, img, x, y, -xo, cw + xo);
+}
+
+static void THISCALL hk_DrawMMFrogEyes(void *g, void *img, int x, int y) {
+    if (!g_layout.mm_eyes_visible) return;
+    DrawImg(g, img, x, y);
+}
+
+static void THISCALL hk_DrawMMHat(void *g, void *img, int x, int y) {
+    /* Gate both Hat/EyeBlink mask and Frog Brow overlay when either Eyes or Hat is hidden */
+    if (!g_layout.mm_hat_visible || !g_layout.mm_eyes_visible) return;
+    DrawImg(g, img, x, y);
+}
+
+static void THISCALL hk_DrawMMSun3D(void *g, void *img, int x, int y, double rot, void *srcRect) {
+    if (!g_layout.mm_sun_visible) return;
+    if (g_pfnDrawImageRotated) g_pfnDrawImageRotated(g, img, x, y, rot, srcRect);
+}
+
+static void THISCALL hk_DrawMMSun2D(void *g, void *img, int x, int y) {
+    if (!g_layout.mm_sun_visible) return;
+    DrawImg(g, img, x, y);
+}
+
+static void THISCALL hk_DrawMMSunFace(void *g, void *img, int x, int y) {
+    if (!g_layout.mm_sun_face_visible) return;
+    DrawImg(g, img, x, y);
+}
+
+static void THISCALL hk_DrawMMWelcomeText(void *g, void *str, int x, int y) {
+    if (!g_layout.mm_welcome_visible) return;
+    EnsureGraphicsFns();
+    if (g_pfnDrawString) g_pfnDrawString(g, str, x, y);
+}
+
+/* =========================================================================
+ * Composite Multi-Target Button Engine (layout.xml <CompositeButton>)
+ * Combines multiple ZumaButton widgets onto one multi-frame sheet driven by
+ * a black/white trigger mask (e.g. mmbutton.png + mmbutton_trigger.jpg).
+ * ========================================================================= */
+typedef void *        (THISCALL *fSexyGetImage)(void *app, void *msvc_str);
+typedef void          (THISCALL *fDrawImageSrcRect)(void *g, void *img, int x, int y, const int *srcRect);
+typedef void *        (THISCALL *fZumaBtnDtor)(void *this, unsigned char flags);
+typedef void          (THISCALL *fZumaBtnDraw)(void *this, void *g);
+typedef unsigned char (THISCALL *fZumaBtnIsPointVisible)(void *this, int x, int y);
+
+static fDrawImageSrcRect      g_pfnDrawImageSrcRect = NULL;
+static fZumaBtnDtor           g_orig_ZumaBtnDtor = NULL;
+static fZumaBtnDraw           g_orig_ZumaBtnDraw = NULL;
+static fZumaBtnIsPointVisible g_orig_ZumaBtnIsPointVisible = NULL;
+static int                    g_zumabtn_vt_hooked = 0;
+
+typedef struct {
+    int loaded;
+    void *dd_img;
+    void *trig_dd_img;
+    int img_w, img_h;
+    int cell_w, cell_h;
+    uint8_t *trig_mask;
+    int trig_w, trig_h;
+    int trig_cell_w;
+    void *member_widgets[ZRH_MAX_COMPOSITE_PARTS];
+    uint32_t last_draw_gen;
+    int last_draw_frame;
+} ZRH_CompositeRuntime;
+
+static ZRH_CompositeRuntime s_comp_rt[ZRH_MAX_COMPOSITE_BUTTONS];
+
+static int FindCompositeMember(void *w, int *out_ci, int *out_pi) {
+    if (!w) return 0;
+    for (int ci = 0; ci < g_layout.mm_composite_count; ci++) {
+        const ZRH_CompositeButton *comp = &g_layout.mm_composites[ci];
+        if (!comp->enabled) continue;
+        for (int pi = 0; pi < comp->part_count; pi++) {
+            if (s_comp_rt[ci].member_widgets[pi] == w) {
+                if (out_ci) *out_ci = ci;
+                if (out_pi) *out_pi = pi;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static void EnsureCompositeLoaded(int ci) {
+    if (ci < 0 || ci >= g_layout.mm_composite_count) return;
+    ZRH_CompositeRuntime *rt = &s_comp_rt[ci];
+    if (rt->loaded) return;
+    rt->loaded = 1;
+
+    const ZRH_CompositeButton *comp = &g_layout.mm_composites[ci];
+    void **app_ptr = GetAppPtr();
+    void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
+    if (!app) {
+        LogF("[ZRES_COMP] ERROR: app pointer unavailable for '%s'", comp->image);
+        return;
+    }
+
+    fSexyGetImage fnGetImg = (fSexyGetImage)zhu_get_sexy_get_image(LogF);
+    if (!g_pfnDrawImageSrcRect) {
+        const ZHU_GraphicsFns *gfns = zhu_get_graphics_fns(LogF);
+        if (gfns) g_pfnDrawImageSrcRect = (fDrawImageSrcRect)gfns->draw_src;
+    }
+    if (!fnGetImg || !g_pfnDrawImageSrcRect) {
+        LogF("[ZRES_COMP] ERROR: missing engine fns (GetImage=%p DrawSrc=%p)", fnGetImg, g_pfnDrawImageSrcRect);
+        return;
+    }
+
+    char img_path[128];
+    if (strchr(comp->image, '/') || strchr(comp->image, '\\'))
+        snprintf(img_path, sizeof(img_path), "%s", comp->image);
+    else
+        snprintf(img_path, sizeof(img_path), "images/%s", comp->image);
+
+    ZHU_MsvcString ms;
+    zhu_init_temp_msvc_string(&ms, img_path);
+    rt->dd_img = fnGetImg(app, &ms);
+    if (!rt->dd_img) {
+        LogF("[ZRES_COMP] ERROR: GetImage failed for '%s'", img_path);
+        return;
+    }
+    rt->img_w  = *(int *)((char *)rt->dd_img + 4);
+    rt->img_h  = *(int *)((char *)rt->dd_img + 8);
+    rt->cell_w = (comp->cols > 0) ? (rt->img_w / comp->cols) : rt->img_w;
+    rt->cell_h = rt->img_h;
+
+    if (comp->trigger[0]) {
+        char trig_path[128];
+        if (strchr(comp->trigger, '/') || strchr(comp->trigger, '\\'))
+            snprintf(trig_path, sizeof(trig_path), "%s", comp->trigger);
+        else
+            snprintf(trig_path, sizeof(trig_path), "images/%s", comp->trigger);
+
+        zhu_init_temp_msvc_string(&ms, trig_path);
+        rt->trig_dd_img = fnGetImg(app, &ms);
+        if (rt->trig_dd_img) {
+            int tw = *(int *)((char *)rt->trig_dd_img + 4);
+            int th = *(int *)((char *)rt->trig_dd_img + 8);
+            uint32_t *bits = zhu_img_get_bits(rt->trig_dd_img);
+            if (bits && tw > 0 && th > 0) {
+                size_t total = (size_t)tw * (size_t)th;
+                rt->trig_mask = (uint8_t *)malloc(total);
+                if (rt->trig_mask) {
+                    for (size_t i = 0; i < total; i++) {
+                        uint32_t px = bits[i];
+                        uint32_t r = (px >> 16) & 0xFF;
+                        uint32_t g = (px >> 8) & 0xFF;
+                        uint32_t b = px & 0xFF;
+                        rt->trig_mask[i] = ((r + g + b) >= 384u) ? 1u : 0u;
+                    }
+                    rt->trig_w = tw;
+                    rt->trig_h = th;
+                    rt->trig_cell_w = (comp->trigger_cols > 0) ? (tw / comp->trigger_cols) : tw;
+                }
+            }
+        }
+    }
+
+    LogF("[ZRES_COMP] Loaded '%s' (%dx%d -> cell %dx%d, cols=%d) + trigger '%s' (%dx%d -> cell %dx%d, cols=%d)",
+         img_path, rt->img_w, rt->img_h, rt->cell_w, rt->cell_h, comp->cols,
+         comp->trigger[0] ? comp->trigger : "(none)",
+         rt->trig_w, rt->trig_h, rt->trig_cell_w, rt->trig_h, comp->trigger_cols);
+}
+
+static void * THISCALL hk_ZumaBtnDtor(void *this, unsigned char flags) {
+    for (int ci = 0; ci < g_layout.mm_composite_count; ci++) {
+        for (int pi = 0; pi < ZRH_MAX_COMPOSITE_PARTS; pi++) {
+            if (s_comp_rt[ci].member_widgets[pi] == this) {
+                s_comp_rt[ci].member_widgets[pi] = NULL;
+            }
+        }
+    }
+    return g_orig_ZumaBtnDtor ? g_orig_ZumaBtnDtor(this, flags) : this;
+}
+
+static void THISCALL hk_ZumaBtnDraw(void *this, void *g) {
+    int ci = -1, pi = -1;
+    if (!FindCompositeMember(this, &ci, &pi)) {
+        if (g_orig_ZumaBtnDraw) g_orig_ZumaBtnDraw(this, g);
+        return;
+    }
+
+    const ZRH_CompositeButton *comp = &g_layout.mm_composites[ci];
+    ZRH_CompositeRuntime *rt = &s_comp_rt[ci];
+    if (!comp->visible || !rt->dd_img || !g_pfnDrawImageSrcRect || rt->cell_w <= 0 || rt->cell_h <= 0) {
+        return;
+    }
+
+    int frame = comp->normal_idx;
+    if (frame < 1 || frame > comp->cols) frame = 1;
+
+    int found_down = 0;
+    for (int p = 0; p < comp->part_count; p++) {
+        void *mw = rt->member_widgets[p];
+        if (!mw) continue;
+        if (*(unsigned char *)((char *)mw + 0x19) == 0) continue; /* mVisible */
+        if (*(unsigned char *)((char *)mw + 0x1D) != 0) continue; /* mDisabled */
+        int is_over = (*(unsigned char *)((char *)mw + 0x20) != 0);
+        int is_down = (*(unsigned char *)((char *)mw + 0x1F) != 0 && is_over);
+        if (is_down && comp->parts[p].down_idx >= 1 && comp->parts[p].down_idx <= comp->cols) {
+            frame = comp->parts[p].down_idx;
+            found_down = 1;
+            break;
+        }
+        if (!found_down && is_over && comp->parts[p].hover_idx >= 1 && comp->parts[p].hover_idx <= comp->cols) {
+            frame = comp->parts[p].hover_idx;
+        }
+    }
+
+    if (rt->last_draw_gen == g_mm_draw_gen && rt->last_draw_frame == frame) {
+        return;
+    }
+    rt->last_draw_gen = g_mm_draw_gen;
+    rt->last_draw_frame = frame;
+
+    int sr[4] = { (frame - 1) * rt->cell_w, 0, rt->cell_w, rt->cell_h };
+    g_pfnDrawImageSrcRect(g, rt->dd_img, 0, 0, sr);
+}
+
+static unsigned char THISCALL hk_ZumaBtnIsPointVisible(void *this, int x, int y) {
+    int ci = -1, pi = -1;
+    if (!FindCompositeMember(this, &ci, &pi)) {
+        return g_orig_ZumaBtnIsPointVisible ? g_orig_ZumaBtnIsPointVisible(this, x, y) : 1;
+    }
+
+    const ZRH_CompositeButton *comp = &g_layout.mm_composites[ci];
+    ZRH_CompositeRuntime *rt = &s_comp_rt[ci];
+    if (!comp->visible || !rt->trig_mask || rt->cell_w <= 0 || rt->cell_h <= 0 ||
+        rt->trig_cell_w <= 0 || rt->trig_h <= 0) {
+        return 0;
+    }
+    if (x < 0 || y < 0 || x >= rt->cell_w || y >= rt->cell_h) return 0;
+
+    int tc = comp->parts[pi].trigger_idx - 1;
+    if (tc < 0 || tc >= comp->trigger_cols) return 0;
+
+    int tx = tc * rt->trig_cell_w + (x * rt->trig_cell_w) / rt->cell_w;
+    int ty = (y * rt->trig_h) / rt->cell_h;
+    if (tx < 0 || tx >= rt->trig_w || ty < 0 || ty >= rt->trig_h) return 0;
+
+    return rt->trig_mask[ty * rt->trig_w + tx] ? 1 : 0;
+}
+
+static void HookZumaButtonVTable(void *w) {
+    if (g_zumabtn_vt_hooked || !w) return;
+    void **vt = *(void ***)w;
+    if (!vt) return;
+
+    DWORD old_prot;
+    if (VirtualProtect(vt, 0x80, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        g_orig_ZumaBtnDtor           = (fZumaBtnDtor)vt[0x00 / 4];
+        g_orig_ZumaBtnDraw           = (fZumaBtnDraw)vt[0x40 / 4];
+        g_orig_ZumaBtnIsPointVisible = (fZumaBtnIsPointVisible)vt[0x78 / 4];
+
+        vt[0x00 / 4] = (void *)hk_ZumaBtnDtor;
+        vt[0x40 / 4] = (void *)hk_ZumaBtnDraw;
+        vt[0x78 / 4] = (void *)hk_ZumaBtnIsPointVisible;
+
+        VirtualProtect(vt, 0x80, old_prot, &old_prot);
+        g_zumabtn_vt_hooked = 1;
+        LogF("[ZRES_COMP] Hooked ZumaButton vtable @ %p (dtor=%p draw=%p hit=%p)",
+             vt, g_orig_ZumaBtnDtor, g_orig_ZumaBtnDraw, g_orig_ZumaBtnIsPointVisible);
+    }
+}
+
+static void RegisterMMButtonForComposite(int slot, void *w) {
+    if (!w || g_layout.mm_composite_count <= 0) return;
+    for (int ci = 0; ci < g_layout.mm_composite_count; ci++) {
+        const ZRH_CompositeButton *comp = &g_layout.mm_composites[ci];
+        if (!comp->enabled) continue;
+        for (int pi = 0; pi < comp->part_count; pi++) {
+            if (comp->parts[pi].target_slot != slot) continue;
+            EnsureCompositeLoaded(ci);
+            ZRH_CompositeRuntime *rt = &s_comp_rt[ci];
+            if (!rt->dd_img || rt->cell_w <= 0 || rt->cell_h <= 0) return;
+
+            HookZumaButtonVTable(w);
+            rt->member_widgets[pi] = w;
+            rt->last_draw_gen = 0xFFFFFFFFu;
+            rt->last_draw_frame = -1;
+
+            int bx = (comp->x != ZRH_COORD_AUTO) ? MainMenuSpaceX(comp->x, 0) : *(int *)((char *)w + 8);
+            int by = (comp->y != ZRH_COORD_AUTO) ? MainMenuSpaceY(comp->y, 0) : *(int *)((char *)w + 12);
+            (*(fWidgetResize *)(*(void ***)w + 0x34 / 4))(w, bx, by, rt->cell_w, rt->cell_h);
+            if (!comp->visible) {
+                ApplyWidgetVisibility(w, 0);
+            }
+            LogF("[ZRES_COMP] Bound MainMenu slot %d (widget=%p) -> composite #%d part #%d rect=(%d,%d,%dx%d)",
+                 slot, w, ci, pi, bx, by, rt->cell_w, rt->cell_h);
+            return;
+        }
+    }
+}
+
+static void THISCALL hk_AddMMBtn1(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_btn1_visible);
+    RegisterMMButtonForComposite(0, w);
+}
+static void THISCALL hk_AddMMBtn2(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_btn2_visible);
+    RegisterMMButtonForComposite(1, w);
+}
+static void THISCALL hk_AddMMBtn3(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_btn3_visible);
+    RegisterMMButtonForComposite(2, w);
+}
+static void THISCALL hk_AddMMBtn4(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_btn4_visible);
+    RegisterMMButtonForComposite(3, w);
+}
+static void THISCALL hk_AddMMBtn5(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_btn5_visible);
+    RegisterMMButtonForComposite(4, w);
+}
+static void THISCALL hk_AddMMUserSwitch(void *container, void *w) {
+    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    ApplyWidgetVisibility(w, g_layout.mm_user_switch_visible);
 }
 
 static void THISCALL hk_DrawGauntSkyTiled(void *g, void *img, int x, int y) {
@@ -1945,6 +2309,7 @@ static void THISCALL hk_DrawAdventureBack(void *g, void *img, int x, int y) {
         s_logged_back = 1;
         LogF("[ADV_RUNTIME] AdvBack: x=%d y=%d", AdvBackX(), AdvBackY());
     }
+    if (!g_layout.adv_back_visible) return;
     DrawCenteredScreenBackdrop(g, img, AdvBackX(), AdvBackY(), 0);
 }
 
@@ -1969,9 +2334,11 @@ static void THISCALL hk_adv_draw_temple1(void *this, void *g) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    if (IMG_ADVTEMPLE1)
-        DrawImg(g, IMG_ADVTEMPLE1, AdvTemple1X(), AdvTemple1Y());
-    DrawDoors(this, g, 0, 3);
+    if (g_layout.adv_temple1_visible) {
+        if (IMG_ADVTEMPLE1)
+            DrawImg(g, IMG_ADVTEMPLE1, AdvTemple1X(), AdvTemple1Y());
+        DrawDoors(this, g, 0, 3);
+    }
 }
 
 static void THISCALL hk_adv_draw_temple2(void *this, void *g) {
@@ -1985,11 +2352,13 @@ static void THISCALL hk_adv_draw_temple2(void *this, void *g) {
     int stage  = *(int *)((char *)this + 0x64);
     if (unlock != 2) {
         if (stage < 3) {
-            if (IMG_ADVTEMPLE2V) DrawImg(g, IMG_ADVTEMPLE2V, AdvTemple2VX(), AdvTemple2VY());
+            if (g_layout.adv_temple2v_visible && IMG_ADVTEMPLE2V) DrawImg(g, IMG_ADVTEMPLE2V, AdvTemple2VX(), AdvTemple2VY());
             return;
         }
-        if (IMG_ADVTEMPLE2) DrawImg(g, IMG_ADVTEMPLE2, AdvTemple2X(), AdvTemple2Y());
-        DrawDoors(this, g, 3, 6);
+        if (g_layout.adv_temple2_visible) {
+            if (IMG_ADVTEMPLE2) DrawImg(g, IMG_ADVTEMPLE2, AdvTemple2X(), AdvTemple2Y());
+            DrawDoors(this, g, 3, 6);
+        }
         return;
     }
     int trans = *(int *)((char *)this + 0x1DC);
@@ -2000,11 +2369,13 @@ static void THISCALL hk_adv_draw_temple2(void *this, void *g) {
     int col[4];
     ColorCtor(col, 255, 255, 255, 255 - alpha);
     SetColor(g, col);
-    if (IMG_ADVTEMPLE2V) DrawImg(g, IMG_ADVTEMPLE2V, AdvTemple2VX(), AdvTemple2VY());
+    if (g_layout.adv_temple2v_visible && IMG_ADVTEMPLE2V) DrawImg(g, IMG_ADVTEMPLE2V, AdvTemple2VX(), AdvTemple2VY());
     ColorCtor(col, 255, 255, 255, alpha);
     SetColor(g, col);
-    if (IMG_ADVTEMPLE2) DrawImg(g, IMG_ADVTEMPLE2, AdvTemple2X(), AdvTemple2Y());
-    DrawDoors(this, g, 3, 6);
+    if (g_layout.adv_temple2_visible) {
+        if (IMG_ADVTEMPLE2) DrawImg(g, IMG_ADVTEMPLE2, AdvTemple2X(), AdvTemple2Y());
+        DrawDoors(this, g, 3, 6);
+    }
     SetDrawMode(g, 0);
 }
 
@@ -2019,11 +2390,13 @@ static void THISCALL hk_adv_draw_temple3(void *this, void *g) {
     int stage  = *(int *)((char *)this + 0x64);
     if (unlock != 3) {
         if (stage < 6) {
-            if (IMG_ADVTEMPLE3V) DrawImg(g, IMG_ADVTEMPLE3V, AdvTemple3VX(), AdvTemple3VY());
+            if (g_layout.adv_temple3v_visible && IMG_ADVTEMPLE3V) DrawImg(g, IMG_ADVTEMPLE3V, AdvTemple3VX(), AdvTemple3VY());
             return;
         }
-        if (IMG_ADVTEMPLE3) DrawImg(g, IMG_ADVTEMPLE3, AdvTemple3X(), AdvTemple3Y());
-        DrawDoors(this, g, 6, 9);
+        if (g_layout.adv_temple3_visible) {
+            if (IMG_ADVTEMPLE3) DrawImg(g, IMG_ADVTEMPLE3, AdvTemple3X(), AdvTemple3Y());
+            DrawDoors(this, g, 6, 9);
+        }
         return;
     }
     int trans = *(int *)((char *)this + 0x1DC);
@@ -2034,11 +2407,13 @@ static void THISCALL hk_adv_draw_temple3(void *this, void *g) {
     int col[4];
     ColorCtor(col, 255, 255, 255, 255 - alpha);
     SetColor(g, col);
-    if (IMG_ADVTEMPLE3V) DrawImg(g, IMG_ADVTEMPLE3V, AdvTemple3VX(), AdvTemple3VY());
+    if (g_layout.adv_temple3v_visible && IMG_ADVTEMPLE3V) DrawImg(g, IMG_ADVTEMPLE3V, AdvTemple3VX(), AdvTemple3VY());
     ColorCtor(col, 255, 255, 255, alpha);
     SetColor(g, col);
-    if (IMG_ADVTEMPLE3) DrawImg(g, IMG_ADVTEMPLE3, AdvTemple3X(), AdvTemple3Y());
-    DrawDoors(this, g, 6, 9);
+    if (g_layout.adv_temple3_visible) {
+        if (IMG_ADVTEMPLE3) DrawImg(g, IMG_ADVTEMPLE3, AdvTemple3X(), AdvTemple3Y());
+        DrawDoors(this, g, 6, 9);
+    }
     SetDrawMode(g, 0);
 }
 
@@ -2053,24 +2428,28 @@ static void THISCALL hk_adv_draw_temple4(void *this, void *g) {
     int stage  = *(int *)((char *)this + 0x64);
     if (unlock != 4) {
         if (stage < 9) return;
-        if (IMG_ADVTEMPLE4) DrawImg(g, IMG_ADVTEMPLE4, AdvTemple4X(), AdvTemple4Y());
-        DrawDoors(this, g, 9, 12);
-        if (IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
+        if (g_layout.adv_temple4_visible) {
+            if (IMG_ADVTEMPLE4) DrawImg(g, IMG_ADVTEMPLE4, AdvTemple4X(), AdvTemple4Y());
+            DrawDoors(this, g, 9, 12);
+        }
+        if (g_layout.adv_middle_visible && IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
         return;
     }
     int trans = *(int *)((char *)this + 0x1DC);
     if (trans < 0) {
-        if (IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
+        if (g_layout.adv_middle_visible && IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
         return;
     }
     int diff = 300 - trans;
     int shift = (int)((((unsigned long long)(diff * diff)) * 0x1B4E81B5ULL) >> 37);
     int transX = *(int *)((char *)this + 0x1D0);
     TranslateG(g, transX, shift);
-    if (IMG_ADVTEMPLE4) DrawImg(g, IMG_ADVTEMPLE4, AdvTemple4X(), AdvTemple4Y());
-    DrawDoors(this, g, 9, 12);
+    if (g_layout.adv_temple4_visible) {
+        if (IMG_ADVTEMPLE4) DrawImg(g, IMG_ADVTEMPLE4, AdvTemple4X(), AdvTemple4Y());
+        DrawDoors(this, g, 9, 12);
+    }
     TranslateG(g, -transX, -shift);
-    if (IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
+    if (g_layout.adv_middle_visible && IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
 }
 
 static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h) {
@@ -2129,11 +2508,11 @@ static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h)
         LogF("[MG_RUNTIME] BtnBack: x=%d y=%d w=%d h=%d", btn_x, btn_y, bw, bh);
     }
 
-    if (t0) (*(fWidgetResize *)(*(void ***)t0 + 0x34/4))(t0, x + t0_x, y + t0_y, t0_w, t0_h);
-    if (t1) (*(fWidgetResize *)(*(void ***)t1 + 0x34/4))(t1, x + t1_x, y + t1_y, t1_w, t1_h);
-    if (t2) (*(fWidgetResize *)(*(void ***)t2 + 0x34/4))(t2, x + t2_x, y + t2_y, t2_w, t2_h);
-    if (t3) (*(fWidgetResize *)(*(void ***)t3 + 0x34/4))(t3, x + t3_x, y + t3_y, t3_w, t3_h);
-    if (btn) (*(fWidgetResize *)(*(void ***)btn + 0x34/4))(btn, x + btn_x, y + btn_y, bw, bh);
+    if (t0) { (*(fWidgetResize *)(*(void ***)t0 + 0x34/4))(t0, x + t0_x, y + t0_y, t0_w, t0_h); ApplyWidgetVisibility(t0, g_layout.mg_t0_visible); }
+    if (t1) { (*(fWidgetResize *)(*(void ***)t1 + 0x34/4))(t1, x + t1_x, y + t1_y, t1_w, t1_h); ApplyWidgetVisibility(t1, g_layout.mg_t1_visible); }
+    if (t2) { (*(fWidgetResize *)(*(void ***)t2 + 0x34/4))(t2, x + t2_x, y + t2_y, t2_w, t2_h); ApplyWidgetVisibility(t2, g_layout.mg_t2_visible); }
+    if (t3) { (*(fWidgetResize *)(*(void ***)t3 + 0x34/4))(t3, x + t3_x, y + t3_y, t3_w, t3_h); ApplyWidgetVisibility(t3, g_layout.mg_t3_visible); }
+    if (btn) { (*(fWidgetResize *)(*(void ***)btn + 0x34/4))(btn, x + btn_x, y + btn_y, bw, bh); ApplyWidgetVisibility(btn, g_layout.mg_btn_back_visible); }
 }
 
 static inline int GetGauntletFrameW(void) {
@@ -2150,7 +2529,103 @@ static inline int GetGauntletFrameH(void) {
     return SDIM_VAL(240);
 }
 
+static void *s_pCachedGauntThumb = NULL;
+static int   s_thumb_cw = 0, s_thumb_ch = 0;
+static void *s_thumb_last_src = NULL;
+static uint32_t s_thumb_last_sig = 0;
+
+static void bilinear_stretch_crop(
+    const uint32_t *src, int src_pitch, int sx0, int sy0, int sw, int sh,
+    uint32_t *dst, int dw, int dh)
+{
+    for (int dy = 0; dy < dh; dy++) {
+        uint64_t fy_num = ((uint64_t)dy * (uint64_t)(sh > 1 ? sh - 1 : 0)) << 16;
+        int fy16 = (dh > 1) ? (int)(fy_num / (uint64_t)(dh - 1)) : 0;
+        int iy = sy0 + (fy16 >> 16);
+        int iy1 = (iy + 1 < sy0 + sh) ? iy + 1 : iy;
+        int wy = fy16 & 0xFFFF;
+        int iwy = 65536 - wy;
+        const uint32_t *r0 = src + iy * src_pitch;
+        const uint32_t *r1 = src + iy1 * src_pitch;
+        uint32_t *drow = dst + dy * dw;
+        for (int dx = 0; dx < dw; dx++) {
+            uint64_t fx_num = ((uint64_t)dx * (uint64_t)(sw > 1 ? sw - 1 : 0)) << 16;
+            int fx16 = (dw > 1) ? (int)(fx_num / (uint64_t)(dw - 1)) : 0;
+            int ix = sx0 + (fx16 >> 16);
+            int ix1 = (ix + 1 < sx0 + sw) ? ix + 1 : ix;
+            int wx = fx16 & 0xFFFF;
+            int iwx = 65536 - wx;
+            uint32_t c00 = r0[ix], c10 = r0[ix1], c01 = r1[ix], c11 = r1[ix1];
+            uint32_t w00 = (uint32_t)(((uint64_t)iwx * iwy) >> 16);
+            uint32_t w10 = (uint32_t)(((uint64_t)wx  * iwy) >> 16);
+            uint32_t w01 = (uint32_t)(((uint64_t)iwx * wy)  >> 16);
+            uint32_t w11 = 65536u - w00 - w10 - w01;
+            uint32_t r  = ((((c00 >> 16) & 0xFFu) * w00 + ((c10 >> 16) & 0xFFu) * w10 + ((c01 >> 16) & 0xFFu) * w01 + ((c11 >> 16) & 0xFFu) * w11) + 32768u) >> 16;
+            uint32_t gr = ((((c00 >>  8) & 0xFFu) * w00 + ((c10 >>  8) & 0xFFu) * w10 + ((c01 >>  8) & 0xFFu) * w01 + ((c11 >>  8) & 0xFFu) * w11) + 32768u) >> 16;
+            uint32_t b  = ((( c00        & 0xFFu) * w00 + ( c10        & 0xFFu) * w10 + ( c01        & 0xFFu) * w01 + ( c11        & 0xFFu) * w11) + 32768u) >> 16;
+            drow[dx] = 0xFF000000u | (r << 16) | (gr << 8) | b;
+        }
+    }
+}
+
+static void *get_cached_scaled_gaunt_thumb(void *img, int img_w, int img_h, const int *src, int fw, int fh)
+{
+    void **src_vt = *(void ***)img;
+    if (!src_vt || IsBadReadPtr(src_vt, 0x60)) return NULL;
+    typedef uint32_t *(THISCALL *fMemGetBits)(void *this);
+    typedef void (THISCALL *fMemCreate)(void *this, int w, int h);
+    typedef void (THISCALL *fMemBitsChanged)(void *this);
+
+    uint32_t *sbits = ((fMemGetBits)src_vt[0x58 / 4])(img);
+    if (!sbits) sbits = *(uint32_t **)((char *)img + 0x14);
+    if (!sbits || IsBadReadPtr(sbits, (size_t)img_w * img_h * 4)) return NULL;
+
+    uint32_t sig = (uint32_t)*(int *)((char *)img + 0x18);
+    int total = img_w * img_h;
+    int step = total > 16 ? total / 16 : 1;
+    for (int i = 0; i < total; i += step) sig = sig * 16777619u ^ sbits[i];
+
+    if (s_pCachedGauntThumb && s_thumb_cw == fw && s_thumb_ch == fh &&
+        s_thumb_last_src == img && s_thumb_last_sig == sig) {
+        return s_pCachedGauntThumb;
+    }
+
+    if (!s_pCachedGauntThumb) {
+        void **app_ptr = GetAppPtr();
+        if (!app_ptr || !*app_ptr) return NULL;
+        fMemCtor fnMemCtor = GetMemoryImageCtor();
+        if (!fnMemCtor) return NULL;
+        void *mem = malloc(0x60);
+        if (!mem) return NULL;
+        memset(mem, 0, 0x60);
+        fnMemCtor(mem, *app_ptr);
+        s_pCachedGauntThumb = mem;
+    }
+
+    void **tvt = *(void ***)s_pCachedGauntThumb;
+    if (!tvt || IsBadReadPtr(tvt, 0x60)) return NULL;
+    if (s_thumb_cw != fw || s_thumb_ch != fh) {
+        ((fMemCreate)tvt[0x54 / 4])(s_pCachedGauntThumb, fw, fh);
+        s_thumb_cw = fw;
+        s_thumb_ch = fh;
+    }
+    uint32_t *dbits = ((fMemGetBits)tvt[0x58 / 4])(s_pCachedGauntThumb);
+    if (!dbits) dbits = *(uint32_t **)((char *)s_pCachedGauntThumb + 0x14);
+    if (!dbits) return NULL;
+
+    bilinear_stretch_crop(sbits, img_w, src[0], src[1], src[2], src[3], dbits, fw, fh);
+    *(char *)((char *)s_pCachedGauntThumb + 0x3c) = 0;
+    *(char *)((char *)s_pCachedGauntThumb + 0x3d) = 0;
+    ((fMemBitsChanged)tvt[0x40 / 4])(s_pCachedGauntThumb);
+    *(int *)((char *)s_pCachedGauntThumb + 0x18) += 1;
+
+    s_thumb_last_src = img;
+    s_thumb_last_sig = sig;
+    return s_pCachedGauntThumb;
+}
+
 static void THISCALL hk_draw_gauntlet_thumbnail(void *g, void *img, int x, int y) {
+    if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !img) return;
     int img_w = *(int *)((char *)img + 4);
     int img_h = *(int *)((char *)img + 8);
@@ -2196,13 +2671,19 @@ static void THISCALL hk_draw_gauntlet_thumbnail(void *g, void *img, int x, int y
             LogF("[GAUNT_RUNTIME] GauntThumb: dest={%d,%d,%d,%d} src={%d,%d,%d,%d} clip={%d,%d,%d,%d} trans={%d,%d} img=%dx%d",
                  dest[0], dest[1], dest[2], dest[3], src[0], src[1], src[2], src[3], cx, cy, cw, ch, tx, ty, img_w, img_h);
         }
-        g_pfnDrawImageStretch(g, img, dest, src);
+        void *cached = (frame_w > 0 && frame_h > 0) ? get_cached_scaled_gaunt_thumb(img, img_w, img_h, src, frame_w, frame_h) : NULL;
+        if (cached) {
+            DrawImg(g, cached, x, y);
+        } else {
+            g_pfnDrawImageStretch(g, img, dest, src);
+        }
     } else {
         DrawImg(g, img, x, y);
     }
 }
 
 static void THISCALL hk_cached_thumbnail_scale(void *g, void *img, const int *destRect, const int *srcRect) {
+    if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !img || !g_pfnDrawImageStretch) return;
 
     /* Render golden skull hole(s) onto canvas before downscaling to thumbnail */
@@ -2260,6 +2741,7 @@ static void THISCALL hk_cached_thumbnail_scale(void *g, void *img, const int *de
 }
 
 static void THISCALL hk_draw_gauntlet_card(void *g, void *card_img, int x, int y) {
+    if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !card_img) return;
     void *dest_img = *(void **)((char *)g + 4);
     if (!dest_img || !g_pfnDrawImageStretch) {
@@ -2309,6 +2791,7 @@ static void THISCALL hk_DrawGauntletTitle(void *g, void *img, int x, int y) {
         s_logged_gaunt_title = 1;
         LogF("[GAUNT_RUNTIME] GauntTitle: x=%d y=%d", rx, ry);
     }
+    if (!g_layout.gaunt_title_visible) return;
     DrawImg(g, img, rx, ry);
 }
 
@@ -2321,6 +2804,7 @@ static void THISCALL hk_DrawGauntletHsTitle(void *g, void *img, int x, int y) {
         s_logged_gaunt_hstitle = 1;
         LogF("[GAUNT_RUNTIME] GauntHsTitle: x=%d y=%d", rx, ry);
     }
+    if (!g_layout.gaunt_hs_title_visible) return;
     DrawImg(g, img, rx, ry);
 }
 
@@ -2333,6 +2817,7 @@ static void THISCALL hk_DrawAdventureHsTitle(void *g, void *img, int x, int y) {
         s_logged_title = 1;
         LogF("[ADV_RUNTIME] AdvHsTitle: x=%d y=%d", rx, ry);
     }
+    if (!g_layout.adv_hs_title_visible) return;
     DrawImg(g, img, rx, ry);
 }
 
@@ -2361,7 +2846,8 @@ static void THISCALL hk_DrawGauntletScore(void *g, void *str, int x, int y) {
         s_logged_gaunt_score = 1;
         LogF("[GAUNT_RUNTIME] GauntHsScore: x=%d y=%d", real_x, real_y);
     }
-if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
+    if (!g_layout.gaunt_hs_scores_visible) return;
+    if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
 }
 
 /* 5. Gauntlet Highscore Names DrawString Hook */
@@ -2389,7 +2875,8 @@ static void THISCALL hk_DrawGauntletName(void *g, void *str, int x, int y) {
         s_logged_gaunt_name = 1;
         LogF("[GAUNT_RUNTIME] GauntHsName: x=%d y=%d", real_x, real_y);
     }
-if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
+    if (!g_layout.gaunt_hs_names_visible) return;
+    if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
 }
 
 /* 6. Adventure Highscore Scores DrawString Hook */
@@ -2421,6 +2908,7 @@ static void THISCALL hk_DrawAdventureScore(void *g, void *str, int x, int y) {
         s_logged_score = 1;
         LogF("[ADV_RUNTIME] AdvHsScore: x=%d y=%d", real_x, real_y);
     }
+    if (!g_layout.adv_hs_scores_visible) return;
     if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
 }
 
@@ -2452,6 +2940,7 @@ static void THISCALL hk_DrawAdventureName(void *g, void *str, int x, int y) {
         s_logged_name = 1;
         LogF("[ADV_RUNTIME] AdvHsName: x=%d y=%d", real_x, real_y);
     }
+    if (!g_layout.adv_hs_names_visible) return;
     if (g_pfnDrawString) g_pfnDrawString(g, str, real_x, real_y);
 }
 
@@ -2521,21 +3010,27 @@ static void THISCALL hk_gauntlet_resize(void *this, int x, int y, int w, int h) 
 
     if (btn_back) {
         (*(fWidgetResize *)(*(void ***)btn_back + 0x34/4))(btn_back, x + GauntButtonsX(g_layout.gaunt_btn_back_x), y + GauntButtonsY(g_layout.gaunt_btn_back_y), *(int*)((char*)btn_back+16), *(int*)((char*)btn_back+20));
+        ApplyWidgetVisibility(btn_back, g_layout.gaunt_btn_back_visible);
     }
     if (btn_play) {
         (*(fWidgetResize *)(*(void ***)btn_play + 0x34/4))(btn_play, x + GauntButtonsX(g_layout.gaunt_btn_play_x), y + GauntButtonsY(g_layout.gaunt_btn_play_y), *(int*)((char*)btn_play+16), *(int*)((char*)btn_play+20));
+        ApplyWidgetVisibility(btn_play, g_layout.gaunt_btn_play_visible);
     }
     if (btn_next) {
         (*(fWidgetResize *)(*(void ***)btn_next + 0x34/4))(btn_next, x + GauntButtonsX(g_layout.gaunt_btn_next_x), y + GauntButtonsY(g_layout.gaunt_btn_next_y), *(int*)((char*)btn_next+16), *(int*)((char*)btn_next+20));
+        ApplyWidgetVisibility(btn_next, g_layout.gaunt_btn_next_visible);
     }
     if (btn_mainmenu) {
         (*(fWidgetResize *)(*(void ***)btn_mainmenu + 0x34/4))(btn_mainmenu, x + GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), y + GauntButtonsY(g_layout.gaunt_btn_mainmenu_y), *(int*)((char*)btn_mainmenu+16), *(int*)((char*)btn_mainmenu+20));
+        ApplyWidgetVisibility(btn_mainmenu, g_layout.gaunt_btn_mainmenu_visible);
     }
     if (btn_survival) {
         (*(fWidgetResize *)(*(void ***)btn_survival + 0x34/4))(btn_survival, x + GauntButtonsX(g_layout.gaunt_btn_survival_x), y + GauntButtonsY(g_layout.gaunt_btn_survival_y), *(int*)((char*)btn_survival+16), *(int*)((char*)btn_survival+20));
+        ApplyWidgetVisibility(btn_survival, g_layout.gaunt_btn_survival_visible);
     }
     if (btn_practice) {
         (*(fWidgetResize *)(*(void ***)btn_practice + 0x34/4))(btn_practice, x + GauntButtonsX(g_layout.gaunt_btn_practice_x), y + GauntButtonsY(g_layout.gaunt_btn_practice_y), *(int*)((char*)btn_practice+16), *(int*)((char*)btn_practice+20));
+        ApplyWidgetVisibility(btn_practice, g_layout.gaunt_btn_practice_visible);
     }
 }
 
@@ -2554,16 +3049,19 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
         LogF("[ADV_RUNTIME] BtnPlay: x=%d y=%d", AdvButtonsX(g_layout.adv_btn_play_x), AdvButtonsY(g_layout.adv_btn_play_y));
     }
 
-    char vis = (x == 0);
+    char vis_mm = (x == 0 && g_layout.adv_btn_mainmenu_visible) ? 1 : 0;
+    char vis_pl = (x == 0 && g_layout.adv_btn_play_visible) ? 1 : 0;
     if (btn_mainmenu) {
         (*(fWidgetResize *)(*(void ***)btn_mainmenu + 0x34/4))(btn_mainmenu, x + AdvButtonsX(g_layout.adv_btn_mainmenu_x), y + AdvButtonsY(g_layout.adv_btn_mainmenu_y), *(int*)((char*)btn_mainmenu+16), *(int*)((char*)btn_mainmenu+20));
-        *(char *)((char *)btn_mainmenu + 0x18) = vis;
-        *(char *)((char *)btn_mainmenu + 0x19) = vis;
+        *(char *)((char *)btn_mainmenu + 0x18) = vis_mm;
+        *(char *)((char *)btn_mainmenu + 0x19) = vis_mm;
+        if (!g_layout.adv_btn_mainmenu_visible) ApplyWidgetVisibility(btn_mainmenu, 0);
     }
     if (btn_play) {
         (*(fWidgetResize *)(*(void ***)btn_play + 0x34/4))(btn_play, x + AdvButtonsX(g_layout.adv_btn_play_x), y + AdvButtonsY(g_layout.adv_btn_play_y), *(int*)((char*)btn_play+16), *(int*)((char*)btn_play+20));
-        *(char *)((char *)btn_play + 0x18) = vis;
-        *(char *)((char *)btn_play + 0x19) = vis;
+        *(char *)((char *)btn_play + 0x18) = vis_pl;
+        *(char *)((char *)btn_play + 0x19) = vis_pl;
+        if (!g_layout.adv_btn_play_visible) ApplyWidgetVisibility(btn_play, 0);
     }
 }
 
@@ -2779,7 +3277,14 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
     }
 }
 
+static void *FindPatternLiveRam(const char *pattern);
 static void *FindPattern(const char *pattern) {
+    void *hit = FindPatternLiveRam(pattern);
+    if (hit) return hit;
+    return zhu_find_pattern_on_disk((const char *)GetModuleHandleA(NULL), pattern, NULL, NULL, 0, NULL);
+}
+
+static void *FindPatternLiveRam(const char *pattern) {
     char *base = (char *)GetModuleHandleA(NULL);
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
@@ -3437,7 +3942,16 @@ static void ApplyUIPatches(void) {
     if (pBtn5Y) { g_eng.mm_btn5_y = *(DWORD *)pBtn5Y; VerifyAndPatchDword(pBtn5Y, g_eng.mm_btn5_y, MainMenuBtn5Y(), "MainMenuBtn5Y"); }
 
     void *pBtn5X = FindPattern("F0 01 00 00 56 6A");
-    if (pBtn5X) { g_eng.mm_btn5_x = *(DWORD *)pBtn5X; VerifyAndPatchDword(pBtn5X, g_eng.mm_btn5_x, MainMenuBtn5X(), "MainMenuBtn5X"); }
+    if (pBtn5X) {
+        g_eng.mm_btn5_x = *(DWORD *)pBtn5X; VerifyAndPatchDword(pBtn5X, g_eng.mm_btn5_x, MainMenuBtn5X(), "MainMenuBtn5X");
+        void *orig_add = VerifyAndPatchCall((char *)pBtn5X + 0x12, NULL, (void *)hk_AddMMBtn1, "MainMenuAddBtn1");
+        if (orig_add && !g_pfnAddWidget) g_pfnAddWidget = (fAddWidget)orig_add;
+        VerifyAndPatchCall((char *)pBtn5X + 0x1D, orig_add, (void *)hk_AddMMBtn2, "MainMenuAddBtn2");
+        VerifyAndPatchCall((char *)pBtn5X + 0x28, orig_add, (void *)hk_AddMMBtn4, "MainMenuAddBtn4");
+        VerifyAndPatchCall((char *)pBtn5X + 0x33, orig_add, (void *)hk_AddMMBtn3, "MainMenuAddBtn3");
+        VerifyAndPatchCall((char *)pBtn5X + 0x3E, orig_add, (void *)hk_AddMMBtn5, "MainMenuAddBtn5");
+        VerifyAndPatchCall((char *)pBtn5X + 0x49, orig_add, (void *)hk_AddMMUserSwitch, "MainMenuAddUserSwitch");
+    }
 
     /* 3. MainMenu Frog Head & Sun Offsets - Universal 1:1 Pixel Mapping */
     void *pEyesInit = FindPattern("BF 00 00 00 B9 4B");
@@ -3462,6 +3976,8 @@ static void ApplyUIPatches(void) {
             char *ret3d = (char *)pSun3DPattern + 5; c[11] = 0xE9; *(DWORD *)(c + 12) = (DWORD)(ret3d - ((char *)c + 16));
             InstallCodeCave5(pSun3DPattern, pSun3DCave, "MainMenuSun3DCave");
         }
+        void *orig_rot = VerifyAndPatchCall((char *)pSun3DPattern + 5, NULL, (void *)hk_DrawMMSun3D, "MainMenuSun3DRotated");
+        if (orig_rot && !g_pfnDrawImageRotated) g_pfnDrawImageRotated = (fDrawImageRotated)orig_rot;
     }
 
     void *pSun2DPattern = FindPattern("6A C1 6A BB 51");
@@ -3475,6 +3991,7 @@ static void ApplyUIPatches(void) {
             char *ret2d = (char *)pSun2DPattern + 5; c[11] = 0xE9; *(DWORD *)(c + 12) = (DWORD)(ret2d - ((char *)c + 16));
             InstallCodeCave5(pSun2DPattern, pSun2DCave, "MainMenuSun2DCave");
         }
+        VerifyAndPatchCall((char *)pSun2DPattern + 7, (void *)g_pfnDrawImage, (void *)hk_DrawMMSun2D, "MainMenuSun2DDraw");
     }
 
     /* Hook IMAGE_MM_SUN (Aztec Sun Stone Face @ 0x00432060) decoupled from Sun via MMSun tag */
@@ -3492,6 +4009,7 @@ static void ApplyUIPatches(void) {
             char *retsun = (char *)pMMSunPattern + 5; c[11] = 0xE9; *(DWORD *)(c + 12) = (DWORD)(retsun - ((char *)c + 16));
             InstallCodeCave5(pMMSunPattern, pMMSunCave, "MainMenuSunFaceCave");
         }
+        VerifyAndPatchCall((char *)pMMSunPattern + 7, (void *)g_pfnDrawImage, (void *)hk_DrawMMSunFace, "MainMenuSunFaceDraw");
     }
 
     /* 4. MainMenu Frog Eyes: Idle coordinates, Raycast starts, Eyelid Blink */
@@ -3533,6 +4051,7 @@ static void ApplyUIPatches(void) {
         g_eng.mm_hat_x = *(DWORD *)((char *)pHat + 5);
         VerifyAndPatchDword(pHat, g_eng.mm_hat_y, MainMenuHatY(), "MainMenuHatY");
         VerifyAndPatchDword((char*)pHat + 5, g_eng.mm_hat_x, MainMenuHatX(), "MainMenuHatX");
+        VerifyAndPatchCall((char *)pHat + 12, (void *)g_pfnDrawImage, (void *)hk_DrawMMHat, "MainMenuHatDraw");
     }
 
     /* 5. MainMenu User and Welcome Centering */
@@ -3540,7 +4059,10 @@ static void ApplyUIPatches(void) {
     if (pUserCenter) VerifyAndPatchDword(pUserCenter, 640, content_w, "MainMenuUserCenter");
 
     void *pWelcomeCenter = FindPattern("80 02 00 00 2B C8 8B C1 99");
-    if (pWelcomeCenter) VerifyAndPatchDword(pWelcomeCenter, 640, content_w, "MainMenuWelcomeCenter");
+    if (pWelcomeCenter) {
+        VerifyAndPatchDword(pWelcomeCenter, 640, content_w, "MainMenuWelcomeCenter");
+        VerifyAndPatchCall((char *)pWelcomeCenter + 0x14, (void *)g_pfnDrawString, (void *)hk_DrawMMWelcomeText, "MainMenuWelcomeDrawStr");
+    }
 
     void *pMMBackCall = FindPattern("A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8 ?? ?? ?? ?? 8B 1D");
     if (pMMBackCall) {
@@ -3549,6 +4071,9 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pMMBackCall - 26, NULL, (void *)hk_DrawSkyNoop, "MMSkyTile2");
         VerifyAndPatchCall((char *)pMMBackCall - 5, NULL, (void *)hk_DrawSkyNoop, "MMSkyTile3");
         VerifyAndPatchCall((char *)pMMBackCall + 12, NULL, (void *)hk_DrawMainMenuBack, "MainMenuBackDrawImage");
+        VerifyAndPatchCall((char *)pMMBackCall + 0x4E, (void *)g_pfnDrawImage, (void *)hk_DrawMMFrogEyes, "MainMenuEyeLeftDraw");
+        VerifyAndPatchCall((char *)pMMBackCall + 0x90, (void *)g_pfnDrawImage, (void *)hk_DrawMMFrogEyes, "MainMenuEyeRightDraw");
+        VerifyAndPatchCall((char *)pMMBackCall + 0xA9, (void *)g_pfnDrawImage, (void *)hk_DrawMMHat, "MainMenuEyeBrowDraw");
     }
 
     /* 6. AdventureScreen: VTable Resize hook + 4 Temple Call hooks + Draw Text & Plate */
@@ -5040,6 +5565,116 @@ static int IsKeyAsset(const char *name) {
             strstr(name, "outscreen") != NULL);
 }
 
+static int zrh_is_img_ext_ci(const char *name) {
+    if (!name) return 0;
+    const char *dot = strrchr(name, '.');
+    if (!dot) return 0;
+    return (_stricmp(dot, ".webp") == 0 || _stricmp(dot, ".png") == 0 ||
+            _stricmp(dot, ".jpg") == 0  || _stricmp(dot, ".jpeg") == 0 ||
+            _stricmp(dot, ".gif") == 0);
+}
+
+static int zrh_file_has_native_alpha(const char *path) {
+    if (!path || !*path || !g_real_CreateFileA) return 0;
+    const char *dot = strrchr(path, '.');
+    if (!dot) return 0;
+    int is_png  = (_stricmp(dot, ".png") == 0);
+    int is_webp = (_stricmp(dot, ".webp") == 0);
+    if (!is_png && !is_webp) return 0;
+
+    HANDLE hf = g_real_CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hf == INVALID_HANDLE_VALUE) return 0;
+
+    int has_alpha = 0;
+    unsigned char buf[40];
+    DWORD got = 0;
+    if (is_png) {
+        static const unsigned char png_sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+        if (ReadFile(hf, buf, 33, &got, NULL) && got == 33 &&
+            memcmp(buf, png_sig, 8) == 0 && memcmp(buf + 12, "IHDR", 4) == 0) {
+            unsigned char ctype = buf[25];
+            if (ctype == 4 || ctype == 6) {
+                has_alpha = 1;
+            } else if (ctype == 0 || ctype == 2 || ctype == 3) {
+                for (int i = 0; i < 64; i++) {
+                    unsigned char ch[8];
+                    if (!ReadFile(hf, ch, 8, &got, NULL) || got < 8) break;
+                    DWORD clen = ((DWORD)ch[0] << 24) | ((DWORD)ch[1] << 16) |
+                                 ((DWORD)ch[2] << 8)  | (DWORD)ch[3];
+                    if (memcmp(ch + 4, "tRNS", 4) == 0) { has_alpha = 1; break; }
+                    if (memcmp(ch + 4, "IDAT", 4) == 0 || memcmp(ch + 4, "IEND", 4) == 0) break;
+                    if (clen > 64 * 1024 * 1024 ||
+                        SetFilePointer(hf, (LONG)(clen + 4), NULL, FILE_CURRENT) == INVALID_SET_FILE_POINTER) break;
+                }
+            }
+        }
+    } else if (is_webp) {
+        if (ReadFile(hf, buf, 30, &got, NULL) && got >= 25 &&
+            memcmp(buf, "RIFF", 4) == 0 && memcmp(buf + 8, "WEBP", 4) == 0) {
+            if (memcmp(buf + 12, "VP8X", 4) == 0) {
+                has_alpha = ((buf[20] & 0x10) != 0);
+            } else if (memcmp(buf + 12, "VP8L", 4) == 0 && buf[20] == 0x2F) {
+                DWORD bits = (DWORD)buf[21] | ((DWORD)buf[22] << 8) |
+                             ((DWORD)buf[23] << 16) | ((DWORD)buf[24] << 24);
+                has_alpha = ((bits >> 28) & 1) != 0;
+            }
+        }
+    }
+
+    CloseHandle(hf);
+    return has_alpha;
+}
+
+static int zrh_should_suppress_legacy_mask(const char *rel_name, const char *prefix, int prefix_len) {
+    if (!rel_name || !*rel_name) return 0;
+    if (strchr(rel_name, '\\') || strchr(rel_name, '/')) return 0;
+    if (!zrh_is_img_ext_ci(rel_name)) return 0;
+
+    const char *dot = strrchr(rel_name, '.');
+    if (!dot || dot == rel_name) return 0;
+
+    char base_stem[128] = {0};
+    if (rel_name[0] == '_' && (size_t)(dot - (rel_name + 1)) > 0) {
+        size_t len = (size_t)(dot - (rel_name + 1));
+        if (len >= sizeof(base_stem)) len = sizeof(base_stem) - 1;
+        memcpy(base_stem, rel_name + 1, len);
+        base_stem[len] = '\0';
+    } else if (dot > rel_name + 1 && dot[-1] == '_') {
+        size_t len = (size_t)((dot - 1) - rel_name);
+        if (len >= sizeof(base_stem)) len = sizeof(base_stem) - 1;
+        memcpy(base_stem, rel_name, len);
+        base_stem[len] = '\0';
+    } else {
+        return 0;
+    }
+
+    static const char *const k_dirs[2] = { "imagescustomres", "images" };
+    static const char *const k_exts[2] = { ".webp", ".png" };
+    char cand[MAX_PATH];
+    for (int d = 0; d < 2; d++) {
+        for (int e = 0; e < 2; e++) {
+            if (prefix && prefix_len > 0) {
+                snprintf(cand, sizeof(cand), "%.*s\\%s\\%s%s", prefix_len, prefix, k_dirs[d], base_stem, k_exts[e]);
+            } else {
+                snprintf(cand, sizeof(cand), "%s\\%s%s", k_dirs[d], base_stem, k_exts[e]);
+            }
+            DWORD attr = GetFileAttributesA(cand);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                if (zrh_file_has_native_alpha(cand)) {
+                    static int s_sup_log = 0;
+                    if (s_sup_log < 32) {
+                        s_sup_log++;
+                        LogF("[ZRES_ALPHA] Suppressed legacy mask '%s' (native alpha asset '%s')", rel_name, cand);
+                    }
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static HANDLE WINAPI hk_CreateFileA(
     LPCSTR lpFileName,
     DWORD dwDesiredAccess,
@@ -5052,16 +5687,24 @@ static HANDLE WINAPI hk_CreateFileA(
     if (lpFileName && g_real_CreateFileA) {
         char redirected[MAX_PATH];
         const char *p = NULL;
+        const char *rel_name = NULL;
+        const char *prefix = NULL;
+        int prefix_len = 0;
         if (strnicmp(lpFileName, "images\\", 7) == 0 || strnicmp(lpFileName, "images/", 7) == 0) {
-            snprintf(redirected, sizeof(redirected), "imagescustomres\\%s", lpFileName + 7);
+            rel_name = lpFileName + 7;
+            snprintf(redirected, sizeof(redirected), "imagescustomres\\%s", rel_name);
             p = redirected;
         } else if ((p = strstr(lpFileName, "\\images\\")) != NULL) {
-            int prefix_len = (int)(p - lpFileName);
-            snprintf(redirected, sizeof(redirected), "%.*s\\imagescustomres\\%s", prefix_len, lpFileName, p + 8);
+            prefix = lpFileName;
+            prefix_len = (int)(p - lpFileName);
+            rel_name = p + 8;
+            snprintf(redirected, sizeof(redirected), "%.*s\\imagescustomres\\%s", prefix_len, lpFileName, rel_name);
             p = redirected;
         } else if ((p = strstr(lpFileName, "/images/")) != NULL) {
-            int prefix_len = (int)(p - lpFileName);
-            snprintf(redirected, sizeof(redirected), "%.*s/imagescustomres/%s", prefix_len, lpFileName, p + 8);
+            prefix = lpFileName;
+            prefix_len = (int)(p - lpFileName);
+            rel_name = p + 8;
+            snprintf(redirected, sizeof(redirected), "%.*s/imagescustomres/%s", prefix_len, lpFileName, rel_name);
             p = redirected;
         }
         if (p) {
@@ -5073,6 +5716,12 @@ static HANDLE WINAPI hk_CreateFileA(
                 return g_real_CreateFileA(p, dwDesiredAccess, dwShareMode,
                                          lpSecurityAttributes, dwCreationDisposition,
                                          dwFlagsAndAttributes, hTemplateFile);
+            }
+            /* If no explicit mask exists in imagescustomres/, suppress legacy _<stem>.* / <stem>_.*
+             * whenever a native-alpha PNG or WebP exists for <stem>. */
+            if (rel_name && zrh_should_suppress_legacy_mask(rel_name, prefix, prefix_len)) {
+                SetLastError(ERROR_FILE_NOT_FOUND);
+                return INVALID_HANDLE_VALUE;
             }
         }
         if (IsKeyAsset(lpFileName)) {

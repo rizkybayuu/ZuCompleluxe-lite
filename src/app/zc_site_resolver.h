@@ -143,11 +143,18 @@ typedef struct {
     uint32_t ec_clean_stride_byte_va;
     uint32_t ec_clean_cmp_byte_va;
 
-    /* --- AnimHook (Full only) --- */
+    /* --- AnimHook & Image Hierarchy --- */
     bool     has_animhook;
     uint32_t anim_hook_va;
     uint32_t anim_bits_va;
     uint32_t anim_loadimg_va;
+    bool     has_img_hier;
+    uint32_t img_jpg_p1_va;
+    uint32_t img_jpg_p2_va;
+    uint32_t img_jpg_call_va;
+    uint32_t img_png_p1_va;
+    uint32_t img_png_p2_va;
+    uint32_t img_png_call_va;
 
     /* --- CustomMap --- */
     uint32_t cm_site_a;

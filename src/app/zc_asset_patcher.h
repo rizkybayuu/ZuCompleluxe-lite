@@ -15,6 +15,8 @@ bool zc_asset_patch_xml_and_media(
     bool is_lite,
     bool official_spheres,
     const bool *comp_checked,
+    bool full_game_mode,
+    bool allow_customres,
     zc_log_fn logger
 );
 
@@ -23,6 +25,7 @@ bool zc_asset_patch_custom_resolution(
     int width,
     int height,
     const bool *comp_checked,
+    bool full_game_mode,
     zc_log_fn logger
 );
 

@@ -27,18 +27,20 @@ sys.path.append(os.path.dirname(__file__))
 from pe_util import PEFile, align, compute_pe_checksum
 
 def find_zpl_iat_entries(pe_raw):
-    """Finds IAT virtual addresses for zumapriolayer.dll exports."""
+    """Finds IAT virtual addresses for zumapriority.dll and zumablends.dll exports."""
     pe = PEFile(pe_raw)
     imps = pe.get_imports()
-    zpl_dict = imps.get('zumapriolayer.dll', {})
+    zpr_dict = imps.get('zumapriority.dll', {})
+    zbl_dict = imps.get('zumablends.dll', {})
     iat_map = {}
     for fn in [
-        'ZPL_Init', 'ZPL_OnLoadBegin', 'ZPL_OnHoleMgrDestroy',
-        'ZPL_GetListBase', 'ZPL_DrawHigh', 'ZPL_DrawLow', 'ZPL_DrawBake',
-        'ZPL_GetPriRange', 'ZPL_GetList', 'ZPL_DrawNode',
-        'ZPL_HwBlendHook', 'ZPL_OnStateDraw'
+        'ZPR_OnLoadBegin', 'ZPR_OnHoleMgrDestroy',
+        'ZPR_GetListBase', 'ZPR_DrawHigh', 'ZPR_DrawBake',
+        'ZPR_OnStateDraw'
     ]:
-        iat_map[fn] = zpl_dict.get(fn)
+        iat_map[fn] = zpr_dict.get(fn)
+    for fn in ['ZBL_DrawNode', 'ZBL_HwBlendHook']:
+        iat_map[fn] = zbl_dict.get(fn)
     return iat_map
 
 def assemble_cave_load(va, iat_glb, site_a_va, stolen_init_bytes):
@@ -350,12 +352,12 @@ def patch_priolayer(src_path, dst_path):
     # 1. Resolve IAT entries
     iat_entries = find_zpl_iat_entries(bytes(pe.data))
     for fn in [
-        'ZPL_GetListBase', 'ZPL_DrawHigh', 'ZPL_DrawLow', 'ZPL_DrawBake',
-        'ZPL_OnLoadBegin', 'ZPL_OnHoleMgrDestroy', 'ZPL_DrawNode',
-        'ZPL_HwBlendHook', 'ZPL_OnStateDraw'
+        'ZPR_GetListBase', 'ZPR_DrawHigh', 'ZPR_DrawBake',
+        'ZPR_OnLoadBegin', 'ZPR_OnHoleMgrDestroy', 'ZPR_OnStateDraw',
+        'ZBL_DrawNode', 'ZBL_HwBlendHook'
     ]:
         if not iat_entries.get(fn):
-            raise RuntimeError(f"Required IAT export '{fn}' not found for zumapriolayer.dll!")
+            raise RuntimeError(f"Required IAT export '{fn}' not found for zumapriority.dll / zumablends.dll!")
 
     # 2. 100% Dynamic AOB Signature Resolution (Zero hardcoded VAs)
     # Format: (name, sig_hex, hook_offset, patch_len)
@@ -408,67 +410,67 @@ def patch_priolayer(src_path, dst_path):
     va_cave_load = cave_base_va + len(cave_code)
     site_a_info = resolved_sites["Site A (Load)"]
     stolen_init_bytes = bytes(pe.data[site_a_info['raw_off'] + 10 : site_a_info['raw_off'] + 24])
-    code_load = assemble_cave_load(va_cave_load, iat_entries['ZPL_GetListBase'], site_a_va, stolen_init_bytes)
+    code_load = assemble_cave_load(va_cave_load, iat_entries['ZPR_GetListBase'], site_a_va, stolen_init_bytes)
     cave_code.extend(code_load)
 
     # Cave B: Normal Render
     site_b = resolved_sites["Site B (Normal Render)"]
     va_cave_normal = cave_base_va + len(cave_code)
-    code_normal = assemble_cave_normal(va_cave_normal, iat_entries['ZPL_DrawHigh'], site_b['va'], site_b['orig_call'])
+    code_normal = assemble_cave_normal(va_cave_normal, iat_entries['ZPR_DrawHigh'], site_b['va'], site_b['orig_call'])
     cave_code.extend(code_normal)
 
     # Cave C: State 6 Render
     site_c = resolved_sites["Site C (State 6 Render)"]
     va_cave_state6 = cave_base_va + len(cave_code)
-    code_state6 = assemble_cave_state6(va_cave_state6, iat_entries['ZPL_DrawHigh'], site_c['va'], site_c['orig_call'])
+    code_state6 = assemble_cave_state6(va_cave_state6, iat_entries['ZPR_DrawHigh'], site_c['va'], site_c['orig_call'])
     cave_code.extend(code_state6)
 
     # Cave D: Load-begin Reset
     site_d_va = resolved_sites["Site D (Load-Begin)"]['va']
     va_cave_load_begin = cave_base_va + len(cave_code)
-    code_load_begin = assemble_cave_load_begin(va_cave_load_begin, iat_entries['ZPL_OnLoadBegin'], site_d_va)
+    code_load_begin = assemble_cave_load_begin(va_cave_load_begin, iat_entries['ZPR_OnLoadBegin'], site_d_va)
     cave_code.extend(code_load_begin)
 
     # Cave E: Earthquake Bake
     site_e_va = resolved_sites["Site E (Bake Gempa)"]['va']
     va_cave_bake = cave_base_va + len(cave_code)
-    code_bake = assemble_cave_bake(va_cave_bake, iat_entries['ZPL_DrawBake'], site_e_va)
+    code_bake = assemble_cave_bake(va_cave_bake, iat_entries['ZPR_DrawBake'], site_e_va)
     cave_code.extend(code_bake)
 
     # Cave M4: Destroy
     m4_va = resolved_sites["M4 (Destroy Cleanup)"]['va']
     va_cave_destroy = cave_base_va + len(cave_code)
-    code_destroy = assemble_cave_destroy(va_cave_destroy, iat_entries['ZPL_OnHoleMgrDestroy'], m4_va)
+    code_destroy = assemble_cave_destroy(va_cave_destroy, iat_entries['ZPR_OnHoleMgrDestroy'], m4_va)
     cave_code.extend(code_destroy)
 
-    # Cave F: Draw Node Hook
+    # Cave F: Draw Node Hook (zumablends.dll)
     site_f = resolved_sites["Site F (Draw Node Hook)"]
     va_cave_draw_node = cave_base_va + len(cave_code)
-    code_draw_node = assemble_cave_draw_node(va_cave_draw_node, iat_entries['ZPL_DrawNode'], site_f['va'], site_f['orig_call'])
+    code_draw_node = assemble_cave_draw_node(va_cave_draw_node, iat_entries['ZBL_DrawNode'], site_f['va'], site_f['orig_call'])
     cave_code.extend(code_draw_node)
 
     # Cave S1: State 1 Level Intro Render Overlay
     site_s1 = resolved_sites["Site S1 (State 1 Intro)"]
     va_cave_state1 = cave_base_va + len(cave_code)
-    code_state1 = assemble_cave_state1(va_cave_state1, iat_entries['ZPL_DrawHigh'], site_s1['va'], site_s1['orig_call'])
+    code_state1 = assemble_cave_state1(va_cave_state1, iat_entries['ZPR_DrawHigh'], site_s1['va'], site_s1['orig_call'])
     cave_code.extend(code_state1)
 
     # Cave S3: State 3 Stage Complete Render Overlay (High Priority)
     site_s3 = resolved_sites["Site S3 (State 3 Pause)"]
     va_cave_state3 = cave_base_va + len(cave_code)
-    code_state3 = assemble_cave_state3(va_cave_state3, iat_entries['ZPL_DrawHigh'], site_s3['va'], site_s3['orig_call'])
+    code_state3 = assemble_cave_state3(va_cave_state3, iat_entries['ZPR_DrawHigh'], site_s3['va'], site_s3['orig_call'])
     cave_code.extend(code_state3)
 
     # Cave S4: State 4 Pause Render Overlay (High Priority before Color ctor)
     site_s4 = resolved_sites["Site S4 (State 4 Color)"]
     va_cave_state4 = cave_base_va + len(cave_code)
-    code_state4 = assemble_cave_state4(va_cave_state4, iat_entries['ZPL_DrawHigh'], site_s4['va'], site_s4['orig_call'])
+    code_state4 = assemble_cave_state4(va_cave_state4, iat_entries['ZPR_DrawHigh'], site_s4['va'], site_s4['orig_call'])
     cave_code.extend(code_state4)
 
-    # Cave G: Hardware Blend Hook
+    # Cave G: Hardware Blend Hook (zumablends.dll)
     site_g_va = resolved_sites["Site G (Hardware Blend)"]['va']
     va_cave_hw_blend = cave_base_va + len(cave_code)
-    code_hw_blend = assemble_cave_hw_blend(va_cave_hw_blend, iat_entries['ZPL_HwBlendHook'], site_g_va)
+    code_hw_blend = assemble_cave_hw_blend(va_cave_hw_blend, iat_entries['ZBL_HwBlendHook'], site_g_va)
     cave_code.extend(code_hw_blend)
 
     # Cave NB: Node Blend Tag Magic (0x00415F17)
@@ -480,13 +482,13 @@ def patch_priolayer(src_path, dst_path):
     # Cave DL: Draw Dispatcher State Logger Hook
     site_dl = resolved_sites["Site DL (Draw Dispatcher)"]
     va_cave_state_log = cave_base_va + len(cave_code)
-    code_state_log = assemble_cave_state_log(va_cave_state_log, iat_entries['ZPL_OnStateDraw'], site_dl['va'])
+    code_state_log = assemble_cave_state_log(va_cave_state_log, iat_entries['ZPR_OnStateDraw'], site_dl['va'])
     cave_code.extend(code_state_log)
 
     # Cave XD: XML Draw Hook (Priority 0..20 Cutout Routing)
     site_xd = resolved_sites["Site XD (XML Draw Hook)"]
     va_cave_xml_draw = cave_base_va + len(cave_code)
-    code_xml_draw = assemble_cave_xml_draw(va_cave_xml_draw, iat_entries['ZPL_GetListBase'], site_xd['va'])
+    code_xml_draw = assemble_cave_xml_draw(va_cave_xml_draw, iat_entries['ZPR_GetListBase'], site_xd['va'])
     cave_code.extend(code_xml_draw)
 
     # Pad rest of section with 0xCC (INT3)

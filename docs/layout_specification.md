@@ -285,29 +285,43 @@ Controls difficulty badges, door preview frames, custom map tags, and high score
 ---
 
 ### 8. `<MainMenu>`
-Controls main title screen buttons, interactive frog facial animations, solar flares, and pupil raycasts.
+Controls main title screen buttons, optional `<CompositeButton>` shared panels with pixel trigger masks, per-element `visible="true|false"` state, interactive frog facial animations, solar flares, and pupil raycasts.
+
+> [!NOTE]
+> **Universal `visible="true|false"` Attribute:** `src/zrh_layout.c` and `zumareshandler.dll` support `visible="true|false"` (case-insensitive, also accepts `1`/`0`, `yes`/`no`, `on`/`off`; defaults to `true`) across **40 UI elements** (`12` in `<MainMenu>`, `13` in `<AdventureTemples>`/`<AdventureButtons>`/`<AdventureLabels>`, `10` in `<GauntletButtons>`/`<GauntletLabels>`, and `5` in `<MoreGames>`). Setting `visible="false"` hides both drawing and mouse hit-testing (`Widget::SetVisible`, `mVisible` `+0x19`, `mMouseVisible` `+0x1A`) with `[ZRES_VIS]` diagnostics—for instance, `assets/full-game/properties/layout.xml` sets `visible="false"` on vanilla 2D `<MMSky>`, `<FrogEyes>`, `<Hat>`, `<Sun>`, and `<MMSun>` over the 3D animated scene.
 
 ```xml
-<MainMenu>
-    <AdventureBtn x="452" y="64" />
-    <GauntletBtn x="436" y="153" />
-    <OptionsBtn x="418" y="236" />
-    <MoreGamesBtn x="394" y="305" />
-    <QuitBtn x="496" y="315" />
-    <FrogEyes x="191" y="331" />
-    <EyeBlink x="188" y="247" />
-    <Sun1 x="-63" y="-69" />
-    <Sun2 x="-63" y="-69" />
-    <EyeRay1 x="29" y="25" />
-    <EyeRay2 x="87" y="16" />
-    <EyeIdle1 x="219" y="368" />
-    <EyeIdle2 x="276" y="355" />
+<MainMenu space="1200x675">
+    <MMSky visible="false" />
+    <CompositeButton id="MMMainPanel" image="mmbutton" cols="7" trigger="mmbutton_trigger" triggerCols="3" x="472" y="91" normal="1" visible="true">
+        <Part target="AdventureBtn" trigger="1" hover="2" down="3" />
+        <Part target="GauntletBtn" trigger="2" hover="4" down="5" />
+        <Part target="OptionsBtn" trigger="3" hover="6" down="7" />
+    </CompositeButton>
+    <AdventureBtn x="472" y="91" visible="true" />
+    <GauntletBtn x="472" y="91" visible="true" />
+    <OptionsBtn x="472" y="91" visible="true" />
+    <MoreGamesBtn x="338" y="355" visible="true" />
+    <QuitBtn x="721" y="354" visible="true" />
+    <WelcomeText y="3" visible="true" />
+    <UserSwitchText y="60" visible="true" />
+    <FrogEyes x="269" y="465" visible="false" />
+    <Hat x="264" y="347" visible="false" />
+    <Sun x="-190" y="-197" visible="false" />
+    <MMSun x="0" y="0" visible="false" />
+    <EyeRay1 x="41" y="35" />
+    <EyeRay2 x="122" y="23" />
+    <EyeIdle1 x="308" y="518" />
+    <EyeIdle2 x="388" y="499" />
 </MainMenu>
 ```
-* `AdventureBtn` through `QuitBtn`: The 5 primary menu options.
-* `FrogEyes`: Base coordinates for dynamic mouse-tracking pupils.
-* `EyeBlink`: Idle eyelid blinking animation origin.
-* `Sun1`, `Sun2`: Solar flare animated rays emitted behind the golden frog statue.
+* `space="WxH"` *(Optional)*: Canvas-space projection (`MainMenuSpaceX` / `MainMenuSpaceY`), mapping authored canvas coordinates (e.g., `1200x675`) onto `.zres` centered viewport coordinates cleanly without horizontal drift.
+* `<CompositeButton>` & `<Part>` *(Optional — active in Full-Game Mode)*: Combines multiple target buttons (`AdventureBtn`, `GauntletBtn`, `OptionsBtn`) onto one shared multi-cell sprite sheet (`mmbutton`, `cols="7"`, base frame `normal="1"`) paired with a pixel trigger mask (`mmbutton_trigger`, `triggerCols="3"`). When Full-Game assets deploy `mmbutton`, `zc_asset_patch_xml_and_media()` injects `MM_BUTTON` (`cols="7"`) and `MM_BUTTON_TRIGGER` (`cols="3"`) into `<Resources id="MainMenu">` of `properties/resources_extra.xml`; at runtime `zumareshandler.dll` hooks the target `ZumaButton` vtable (`dtor`, `Draw`, `IsPointVisible`), performs per-pixel trigger-mask hit testing (`black=false`, `white=true`), and deduplicates draws per frame (`g_mm_draw_gen`, `last_draw_gen`, `last_draw_frame`).
+* `AdventureBtn` through `QuitBtn`: The 5 primary menu buttons (supports `visible="true|false"`).
+* `MMSky`, `WelcomeText`, `UserSwitchText`: Main menu backdrop sky strip and profile header lines (`visible="true|false"`).
+* `FrogEyes`: Base coordinates for dynamic mouse-tracking pupils (`visible="true|false"`).
+* `Hat` / `EyeBlink`: Idle eyelid blinking animation origin (`visible="true|false"`).
+* `Sun` / `Sun1`, `MMSun`: Solar flare rays and stone sun mascot behind the frog statue (`visible="true|false"`).
 * `EyeRay1`, `EyeRay2`: Starting vectors for line-of-sight raycasts from left and right eye sockets.
 * `EyeIdle1`, `EyeIdle2`: Resting pupil positions when mouse cursor is off-screen.
 

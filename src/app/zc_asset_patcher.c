@@ -92,6 +92,8 @@ bool zc_asset_patch_xml_and_media(
     bool is_lite,
     bool official_spheres,
     const bool *comp_checked,
+    bool full_game_mode,
+    bool allow_customres,
     zc_log_fn logger
 ) {
     if (!target_zuma_dir) return false;
@@ -179,6 +181,16 @@ bool zc_asset_patch_xml_and_media(
             "<Image id=\"TUT_MOUSE_M\"\t\t\t\t\t\tpath=\"tut_mouse_m\" cols=\"2\" />\r\n"
             "<Image id=\"TUT_TEMPLE5\"\t\t\t\t\tpath=\"advtemple5_tut\" />";
         char *next = insert_after_tag(cur_xml, "id=\"HELP_BACK\"", dev_tags);
+        if (next) { free(cur_xml); cur_xml = next; }
+    }
+
+    /* Full-Game Composite MainMenu Button & Trigger Mask (Full & Lite) */
+    if (full_game_mode && allow_customres && zc_fullgame_is_overridden_customres("mmbutton") &&
+        !strstr(cur_xml, "id=\"MM_BUTTON\"")) {
+        const char *mm_comp_tags =
+            "\r\n<Image id=\"MM_BUTTON\"\t\t\t\t\t\tpath=\"mmbutton\" cols=\"7\" />\r\n"
+            "<Image id=\"MM_BUTTON_TRIGGER\"\t\t\t\tpath=\"mmbutton_trigger\" cols=\"3\" />";
+        char *next = insert_after_tag(cur_xml, "id=\"MM_QUIT\"", mm_comp_tags);
         if (next) { free(cur_xml); cur_xml = next; }
     }
 
@@ -358,6 +370,7 @@ bool zc_asset_patch_custom_resolution(
     int width,
     int height,
     const bool *comp_checked,
+    bool full_game_mode,
     zc_log_fn logger
 ) {
     if (!target_zuma_dir) return false;
@@ -374,8 +387,9 @@ bool zc_asset_patch_custom_resolution(
     snprintf(log_buf, sizeof(log_buf), "  [*] Generating high-resolution viewport assets for %dx%d...", width, height);
     if (logger) logger(log_buf);
 
-    /* 1. Procedurally assemble seamless widescreen menubar */
-    if (!comp_checked || comp_checked[109 /* menubar.jpg & _menubar.gif */]) {
+    /* 1. Procedurally assemble seamless widescreen menubar (unless overridden by Full-Game imagescustomres/) */
+    if ((!comp_checked || comp_checked[109 /* menubar.jpg & _menubar.gif */]) &&
+        !(full_game_mode && zc_fullgame_is_overridden_customres("menubar"))) {
         zc_generate_custom_menubar(target_zuma_dir, width, height, logger);
     }
 
@@ -392,7 +406,7 @@ bool zc_asset_patch_custom_resolution(
         }
     }
     if (any_customres) {
-        zc_generate_scaled_ui_assets(target_zuma_dir, width, height, logger);
+        zc_generate_scaled_ui_assets(target_zuma_dir, width, height, full_game_mode, logger);
     }
 
     return true;
@@ -797,6 +811,7 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "  Generated automatically from Zuma.exe engine extraction scaled for %dx%d\r\n", target_w, target_h);
     fprintf(f_out, "  Resolution Scale Factor: %.5f (1:1 Direct Pixel Mapping)\r\n", scale);
     fprintf(f_out, "  All values are pure direct pixels without runtime multipliers.\r\n");
+    fprintf(f_out, "  Element Visibility: Set visible=\"false\" on supported tags to hide them completely.\r\n");
     fprintf(f_out, "  =============================================================================  \r\n");
     fprintf(f_out, "-->\r\n");
     fprintf(f_out, "<Layout>\r\n");
@@ -806,16 +821,16 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 1. Adventure Map Temples Background Graphics                          -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <AdventureTemples>\r\n");
-    fprintf(f_out, "        <AdvBack x=\"%d\" y=\"%d\" />\r\n", ZC_SC(0), ZC_SC(0));
-    fprintf(f_out, "        <Temple1 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple1_x), ZC_SC(coords.adv_temple1_y));
-    fprintf(f_out, "        <Temple2 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple2_x), ZC_SC(coords.adv_temple2_y));
-    fprintf(f_out, "        <Temple2V x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple2_x), ZC_SC(coords.adv_temple2_y));
-    fprintf(f_out, "        <Temple3 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple3_x), ZC_SC(coords.adv_temple3_y));
-    fprintf(f_out, "        <Temple3V x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple3_x), ZC_SC(coords.adv_temple3_y));
-    fprintf(f_out, "        <Temple4 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple4_x), ZC_SC(coords.adv_temple4_y));
+    fprintf(f_out, "        <AdvBack x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(0), ZC_SC(0));
+    fprintf(f_out, "        <Temple1 x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple1_x), ZC_SC(coords.adv_temple1_y));
+    fprintf(f_out, "        <Temple2 x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple2_x), ZC_SC(coords.adv_temple2_y));
+    fprintf(f_out, "        <Temple2V x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple2_x), ZC_SC(coords.adv_temple2_y));
+    fprintf(f_out, "        <Temple3 x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple3_x), ZC_SC(coords.adv_temple3_y));
+    fprintf(f_out, "        <Temple3V x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple3_x), ZC_SC(coords.adv_temple3_y));
+    fprintf(f_out, "        <Temple4 x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_temple4_x), ZC_SC(coords.adv_temple4_y));
     fprintf(f_out, "        <!-- Secret Temple 5: The Void (Stage 13) -->\r\n");
     fprintf(f_out, "        <Temple5 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_temple5_x), ZC_SC(coords.adv_temple5_y));
-    fprintf(f_out, "        <Middle x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_middle_x), ZC_SC(coords.adv_middle_y));
+    fprintf(f_out, "        <Middle x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_middle_x), ZC_SC(coords.adv_middle_y));
     fprintf(f_out, "    </AdventureTemples>\r\n\r\n");
 
     /* 2. Adventure Map Doors */
@@ -846,8 +861,8 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 3. Adventure Navigation Buttons                                       -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <AdventureButtons>\r\n");
-    fprintf(f_out, "        <MainMenu x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_btn_mm_x), ZC_SC(coords.adv_btn_mm_y));
-    fprintf(f_out, "        <Play x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.adv_btn_play_x), ZC_SC(coords.adv_btn_play_y));
+    fprintf(f_out, "        <MainMenu x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_btn_mm_x), ZC_SC(coords.adv_btn_mm_y));
+    fprintf(f_out, "        <Play x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.adv_btn_play_x), ZC_SC(coords.adv_btn_play_y));
     fprintf(f_out, "    </AdventureButtons>\r\n\r\n");
 
     /* 4. Adventure Screen UI Labels & Stats */
@@ -856,14 +871,14 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <AdventureLabels>\r\n");
     fprintf(f_out, "        <AdventureTitle x=\"%d\" y=\"%d\" />\r\n", ZC_SC(0), ZC_SC(0));
-    fprintf(f_out, "        <HighscoreTitle x=\"%d\" y=\"%d\" />\r\n", ZC_SC(456), ZC_SC(0));
+    fprintf(f_out, "        <HighscoreTitle x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(456), ZC_SC(0));
     fprintf(f_out, "        <BottomBox x=\"%d\" y=\"%d\" />\r\n", ZC_SC(289), ZC_SC(382));
     fprintf(f_out, "        <StageNum x=\"%d\" y=\"%d\" />\r\n", ZC_SC(344), ZC_SC(396));
     fprintf(f_out, "        <StageText y=\"%d\" centerX=\"%d\" />\r\n", ZC_SC(422), ZC_SC(326));
     fprintf(f_out, "        <Subtitle y=\"%d\" centerX=\"%d\" />\r\n", ZC_SC(456), ZC_SC(326));
-    fprintf(f_out, "        <HighscoreScores x=\"%d\" y=\"%d\" />\r\n", ZC_SC(575), ZC_SC(70));
+    fprintf(f_out, "        <HighscoreScores x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(575), ZC_SC(70));
     fprintf(f_out, "        <HighscoreDate x=\"%d\" />\r\n", ZC_SC(567));
-    fprintf(f_out, "        <HighscoreNames x=\"%d\" y=\"%d\" />\r\n", ZC_SC(470), ZC_SC(70));
+    fprintf(f_out, "        <HighscoreNames x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(470), ZC_SC(70));
     fprintf(f_out, "        <HighscoreRow spacing=\"%d\" />\r\n", ZC_SC(18));
     fprintf(f_out, "        <InfoBox x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" lineSpacing=\"%d\" />\r\n",
             ZC_SC(20), ZC_SC(60), ZC_SC(150), ZC_SC(100), ZC_SC(14));
@@ -890,12 +905,12 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 6. Gauntlet Navigation Buttons                                        -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <GauntletButtons>\r\n");
-    fprintf(f_out, "        <Back x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_back_x), ZC_SC(coords.gaunt_btn_back_y));
-    fprintf(f_out, "        <Play x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_play_x), ZC_SC(coords.gaunt_btn_play_y));
-    fprintf(f_out, "        <Next x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_next_x), ZC_SC(coords.gaunt_btn_next_y));
-    fprintf(f_out, "        <MainMenu x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_mm_x), ZC_SC(coords.gaunt_btn_mm_y));
-    fprintf(f_out, "        <Survival x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_surv_x), ZC_SC(coords.gaunt_btn_surv_y));
-    fprintf(f_out, "        <Practice x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.gaunt_btn_prac_x), ZC_SC(coords.gaunt_btn_prac_y));
+    fprintf(f_out, "        <Back x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_back_x), ZC_SC(coords.gaunt_btn_back_y));
+    fprintf(f_out, "        <Play x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_play_x), ZC_SC(coords.gaunt_btn_play_y));
+    fprintf(f_out, "        <Next x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_next_x), ZC_SC(coords.gaunt_btn_next_y));
+    fprintf(f_out, "        <MainMenu x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_mm_x), ZC_SC(coords.gaunt_btn_mm_y));
+    fprintf(f_out, "        <Survival x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_surv_x), ZC_SC(coords.gaunt_btn_surv_y));
+    fprintf(f_out, "        <Practice x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_prac_x), ZC_SC(coords.gaunt_btn_prac_y));
     fprintf(f_out, "    </GauntletButtons>\r\n\r\n");
 
     /* 7. Gauntlet Screen UI Labels & Stats */
@@ -903,16 +918,16 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 7. Gauntlet Screen UI Labels & Stats                                  -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <GauntletLabels>\r\n");
-    fprintf(f_out, "        <GauntletTitle x=\"%d\" y=\"%d\" />\r\n", ZC_SC(0), ZC_SC(0));
+    fprintf(f_out, "        <GauntletTitle x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(0), ZC_SC(0));
     fprintf(f_out, "        <DoorFrame x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
             ZC_SC(170), ZC_SC(220), ZC_SC(320), ZC_SC(240));
-    fprintf(f_out, "        <HighscoreTitle x=\"%d\" y=\"%d\" />\r\n", ZC_SC(434), ZC_SC(0));
+    fprintf(f_out, "        <HighscoreTitle x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(434), ZC_SC(0));
     fprintf(f_out, "        <DoorName x=\"%d\" y=\"%d\" />\r\n", ZC_SC(170), ZC_SC(427));
     fprintf(f_out, "        <PracticeText x=\"%d\" y=\"%d\" />\r\n", ZC_SC(150), ZC_SC(260));
     fprintf(f_out, "        <CustomMapTag x=\"%d\" y=\"%d\" />\r\n", ZC_SC(190), ZC_SC(260));
     fprintf(f_out, "        <Gem x=\"%d\" y=\"%d\" />\r\n", ZC_SC(560), ZC_SC(220));
-    fprintf(f_out, "        <HighscoreScores x=\"%d\" y=\"%d\" />\r\n", ZC_SC(575), ZC_SC(70));
-    fprintf(f_out, "        <HighscoreNames x=\"%d\" y=\"%d\" />\r\n", ZC_SC(445), ZC_SC(70));
+    fprintf(f_out, "        <HighscoreScores x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(575), ZC_SC(70));
+    fprintf(f_out, "        <HighscoreNames x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(445), ZC_SC(70));
     fprintf(f_out, "        <HighscoreRow spacing=\"%d\" />\r\n", ZC_SC(18));
     fprintf(f_out, "        <HighscoreClip w=\"%d\" />\r\n", ZC_SC(567));
     fprintf(f_out, "        <InfoBox x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" lineSpacing=\"%d\" />\r\n",
@@ -924,17 +939,18 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 8. Main Menu Screen Components                                        -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <MainMenu>\r\n");
-    fprintf(f_out, "        <AdventureBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_btn1_x), ZC_SC(coords.mm_btn1_y));
-    fprintf(f_out, "        <GauntletBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_btn2_x), ZC_SC(coords.mm_btn2_y));
-    fprintf(f_out, "        <OptionsBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_btn3_x), ZC_SC(coords.mm_btn3_y));
-    fprintf(f_out, "        <MoreGamesBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_btn4_x), ZC_SC(coords.mm_btn4_y));
-    fprintf(f_out, "        <QuitBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_btn5_x), ZC_SC(coords.mm_btn5_y));
-    fprintf(f_out, "        <WelcomeText y=\"%d\" />\r\n", ZC_SC(2));
-    fprintf(f_out, "        <UserSwitchText y=\"%d\" />\r\n", ZC_SC(43));
-    fprintf(f_out, "        <FrogEyes x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_eyes_x), ZC_SC(coords.mm_eyes_y));
-    fprintf(f_out, "        <Hat x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mm_hat_x), ZC_SC(coords.mm_hat_y));
-    fprintf(f_out, "        <Sun x=\"%d\" y=\"%d\" />\r\n", ZC_SC(-135), ZC_SC(-140));
-    fprintf(f_out, "        <MMSun x=\"%d\" y=\"%d\" />\r\n", ZC_SC(0), ZC_SC(0));
+    fprintf(f_out, "        <MMSky visible=\"true\" />\r\n");
+    fprintf(f_out, "        <AdventureBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_btn1_x), ZC_SC(coords.mm_btn1_y));
+    fprintf(f_out, "        <GauntletBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_btn2_x), ZC_SC(coords.mm_btn2_y));
+    fprintf(f_out, "        <OptionsBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_btn3_x), ZC_SC(coords.mm_btn3_y));
+    fprintf(f_out, "        <MoreGamesBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_btn4_x), ZC_SC(coords.mm_btn4_y));
+    fprintf(f_out, "        <QuitBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_btn5_x), ZC_SC(coords.mm_btn5_y));
+    fprintf(f_out, "        <WelcomeText y=\"%d\" visible=\"true\" />\r\n", ZC_SC(2));
+    fprintf(f_out, "        <UserSwitchText y=\"%d\" visible=\"true\" />\r\n", ZC_SC(43));
+    fprintf(f_out, "        <FrogEyes x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_eyes_x), ZC_SC(coords.mm_eyes_y));
+    fprintf(f_out, "        <Hat x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mm_hat_x), ZC_SC(coords.mm_hat_y));
+    fprintf(f_out, "        <Sun x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(-135), ZC_SC(-140));
+    fprintf(f_out, "        <MMSun x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(0), ZC_SC(0));
     fprintf(f_out, "        <EyeRay1 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(29), ZC_SC(25));
     fprintf(f_out, "        <EyeRay2 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(87), ZC_SC(16));
     fprintf(f_out, "        <EyeIdle1 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(219), ZC_SC(368));
@@ -946,15 +962,15 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <!-- 9. More Games Screen Thumbnails & Navigation                          -->\r\n");
     fprintf(f_out, "    <!-- ===================================================================== -->\r\n");
     fprintf(f_out, "    <MoreGames>\r\n");
-    fprintf(f_out, "        <Thumb0 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
+    fprintf(f_out, "        <Thumb0 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n",
             ZC_SC(58), ZC_SC(107), ZC_SC(250), ZC_SC(150));
-    fprintf(f_out, "        <Thumb1 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
+    fprintf(f_out, "        <Thumb1 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n",
             ZC_SC(330), ZC_SC(107), ZC_SC(250), ZC_SC(150));
-    fprintf(f_out, "        <Thumb2 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
+    fprintf(f_out, "        <Thumb2 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n",
             ZC_SC(58), ZC_SC(277), ZC_SC(250), ZC_SC(150));
-    fprintf(f_out, "        <Thumb3 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
+    fprintf(f_out, "        <Thumb3 x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n",
             ZC_SC(330), ZC_SC(277), ZC_SC(250), ZC_SC(150));
-    fprintf(f_out, "        <BackBtn x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.mg_back_x), ZC_SC(coords.mg_back_y));
+    fprintf(f_out, "        <BackBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.mg_back_x), ZC_SC(coords.mg_back_y));
     fprintf(f_out, "    </MoreGames>\r\n\r\n");
 
     /* 10. Initial Loading Screen Components */

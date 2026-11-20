@@ -2618,30 +2618,26 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "Author / Creator:",  "Rizky Bayuu (@rizkybayuu)" },
                 { "Target Game:",       "PopCap Zuma Deluxe (1.0 / 1.1.0.0)" },
                 { "UI Layout Engine:",  "Clay UI by Nic Barker (zlib License)" },
-                { "Display & Media:",   (data && data->is_lite) ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA" : "Any W x H Resolution, WebP BG & Sprite Decoders, 32-bit RGBA" },
+                { "Display & Media:",   (data && data->is_lite) ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA" : "Any W x H Resolution, Universal WebP Loader & Player, Stacked Overlays, 32-bit RGBA" },
                 { "Engine Expansion:",  (data && data->is_lite)
-                    ? "8 Active DLLs: zumadllchecker, zumapriolayer (Priority & 33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr.\n(Omitted in Lite: zumaextracolor, zumaextrapath, zumawebpbg, zumawebpsprite)"
-                    : "12 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriolayer (Priority & 33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebpbg, zumawebpsprite" },
+                    ? "9 Active DLLs: zumadllchecker, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr.\n(Omitted in Lite: zumaextracolor, zumaextrapath, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
+                    : "15 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition" },
                 { "Software License:",  "MIT License (Free & Open Source Software)" },
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
 
             for (int i = 0; i < 7; ++i) {
+                bool is_multiline = (i == 3 || i == 4);
                 SetTextColor(mem_dc, th->text_secondary);
                 SelectObject(mem_dc, g_ui_state.font_primary_bold);
-                if (i == 4) {
-                    DrawTextA(mem_dc, s_info_rows[i].label, -1, &clay.rc_info_row_lbl[i], DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX | DT_NOCLIP);
-                } else {
-                    DrawTextA(mem_dc, s_info_rows[i].label, -1, &clay.rc_info_row_lbl[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-                }
+                DrawTextA(mem_dc, s_info_rows[i].label, -1, &clay.rc_info_row_lbl[i],
+                          DT_SINGLELINE | DT_LEFT | (is_multiline ? DT_TOP : DT_VCENTER) | DT_NOPREFIX | DT_END_ELLIPSIS);
 
                 SetTextColor(mem_dc, th->text_primary);
                 SelectObject(mem_dc, g_ui_state.font_primary_regular);
-                if (i == 4) {
-                    DrawTextA(mem_dc, s_info_rows[i].val, -1, &clay.rc_info_row_val[i], DT_WORDBREAK | DT_LEFT | DT_TOP | DT_NOPREFIX);
-                } else {
-                    DrawTextA(mem_dc, s_info_rows[i].val, -1, &clay.rc_info_row_val[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-                }
+                DrawTextA(mem_dc, s_info_rows[i].val, -1, &clay.rc_info_row_val[i],
+                          is_multiline ? (DT_WORDBREAK | DT_LEFT | DT_TOP | DT_NOPREFIX)
+                                       : (DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS));
             }
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
@@ -2857,12 +2853,14 @@ void zc_open_github(HWND hwnd, bool is_lite) {
 
 #ifndef ZC_BUILD_LITE
 /* ========================================================================= */
-/* GitHub Account Connection Modal (Full Edition Only)                       */
+/* GitHub Account Connection Modal (Full Edition Only, 100% Clay Layout)     */
 /* ========================================================================= */
 #define ID_GH_BTN_PRIMARY   4051
 #define ID_GH_BTN_SECONDARY 4052
 #define ID_GH_BTN_CLOSE     4053
-#define ID_GH_EDIT_TOKEN    4054
+#define ZC_GH_CARET_TIMER   4059
+#define ZC_GH_CLIENT_W      540
+#define ZC_GH_CLIENT_H      300
 
 typedef enum {
     GH_UI_IDLE = 0,
@@ -2871,6 +2869,15 @@ typedef enum {
     GH_UI_CONNECTED = 3,
     GH_UI_TOKEN_INPUT = 4
 } zc_gh_ui_mode_t;
+
+typedef enum {
+    GH_HIT_NONE = 0,
+    GH_HIT_BTN_PRIMARY = 1,
+    GH_HIT_BTN_SECONDARY = 2,
+    GH_HIT_BTN_CLOSE = 3,
+    GH_HIT_TOKEN_BOX = 4,
+    GH_HIT_TOKEN_PASTE = 5
+} GHHitId;
 
 typedef struct {
     volatile LONG ref_cnt;
@@ -2891,20 +2898,18 @@ typedef struct {
     char pending_token[512];
     char status_line[256];
     char detail_line[512];
-    HWND btn_primary;
-    HWND btn_secondary;
-    HWND btn_close;
-    HWND edit_token;
-    HBRUSH edit_bg_brush;
+    GHHitId hovered_hit;
+    GHHitId pressed_hit;
+    bool tracking_mouse;
+    bool token_focused;
+    bool token_select_all;
+    bool caret_visible;
+    int token_cursor;
 } ZCGHAuthState;
 
 static void gh_state_release(ZCGHAuthState *st) {
     if (!st) return;
     if (InterlockedDecrement(&st->ref_cnt) == 0) {
-        if (st->edit_bg_brush) {
-            DeleteObject(st->edit_bg_brush);
-            st->edit_bg_brush = NULL;
-        }
         DeleteCriticalSection(&st->lock);
         SecureZeroMemory(st, sizeof(*st));
         free(st);
@@ -3167,8 +3172,7 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
         snprintf(st->verification_uri, sizeof(st->verification_uri), "%s", verify_uri);
         snprintf(st->status_line, sizeof(st->status_line), "Waiting for Browser Authorization...");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Code %s has been copied to your clipboard. Enter it at github.com/login/device in your browser.",
-                 user_code);
+                 "Enter the one-time code below at github.com/login/device in your browser (already copied to clipboard).");
         LeaveCriticalSection(&st->lock);
         HWND h = st->hwnd;
         if (h && IsWindow(h)) {
@@ -3266,116 +3270,60 @@ static DWORD WINAPI gh_browser_login_thread(LPVOID lp) {
         return 0;
     }
 
-    /* Browser token generation fallback when no custom OAuthClientId is configured */
+    /* Keep Sign in via Browser strictly separate from Enter Access Token when OAuthClientId is unset */
     if (!st->cancelled && st->worker_id == my_id) {
         EnterCriticalSection(&st->lock);
-        st->mode = GH_UI_TOKEN_INPUT;
-        snprintf(st->verification_uri, sizeof(st->verification_uri),
-                 "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo");
-        snprintf(st->status_line, sizeof(st->status_line), "Enter GitHub Personal Access Token");
+        st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
+        snprintf(st->status_line, sizeof(st->status_line), "Browser OAuth App Not Configured");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "A GitHub token page opened in your browser. Generate a token with 'repo' scope, paste it above (Ctrl+V), then click Verify & Connect.");
+                 "Sign in via Browser uses GitHub OAuth Device Flow, which requires a configured OAuth Client ID "
+                 "(ZC_GITHUB_OAUTH_CLIENT_ID or [GitHubAuth] OAuthClientId in properties/zucomplexconf.inf). "
+                 "Click 'Enter Access Token' or configure an OAuth App once available.");
         LeaveCriticalSection(&st->lock);
-        HWND h = st->hwnd;
-        if (h && IsWindow(h)) {
-            PostMessageA(h, WM_APP_GH_AUTH_EVENT, 2, 0);
-        }
+        gh_post_ui_refresh(st);
     }
 
     gh_state_release(st);
     return 0;
 }
 
-static void gh_sync_buttons(ZCGHAuthState *st) {
-    if (!st || !st->hwnd || !IsWindow(st->hwnd)) return;
+static ZCClayGitHubMode gh_get_clay_mode(ZCGHAuthState *st) {
+    if (!st) return ZC_GH_CLAY_MODE_TEXT;
     EnterCriticalSection(&st->lock);
     zc_gh_ui_mode_t m = st->mode;
     bool has_code = (st->user_code[0] != '\0');
     LeaveCriticalSection(&st->lock);
+    if (m == GH_UI_DEVICE_WAIT && has_code) return ZC_GH_CLAY_MODE_DEVICE_CODE;
+    if (m == GH_UI_TOKEN_INPUT) return ZC_GH_CLAY_MODE_TOKEN_INPUT;
+    return ZC_GH_CLAY_MODE_TEXT;
+}
 
-    bool show_box = ((m == GH_UI_DEVICE_WAIT && has_code) || m == GH_UI_TOKEN_INPUT);
-    ZCClayGitHubConnectLayout clay;
-    if (zc_clay_layout_github_connect(540, show_box, 84, &clay) && clay.dialog_height > 0) {
-        RECT cur_rc = {0};
-        GetClientRect(st->hwnd, &cur_rc);
-        if ((cur_rc.right - cur_rc.left) != clay.dialog_width ||
-            (cur_rc.bottom - cur_rc.top) != clay.dialog_height) {
-            RECT wr = { 0, 0, clay.dialog_width, clay.dialog_height };
-            AdjustWindowRectEx(&wr, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
-            SetWindowPos(st->hwnd, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        if (st->btn_primary && IsWindow(st->btn_primary)) {
-            SetWindowPos(st->btn_primary, NULL, clay.rc_btn_primary.left, clay.rc_btn_primary.top,
-                         clay.rc_btn_primary.right - clay.rc_btn_primary.left,
-                         clay.rc_btn_primary.bottom - clay.rc_btn_primary.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        if (st->btn_secondary && IsWindow(st->btn_secondary)) {
-            SetWindowPos(st->btn_secondary, NULL, clay.rc_btn_secondary.left, clay.rc_btn_secondary.top,
-                         clay.rc_btn_secondary.right - clay.rc_btn_secondary.left,
-                         clay.rc_btn_secondary.bottom - clay.rc_btn_secondary.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        if (st->btn_close && IsWindow(st->btn_close)) {
-            SetWindowPos(st->btn_close, NULL, clay.rc_btn_close.left, clay.rc_btn_close.top,
-                         clay.rc_btn_close.right - clay.rc_btn_close.left,
-                         clay.rc_btn_close.bottom - clay.rc_btn_close.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-        if (st->edit_token && IsWindow(st->edit_token)) {
-            if (m == GH_UI_TOKEN_INPUT) {
-                RECT rc_ed = clay.rc_code_box;
-                InflateRect(&rc_ed, -10, -10);
-                SetWindowPos(st->edit_token, NULL, rc_ed.left, rc_ed.top,
-                             rc_ed.right - rc_ed.left, rc_ed.bottom - rc_ed.top,
-                             SWP_NOZORDER | SWP_SHOWWINDOW);
-                SetFocus(st->edit_token);
-            } else {
-                ShowWindow(st->edit_token, SW_HIDE);
-            }
-        }
-    }
+static void gh_compute_layout(ZCGHAuthState *st, const RECT *client_rc, ZCClayGitHubConnectLayout *out_clay) {
+    int w = (client_rc && client_rc->right > 0) ? client_rc->right : ZC_GH_CLIENT_W;
+    int h = (client_rc && client_rc->bottom > 0) ? client_rc->bottom : ZC_GH_CLIENT_H;
+    zc_clay_layout_github_connect(w, h, gh_get_clay_mode(st), out_clay);
+}
 
-    if (m == GH_UI_IDLE) {
-        SetWindowTextA(st->btn_primary, "Sign in via Browser");
-        SetWindowTextA(st->btn_secondary, "Enter Access Token");
-        SetWindowTextA(st->btn_close, "Close");
-        EnableWindow(st->btn_primary, TRUE);
-        EnableWindow(st->btn_secondary, TRUE);
-        ShowWindow(st->btn_primary, SW_SHOW);
-        ShowWindow(st->btn_secondary, SW_SHOW);
-    } else if (m == GH_UI_DEVICE_WAIT) {
-        SetWindowTextA(st->btn_primary, "Open Browser Login");
-        SetWindowTextA(st->btn_secondary, "Copy Code");
-        SetWindowTextA(st->btn_close, "Cancel");
-        EnableWindow(st->btn_primary, TRUE);
-        EnableWindow(st->btn_secondary, TRUE);
-        ShowWindow(st->btn_primary, SW_SHOW);
-        ShowWindow(st->btn_secondary, SW_SHOW);
-    } else if (m == GH_UI_TOKEN_INPUT) {
-        SetWindowTextA(st->btn_primary, "Verify & Connect");
-        SetWindowTextA(st->btn_secondary, "Open Token Page");
-        SetWindowTextA(st->btn_close, "Cancel");
-        EnableWindow(st->btn_primary, TRUE);
-        EnableWindow(st->btn_secondary, TRUE);
-        ShowWindow(st->btn_primary, SW_SHOW);
-        ShowWindow(st->btn_secondary, SW_SHOW);
-    } else if (m == GH_UI_BUSY) {
-        SetWindowTextA(st->btn_primary, "Working...");
-        SetWindowTextA(st->btn_close, "Cancel");
-        EnableWindow(st->btn_primary, FALSE);
-        EnableWindow(st->btn_secondary, FALSE);
-        ShowWindow(st->btn_primary, SW_SHOW);
-        ShowWindow(st->btn_secondary, SW_SHOW);
+static void gh_sync_ui(ZCGHAuthState *st) {
+    if (!st || !st->hwnd || !IsWindow(st->hwnd)) return;
+    EnterCriticalSection(&st->lock);
+    zc_gh_ui_mode_t m = st->mode;
+    bool in_token = (m == GH_UI_TOKEN_INPUT);
+    st->token_focused = in_token;
+    if (!in_token) {
+        st->token_select_all = false;
     } else {
-        SetWindowTextA(st->btn_primary, "Verify Access");
-        SetWindowTextA(st->btn_secondary, "Disconnect");
-        SetWindowTextA(st->btn_close, "Close");
-        EnableWindow(st->btn_primary, TRUE);
-        EnableWindow(st->btn_secondary, TRUE);
-        ShowWindow(st->btn_primary, SW_SHOW);
-        ShowWindow(st->btn_secondary, SW_SHOW);
+        int plen = (int)strlen(st->pending_token);
+        if (st->token_cursor < 0 || st->token_cursor > plen) st->token_cursor = plen;
+        st->caret_visible = true;
+    }
+    LeaveCriticalSection(&st->lock);
+
+    st->pressed_hit = GH_HIT_NONE;
+    if (in_token) {
+        SetTimer(st->hwnd, ZC_GH_CARET_TIMER, 530, NULL);
+    } else {
+        KillTimer(st->hwnd, ZC_GH_CARET_TIMER);
     }
     InvalidateRect(st->hwnd, NULL, FALSE);
 }
@@ -3391,6 +3339,373 @@ static void gh_launch_worker(ZCGHAuthState *st, LPTHREAD_START_ROUTINE proc) {
     }
 }
 
+static void gh_get_button_labels(
+    zc_gh_ui_mode_t mode,
+    const char **out_pri,
+    const char **out_sec,
+    const char **out_cls,
+    bool *out_pri_dis,
+    bool *out_sec_dis
+) {
+    if (out_pri_dis) *out_pri_dis = false;
+    if (out_sec_dis) *out_sec_dis = false;
+    if (mode == GH_UI_IDLE) {
+        *out_pri = "Sign in via Browser";
+        *out_sec = "Enter Access Token";
+        *out_cls = "Close";
+    } else if (mode == GH_UI_DEVICE_WAIT) {
+        *out_pri = "Open Browser Login";
+        *out_sec = "Copy Code";
+        *out_cls = "Cancel";
+    } else if (mode == GH_UI_TOKEN_INPUT) {
+        *out_pri = "Verify & Connect";
+        *out_sec = "Open Token Page";
+        *out_cls = "Cancel";
+    } else if (mode == GH_UI_BUSY) {
+        *out_pri = "Working...";
+        *out_sec = "Wait...";
+        *out_cls = "Cancel";
+        if (out_pri_dis) *out_pri_dis = true;
+        if (out_sec_dis) *out_sec_dis = true;
+    } else {
+        *out_pri = "Verify Access";
+        *out_sec = "Disconnect";
+        *out_cls = "Close";
+    }
+}
+
+static GHHitId gh_hit_test(ZCGHAuthState *st, const ZCClayGitHubConnectLayout *clay, POINT pt) {
+    if (!st || !clay) return GH_HIT_NONE;
+    EnterCriticalSection(&st->lock);
+    zc_gh_ui_mode_t m = st->mode;
+    LeaveCriticalSection(&st->lock);
+
+    bool busy = (m == GH_UI_BUSY);
+    if (!busy && PtInRect(&clay->rc_btn_primary, pt)) return GH_HIT_BTN_PRIMARY;
+    if (!busy && PtInRect(&clay->rc_btn_secondary, pt)) return GH_HIT_BTN_SECONDARY;
+    if (PtInRect(&clay->rc_btn_close, pt)) return GH_HIT_BTN_CLOSE;
+    if (m == GH_UI_TOKEN_INPUT) {
+        if (PtInRect(&clay->rc_token_paste, pt)) return GH_HIT_TOKEN_PASTE;
+        if (PtInRect(&clay->rc_token_box, pt)) return GH_HIT_TOKEN_BOX;
+    }
+    return GH_HIT_NONE;
+}
+
+static void gh_draw_round_box(HDC hdc, RECT rc, int radius, COLORREF fill_col, COLORREF border_col) {
+    HBRUSH br = CreateSolidBrush(fill_col);
+    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HBRUSH ob = (HBRUSH)SelectObject(hdc, br);
+    HPEN op = (HPEN)SelectObject(hdc, pen);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
+    SelectObject(hdc, ob);
+    SelectObject(hdc, op);
+    DeleteObject(br);
+    DeleteObject(pen);
+}
+
+static void gh_draw_clay_btn(
+    HDC hdc, RECT rc, const char *text,
+    bool is_primary, bool hovered, bool pressed, bool disabled,
+    bool is_dark, const zc_theme_colors_t *th, HFONT hf_bold, HFONT hf_reg
+) {
+    COLORREF bg_col, border_col, txt_col;
+    if (disabled) {
+        bg_col = is_dark ? RGB(30, 34, 42) : RGB(236, 238, 242);
+        border_col = is_dark ? RGB(48, 54, 66) : RGB(210, 215, 224);
+        txt_col = th->text_secondary;
+    } else if (is_primary) {
+        if (pressed) {
+            bg_col = is_dark ? RGB(72, 145, 210) : RGB(18, 70, 140);
+        } else if (hovered) {
+            bg_col = is_dark ? RGB(108, 178, 242) : RGB(32, 104, 194);
+        } else {
+            bg_col = th->text_accent_blue;
+        }
+        border_col = bg_col;
+        txt_col = is_dark ? RGB(12, 15, 20) : RGB(255, 255, 255);
+    } else {
+        if (pressed) {
+            bg_col = th->btn_bg_pressed;
+            border_col = th->text_accent_blue;
+        } else if (hovered) {
+            bg_col = is_dark ? RGB(46, 54, 68) : RGB(234, 240, 248);
+            border_col = th->text_accent_blue;
+        } else {
+            bg_col = th->btn_bg;
+            border_col = th->btn_border;
+        }
+        txt_col = th->btn_text;
+    }
+
+    gh_draw_round_box(hdc, rc, 4, bg_col, border_col);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, txt_col);
+    SelectObject(hdc, is_primary ? hf_bold : hf_reg);
+    RECT rc_t = rc;
+    if (pressed && !disabled) {
+        rc_t.left += 1;
+        rc_t.top += 1;
+    }
+    DrawTextA(hdc, text, -1, &rc_t, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+}
+
+static void gh_draw_token_textbox(
+    HDC hdc, RECT rc, const char *token, int cursor_pos,
+    bool focused, bool hovered, bool caret_on, bool select_all,
+    bool is_dark, const zc_theme_colors_t *th, HFONT hf_mono, HFONT hf_reg
+) {
+    COLORREF bg = is_dark ? RGB(15, 18, 24) : RGB(255, 255, 255);
+    COLORREF bd = focused
+        ? th->text_accent_blue
+        : (hovered ? th->btn_border : (is_dark ? RGB(58, 70, 92) : RGB(185, 196, 214)));
+    gh_draw_round_box(hdc, rc, 4, bg, bd);
+
+    int saved = SaveDC(hdc);
+    IntersectClipRect(hdc, rc.left + 8, rc.top + 2, rc.right - 8, rc.bottom - 2);
+
+    int len = token ? (int)strlen(token) : 0;
+    if (len > 255) len = 255;
+    int cpos = cursor_pos;
+    if (cpos < 0) cpos = 0;
+    if (cpos > len) cpos = len;
+
+    char masked[256];
+    for (int i = 0; i < len; ++i) masked[i] = '*';
+    masked[len] = '\0';
+
+    SelectObject(hdc, hf_mono);
+    SIZE sz_pre = { 0, 0 };
+    if (len > 0 && cpos > 0) {
+        GetTextExtentPoint32A(hdc, masked, cpos, &sz_pre);
+    }
+    int inner_w = (rc.right - rc.left) - 18;
+    int scroll_x = 0;
+    if (focused && sz_pre.cx > inner_w - 2) {
+        scroll_x = sz_pre.cx - (inner_w - 2);
+    }
+
+    if (len > 0 && select_all) {
+        SIZE sz_all = { 0, 0 };
+        GetTextExtentPoint32A(hdc, masked, len, &sz_all);
+        int sel_r = rc.left + 9 - scroll_x + sz_all.cx;
+        if (sel_r > rc.right - 8) sel_r = rc.right - 8;
+        RECT rc_sel = { rc.left + 9 - scroll_x, rc.top + 4, sel_r, rc.bottom - 4 };
+        if (rc_sel.right > rc_sel.left) {
+            HBRUSH sel_br = CreateSolidBrush(is_dark ? RGB(38, 79, 120) : RGB(196, 224, 252));
+            FillRect(hdc, &rc_sel, sel_br);
+            DeleteObject(sel_br);
+        }
+    }
+
+    RECT rt = { rc.left + 9 - scroll_x, rc.top, rc.right + 400, rc.bottom };
+    SetBkMode(hdc, TRANSPARENT);
+    if (len > 0) {
+        SetTextColor(hdc, th->text_primary);
+        DrawTextA(hdc, masked, -1, &rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    } else {
+        SelectObject(hdc, hf_reg);
+        SetTextColor(hdc, th->text_dim);
+        DrawTextA(hdc, "Paste token (Ctrl+V or click Paste)...", -1, &rt,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
+    if (focused && caret_on && !select_all) {
+        int cx = rc.left + 9 - scroll_x + sz_pre.cx;
+        HPEN cp = CreatePen(PS_SOLID, 2, th->text_accent_blue);
+        HPEN op = (HPEN)SelectObject(hdc, cp);
+        MoveToEx(hdc, cx, rc.top + 5, NULL);
+        LineTo(hdc, cx, rc.bottom - 5);
+        SelectObject(hdc, op);
+        DeleteObject(cp);
+    }
+    RestoreDC(hdc, saved);
+}
+
+static void gh_paste_token_from_clipboard(ZCGHAuthState *st, HWND hwnd) {
+    if (!st || !OpenClipboard(hwnd)) return;
+    HANDLE hData = GetClipboardData(CF_TEXT);
+    if (hData) {
+        const char *clip = (const char*)GlobalLock(hData);
+        if (clip) {
+            char clean[512] = {0};
+            snprintf(clean, sizeof(clean), "%s", clip);
+            GlobalUnlock(hData);
+
+            char *start = clean;
+            while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') start++;
+            size_t clen = strlen(start);
+            while (clen > 0 && (start[clen - 1] == ' ' || start[clen - 1] == '\t' ||
+                                start[clen - 1] == '\r' || start[clen - 1] == '\n')) {
+                start[--clen] = '\0';
+            }
+
+            if (clen > 0) {
+                EnterCriticalSection(&st->lock);
+                int max_len = (int)sizeof(st->pending_token) - 1;
+                if (st->token_select_all) {
+                    st->pending_token[0] = '\0';
+                    st->token_cursor = 0;
+                    st->token_select_all = false;
+                }
+                int cur_len = (int)strlen(st->pending_token);
+                if (st->token_cursor < 0) st->token_cursor = 0;
+                if (st->token_cursor > cur_len) st->token_cursor = cur_len;
+                int avail = max_len - cur_len;
+                int add = (int)clen;
+                if (add > avail) add = avail;
+                if (add > 0) {
+                    memmove(st->pending_token + st->token_cursor + add,
+                            st->pending_token + st->token_cursor,
+                            (size_t)(cur_len - st->token_cursor + 1));
+                    memcpy(st->pending_token + st->token_cursor, start, (size_t)add);
+                    st->token_cursor += add;
+                }
+                st->token_focused = true;
+                st->caret_visible = true;
+                LeaveCriticalSection(&st->lock);
+            }
+            SecureZeroMemory(clean, sizeof(clean));
+        }
+    }
+    CloseClipboard();
+    if (hwnd && IsWindow(hwnd)) InvalidateRect(hwnd, NULL, FALSE);
+}
+
+static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
+    if (!st) return;
+    EnterCriticalSection(&st->lock);
+    zc_gh_ui_mode_t m = st->mode;
+    char uri[128] = {0};
+    snprintf(uri, sizeof(uri), "%s", st->verification_uri);
+    if (m == GH_UI_IDLE) {
+        st->mode = GH_UI_BUSY;
+        snprintf(st->status_line, sizeof(st->status_line), "Starting GitHub Browser Sign-In...");
+        snprintf(st->detail_line, sizeof(st->detail_line), "Checking GitHub OAuth Device Flow configuration...");
+        LeaveCriticalSection(&st->lock);
+        gh_sync_ui(st);
+        gh_launch_worker(st, gh_browser_login_thread);
+    } else if (m == GH_UI_DEVICE_WAIT) {
+        LeaveCriticalSection(&st->lock);
+        if (uri[0]) ShellExecuteA(hwnd, "open", uri, NULL, NULL, SW_SHOWNORMAL);
+    } else if (m == GH_UI_TOKEN_INPUT) {
+        char tok_buf[512] = {0};
+        snprintf(tok_buf, sizeof(tok_buf), "%s", st->pending_token);
+        char *start = tok_buf;
+        while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') start++;
+        size_t slen = strlen(start);
+        while (slen > 0 && (start[slen - 1] == ' ' || start[slen - 1] == '\t' ||
+                            start[slen - 1] == '\r' || start[slen - 1] == '\n')) {
+            start[--slen] = '\0';
+        }
+        if (!start[0]) {
+            snprintf(st->status_line, sizeof(st->status_line), "Token Required");
+            snprintf(st->detail_line, sizeof(st->detail_line),
+                     "Paste a GitHub Personal Access Token into the field below before clicking Verify & Connect.");
+            LeaveCriticalSection(&st->lock);
+            gh_sync_ui(st);
+        } else {
+            snprintf(st->pending_token, sizeof(st->pending_token), "%s", start);
+            st->token_cursor = (int)strlen(st->pending_token);
+            st->token_select_all = false;
+            st->mode = GH_UI_BUSY;
+            snprintf(st->status_line, sizeof(st->status_line), "Verifying GitHub Token...");
+            snprintf(st->detail_line, sizeof(st->detail_line),
+                     "Authenticating account and checking private ZuCompleluxe repository access...");
+            LeaveCriticalSection(&st->lock);
+            gh_sync_ui(st);
+            gh_launch_worker(st, gh_verify_manual_token_thread);
+        }
+        SecureZeroMemory(tok_buf, sizeof(tok_buf));
+    } else if (m == GH_UI_CONNECTED) {
+        st->mode = GH_UI_BUSY;
+        snprintf(st->status_line, sizeof(st->status_line), "Verifying Repository Access...");
+        snprintf(st->detail_line, sizeof(st->detail_line), "Checking private ZuCompleluxe repository access...");
+        LeaveCriticalSection(&st->lock);
+        gh_sync_ui(st);
+        gh_launch_worker(st, gh_verify_existing_thread);
+    } else {
+        LeaveCriticalSection(&st->lock);
+    }
+}
+
+static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
+    if (!st) return;
+    EnterCriticalSection(&st->lock);
+    zc_gh_ui_mode_t m = st->mode;
+    char code[32] = {0}, uri[128] = {0};
+    snprintf(code, sizeof(code), "%s", st->user_code);
+    snprintf(uri, sizeof(uri), "%s", st->verification_uri);
+    if (m == GH_UI_IDLE) {
+        st->mode = GH_UI_TOKEN_INPUT;
+        SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+        st->token_cursor = 0;
+        st->token_select_all = false;
+        snprintf(st->status_line, sizeof(st->status_line), "Enter GitHub Personal Access Token");
+        snprintf(st->detail_line, sizeof(st->detail_line),
+                 "Click 'Open Token Page' to generate a token with repo access, paste it below, and click 'Verify & Connect'.");
+        LeaveCriticalSection(&st->lock);
+        gh_sync_ui(st);
+    } else if (m == GH_UI_DEVICE_WAIT) {
+        LeaveCriticalSection(&st->lock);
+        gh_copy_to_clipboard(hwnd, code);
+    } else if (m == GH_UI_TOKEN_INPUT) {
+        LeaveCriticalSection(&st->lock);
+        ShellExecuteA(hwnd, "open",
+                      uri[0] ? uri : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo",
+                      NULL, NULL, SW_SHOWNORMAL);
+    } else if (m == GH_UI_CONNECTED) {
+        zc_config_clear_github_session();
+        st->authenticated = false;
+        st->session_changed = false;
+        st->repo_checked = false;
+        st->repo_accessible = false;
+        st->username[0] = '\0';
+        st->mode = GH_UI_IDLE;
+        snprintf(st->status_line, sizeof(st->status_line), "Not connected");
+        snprintf(st->detail_line, sizeof(st->detail_line),
+                 "Cached GitHub session removed. Full updates require an authorized beta-tester account.");
+        LeaveCriticalSection(&st->lock);
+        if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+            zc_update_menu_checks(g_ui_state.hwnd);
+        }
+        gh_sync_ui(st);
+    } else {
+        LeaveCriticalSection(&st->lock);
+    }
+}
+
+static void gh_trigger_close(ZCGHAuthState *st, HWND hwnd) {
+    if (!st) {
+        DestroyWindow(hwnd);
+        return;
+    }
+    EnterCriticalSection(&st->lock);
+    zc_gh_ui_mode_t m = st->mode;
+    if (m == GH_UI_DEVICE_WAIT || m == GH_UI_BUSY || m == GH_UI_TOKEN_INPUT) {
+        InterlockedIncrement(&st->worker_id);
+        SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+        st->token_cursor = 0;
+        st->token_select_all = false;
+        st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
+        if (!st->authenticated) {
+            snprintf(st->status_line, sizeof(st->status_line), "Not connected");
+            snprintf(st->detail_line, sizeof(st->detail_line),
+                     "Choose Sign in via Browser or Enter Access Token to connect.");
+        } else {
+            snprintf(st->status_line, sizeof(st->status_line), "Connected as @%s", st->username);
+            snprintf(st->detail_line, sizeof(st->detail_line),
+                     "Session is saved in Windows Credential Manager. Click 'Verify Access' to confirm private repository permissions.");
+        }
+        LeaveCriticalSection(&st->lock);
+        gh_sync_ui(st);
+        return;
+    }
+    LeaveCriticalSection(&st->lock);
+    st->is_done = true;
+    DestroyWindow(hwnd);
+}
+
 static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     ZCGHAuthState *st = (ZCGHAuthState*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
     const zc_theme_colors_t *th = zc_get_theme();
@@ -3403,41 +3718,238 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)st);
             if (!st) return 0;
             st->hwnd = hwnd;
-            st->edit_bg_brush = CreateSolidBrush(is_dark ? RGB(36, 44, 60) : RGB(235, 242, 252));
-
-            HINSTANCE hinst = cs->hInstance;
-            st->edit_token = CreateWindowA("EDIT", "",
-                                           WS_CHILD | ES_AUTOHSCROLL | ES_PASSWORD | WS_TABSTOP,
-                                           0, 0, 200, 20, hwnd, (HMENU)(UINT_PTR)ID_GH_EDIT_TOKEN, hinst, NULL);
-            if (st->edit_token) {
-                SendMessageA(st->edit_token, EM_SETLIMITTEXT, 255, 0);
-                SendMessageA(st->edit_token, WM_SETFONT,
-                             (WPARAM)(g_ui_state.font_mono_regular ? g_ui_state.font_mono_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT)),
-                             FALSE);
-                ShowWindow(st->edit_token, SW_HIDE);
-            }
-            st->btn_primary = CreateWindowA("BUTTON", "Sign in via Browser",
-                                            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                            0, 0, 178, 30, hwnd, (HMENU)(UINT_PTR)ID_GH_BTN_PRIMARY, hinst, NULL);
-            st->btn_secondary = CreateWindowA("BUTTON", "Enter Access Token",
-                                              WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                              0, 0, 178, 30, hwnd, (HMENU)(UINT_PTR)ID_GH_BTN_SECONDARY, hinst, NULL);
-            st->btn_close = CreateWindowA("BUTTON", "Close",
-                                          WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                          0, 0, 96, 30, hwnd, (HMENU)(UINT_PTR)ID_GH_BTN_CLOSE, hinst, NULL);
-            gh_sync_buttons(st);
+            gh_sync_ui(st);
             return 0;
         }
 
-        case WM_CTLCOLOREDIT: {
-            if (st && (HWND)lParam == st->edit_token) {
-                HDC ehdc = (HDC)wParam;
-                SetTextColor(ehdc, th->text_primary);
-                SetBkColor(ehdc, is_dark ? RGB(36, 44, 60) : RGB(235, 242, 252));
-                if (!st->edit_bg_brush) {
-                    st->edit_bg_brush = CreateSolidBrush(is_dark ? RGB(36, 44, 60) : RGB(235, 242, 252));
+        case WM_SETCURSOR: {
+            if (st && LOWORD(lParam) == HTCLIENT) {
+                POINT pt;
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                ZCClayGitHubConnectLayout clay;
+                gh_compute_layout(st, &rc, &clay);
+                GHHitId hid = gh_hit_test(st, &clay, pt);
+                SetCursor(LoadCursor(NULL, (hid == GH_HIT_TOKEN_BOX) ? IDC_IBEAM : IDC_ARROW));
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_TIMER: {
+            if (st && wParam == ZC_GH_CARET_TIMER) {
+                EnterCriticalSection(&st->lock);
+                bool active = (st->mode == GH_UI_TOKEN_INPUT && st->token_focused);
+                if (active) st->caret_visible = !st->caret_visible;
+                LeaveCriticalSection(&st->lock);
+                if (active) InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_MOUSEMOVE: {
+            if (!st) break;
+            if (!st->tracking_mouse) {
+                TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tme);
+                st->tracking_mouse = true;
+            }
+            POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            ZCClayGitHubConnectLayout clay;
+            gh_compute_layout(st, &rc, &clay);
+            GHHitId h = gh_hit_test(st, &clay, pt);
+            if (h != st->hovered_hit) {
+                st->hovered_hit = h;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+
+        case WM_MOUSELEAVE: {
+            if (!st) break;
+            st->tracking_mouse = false;
+            if (st->hovered_hit != GH_HIT_NONE) {
+                st->hovered_hit = GH_HIT_NONE;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+
+        case WM_LBUTTONDOWN: {
+            if (!st) break;
+            SetFocus(hwnd);
+            POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            ZCClayGitHubConnectLayout clay;
+            gh_compute_layout(st, &rc, &clay);
+            GHHitId h = gh_hit_test(st, &clay, pt);
+            if (h == GH_HIT_TOKEN_BOX) {
+                EnterCriticalSection(&st->lock);
+                st->token_focused = true;
+                st->token_select_all = false;
+                st->token_cursor = (int)strlen(st->pending_token);
+                st->caret_visible = true;
+                LeaveCriticalSection(&st->lock);
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            st->pressed_hit = h;
+            if (h != GH_HIT_NONE) SetCapture(hwnd);
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            if (!st) break;
+            GHHitId was_pressed = st->pressed_hit;
+            st->pressed_hit = GH_HIT_NONE;
+            if (GetCapture() == hwnd) ReleaseCapture();
+            if (was_pressed == GH_HIT_NONE) return 0;
+
+            POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            ZCClayGitHubConnectLayout clay;
+            gh_compute_layout(st, &rc, &clay);
+            GHHitId h = gh_hit_test(st, &clay, pt);
+            if (h != was_pressed) {
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+
+            if (h == GH_HIT_BTN_PRIMARY) {
+                gh_trigger_primary(st, hwnd);
+            } else if (h == GH_HIT_BTN_SECONDARY) {
+                gh_trigger_secondary(st, hwnd);
+            } else if (h == GH_HIT_BTN_CLOSE) {
+                gh_trigger_close(st, hwnd);
+            } else if (h == GH_HIT_TOKEN_PASTE) {
+                gh_paste_token_from_clipboard(st, hwnd);
+            }
+            return 0;
+        }
+
+        case WM_KEYDOWN: {
+            if (!st) break;
+            if (wParam == VK_ESCAPE) {
+                gh_trigger_close(st, hwnd);
+                return 0;
+            }
+            EnterCriticalSection(&st->lock);
+            zc_gh_ui_mode_t m = st->mode;
+            LeaveCriticalSection(&st->lock);
+            if (m != GH_UI_TOKEN_INPUT) break;
+
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            if ((ctrl && wParam == 'V') || (shift && wParam == VK_INSERT)) {
+                gh_paste_token_from_clipboard(st, hwnd);
+                return 0;
+            }
+
+            EnterCriticalSection(&st->lock);
+            int len = (int)strlen(st->pending_token);
+            if (st->token_cursor < 0) st->token_cursor = 0;
+            if (st->token_cursor > len) st->token_cursor = len;
+            bool redraw = true;
+            if (ctrl && wParam == 'A') {
+                st->token_select_all = (len > 0);
+                st->token_cursor = len;
+            } else if (wParam == VK_LEFT) {
+                st->token_select_all = false;
+                if (st->token_cursor > 0) st->token_cursor--;
+            } else if (wParam == VK_RIGHT) {
+                st->token_select_all = false;
+                if (st->token_cursor < len) st->token_cursor++;
+            } else if (wParam == VK_HOME) {
+                st->token_select_all = false;
+                st->token_cursor = 0;
+            } else if (wParam == VK_END) {
+                st->token_select_all = false;
+                st->token_cursor = len;
+            } else if (wParam == VK_DELETE) {
+                if (st->token_select_all) {
+                    SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+                    st->token_cursor = 0;
+                    st->token_select_all = false;
+                } else if (st->token_cursor < len) {
+                    memmove(st->pending_token + st->token_cursor,
+                            st->pending_token + st->token_cursor + 1,
+                            (size_t)(len - st->token_cursor));
                 }
-                return (LRESULT)st->edit_bg_brush;
+            } else {
+                redraw = false;
+            }
+            if (redraw) {
+                st->token_focused = true;
+                st->caret_visible = true;
+            }
+            LeaveCriticalSection(&st->lock);
+            if (redraw) InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
+
+        case WM_CHAR: {
+            if (!st) break;
+            EnterCriticalSection(&st->lock);
+            zc_gh_ui_mode_t m = st->mode;
+            LeaveCriticalSection(&st->lock);
+            if (m != GH_UI_TOKEN_INPUT) break;
+
+            unsigned int ch = (unsigned int)wParam;
+            if (ch == '\r' || ch == '\n') {
+                gh_trigger_primary(st, hwnd);
+                return 0;
+            }
+            if (ch == 0x1B || ch < 32) {
+                if (ch == '\b') {
+                    EnterCriticalSection(&st->lock);
+                    int len = (int)strlen(st->pending_token);
+                    if (st->token_select_all) {
+                        SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+                        st->token_cursor = 0;
+                        st->token_select_all = false;
+                    } else if (st->token_cursor > 0 && st->token_cursor <= len) {
+                        memmove(st->pending_token + st->token_cursor - 1,
+                                st->pending_token + st->token_cursor,
+                                (size_t)(len - st->token_cursor + 1));
+                        st->token_cursor--;
+                    }
+                    st->token_focused = true;
+                    st->caret_visible = true;
+                    LeaveCriticalSection(&st->lock);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+                return 0;
+            }
+            if (ch >= 32 && ch <= 126) {
+                EnterCriticalSection(&st->lock);
+                if (st->token_select_all) {
+                    SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+                    st->token_cursor = 0;
+                    st->token_select_all = false;
+                }
+                int len = (int)strlen(st->pending_token);
+                int max_len = (int)sizeof(st->pending_token) - 1;
+                if (len < max_len) {
+                    if (st->token_cursor < 0) st->token_cursor = 0;
+                    if (st->token_cursor > len) st->token_cursor = len;
+                    memmove(st->pending_token + st->token_cursor + 1,
+                            st->pending_token + st->token_cursor,
+                            (size_t)(len - st->token_cursor + 1));
+                    st->pending_token[st->token_cursor++] = (char)ch;
+                }
+                st->token_focused = true;
+                st->caret_visible = true;
+                LeaveCriticalSection(&st->lock);
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
             }
             break;
         }
@@ -3452,17 +3964,11 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 LeaveCriticalSection(&st->lock);
                 gh_copy_to_clipboard(hwnd, code);
                 if (uri[0]) ShellExecuteA(hwnd, "open", uri, NULL, NULL, SW_SHOWNORMAL);
-            } else if (wParam == 2) {
-                char uri[128] = {0};
-                EnterCriticalSection(&st->lock);
-                snprintf(uri, sizeof(uri), "%s", st->verification_uri);
-                LeaveCriticalSection(&st->lock);
-                if (uri[0]) ShellExecuteA(hwnd, "open", uri, NULL, NULL, SW_SHOWNORMAL);
             }
             if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
                 zc_update_menu_checks(g_ui_state.hwnd);
             }
-            gh_sync_buttons(st);
+            gh_sync_ui(st);
             return 0;
         }
 
@@ -3487,77 +3993,128 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             char status_buf[256] = {0};
             char detail_buf[512] = {0};
             char ucode_buf[32] = {0};
+            char tok_buf[512] = {0};
             zc_gh_ui_mode_t mode = GH_UI_IDLE;
             bool repo_checked = false, repo_ok = false, authed = false;
+            bool tok_focused = false, tok_sel_all = false, caret_vis = false;
+            int tok_cursor = 0;
             if (st) {
                 EnterCriticalSection(&st->lock);
                 mode = st->mode;
                 authed = st->authenticated;
                 repo_checked = st->repo_checked;
                 repo_ok = st->repo_accessible;
+                tok_focused = st->token_focused;
+                tok_sel_all = st->token_select_all;
+                caret_vis = st->caret_visible;
+                tok_cursor = st->token_cursor;
                 snprintf(status_buf, sizeof(status_buf), "%s", st->status_line);
                 snprintf(detail_buf, sizeof(detail_buf), "%s", st->detail_line);
                 snprintf(ucode_buf, sizeof(ucode_buf), "%s", st->user_code);
+                snprintf(tok_buf, sizeof(tok_buf), "%s", st->pending_token);
                 LeaveCriticalSection(&st->lock);
             }
 
-            bool show_code = (mode == GH_UI_DEVICE_WAIT && ucode_buf[0]);
-            bool show_box = (show_code || mode == GH_UI_TOKEN_INPUT);
+            ZCClayGitHubMode clay_mode = ZC_GH_CLAY_MODE_TEXT;
+            if (mode == GH_UI_DEVICE_WAIT && ucode_buf[0]) {
+                clay_mode = ZC_GH_CLAY_MODE_DEVICE_CODE;
+            } else if (mode == GH_UI_TOKEN_INPUT) {
+                clay_mode = ZC_GH_CLAY_MODE_TOKEN_INPUT;
+            }
+
             ZCClayGitHubConnectLayout clay;
-            zc_clay_layout_github_connect(rc.right > 0 ? rc.right : 540, show_box, 84, &clay);
+            zc_clay_layout_github_connect(
+                rc.right > 0 ? rc.right : ZC_GH_CLIENT_W,
+                rc.bottom > 0 ? rc.bottom : ZC_GH_CLIENT_H,
+                clay_mode, &clay
+            );
+
+            HFONT hf_title = g_ui_state.font_title_bold ? g_ui_state.font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT hf_bold = g_ui_state.font_primary_bold ? g_ui_state.font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT hf_reg = g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT hf_mono = g_ui_state.font_mono_regular ? g_ui_state.font_mono_regular : hf_reg;
 
             SetTextColor(mem_dc, th->text_accent_blue);
-            SelectObject(mem_dc, g_ui_state.font_title_bold ? g_ui_state.font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            SelectObject(mem_dc, hf_title);
             DrawTextA(mem_dc, "Connect to GitHub", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             SetTextColor(mem_dc, th->text_secondary);
-            SelectObject(mem_dc, g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            SelectObject(mem_dc, hf_reg);
             DrawTextA(mem_dc, "Save a GitHub login session for Full beta-tester updates.",
                       -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             COLORREF card_bg = is_dark ? RGB(26, 32, 44) : RGB(255, 255, 255);
             COLORREF card_border = is_dark ? RGB(48, 58, 78) : RGB(212, 220, 232);
-            HBRUSH c_br = CreateSolidBrush(card_bg);
-            HPEN c_pen = CreatePen(PS_SOLID, 1, card_border);
-            HBRUSH old_c_br = (HBRUSH)SelectObject(mem_dc, c_br);
-            HPEN old_c_pen = (HPEN)SelectObject(mem_dc, c_pen);
-            RoundRect(mem_dc, clay.rc_card.left, clay.rc_card.top, clay.rc_card.right, clay.rc_card.bottom, 8, 8);
-            SelectObject(mem_dc, old_c_pen);
-            SelectObject(mem_dc, old_c_br);
-            DeleteObject(c_pen);
-            DeleteObject(c_br);
+            gh_draw_round_box(mem_dc, clay.rc_card, 8, card_bg, card_border);
 
             COLORREF hdr_col = th->text_primary;
             if (mode == GH_UI_CONNECTED && authed) {
                 hdr_col = (!repo_checked || repo_ok) ? th->text_accent_green : RGB(230, 165, 50);
             }
             SetTextColor(mem_dc, hdr_col);
-            SelectObject(mem_dc, g_ui_state.font_primary_bold ? g_ui_state.font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            SelectObject(mem_dc, hf_bold);
             DrawTextA(mem_dc, status_buf, -1, &clay.rc_status, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-            if (show_box) {
-                COLORREF box_col = is_dark ? RGB(36, 44, 60) : RGB(235, 242, 252);
-                COLORREF box_bdr = (mode == GH_UI_TOKEN_INPUT) ? th->text_accent_blue : card_border;
-                HBRUSH code_br = CreateSolidBrush(box_col);
-                HPEN code_pen = CreatePen(PS_SOLID, 1, box_bdr);
-                HBRUSH old_b = (HBRUSH)SelectObject(mem_dc, code_br);
-                HPEN old_p = (HPEN)SelectObject(mem_dc, code_pen);
-                RoundRect(mem_dc, clay.rc_code_box.left, clay.rc_code_box.top, clay.rc_code_box.right, clay.rc_code_box.bottom, 6, 6);
-                SelectObject(mem_dc, old_p);
-                SelectObject(mem_dc, old_b);
-                DeleteObject(code_pen);
-                DeleteObject(code_br);
-                if (show_code) {
-                    SetTextColor(mem_dc, th->text_accent_blue);
-                    SelectObject(mem_dc, g_ui_state.font_title_bold ? g_ui_state.font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-                    DrawTextA(mem_dc, ucode_buf, -1, &clay.rc_code_box, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
-                }
-            }
-
             SetTextColor(mem_dc, th->text_secondary);
-            SelectObject(mem_dc, g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            SelectObject(mem_dc, hf_reg);
             DrawTextA(mem_dc, detail_buf, -1, &clay.rc_detail, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
+            if (clay_mode == ZC_GH_CLAY_MODE_DEVICE_CODE) {
+                SetTextColor(mem_dc, th->text_secondary);
+                SelectObject(mem_dc, hf_reg);
+                DrawTextA(mem_dc, "Code:", -1, &clay.rc_code_lbl, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                COLORREF box_col = is_dark ? RGB(36, 44, 60) : RGB(235, 242, 252);
+                gh_draw_round_box(mem_dc, clay.rc_code_box, 6, box_col, card_border);
+                SetTextColor(mem_dc, th->text_accent_blue);
+                SelectObject(mem_dc, hf_title);
+                DrawTextA(mem_dc, ucode_buf, -1, &clay.rc_code_box, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+            } else if (clay_mode == ZC_GH_CLAY_MODE_TOKEN_INPUT) {
+                SetTextColor(mem_dc, th->text_secondary);
+                SelectObject(mem_dc, hf_reg);
+                DrawTextA(mem_dc, "Token:", -1, &clay.rc_token_lbl, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                gh_draw_token_textbox(
+                    mem_dc, clay.rc_token_box, tok_buf, tok_cursor,
+                    tok_focused, (st && st->hovered_hit == GH_HIT_TOKEN_BOX),
+                    caret_vis, tok_sel_all, is_dark, th, hf_mono, hf_reg
+                );
+                gh_draw_clay_btn(
+                    mem_dc, clay.rc_token_paste, "Paste",
+                    false,
+                    st && st->hovered_hit == GH_HIT_TOKEN_PASTE,
+                    st && st->pressed_hit == GH_HIT_TOKEN_PASTE,
+                    false, is_dark, th, hf_bold, hf_reg
+                );
+            }
+
+            const char *lbl_pri = NULL, *lbl_sec = NULL, *lbl_cls = NULL;
+            bool pri_dis = false, sec_dis = false;
+            gh_get_button_labels(mode, &lbl_pri, &lbl_sec, &lbl_cls, &pri_dis, &sec_dis);
+
+            gh_draw_clay_btn(
+                mem_dc, clay.rc_btn_primary, lbl_pri,
+                true,
+                st && st->hovered_hit == GH_HIT_BTN_PRIMARY,
+                st && st->pressed_hit == GH_HIT_BTN_PRIMARY,
+                pri_dis, is_dark, th, hf_bold, hf_reg
+            );
+            gh_draw_clay_btn(
+                mem_dc, clay.rc_btn_secondary, lbl_sec,
+                false,
+                st && st->hovered_hit == GH_HIT_BTN_SECONDARY,
+                st && st->pressed_hit == GH_HIT_BTN_SECONDARY,
+                sec_dis, is_dark, th, hf_bold, hf_reg
+            );
+            gh_draw_clay_btn(
+                mem_dc, clay.rc_btn_close, lbl_cls,
+                false,
+                st && st->hovered_hit == GH_HIT_BTN_CLOSE,
+                st && st->pressed_hit == GH_HIT_BTN_CLOSE,
+                false, is_dark, th, hf_bold, hf_reg
+            );
+
+            SecureZeroMemory(tok_buf, sizeof(tok_buf));
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
             DeleteObject(mem_bm);
@@ -3566,170 +4123,17 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             return 0;
         }
 
-        case WM_DRAWITEM: {
-            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-            if (dis->CtlType == ODT_BUTTON) {
-                bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
-                bool is_disabled = (dis->itemState & ODS_DISABLED) != 0;
-                bool is_primary = (dis->CtlID == ID_GH_BTN_PRIMARY);
-                COLORREF bg_col, border_col, txt_col;
-                if (is_primary && !is_disabled) {
-                    bg_col = is_pressed ? (is_dark ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue;
-                    border_col = bg_col;
-                    txt_col = is_dark ? RGB(12, 15, 20) : RGB(255, 255, 255);
-                } else {
-                    bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
-                    border_col = th->btn_border;
-                    txt_col = is_disabled ? th->text_secondary : th->btn_text;
-                }
-
-                HBRUSH bg_brush = CreateSolidBrush(bg_col);
-                FillRect(dis->hDC, &dis->rcItem, bg_brush);
-                DeleteObject(bg_brush);
-
-                HPEN pen = CreatePen(PS_SOLID, 1, border_col);
-                HPEN old_pen = (HPEN)SelectObject(dis->hDC, pen);
-                SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
-                RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 4, 4);
-                SelectObject(dis->hDC, old_pen);
-                DeleteObject(pen);
-
-                char text[64] = {0};
-                GetWindowTextA(dis->hwndItem, text, sizeof(text));
-                SetBkMode(dis->hDC, TRANSPARENT);
-                SetTextColor(dis->hDC, txt_col);
-                SelectObject(dis->hDC, (is_primary && g_ui_state.font_primary_bold) ? g_ui_state.font_primary_bold :
-                             (g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT)));
-
-                RECT rc_t = dis->rcItem;
-                if (is_pressed) { rc_t.left += 1; rc_t.top += 1; }
-                DrawTextA(dis->hDC, text, -1, &rc_t, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
-                return TRUE;
-            }
-            break;
-        }
-
         case WM_COMMAND: {
             if (!st) break;
             int cmd = LOWORD(wParam);
             if (cmd == ID_GH_BTN_PRIMARY) {
-                EnterCriticalSection(&st->lock);
-                zc_gh_ui_mode_t m = st->mode;
-                char uri[128] = {0};
-                snprintf(uri, sizeof(uri), "%s", st->verification_uri);
-                if (m == GH_UI_IDLE) {
-                    st->mode = GH_UI_BUSY;
-                    snprintf(st->status_line, sizeof(st->status_line), "Starting GitHub Browser Sign-In...");
-                    snprintf(st->detail_line, sizeof(st->detail_line), "Launching GitHub browser authorization...");
-                    LeaveCriticalSection(&st->lock);
-                    gh_sync_buttons(st);
-                    gh_launch_worker(st, gh_browser_login_thread);
-                } else if (m == GH_UI_DEVICE_WAIT) {
-                    LeaveCriticalSection(&st->lock);
-                    if (uri[0]) ShellExecuteA(hwnd, "open", uri, NULL, NULL, SW_SHOWNORMAL);
-                } else if (m == GH_UI_TOKEN_INPUT) {
-                    char tok_buf[512] = {0};
-                    if (st->edit_token && IsWindow(st->edit_token)) {
-                        GetWindowTextA(st->edit_token, tok_buf, sizeof(tok_buf));
-                    }
-                    char *start = tok_buf;
-                    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') start++;
-                    size_t slen = strlen(start);
-                    while (slen > 0 && (start[slen - 1] == ' ' || start[slen - 1] == '\t' ||
-                                        start[slen - 1] == '\r' || start[slen - 1] == '\n')) {
-                        start[--slen] = '\0';
-                    }
-                    if (!start[0]) {
-                        snprintf(st->status_line, sizeof(st->status_line), "Token Required");
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Paste a valid GitHub Personal Access Token above before clicking Verify & Connect.");
-                        LeaveCriticalSection(&st->lock);
-                        gh_sync_buttons(st);
-                    } else {
-                        snprintf(st->pending_token, sizeof(st->pending_token), "%s", start);
-                        st->mode = GH_UI_BUSY;
-                        snprintf(st->status_line, sizeof(st->status_line), "Verifying GitHub Token...");
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Authenticating account and checking private ZuCompleluxe repository access...");
-                        LeaveCriticalSection(&st->lock);
-                        gh_sync_buttons(st);
-                        gh_launch_worker(st, gh_verify_manual_token_thread);
-                    }
-                    SecureZeroMemory(tok_buf, sizeof(tok_buf));
-                } else if (m == GH_UI_CONNECTED) {
-                    st->mode = GH_UI_BUSY;
-                    snprintf(st->status_line, sizeof(st->status_line), "Verifying Repository Access...");
-                    snprintf(st->detail_line, sizeof(st->detail_line), "Checking private ZuCompleluxe repository access...");
-                    LeaveCriticalSection(&st->lock);
-                    gh_sync_buttons(st);
-                    gh_launch_worker(st, gh_verify_existing_thread);
-                } else {
-                    LeaveCriticalSection(&st->lock);
-                }
+                gh_trigger_primary(st, hwnd);
                 return 0;
             } else if (cmd == ID_GH_BTN_SECONDARY) {
-                EnterCriticalSection(&st->lock);
-                zc_gh_ui_mode_t m = st->mode;
-                char code[32] = {0}, uri[128] = {0};
-                snprintf(code, sizeof(code), "%s", st->user_code);
-                snprintf(uri, sizeof(uri), "%s", st->verification_uri);
-                if (m == GH_UI_IDLE) {
-                    st->mode = GH_UI_TOKEN_INPUT;
-                    snprintf(st->status_line, sizeof(st->status_line), "Enter GitHub Personal Access Token");
-                    snprintf(st->detail_line, sizeof(st->detail_line),
-                             "Click 'Open Token Page' to generate a token with repo access, paste it below, and click 'Verify & Connect'.");
-                    if (st->edit_token && IsWindow(st->edit_token)) {
-                        SetWindowTextA(st->edit_token, "");
-                    }
-                    LeaveCriticalSection(&st->lock);
-                    gh_sync_buttons(st);
-                } else if (m == GH_UI_DEVICE_WAIT) {
-                    LeaveCriticalSection(&st->lock);
-                    gh_copy_to_clipboard(hwnd, code);
-                } else if (m == GH_UI_TOKEN_INPUT) {
-                    LeaveCriticalSection(&st->lock);
-                    ShellExecuteA(hwnd, "open",
-                                  uri[0] ? uri : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo",
-                                  NULL, NULL, SW_SHOWNORMAL);
-                } else if (m == GH_UI_CONNECTED) {
-                    zc_config_clear_github_session();
-                    st->authenticated = false;
-                    st->session_changed = false;
-                    st->repo_checked = false;
-                    st->repo_accessible = false;
-                    st->username[0] = '\0';
-                    st->mode = GH_UI_IDLE;
-                    snprintf(st->status_line, sizeof(st->status_line), "Not connected");
-                    snprintf(st->detail_line, sizeof(st->detail_line),
-                             "Cached GitHub session removed. Full updates require an authorized beta-tester account.");
-                    LeaveCriticalSection(&st->lock);
-                    if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
-                        zc_update_menu_checks(g_ui_state.hwnd);
-                    }
-                    gh_sync_buttons(st);
-                } else {
-                    LeaveCriticalSection(&st->lock);
-                }
+                gh_trigger_secondary(st, hwnd);
                 return 0;
             } else if (cmd == ID_GH_BTN_CLOSE || cmd == IDCANCEL) {
-                EnterCriticalSection(&st->lock);
-                zc_gh_ui_mode_t m = st->mode;
-                if (m == GH_UI_DEVICE_WAIT || m == GH_UI_BUSY || m == GH_UI_TOKEN_INPUT) {
-                    InterlockedIncrement(&st->worker_id);
-                    SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
-                    if (st->edit_token && IsWindow(st->edit_token)) {
-                        SetWindowTextA(st->edit_token, "");
-                    }
-                    st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
-                    if (!st->authenticated) {
-                        snprintf(st->status_line, sizeof(st->status_line), "Sign-In Cancelled");
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Choose Sign in via Browser or Enter Access Token to connect.");
-                    }
-                    LeaveCriticalSection(&st->lock);
-                    gh_sync_buttons(st);
-                    return 0;
-                }
-                LeaveCriticalSection(&st->lock);
-                st->is_done = true;
-                DestroyWindow(hwnd);
+                gh_trigger_close(st, hwnd);
                 return 0;
             }
             break;
@@ -3745,13 +4149,15 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             return 0;
 
         case WM_DESTROY:
+            KillTimer(hwnd, ZC_GH_CARET_TIMER);
             if (st) {
                 st->cancelled = 1;
                 InterlockedIncrement(&st->worker_id);
+                EnterCriticalSection(&st->lock);
                 SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
-                if (st->edit_token && IsWindow(st->edit_token)) {
-                    SetWindowTextA(st->edit_token, "");
-                }
+                st->token_cursor = 0;
+                st->token_select_all = false;
+                LeaveCriticalSection(&st->lock);
                 st->hwnd = NULL;
                 st->is_done = true;
             }
@@ -3777,6 +4183,7 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
     ZCGHAuthState *st = (ZCGHAuthState*)calloc(1, sizeof(ZCGHAuthState));
     if (!st) return false;
     st->ref_cnt = 1;
+    st->caret_visible = true;
     InitializeCriticalSection(&st->lock);
 
     char user[64] = {0};
@@ -3786,7 +4193,7 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
         snprintf(st->username, sizeof(st->username), "%s", user);
         snprintf(st->status_line, sizeof(st->status_line), "Connected as @%s", user);
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Session is securely saved in Windows Credential Manager. Click 'Verify Access' to confirm private repository permissions.");
+                 "Session is saved in Windows Credential Manager. Click 'Verify Access' to confirm private repository permissions.");
     } else {
         st->authenticated = false;
         st->mode = GH_UI_IDLE;
@@ -3796,9 +4203,9 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
     }
 
     ZCClayGitHubConnectLayout clay;
-    zc_clay_layout_github_connect(540, false, 84, &clay);
-    int client_w = clay.dialog_width > 0 ? clay.dialog_width : 540;
-    int client_h = clay.dialog_height > 0 ? clay.dialog_height : 300;
+    zc_clay_layout_github_connect(ZC_GH_CLIENT_W, ZC_GH_CLIENT_H, ZC_GH_CLAY_MODE_TEXT, &clay);
+    int client_w = clay.dialog_width > 0 ? clay.dialog_width : ZC_GH_CLIENT_W;
+    int client_h = clay.dialog_height > 0 ? clay.dialog_height : ZC_GH_CLIENT_H;
     RECT rc_dlg = { 0, 0, client_w, client_h };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int final_w = rc_dlg.right - rc_dlg.left;
@@ -3828,22 +4235,12 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
     );
 
     update_window_theme_attributes(hdlg, g_ui_state.theme == ZC_THEME_DARK);
+    SetFocus(hdlg);
 
     MSG msg;
     while (!st->is_done && IsWindow(hdlg) && GetMessageA(&msg, NULL, 0, 0)) {
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
-            PostMessageA(hdlg, WM_COMMAND, ID_GH_BTN_CLOSE, 0);
-            continue;
-        }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
-            st->mode == GH_UI_TOKEN_INPUT && GetFocus() == st->edit_token) {
-            PostMessageA(hdlg, WM_COMMAND, ID_GH_BTN_PRIMARY, 0);
-            continue;
-        }
-        if (!IsDialogMessageA(hdlg, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
-        }
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
     }
 
     if (hwnd_owner && IsWindow(hwnd_owner)) {

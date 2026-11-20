@@ -209,20 +209,6 @@ static void remove_directory_recursive(const char *dir_path) {
     RemoveDirectoryA(dir_path);
 }
 
-static bool is_custom_level_dir(const char *name) {
-    if (!name) return false;
-    static const char *custom_levels[] = {
-        "dummy", "spiralc", "clawc", "riverbedc", "targetglyphc",
-        "blackswirleyc", "turnaroundc", "longrangec", "tzompantli",
-        "tiltspiralc", "underoverc", "warshakc",
-        "cached_thumbnails", "perm_thumbnails"
-    };
-    for (size_t i = 0; i < sizeof(custom_levels) / sizeof(custom_levels[0]); ++i) {
-        if (_stricmp(name, custom_levels[i]) == 0) return true;
-    }
-    return false;
-}
-
 bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
     if (!logger) logger = default_logger;
     if (!target_zuma_dir || !*target_zuma_dir) {
@@ -273,14 +259,24 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         logger("[RESTORE] Removed properties\\resources_extra.xml.");
     }
 
-    // Clean up properties/layout.xml
+    // Clean up properties/layout.xml, overlay.xml, and transitions.xml
     char layout_xml[MAX_PATH];
     snprintf(layout_xml, sizeof(layout_xml), "%s\\properties\\layout.xml", target_zuma_dir);
     if (DeleteFileA(layout_xml)) {
         logger("[RESTORE] Removed properties\\layout.xml.");
     }
+    char overlay_xml[MAX_PATH];
+    snprintf(overlay_xml, sizeof(overlay_xml), "%s\\properties\\overlay.xml", target_zuma_dir);
+    if (DeleteFileA(overlay_xml)) {
+        logger("[RESTORE] Removed properties\\overlay.xml.");
+    }
+    char trans_xml[MAX_PATH];
+    snprintf(trans_xml, sizeof(trans_xml), "%s\\properties\\transitions.xml", target_zuma_dir);
+    if (DeleteFileA(trans_xml)) {
+        logger("[RESTORE] Removed properties\\transitions.xml.");
+    }
 
-    // Clean up imagescustomres/
+    // Clean up generated imagescustomres/ before restoring any backed-up domains
     char custom_dir[MAX_PATH];
     snprintf(custom_dir, sizeof(custom_dir), "%s\\imagescustomres", target_zuma_dir);
     if (GetFileAttributesA(custom_dir) != INVALID_FILE_ATTRIBUTES) {
@@ -288,68 +284,8 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         logger("[RESTORE] Cleaned up imagescustomres\\ directory.");
     }
 
-    // Restore levels.xml and any moved level directories from bak\levels
-    char bak_levels_dir[MAX_PATH];
-    snprintf(bak_levels_dir, sizeof(bak_levels_dir), "%s\\bak\\levels", target_zuma_dir);
-    char levels_dir[MAX_PATH];
-    snprintf(levels_dir, sizeof(levels_dir), "%s\\levels", target_zuma_dir);
-
-    char bak_lvl_xml[MAX_PATH], dst_lvl_xml[MAX_PATH];
-    snprintf(bak_lvl_xml, sizeof(bak_lvl_xml), "%s\\levels.xml", bak_levels_dir);
-    snprintf(dst_lvl_xml, sizeof(dst_lvl_xml), "%s\\levels.xml", levels_dir);
-    if (GetFileAttributesA(bak_lvl_xml) != INVALID_FILE_ATTRIBUTES) {
-        CopyFileA(bak_lvl_xml, dst_lvl_xml, FALSE);
-        DeleteFileA(bak_lvl_xml);
-        logger("[RESTORE] Restored original levels\\levels.xml.");
-    }
-
-    // Move backed up vanilla level directories back to levels/
-    char search_bak[MAX_PATH];
-    snprintf(search_bak, sizeof(search_bak), "%s\\*.*", bak_levels_dir);
-    WIN32_FIND_DATAA fd_b;
-    HANDLE h_bak = FindFirstFileA(search_bak, &fd_b);
-    if (h_bak != INVALID_HANDLE_VALUE) {
-        do {
-            if ((fd_b.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                strcmp(fd_b.cFileName, ".") != 0 && strcmp(fd_b.cFileName, "..") != 0) {
-                char src_folder[MAX_PATH], dst_folder[MAX_PATH];
-                snprintf(src_folder, sizeof(src_folder), "%s\\%s", bak_levels_dir, fd_b.cFileName);
-                snprintf(dst_folder, sizeof(dst_folder), "%s\\%s", levels_dir, fd_b.cFileName);
-                MoveFileA(src_folder, dst_folder);
-            }
-        } while (FindNextFileA(h_bak, &fd_b));
-        FindClose(h_bak);
-    }
-    RemoveDirectoryA(bak_levels_dir);
-
-    // Remove custom level directories
-    static const char *custom_lvls_to_clean[] = {
-        "dummy", "spiralc", "clawc", "riverbedc", "targetglyphc",
-        "blackswirleyc", "turnaroundc", "longrangec", "tzompantli"
-    };
-    for (size_t i = 0; i < sizeof(custom_lvls_to_clean) / sizeof(custom_lvls_to_clean[0]); ++i) {
-        char clvl_path[MAX_PATH];
-        snprintf(clvl_path, sizeof(clvl_path), "%s\\levels\\%s", target_zuma_dir, custom_lvls_to_clean[i]);
-        if (GetFileAttributesA(clvl_path) != INVALID_FILE_ATTRIBUTES) {
-            remove_directory_recursive(clvl_path);
-        }
-    }
-
-    // Remove levels_zcplx.xml
-    char zcplx_xml[MAX_PATH];
-    snprintf(zcplx_xml, sizeof(zcplx_xml), "%s\\levels\\levels_zcplx.xml", target_zuma_dir);
-    DeleteFileA(zcplx_xml);
-
-    // Remove custom cached thumbnails
-    static const char *custom_thumbs[] = {
-        "spiralc.png", "clawc.png", "riverbedc.png", "targetglyphc.png",
-        "blackswirleyc.png", "turnaroundc.png", "longrangec.png", "tzompantli.png"
-    };
-    for (size_t i = 0; i < sizeof(custom_thumbs) / sizeof(custom_thumbs[0]); ++i) {
-        char th_path[MAX_PATH];
-        snprintf(th_path, sizeof(th_path), "%s\\levels\\cached_thumbnails\\%s", target_zuma_dir, custom_thumbs[i]);
-        DeleteFileA(th_path);
-    }
+    // Remove deployed adaptive Full-Game assets and restore all backed-up domains from bak/<domain>
+    zc_resource_restore_fullgame_domains(target_zuma_dir, logger);
 
     // Clean up extra balls, powerups, baDotz_extra, dialog buttons, dev media, and temple 5
     const char *cleanup_images[] = {
@@ -376,12 +312,14 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         DeleteFileA(f_path);
     }
 
-    // Clean up sidecar DLLs in modules/
+    // Clean up sidecar DLLs in modules/ (remove both current and legacy names)
     static const char *sidecar_dlls[] = {
-        "zumadllchecker.dll", "zumawebpbg.dll", "zumawebpsprite.dll",
+        "zumadllchecker.dll",
+        "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll", "zumatransition.dll",
         "zumaextrapath.dll", "zumaextracolor.dll", "zumacustommap.dll",
         "zumacplxcredit.dll", "zumatestingkit.dll", "zumadisplay.dll",
-        "zumareshandler.dll", "zumapriolayer.dll", "zumapathattr.dll"
+        "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
+        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll"
     };
     for (size_t i = 0; i < sizeof(sidecar_dlls) / sizeof(sidecar_dlls[0]); ++i) {
         char dll_path[MAX_PATH];
@@ -453,6 +391,9 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
     char old_bak_path[MAX_PATH];
     snprintf(old_bak_path, sizeof(old_bak_path), "%s\\modules\\bak\\Zuma.exe", opts->target_zuma_dir);
+
+    bool had_bak_exe = (GetFileAttributesA(bak_path) != INVALID_FILE_ATTRIBUTES) ||
+                       (GetFileAttributesA(old_bak_path) != INVALID_FILE_ATTRIBUTES);
 
     if (GetFileAttributesA(bak_path) == INVALID_FILE_ATTRIBUTES) {
         if (GetFileAttributesA(old_bak_path) != INVALID_FILE_ATTRIBUTES) {
@@ -562,117 +503,17 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
     snprintf(log_buf, sizeof(log_buf), "  [OK] Patched %s deployed successfully.", exe_name);
     logger(log_buf);
 
-    // 6. Full-Game Mode Level Backup and Swapping
+    // 6. Adaptive Full-Game State Normalization & Option-A Per-Item Conflict Backup
+    char bak_customres_check[MAX_PATH];
+    snprintf(bak_customres_check, sizeof(bak_customres_check), "%s\\bak\\imagescustomres", opts->target_zuma_dir);
+    bool had_bak_customres = (GetFileAttributesA(bak_customres_check) != INVALID_FILE_ATTRIBUTES);
+
+    zc_resource_restore_fullgame_domains(opts->target_zuma_dir, logger);
+
+    bool allow_customres = (target_w != 640 || target_h != 480);
     if (opts->full_game_mode) {
-        char levels_dir[MAX_PATH];
-        snprintf(levels_dir, sizeof(levels_dir), "%s\\levels", opts->target_zuma_dir);
-        char bak_levels_dir[MAX_PATH];
-        snprintf(bak_levels_dir, sizeof(bak_levels_dir), "%s\\bak\\levels", opts->target_zuma_dir);
-        ensure_directory_exists(bak_levels_dir);
-
-        // Backup levels.xml if not already backed up
-        char src_levels_xml[MAX_PATH], dst_levels_xml[MAX_PATH];
-        snprintf(src_levels_xml, sizeof(src_levels_xml), "%s\\levels.xml", levels_dir);
-        snprintf(dst_levels_xml, sizeof(dst_levels_xml), "%s\\levels.xml", bak_levels_dir);
-        if (GetFileAttributesA(dst_levels_xml) == INVALID_FILE_ATTRIBUTES && GetFileAttributesA(src_levels_xml) != INVALID_FILE_ATTRIBUTES) {
-            CopyFileA(src_levels_xml, dst_levels_xml, FALSE);
-            logger("[BACKUP] Backed up original levels\\levels.xml to bak\\levels\\levels.xml.");
-        }
-
-        // Clean up legacy levels_zcplx.xml if present so only one levels.xml exists
-        char old_zcplx_xml[MAX_PATH];
-        snprintf(old_zcplx_xml, sizeof(old_zcplx_xml), "%s\\levels_zcplx.xml", levels_dir);
-        if (GetFileAttributesA(old_zcplx_xml) != INVALID_FILE_ATTRIBUTES) {
-            DeleteFileA(old_zcplx_xml);
-        }
-
-        // Move unused vanilla level subdirectories into bak/levels
-        char find_pattern[MAX_PATH];
-        snprintf(find_pattern, sizeof(find_pattern), "%s\\*.*", levels_dir);
-        WIN32_FIND_DATAA fd;
-        HANDLE h = FindFirstFileA(find_pattern, &fd);
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                    strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
-                    if (!is_custom_level_dir(fd.cFileName)) {
-                        char src_folder[MAX_PATH], dst_folder[MAX_PATH];
-                        snprintf(src_folder, sizeof(src_folder), "%s\\%s", levels_dir, fd.cFileName);
-                        snprintf(dst_folder, sizeof(dst_folder), "%s\\%s", bak_levels_dir, fd.cFileName);
-                        MoveFileA(src_folder, dst_folder);
-                    }
-                }
-            } while (FindNextFileA(h, &fd));
-            FindClose(h);
-        }
-    } else {
-        // Transition: If target was previously in Full-Game Mode (bak\levels\levels.xml exists), restore vanilla levels!
-        char bak_levels_dir[MAX_PATH];
-        snprintf(bak_levels_dir, sizeof(bak_levels_dir), "%s\\bak\\levels", opts->target_zuma_dir);
-        char bak_levels_xml[MAX_PATH];
-        snprintf(bak_levels_xml, sizeof(bak_levels_xml), "%s\\levels.xml", bak_levels_dir);
-        if (GetFileAttributesA(bak_levels_xml) != INVALID_FILE_ATTRIBUTES) {
-            logger("[TRANSITION] Detected previous Full-Game mode; restoring vanilla level progression...");
-            char levels_dir[MAX_PATH];
-            snprintf(levels_dir, sizeof(levels_dir), "%s\\levels", opts->target_zuma_dir);
-
-            // Restore levels.xml
-            char active_levels_xml[MAX_PATH];
-            snprintf(active_levels_xml, sizeof(active_levels_xml), "%s\\levels.xml", levels_dir);
-            CopyFileA(bak_levels_xml, active_levels_xml, FALSE);
-            DeleteFileA(bak_levels_xml);
-
-            // Move vanilla level subdirectories back
-            char find_pattern[MAX_PATH];
-            snprintf(find_pattern, sizeof(find_pattern), "%s\\*.*", bak_levels_dir);
-            WIN32_FIND_DATAA fd;
-            HANDLE h = FindFirstFileA(find_pattern, &fd);
-            if (h != INVALID_HANDLE_VALUE) {
-                do {
-                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-                        strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
-                        char src_folder[MAX_PATH], dst_folder[MAX_PATH];
-                        snprintf(src_folder, sizeof(src_folder), "%s\\%s", bak_levels_dir, fd.cFileName);
-                        snprintf(dst_folder, sizeof(dst_folder), "%s\\%s", levels_dir, fd.cFileName);
-                        MoveFileA(src_folder, dst_folder);
-                    }
-                } while (FindNextFileA(h, &fd));
-                FindClose(h);
-            }
-            RemoveDirectoryA(bak_levels_dir);
-
-            // Clean up custom level directories
-            static const char *custom_lvls_clean[] = {
-                "dummy", "spiralc", "clawc", "riverbedc", "targetglyphc",
-                "blackswirleyc", "turnaroundc", "longrangec", "tzompantli",
-                "tiltspiralc", "underoverc", "warshakc"
-            };
-            for (size_t i = 0; i < sizeof(custom_lvls_clean) / sizeof(custom_lvls_clean[0]); ++i) {
-                char clvl_path[MAX_PATH];
-                snprintf(clvl_path, sizeof(clvl_path), "%s\\levels\\%s", opts->target_zuma_dir, custom_lvls_clean[i]);
-                if (GetFileAttributesA(clvl_path) != INVALID_FILE_ATTRIBUTES) {
-                    remove_directory_recursive(clvl_path);
-                }
-            }
-
-            // Clean up levels_zcplx.xml
-            char zcplx_xml[MAX_PATH];
-            snprintf(zcplx_xml, sizeof(zcplx_xml), "%s\\levels\\levels_zcplx.xml", opts->target_zuma_dir);
-            DeleteFileA(zcplx_xml);
-
-            // Clean up custom cached thumbnails
-            static const char *custom_thumbs[] = {
-                "spiralc.png", "clawc.png", "riverbedc.png", "targetglyphc.png",
-                "blackswirleyc.png", "turnaroundc.png", "longrangec.png", "tzompantli.png",
-                "tiltspiralc.png", "underoverc.png", "warshakc.png"
-            };
-            for (size_t i = 0; i < sizeof(custom_thumbs) / sizeof(custom_thumbs[0]); ++i) {
-                char th_path[MAX_PATH];
-                snprintf(th_path, sizeof(th_path), "%s\\levels\\cached_thumbnails\\%s", opts->target_zuma_dir, custom_thumbs[i]);
-                DeleteFileA(th_path);
-            }
-            logger("[TRANSITION] Restored authentic vanilla levels for Patch-Only mode.");
-        }
+        bool backup_existing_customres = (!had_bak_exe || had_bak_customres);
+        zc_resource_backup_fullgame_conflicts(opts->target_zuma_dir, allow_customres, backup_existing_customres, logger);
     }
 
     // 7. Extract Sidecar DLLs
@@ -681,12 +522,12 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
     // 8. Extract Assets and Layout XML
     logger("[ASSETS] Deploying game XML definitions and visual assets...");
-    zc_asset_patch_xml_and_media(opts->target_zuma_dir, opts->is_lite, opts->official_spheres, opts->comp_checked, logger);
+    zc_asset_patch_xml_and_media(opts->target_zuma_dir, opts->is_lite, opts->official_spheres, opts->comp_checked, opts->full_game_mode, allow_customres, logger);
     zc_generate_populated_layout_xml(opts->target_zuma_dir, target_w, target_h, logger);
 
-    if (target_w != 640 || target_h != 480) {
+    if (allow_customres) {
         logger("[ASSETS] Generating scaled high-resolution visual layout...");
-        zc_asset_patch_custom_resolution(opts->target_zuma_dir, target_w, target_h, opts->comp_checked, logger);
+        zc_asset_patch_custom_resolution(opts->target_zuma_dir, target_w, target_h, opts->comp_checked, opts->full_game_mode, logger);
     } else {
         char customres_dir[MAX_PATH];
         snprintf(customres_dir, sizeof(customres_dir), "%s\\imagescustomres", opts->target_zuma_dir);
@@ -696,11 +537,14 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         }
     }
 
-    // 9. Deploy custom levels if in Full-Game Mode
+    // 9. Deploy adaptive Full-Game assets if in Full-Game Mode
     if (opts->full_game_mode) {
-        logger("[LEVELS] Deploying custom levels and progression (Full-Game Mode)...");
-        zc_resource_extract_levels(opts->target_zuma_dir, opts->is_lite, logger);
+        logger("[LEVELS] Deploying adaptive Full-Game assets and progression (Full-Game Mode)...");
+        zc_resource_extract_fullgame(opts->target_zuma_dir, allow_customres, logger);
     }
+
+    // 9b. Adaptively back up legacy underscore alpha masks for any native-alpha PNG/WebP assets
+    zc_resource_backup_native_alpha_masks(opts->target_zuma_dir, logger);
 
     // 8. Verify patched executable integrity
     logger("[VERIFY] Running full PE architecture & security verification...");

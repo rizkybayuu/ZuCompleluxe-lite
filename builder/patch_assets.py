@@ -1757,6 +1757,28 @@ def ensure_layout_xml(zuma_dir, target_w=None, target_h=None):
     print(f"  [OK] Generated populated properties/layout.xml scaled for {target_w}x{target_h} (scale={scale:.5f}) from Zuma.exe engine.")
 
 
+def ensure_overlay_xml(zuma_dir):
+    prop_dir = os.path.join(zuma_dir, 'properties')
+    os.makedirs(prop_dir, exist_ok=True)
+    dst_overlay = os.path.join(prop_dir, 'overlay.xml')
+    tpl_overlay = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               'assets', 'patch-only', 'properties', 'overlay.xml')
+    if os.path.isfile(tpl_overlay):
+        with open(tpl_overlay, 'r', encoding='utf-8') as f:
+            content = f.read()
+    else:
+        content = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<!-- ZuCompleluxe Companion Overlay Configuration (properties/overlay.xml) -->\n'
+            '<OverlayRules>\n'
+            '    <!-- All auto-discovered <image>_overlay / _overlay1.._overlay16 layers default to "Normal" (ID 0). -->\n'
+            '</OverlayRules>\n'
+        )
+    with open(dst_overlay, 'w', encoding='utf-8', newline='\r\n') as f:
+        f.write(content)
+    print("  [OK] Generated properties/overlay.xml (33 Affinity blend modes).")
+
+
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     flags = [a.lower() for a in sys.argv[1:] if a.startswith('--')]
@@ -1785,6 +1807,8 @@ if __name__ == '__main__':
     patch_images(z_dir, tbls, is_lite=is_lite, sphere_mode=sphere_mode)
     patch_resources_file(z_dir, is_lite=is_lite)
     ensure_layout_xml(z_dir)
+    if not is_lite:
+        ensure_overlay_xml(z_dir)
     patch_dialog_button(z_dir, tbls)
     patch_temple5_media(z_dir)
     patch_dev_media(z_dir)

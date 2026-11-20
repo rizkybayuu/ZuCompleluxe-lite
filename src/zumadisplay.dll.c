@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "zuma_hook_util.h"
 
 #ifndef TARGET_W
 #define TARGET_W 800
@@ -239,7 +240,14 @@ static void HookPrimarySurface(void *primary) {
     }
 }
 
+static void *FindPatternLiveRam(const char *pattern);
 static void *FindPattern(const char *pattern) {
+    void *hit = FindPatternLiveRam(pattern);
+    if (hit) return hit;
+    return zhu_find_pattern_on_disk((const char *)GetModuleHandleA(NULL), pattern, NULL, NULL, 0, NULL);
+}
+
+static void *FindPatternLiveRam(const char *pattern) {
     char *base = (char *)GetModuleHandleA(NULL);
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
     IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);

@@ -423,18 +423,17 @@ bool zc_stage_priolayer(
         }
     }
 
-    uint32_t iat_glb   = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_GetListBase");
-    uint32_t iat_dh    = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_DrawHigh");
-    uint32_t iat_dl    = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_DrawLow");
-    uint32_t iat_bake  = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_DrawBake");
-    uint32_t iat_load  = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_OnLoadBegin");
-    uint32_t iat_destr = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_OnHoleMgrDestroy");
-    uint32_t iat_dnode = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_DrawNode");
-    uint32_t iat_hw    = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_HwBlendHook");
-    uint32_t iat_sdraw = zc_stage_find_iat(pe, "zumapriolayer.dll", "ZPL_OnStateDraw");
-    if (!iat_glb || !iat_dh || !iat_dl || !iat_bake || !iat_load ||
+    uint32_t iat_glb   = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_GetListBase");
+    uint32_t iat_dh    = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_DrawHigh");
+    uint32_t iat_bake  = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_DrawBake");
+    uint32_t iat_load  = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_OnLoadBegin");
+    uint32_t iat_destr = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_OnHoleMgrDestroy");
+    uint32_t iat_dnode = zc_stage_find_iat(pe, "zumablends.dll",   "ZBL_DrawNode");
+    uint32_t iat_hw    = zc_stage_find_iat(pe, "zumablends.dll",   "ZBL_HwBlendHook");
+    uint32_t iat_sdraw = zc_stage_find_iat(pe, "zumapriority.dll", "ZPR_OnStateDraw");
+    if (!iat_glb || !iat_dh || !iat_bake || !iat_load ||
         !iat_destr || !iat_dnode || !iat_hw || !iat_sdraw) {
-        zc_st_err(err, err_sz, "Missing IAT imports for zumapriolayer.dll");
+        zc_st_err(err, err_sz, "Missing IAT imports for zumapriority.dll / zumablends.dll");
         return false;
     }
 

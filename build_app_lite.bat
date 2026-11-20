@@ -6,7 +6,7 @@ REM Close previous running instances if any
 taskkill /f /im ZuCompleluxe-lite.exe >nul 2>&1
 
 echo =======================================================
-echo    ZuCompleluxe v0.7.1 Lite - Native Standalone App Builder
+echo    ZuCompleluxe v0.7.3 Lite - Native Standalone App Builder
 echo    Zero Python Runtime - Self-Contained Binary
 echo =======================================================
 echo.
@@ -50,7 +50,26 @@ if errorlevel 1 (
     exit /b 1
 )
 
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.7.1\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if exist "builder\libwebp\lib\libwebpdecoder.a" (
+    gcc.exe -O2 -s -Wall -Wextra -Werror -DZC_HAS_WEBP -Isrc -Ibuilder\libwebp\include builder\zc_fullgame_gen.c src\zumawebp_player.c -o .build\zc_fullgame_gen.exe builder\libwebp\lib\libwebpdemux.a builder\libwebp\lib\libwebpdecoder.a -lz
+) else if exist "..\ZuCompleluxe\builder\libwebp\lib\libwebpdecoder.a" (
+    gcc.exe -O2 -s -Wall -Wextra -Werror -DZC_HAS_WEBP -Isrc -I..\ZuCompleluxe\src -I..\ZuCompleluxe\builder\libwebp\include builder\zc_fullgame_gen.c ..\ZuCompleluxe\src\zumawebp_player.c -o .build\zc_fullgame_gen.exe ..\ZuCompleluxe\builder\libwebp\lib\libwebpdemux.a ..\ZuCompleluxe\builder\libwebp\lib\libwebpdecoder.a -lz
+) else (
+    gcc.exe -O2 -s -Wall -Wextra -Werror builder\zc_fullgame_gen.c -o .build\zc_fullgame_gen.exe -lz
+)
+if errorlevel 1 (
+    echo [ERROR] Failed to build zc_fullgame_gen helper
+    if "%~1"=="" pause
+    exit /b 1
+)
+.build\zc_fullgame_gen.exe lite
+if errorlevel 1 (
+    echo [ERROR] Failed to generate adaptive Lite Full-Game manifest
+    if "%~1"=="" pause
+    exit /b 1
+)
+
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.7.3\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -luxtheme -ldwmapi -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumadllchecker.dll
     if "%~1"=="" pause
@@ -75,11 +94,31 @@ if errorlevel 1 (
     exit /b 1
 )
 if not exist "bin\modules" mkdir "bin\modules" >nul 2>&1
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumapriolayer.dll" "src\zumapriolayer.c" "src\zumapriolayer.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumapriority.dll" "src\zumapriority.c" "src\zumapriority.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
-    echo [ERROR] Shared sidecar build failed: zumapriolayer.dll
+    echo [ERROR] Shared sidecar build failed: zumapriority.dll
     if "%~1"=="" pause
     exit /b 1
+)
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumablends.dll" "src\zumablends.c" "src\zumablends.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if errorlevel 1 (
+    echo [ERROR] Shared sidecar build failed: zumablends.dll
+    if "%~1"=="" pause
+    exit /b 1
+)
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumapathattr.dll" "src\zumapathattr.dll.c" "src\zumapathattr.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if errorlevel 1 (
+    echo [ERROR] Shared sidecar build failed: zumapathattr.dll
+    if "%~1"=="" pause
+    exit /b 1
+)
+if not exist "bin\modules\zumacustommap.dll" (
+    gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumacustommap.dll" "src\zumacustommap.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
+    if errorlevel 1 exit /b 1
+)
+if not exist "bin\modules\zumadisplay.dll" (
+    gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -DTARGET_W=1200 -DTARGET_H=675 -o "bin\modules\zumadisplay.dll" "src\zumadisplay.dll.c" -static -luser32 -lgdi32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+    if errorlevel 1 exit /b 1
 )
 copy /y ".build\lite_modules\*.dll" "bin\modules\" >nul 2>&1
 
@@ -91,7 +130,7 @@ for %%M in (zumadllchecker zumacplxcredit zumatestingkit zumareshandler) do (
         exit /b 1
     )
 )
-for %%M in (zumacustommap zumadisplay zumapriolayer zumapathattr) do (
+for %%M in (zumacustommap zumadisplay zumapriority zumablends zumapathattr) do (
     .build\zc_zdll_pack.exe pack "bin\modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
     if errorlevel 1 (
         echo [ERROR] Failed to pack shared module: %%M.dll
@@ -103,7 +142,7 @@ echo [OK] Lite sidecar modules updated and compressed (.zdll).
 echo.
 
 echo [1/4] Compiling embedded Lite Win32 resources (res\zucompleluxe_lite.rc)...
-windres.exe -i res\zucompleluxe_lite.rc -o .build\zucompleluxe_lite_res.o
+windres.exe -I.build -i res\zucompleluxe_lite.rc -o .build\zucompleluxe_lite_res.o
 if errorlevel 1 (
     echo [ERROR] Lite resource compilation failed.
     if "%~1"=="" pause
@@ -113,7 +152,7 @@ echo [OK] Resources compiled: .build\zucompleluxe_lite_res.o
 echo.
 
 echo [2/4] Compiling standalone Lite native binary (ZuCompleluxe-lite.exe)...
-gcc.exe -O2 -s -mwindows -DZC_BUILD_LITE -D_WIN32_WINNT=0x0600 ^
+gcc.exe -O2 -s -mwindows -I.build -DZC_BUILD_LITE -D_WIN32_WINNT=0x0600 ^
     src\app\zc_main.c ^
     src\app\zc_clay_ui.c ^
     src\app\zc_config.c ^

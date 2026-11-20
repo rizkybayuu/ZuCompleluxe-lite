@@ -77,8 +77,8 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "12-Ball Color Expansion Module - Enables 6 extra ball colors and corresponding powerups." },
     { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
       "Extra Path Track Engine - Unlocks multi-track and custom path curve loading." },
-    { "zumapriolayer.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Priority Layer Rendering - Fixes ball z-order sorting under tunnels and custom cutouts." },
+    { "zumapriority.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Priority Layer Engine (0..20) - Renders sprites, cutouts, curves, balls & sparkles across priorities 0..20 with Earthquake Bake." },
     { "zumacustommap.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Custom Map Handler - Dispatches custom level IDs and background graphics." },
     { "zumacplxcredit.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
@@ -90,11 +90,11 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumareshandler.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Resolution Handler - Loads high-resolution scaled assets from imagescustomres/." },
     { "zumapathattr.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Path Attribute Extension - Extends curve parameters and stage speed coefficients." },
-    { "zumawebpbg.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
-      "WebP Background Decoder - Enables high-fidelity lossy/lossless WebP stage backgrounds." },
-    { "zumawebpsprite.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
-      "WebP Sprite Decoder - Enables hardware-accelerated animated and static WebP sprites." },
+      "Path Attribute Extension - Extends curve parameters and portal teleport snaps." },
+    { "zumawebploader.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+      "Universal WebP Loader - Loads static/animated WebP across ALL images with .webp -> .png -> .jpg -> .gif priority." },
+    { "zumawebpplayer.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+      "Universal WebP Player - Drives all detected animated .webp images across levels, cutouts, sprites, UI & overlays." },
     { "layout.xml", "properties/", 1, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 8,
       "Child of zumareshandler.dll - Core UI Layout coordinates for custom resolution & stage select." },
     { "resources_extra.xml", "properties/", 1, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
@@ -331,6 +331,16 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Brown balls." },
     { "baSlowBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Brown balls." },
+    { "zumaoverlay.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+      "Stacked Overlay Engine - Loads companion <image>_overlay / _overlay1..N layers over matching images." },
+    { "zumablends.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Affinity Blend Modes Engine - Implements 33 Affinity blend modes for layers and companion overlays." },
+    { "overlay.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, true, 130,
+      "Child of zumaoverlay.dll - Configures Affinity blend modes for stacked _overlay / _overlay1..N assets." },
+    { "zumatransition.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+      "Screen Transition Engine - Drives hybrid time-warped animated WebP camera transitions between UI panels." },
+    { "transitions.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, true, 133,
+      "Child of zumatransition.dll - Configures animated WebP camera transition routes and time-warp curves." },
 };
 
 #define ZC_COMP_CAT_COUNT 4
@@ -3674,7 +3684,7 @@ bool zc_clay_layout_about(
         s_clay_init_done = true;
     }
 
-    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)width, 460.0f });
+    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)width, 540.0f });
     Clay_BeginLayout();
 
     CLAY(CLAY_ID("AboutRoot"), {
@@ -3734,16 +3744,16 @@ bool zc_clay_layout_about(
                 CLAY(CLAY_ID("AboutInfoRow" #n), { \
                     .layout = { \
                         .layoutDirection = CLAY_LEFT_TO_RIGHT, \
-                        .sizing = { CLAY_SIZING_GROW(), (n == 4) ? CLAY_SIZING_FIXED(84) : CLAY_SIZING_FIXED(19) }, \
+                        .sizing = { CLAY_SIZING_GROW(), (n == 4) ? CLAY_SIZING_FIXED(88) : ((n == 3) ? CLAY_SIZING_FIXED(36) : CLAY_SIZING_FIXED(19)) }, \
                         .childGap = 4, \
-                        .childAlignment = { .y = (n == 4) ? CLAY_ALIGN_Y_TOP : CLAY_ALIGN_Y_CENTER } \
+                        .childAlignment = { .y = (n == 3 || n == 4) ? CLAY_ALIGN_Y_TOP : CLAY_ALIGN_Y_CENTER } \
                     } \
                 }) { \
                     CLAY(CLAY_ID("AboutInfoLbl" #n), { \
-                        .layout = { .sizing = { CLAY_SIZING_FIXED(116), (n == 4) ? CLAY_SIZING_FIXED(84) : CLAY_SIZING_FIXED(19) } } \
+                        .layout = { .sizing = { CLAY_SIZING_FIXED(116), (n == 4) ? CLAY_SIZING_FIXED(88) : ((n == 3) ? CLAY_SIZING_FIXED(36) : CLAY_SIZING_FIXED(19)) } } \
                     }) {} \
                     CLAY(CLAY_ID("AboutInfoVal" #n), { \
-                        .layout = { .sizing = { CLAY_SIZING_GROW(), (n == 4) ? CLAY_SIZING_FIXED(84) : CLAY_SIZING_FIXED(19) } } \
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), (n == 4) ? CLAY_SIZING_FIXED(88) : ((n == 3) ? CLAY_SIZING_FIXED(36) : CLAY_SIZING_FIXED(19)) } } \
                     }) {} \
                 }
 
@@ -4609,22 +4619,22 @@ bool zc_clay_layout_update_prompt(
 /* ========================================================================= */
 bool zc_clay_layout_github_connect(
     int width,
-    bool show_code_box,
-    int detail_h,
+    int height,
+    ZCClayGitHubMode mode,
     ZCClayGitHubConnectLayout *out_layout
 ) {
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
     if (width <= 0) width = 540;
-    if (detail_h < 68) detail_h = 68;
+    if (height <= 0) height = 300;
 
-    ensure_clay_ready(width, 420);
+    ensure_clay_ready(width, height + 64);
     Clay_BeginLayout();
 
     CLAY(CLAY_ID("GhRoot"), {
         .layout = {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT() },
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)height) },
             .padding = { 22, 22, 18, 18 },
             .childGap = 12
         }
@@ -4643,16 +4653,39 @@ bool zc_clay_layout_github_connect(
         CLAY(CLAY_ID("GhCard"), {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
                 .padding = { 16, 16, 14, 14 },
                 .childGap = 8
             }
         }) {
             CLAY(CLAY_ID("GhStatus"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } } }) {}
-            if (show_code_box) {
-                CLAY(CLAY_ID("GhCodeBox"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(40) } } }) {}
+            CLAY(CLAY_ID("GhDetail"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } } }) {}
+            if (mode == ZC_GH_CLAY_MODE_DEVICE_CODE) {
+                CLAY(CLAY_ID("GhCodeRow"), {
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(34) },
+                        .childGap = 8,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY(CLAY_ID("GhCodeLbl"), { .layout = { .sizing = { CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(34) } } }) {}
+                    CLAY(CLAY_ID("GhCodeBox"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(34) } } }) {}
+                }
+            } else if (mode == ZC_GH_CLAY_MODE_TOKEN_INPUT) {
+                CLAY(CLAY_ID("GhTokenRow"), {
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) },
+                        .childGap = 8,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY(CLAY_ID("GhTokenLbl"), { .layout = { .sizing = { CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(26) } } }) {}
+                    CLAY(CLAY_ID("GhTokenBox"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } } }) {}
+                    CLAY(CLAY_ID("GhTokenPaste"), { .layout = { .sizing = { CLAY_SIZING_FIXED(60), CLAY_SIZING_FIXED(26) } } }) {}
+                }
             }
-            CLAY(CLAY_ID("GhDetail"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)detail_h) } } }) {}
         }
 
         CLAY(CLAY_ID("GhBtnRow"), {
@@ -4674,16 +4707,21 @@ bool zc_clay_layout_github_connect(
     out_layout->rc_subtitle = zc_get_clay_rect(CLAY_ID("GhSubtitle"));
     out_layout->rc_card = zc_get_clay_rect(CLAY_ID("GhCard"));
     out_layout->rc_status = zc_get_clay_rect(CLAY_ID("GhStatus"));
-    if (show_code_box) {
-        out_layout->rc_code_box = zc_get_clay_rect(CLAY_ID("GhCodeBox"));
-    }
     out_layout->rc_detail = zc_get_clay_rect(CLAY_ID("GhDetail"));
+    if (mode == ZC_GH_CLAY_MODE_DEVICE_CODE) {
+        out_layout->rc_code_lbl = zc_get_clay_rect(CLAY_ID("GhCodeLbl"));
+        out_layout->rc_code_box = zc_get_clay_rect(CLAY_ID("GhCodeBox"));
+    } else if (mode == ZC_GH_CLAY_MODE_TOKEN_INPUT) {
+        out_layout->rc_token_lbl = zc_get_clay_rect(CLAY_ID("GhTokenLbl"));
+        out_layout->rc_token_box = zc_get_clay_rect(CLAY_ID("GhTokenBox"));
+        out_layout->rc_token_paste = zc_get_clay_rect(CLAY_ID("GhTokenPaste"));
+    }
     out_layout->rc_btn_primary = zc_get_clay_rect(CLAY_ID("GhBtnPrimary"));
     out_layout->rc_btn_secondary = zc_get_clay_rect(CLAY_ID("GhBtnSecondary"));
     out_layout->rc_btn_close = zc_get_clay_rect(CLAY_ID("GhBtnClose"));
 
     RECT rc_root = zc_get_clay_rect(CLAY_ID("GhRoot"));
     out_layout->dialog_width = width;
-    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : 310;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : height;
     return true;
 }

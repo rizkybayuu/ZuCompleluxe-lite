@@ -1,0 +1,9 @@
+EXPORTS
+    ZBL_IsActive
+    ZBL_Init
+    ZBL_ResetLevelCache
+    ZBL_ParseBlendName
+    ZBL_HwBlendHook
+    ZBL_DrawNode
+    ZBL_BlendImage
+    ZBL_BlendImageRect

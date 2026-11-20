@@ -19,7 +19,7 @@ void zc_image_scaler_shutdown(void);
 bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h, zc_log_fn logger);
 
 /* Procedurally scales all menu UI assets from resources.xml into imagescustomres/ */
-bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target_h, zc_log_fn logger);
+bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target_h, bool full_game_mode, zc_log_fn logger);
 
 /* Pure mathematical asset generators (Zero baked dependencies) */
 bool zc_generate_dialog_button_locked(const char *target_zuma_dir, zc_log_fn logger);

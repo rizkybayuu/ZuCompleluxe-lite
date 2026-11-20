@@ -20,7 +20,7 @@ extern "C" {
 #define ZC_GITHUB_API_FULL_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe/releases/latest"
 #define ZC_GITHUB_API_LITE_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe-lite/releases/latest"
 
-#define ZC_APP_VERSION_STR "v0.7.1"
+#define ZC_APP_VERSION_STR "v0.7.3"
 #define ZC_GITHUB_OAUTH_CLIENT_ID ""
 
 typedef struct {

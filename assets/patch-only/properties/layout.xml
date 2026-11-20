@@ -16,22 +16,32 @@
   to change (e.g. <Temple1 x="-150" /> or <LoadingBar y="400" />).
   Any explicitly specified value is interpreted directly as 1:1 screen pixel
   coordinates, allowing pinpoint pixel-perfect positioning without multiplier distortion.
+
+  ELEMENT VISIBILITY:
+  Supported elements accept visible="true|false" (default is "true").
+  Setting visible="false" (e.g. <FrogEyes visible="false" />) completely disables
+  rendering and interaction for that element without modifying core binaries.
+
+  COMPOSITE MULTI-TARGET BUTTONS (OPTIONAL):
+  Inside <MainMenu>, zumareshandler.dll also supports <CompositeButton> blocks
+  combining multiple buttons onto one multi-frame sheet driven by a black/white
+  trigger mask (used automatically by Full-Game mode; omitted in Patch-Only).
 -->
 <Layout>
     <!-- ===================================================================== -->
     <!-- 1. Adventure Map Temples Background Graphics                          -->
     <!-- ===================================================================== -->
     <AdventureTemples>
-        <AdvBack />
-        <Temple1 />
-        <Temple2 />
-        <Temple2V />
-        <Temple3 />
-        <Temple3V />
-        <Temple4 />
+        <AdvBack visible="true" />
+        <Temple1 visible="true" />
+        <Temple2 visible="true" />
+        <Temple2V visible="true" />
+        <Temple3 visible="true" />
+        <Temple3V visible="true" />
+        <Temple4 visible="true" />
         <!-- Secret Temple 5: The Void (Stage 13) -->
         <Temple5 />
-        <Middle />
+        <Middle visible="true" />
     </AdventureTemples>
 
     <!-- ===================================================================== -->
@@ -66,8 +76,8 @@
     <!-- 3. Adventure Navigation Buttons                                       -->
     <!-- ===================================================================== -->
     <AdventureButtons>
-        <MainMenu />
-        <Play />
+        <MainMenu visible="true" />
+        <Play visible="true" />
     </AdventureButtons>
 
     <!-- ===================================================================== -->
@@ -75,14 +85,14 @@
     <!-- ===================================================================== -->
     <AdventureLabels>
         <AdventureTitle />
-        <HighscoreTitle />
+        <HighscoreTitle visible="true" />
         <BottomBox />
         <StageNum />
         <StageText />
         <Subtitle />
-        <HighscoreScores />
+        <HighscoreScores visible="true" />
         <HighscoreDate />
-        <HighscoreNames />
+        <HighscoreNames visible="true" />
         <HighscoreRow />
         <InfoBox />
         <!-- Secret Stage 13 Banner Typography (Unified with BottomBox, StageNum, StageText, Subtitle) -->
@@ -106,28 +116,28 @@
     <!-- 6. Gauntlet Navigation Buttons                                        -->
     <!-- ===================================================================== -->
     <GauntletButtons>
-        <Back />
-        <Play />
-        <Next />
-        <MainMenu />
-        <Survival />
-        <Practice />
+        <Back visible="true" />
+        <Play visible="true" />
+        <Next visible="true" />
+        <MainMenu visible="true" />
+        <Survival visible="true" />
+        <Practice visible="true" />
     </GauntletButtons>
 
     <!-- ===================================================================== -->
     <!-- 7. Gauntlet Screen UI Labels & Controls                               -->
     <!-- ===================================================================== -->
     <GauntletLabels>
-        <GauntletTitle />
+        <GauntletTitle visible="true" />
         <DoorFrame />
-        <HighscoreTitle />
+        <HighscoreTitle visible="true" />
         <DoorName />
         <PracticeText />
         <!-- Custom Map Indicator Badge Tag -->
         <CustomMapTag />
         <Gem />
-        <HighscoreScores />
-        <HighscoreNames />
+        <HighscoreScores visible="true" />
+        <HighscoreNames visible="true" />
         <HighscoreRow />
         <HighscoreClip />
         <InfoBox />
@@ -137,19 +147,20 @@
     <!-- 8. Main Menu Buttons & Frog Elements                                  -->
     <!-- ===================================================================== -->
     <MainMenu>
-        <AdventureBtn />
-        <GauntletBtn />
-        <OptionsBtn />
-        <MoreGamesBtn />
-        <QuitBtn />
-        <WelcomeText />
-        <UserSwitchText />
-        <FrogEyes />
-        <Hat />
+        <MMSky visible="true" />
+        <AdventureBtn visible="true" />
+        <GauntletBtn visible="true" />
+        <OptionsBtn visible="true" />
+        <MoreGamesBtn visible="true" />
+        <QuitBtn visible="true" />
+        <WelcomeText visible="true" />
+        <UserSwitchText visible="true" />
+        <FrogEyes visible="true" />
+        <Hat visible="true" />
         <!-- Solar Flare Sun Ray Effects -->
-        <Sun />
+        <Sun visible="true" />
         <!-- Aztec Sun Stone Face on Staff -->
-        <MMSun />
+        <MMSun visible="true" />
         <!-- Eye Raycast Starting Coordinates -->
         <EyeRay1 />
         <EyeRay2 />
@@ -162,11 +173,11 @@
     <!-- 9. More Games Screen Quadrants                                        -->
     <!-- ===================================================================== -->
     <MoreGames>
-        <Thumb0 />
-        <Thumb1 />
-        <Thumb2 />
-        <Thumb3 />
-        <BackBtn />
+        <Thumb0 visible="true" />
+        <Thumb1 visible="true" />
+        <Thumb2 visible="true" />
+        <Thumb3 visible="true" />
+        <BackBtn visible="true" />
     </MoreGames>
 
     <!-- ===================================================================== -->

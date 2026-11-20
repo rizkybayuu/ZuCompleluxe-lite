@@ -416,23 +416,25 @@ if not exist "!TARGET_ZUMA_DIR!\modules" (
 )
 
 REM =======================================================================
-REM [PRIORITY 4] Building Sidecar DLLs (Lite: 8 Sidecars)
+REM [PRIORITY 4] Building Sidecar DLLs (Lite: 9 Sidecars)
 REM Purge excluded sidecars from target modules directory so installation is strictly Lite
-for %%D in (zumawebpbg.dll zumawebpsprite.dll zumaextrapath.dll zumaextracolor.dll) do (
+for %%D in (zumawebploader.dll zumawebpplayer.dll zumaoverlay.dll zumatransition.dll zumawebpbg.dll zumawebpsprite.dll zumaextrapath.dll zumaextracolor.dll zumapriolayer.dll) do (
     if exist "!TARGET_ZUMA_DIR!\modules\%%D" del /f /q "!TARGET_ZUMA_DIR!\modules\%%D" >nul 2>&1
     if exist "!TARGET_ZUMA_DIR!\%%D" del /f /q "!TARGET_ZUMA_DIR!\%%D" >nul 2>&1
 )
-for %%D in (zumadllchecker.dll zumacustommap.dll zumacplxcredit.dll zumatestingkit.dll zumadisplay.dll zumareshandler.dll zumapriolayer.dll zumapathattr.dll) do (
+for %%D in (zumadllchecker.dll zumacustommap.dll zumacplxcredit.dll zumatestingkit.dll zumadisplay.dll zumareshandler.dll zumapriority.dll zumablends.dll zumapathattr.dll) do (
     if exist "!TARGET_ZUMA_DIR!\%%D" del /f /q "!TARGET_ZUMA_DIR!\%%D" >nul 2>&1
 )
 
-set "DLL_STATUS_zumawebpbg.dll=skipped (omitted in lite)"
-set "DLL_STATUS_zumawebpsprite.dll=skipped (omitted in lite)"
+set "DLL_STATUS_zumawebploader.dll=skipped (omitted in lite)"
+set "DLL_STATUS_zumawebpplayer.dll=skipped (omitted in lite)"
+set "DLL_STATUS_zumaoverlay.dll=skipped (omitted in lite)"
+set "DLL_STATUS_zumatransition.dll=skipped (omitted in lite)"
 set "DLL_STATUS_zumaextrapath.dll=skipped (omitted in lite)"
 set "DLL_STATUS_zumaextracolor.dll=skipped (omitted in lite)"
 
 echo -------------------------------------------------------
-echo  [FILE 1/8] Building zumadllchecker.dll - Lite Diagnostic Gatekeeper ...
+echo  [FILE 1/9] Building zumadllchecker.dll - Lite Diagnostic Gatekeeper ...
 echo -------------------------------------------------------
 set "OUT=zumadllchecker.dll"
 set "SRC=src\zumadllchecker.dll.c"
@@ -448,7 +450,7 @@ if errorlevel 1 (
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 2/8] Building zumacustommap.dll - Gauntlet Custom Map Sidecar ...
+echo  [FILE 2/9] Building zumacustommap.dll - Gauntlet Custom Map Sidecar ...
 echo -------------------------------------------------------
 set "OUT=zumacustommap.dll"
 set "SRC=src\zumacustommap.dll.c"
@@ -464,7 +466,7 @@ if errorlevel 1 (
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 3/8] Building zumacplxcredit.dll - Developer Credits Sidecar ...
+echo  [FILE 3/9] Building zumacplxcredit.dll - Developer Credits Sidecar ...
 echo -------------------------------------------------------
 set "OUT=zumacplxcredit.dll"
 set "SRC=src\zumacplxcredit.dll.c"
@@ -480,7 +482,7 @@ if errorlevel 1 (
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 4/8] Building zumatestingkit.dll - Developer Testing Kit Sidecar ...
+echo  [FILE 4/9] Building zumatestingkit.dll - Developer Testing Kit Sidecar ...
 echo -------------------------------------------------------
 set "OUT=zumatestingkit.dll"
 set "SRC=src\zumatestingkit.dll.c"
@@ -496,7 +498,7 @@ if errorlevel 1 (
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 5/8] Building zumadisplay.dll - Display ^& Window Driver ...
+echo  [FILE 5/9] Building zumadisplay.dll - Display ^& Window Driver ...
 echo -------------------------------------------------------
 set "OUT=zumadisplay.dll"
 set "SRC=src\zumadisplay.dll.c"
@@ -512,7 +514,7 @@ if errorlevel 1 (
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 6/8] Building zumareshandler.dll - Resolution ^& UI Layout Patcher ...
+echo  [FILE 6/9] Building zumareshandler.dll - Resolution ^& UI Layout Patcher ...
 echo -------------------------------------------------------
 set "OUT=zumareshandler.dll"
 set "SRC=src\zumareshandler.dll.c"
@@ -527,28 +529,44 @@ if errorlevel 1 (
 )
 echo.
 echo -------------------------------------------------------
-echo  [FILE 7/8] Building zumapriolayer.dll - High-Priority Layer ^& Earthquake Engine ...
+echo  [FILE 7/9] Building zumapriority.dll - Priority 0..20 Layer ^& Bake Engine ...
 echo -------------------------------------------------------
-set "OUT=zumapriolayer.dll"
-set "SRC=src\zumapriolayer.c src\zumapriolayer.def"
-set "EXPORT=ZPL_Init"
-set "XFLAGS="
+set "OUT=zumapriority.dll"
+set "SRC=src\zumapriority.c src\zumapriority.def"
+set "EXPORT=ZPR_IsActive"
+set "XFLAGS=-Isrc"
 set "LIBS=-lm"
 call builder\bootstrap.bat compile_dll
 if errorlevel 1 (
-    echo [ERROR] zumapriolayer.dll build failed.
+    echo [ERROR] zumapriority.dll build failed.
     if "!NON_INTERACTIVE!"=="0" pause
     exit /b 1
 )
 echo.
 
 echo -------------------------------------------------------
-echo  [FILE 8/8] Building zumapathattr.dll - Curve Engine ^& Teleport Driver ...
+echo  [FILE 8/9] Building zumablends.dll - 33 Affinity Blend Modes Engine ...
+echo -------------------------------------------------------
+set "OUT=zumablends.dll"
+set "SRC=src\zumablends.c src\zumablends.def"
+set "EXPORT=ZBL_IsActive"
+set "XFLAGS=-Isrc"
+set "LIBS=-lm"
+call builder\bootstrap.bat compile_dll
+if errorlevel 1 (
+    echo [ERROR] zumablends.dll build failed.
+    if "!NON_INTERACTIVE!"=="0" pause
+    exit /b 1
+)
+echo.
+
+echo -------------------------------------------------------
+echo  [FILE 9/9] Building zumapathattr.dll - Curve Engine ^& Teleport Driver ...
 echo -------------------------------------------------------
 set "OUT=zumapathattr.dll"
 set "SRC=src\zumapathattr.dll.c src\zumapathattr.def"
 set "EXPORT=ZPA_IsActive"
-set "XFLAGS="
+set "XFLAGS=-Isrc"
 set "LIBS=-lm"
 call builder\bootstrap.bat compile_dll
 if errorlevel 1 (
@@ -561,7 +579,9 @@ echo.
 REM =======================================================================
 echo -------------------------------------------------------
 echo  [LITE] Omitted Feature Sidecars in Lite Edition:
-echo  - zumawebpbg.dll / zumawebpsprite.dll (Animated WebP Engine)
+echo  - zumawebploader.dll / zumawebpplayer.dll (WebP Engine)
+echo  - zumaoverlay.dll (Stacked Overlay Engine)
+echo  - zumatransition.dll (Hybrid WebP Screen Transition Engine)
 echo  - zumaextrapath.dll (Multi-Path Subsystem)
 echo  - zumaextracolor.dll (12-Ball Color Palettes)
 echo -------------------------------------------------------
@@ -577,7 +597,7 @@ del /f /q "!PATCH_LOG!" >nul 2>&1
 set "ALL_OK=1"
 
 REM 1. Inject static sidecar imports into .zdata
-echo [PATCH 1/6] Injecting static sidecar imports into .zdata ...
+echo [PATCH 1/7] Injecting static sidecar imports into .zdata ...
 "!PYTHON_BIN!" "builder\patch_imports.py" "!SRC_VANILLA!" "!BUILD_TMP!\Zuma.exe" --lite >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_imports.py"
@@ -585,8 +605,17 @@ if errorlevel 1 (
 )
 echo [OK] Static sidecar imports injected successfully.
 
-REM 6. Custom Map Gauntlet support via .zcm and zumacustommap.dll
-echo [PATCH 2/6] Applying Custom Map Gauntlet support via .zcm and zumacustommap.dll ...
+REM 2. Apply PNG->JPG->GIF image hierarchy swap
+echo [PATCH 2/7] Swapping ImageLib hierarchy ^(.png -^> .jpg -^> .gif^) ...
+"!PYTHON_BIN!" "builder\patch_anim_hook.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" --lite >"!PATCH_LOG!" 2>&1
+if errorlevel 1 (
+    set "FAILED_PATCH_STEP=builder\patch_anim_hook.py"
+    goto PatchFailed
+)
+echo [OK] PNG->JPG->GIF image hierarchy applied successfully.
+
+REM 3. Custom Map Gauntlet support via .zcm and zumacustommap.dll
+echo [PATCH 3/7] Applying Custom Map Gauntlet support via .zcm and zumacustommap.dll ...
 "!PYTHON_BIN!" "builder\patch_custommap.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_custommap.py"
@@ -594,8 +623,8 @@ if errorlevel 1 (
 )
 echo [OK] Custom Map Gauntlet support applied successfully.
 
-REM 7. Developer Credits via .zcc and zumacplxcredit.dll
-echo [PATCH 3/6] Applying Developer Credits support via .zcc and zumacplxcredit.dll ...
+REM 4. Developer Credits via .zcc and zumacplxcredit.dll
+echo [PATCH 4/7] Applying Developer Credits support via .zcc and zumacplxcredit.dll ...
 "!PYTHON_BIN!" "builder\patch_zccredit.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_zccredit.py"
@@ -603,8 +632,8 @@ if errorlevel 1 (
 )
 echo [OK] Developer Credits support applied successfully.
 
-REM 8. Developer Testing Kit via .ztk and zumatestingkit.dll
-echo [PATCH 4/6] Applying Developer Testing Kit support via .ztk and zumatestingkit.dll ...
+REM 5. Developer Testing Kit via .ztk and zumatestingkit.dll
+echo [PATCH 5/7] Applying Developer Testing Kit support via .ztk and zumatestingkit.dll ...
 "!PYTHON_BIN!" "builder\patch_testingkit.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_testingkit.py"
@@ -612,17 +641,17 @@ if errorlevel 1 (
 )
 echo [OK] Developer Testing Kit support applied successfully.
 
-REM 5. High-Priority Sprite & Cutout Layer + Earthquake Bake Caves via .zprio and zumapriolayer.dll
-echo [PATCH 5/6] Applying High-Priority Layer ^& Earthquake Bake via .zprio and zumapriolayer.dll ...
+REM 6. Priority 0..20 Layer & Blend Modes via .zprio, zumapriority.dll & zumablends.dll
+echo [PATCH 6/7] Applying Priority Layer ^& Blend Modes via .zprio, zumapriority.dll ^& zumablends.dll ...
 "!PYTHON_BIN!" "builder\patch_priolayer.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_priolayer.py"
     goto PatchFailed
 )
-echo [OK] High-Priority Layer ^& Earthquake Bake applied successfully.
+echo [OK] Priority Layer ^& Blend Modes applied successfully.
 
-REM 6. Resolution ^& Viewport Config via .zres and zumareshandler.dll
-echo [PATCH 6/6] Applying Resolution ^& Viewport Config ^(!CUSTOM_W!x!CUSTOM_H!^) via .zres and zumareshandler.dll ...
+REM 7. Resolution ^& Viewport Config via .zres and zumareshandler.dll
+echo [PATCH 7/7] Applying Resolution ^& Viewport Config ^(!CUSTOM_W!x!CUSTOM_H!^) via .zres and zumareshandler.dll ...
 "!PYTHON_BIN!" "builder\patch_customres.py" "!BUILD_TMP!\Zuma.exe" "!BUILD_TMP!\Zuma.exe" -W !CUSTOM_W! -H !CUSTOM_H! >"!PATCH_LOG!" 2>&1
 if errorlevel 1 (
     set "FAILED_PATCH_STEP=builder\patch_customres.py"

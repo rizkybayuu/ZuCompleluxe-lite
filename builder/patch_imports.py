@@ -35,13 +35,18 @@ NEW_DLLS = [
         'ZEP_GetCurveDesc',
         'ZEP_CheckHolePriority'
     ]),
-    ('zumawebpbg.dll', [
-        'Anim_PreDraw',
-        'Anim_LoadImage'
+    ('zumawebploader.dll', [
+        'ZWL_LoadImage'
     ]),
-    ('zumawebpsprite.dll', [
-        'ZSP_AnimateSprites',
-        'ZSP_IsActive'
+    ('zumawebpplayer.dll', [
+        'ZWP_PreDraw',
+        'ZWP_AnimateSprites'
+    ]),
+    ('zumaoverlay.dll', [
+        'ZOV_IsActive'
+    ]),
+    ('zumatransition.dll', [
+        'ZTR_IsActive'
     ]),
     ('zumaextracolor.dll', [
         'ZEC_ExtractAll',
@@ -90,26 +95,26 @@ NEW_DLLS = [
         'ZDISP_IsActive',
         'ZDISP_ScreenToGameCoords'
     ]),
-    ('zumapriolayer.dll', [
-        'ZPL_Init',
-        'ZPL_OnLoadBegin',
-        'ZPL_OnHoleMgrDestroy',
-        'ZPL_GetListBase',
-        'ZPL_DrawHigh',
-        'ZPL_DrawLow',
-        'ZPL_DrawBake',
-        'ZPL_GetPriRange',
-        'ZPL_GetList',
-        'ZPL_DrawNode',
-        'ZPL_HwBlendHook',
-        'ZPL_OnStateDraw'
+    ('zumapriority.dll', [
+        'ZPR_OnLoadBegin',
+        'ZPR_OnHoleMgrDestroy',
+        'ZPR_GetListBase',
+        'ZPR_DrawHigh',
+        'ZPR_DrawBake',
+        'ZPR_OnStateDraw'
+    ]),
+    ('zumablends.dll', [
+        'ZBL_DrawNode',
+        'ZBL_HwBlendHook'
     ])
 ]
 
 LITE_EXCLUDED = {
     'zumaextrapath.dll',
-    'zumawebpbg.dll',
-    'zumawebpsprite.dll',
+    'zumawebploader.dll',
+    'zumawebpplayer.dll',
+    'zumaoverlay.dll',
+    'zumatransition.dll',
     'zumaextracolor.dll'
 }
 

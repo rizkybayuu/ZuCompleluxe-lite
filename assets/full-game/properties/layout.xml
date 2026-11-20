@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  =============================================================================  
+  ZuCompleluxe UI Layout Configuration (properties/layout.xml)
+  Generated automatically from Zuma.exe engine extraction scaled for 1200x675
+  Resolution Scale Factor: 1.40625 (1:1 Direct Pixel Mapping)
+  All values are pure direct pixels without runtime multipliers.
+  Element Visibility: Set visible="false" on supported tags to hide them completely.
+  =============================================================================  
+-->
+<Layout>
+    <!-- ===================================================================== -->
+    <!-- 1. Adventure Map Temples Background Graphics                          -->
+    <!-- ===================================================================== -->
+    <AdventureTemples>
+        <AdvBack x="0" y="0" visible="true" />
+        <Temple1 x="0" y="264" visible="true" />
+        <Temple2 x="0" y="158" visible="true" />
+        <Temple2V x="0" y="158" visible="true" />
+        <Temple3 x="555" y="176" visible="true" />
+        <Temple3V x="555" y="176" visible="true" />
+        <Temple4 x="245" y="1" visible="true" />
+        <!-- Secret Temple 5: The Void (Stage 13) -->
+        <Temple5 x="177" y="208" />
+        <Middle x="0" y="101" visible="true" />
+    </AdventureTemples>
+
+    <!-- ===================================================================== -->
+    <!-- 2. Adventure Map Doors (id: 0..12)                                    -->
+    <!-- ===================================================================== -->
+    <AdventureDoors>
+        <!-- Temple 1 Doors (Quetzalcoatl: Stages 1..3) -->
+        <Door id="0" doorX="318" doorY="422" frogX="360" frogY="508" />
+        <Door id="1" doorX="416" doorY="380" frogX="460" frogY="512" />
+        <Door id="2" doorX="515" doorY="422" frogX="560" frogY="506" />
+        <!-- Temple 2 Doors (Popocatepetl: Stages 4..6) -->
+        <Door id="3" doorX="0" doorY="231" frogX="79" frogY="307" />
+        <Door id="4" doorX="97" doorY="224" frogX="163" frogY="283" />
+        <Door id="5" doorX="169" doorY="218" frogX="235" frogY="264" />
+        <!-- Temple 3 Doors (Centeotl: Stages 7..9) -->
+        <Door id="6" doorX="636" doorY="217" frogX="650" frogY="264" />
+        <Door id="7" doorX="716" doorY="217" frogX="733" frogY="270" />
+        <Door id="8" doorX="799" doorY="217" frogX="821" frogY="276" />
+        <!-- Temple 4 Doors (Sun God: Stages 10..12) -->
+        <Door id="9" doorX="309" doorY="49" frogX="349" frogY="121" />
+        <Door id="10" doorX="409" doorY="49" frogX="456" frogY="121" />
+        <Door id="11" doorX="519" doorY="49" frogX="574" frogY="120" />
+        <!-- Secret Temple 5 Door (The Void: Stage 13) -->
+        <Door id="12" doorX="409" doorY="248" frogX="454" frogY="283" />
+    </AdventureDoors>
+
+    <!-- ===================================================================== -->
+    <!-- 3. Adventure Navigation Buttons                                       -->
+    <!-- ===================================================================== -->
+    <AdventureButtons>
+        <MainMenu x="0" y="616" visible="true" />
+        <Play x="762" y="620" visible="true" />
+    </AdventureButtons>
+
+    <!-- ===================================================================== -->
+    <!-- 4. Adventure Screen UI Labels & Stats                                 -->
+    <!-- ===================================================================== -->
+    <AdventureLabels>
+        <AdventureTitle x="0" y="0" />
+        <HighscoreTitle x="641" y="0" visible="true" />
+        <BottomBox x="406" y="537" />
+        <StageNum x="484" y="557" />
+        <StageText y="593" centerX="458" />
+        <Subtitle y="641" centerX="458" />
+        <HighscoreScores x="809" y="98" visible="true" />
+        <HighscoreDate x="797" />
+        <HighscoreNames x="661" y="98" visible="true" />
+        <HighscoreRow spacing="25" />
+        <InfoBox x="28" y="84" w="211" h="141" lineSpacing="20" />
+        <!-- Secret Stage 13 Banner Typography (Unified with BottomBox, StageNum, StageText, Subtitle) -->
+        <Stage13Badge x="406" y="537" />
+        <Stage13Num x="484" y="557" />
+        <Stage13Title y="593" centerX="458" />
+        <Stage13Subtitle y="641" centerX="458" />
+    </AdventureLabels>
+
+    <!-- ===================================================================== -->
+    <!-- 5. Gauntlet Map Doors (id: 0..3)                                      -->
+    <!-- ===================================================================== -->
+    <GauntletDoors>
+        <Door id="0" x="294" y="252" />
+        <Door id="1" x="326" y="181" />
+        <Door id="2" x="350" y="115" />
+        <Door id="3" x="373" y="39" />
+    </GauntletDoors>
+
+    <!-- ===================================================================== -->
+    <!-- 6. Gauntlet Navigation Buttons                                        -->
+    <!-- ===================================================================== -->
+    <GauntletButtons>
+        <Back x="249" y="624" visible="true" />
+        <Play x="390" y="624" visible="true" />
+        <Next x="548" y="624" visible="true" />
+        <MainMenu x="14" y="593" visible="true" />
+        <Survival x="712" y="581" visible="true" />
+        <Practice x="710" y="627" visible="true" />
+    </GauntletButtons>
+
+    <!-- ===================================================================== -->
+    <!-- 7. Gauntlet Screen UI Labels & Stats                                  -->
+    <!-- ===================================================================== -->
+    <GauntletLabels>
+        <GauntletTitle x="0" y="0" visible="true" />
+        <DoorFrame x="239" y="309" w="450" h="338" />
+        <HighscoreTitle x="610" y="0" visible="true" />
+        <DoorName x="239" y="600" />
+        <PracticeText x="211" y="366" />
+        <CustomMapTag x="267" y="366" />
+        <Gem x="788" y="309" />
+        <HighscoreScores x="809" y="98" visible="true" />
+        <HighscoreNames x="626" y="98" visible="true" />
+        <HighscoreRow spacing="25" />
+        <HighscoreClip w="797" />
+        <InfoBox x="28" y="84" w="211" h="141" lineSpacing="20" />
+    </GauntletLabels>
+
+    <!-- ===================================================================== -->
+    <!-- 8. Main Menu Screen Components                                        -->
+    <!-- ===================================================================== -->
+    <MainMenu space="1200x675">
+        <MMSky visible="false" />
+        <CompositeButton id="MMMainPanel" image="mmbutton" cols="7" trigger="mmbutton_trigger" triggerCols="3" x="472" y="91" normal="1" visible="true">
+            <Part target="AdventureBtn" trigger="1" hover="2" down="3" />
+            <Part target="GauntletBtn" trigger="2" hover="4" down="5" />
+            <Part target="OptionsBtn" trigger="3" hover="6" down="7" />
+        </CompositeButton>
+        <AdventureBtn x="472" y="91" visible="true" />
+        <GauntletBtn x="472" y="91" visible="true" />
+        <OptionsBtn x="472" y="91" visible="true" />
+        <MoreGamesBtn x="338" y="355" visible="true" />
+        <QuitBtn x="721" y="354" visible="true" />
+        <WelcomeText y="3" visible="true" />
+        <UserSwitchText y="60" visible="true" />
+        <FrogEyes x="269" y="465" visible="false" />
+        <Hat x="264" y="347" visible="false" />
+        <Sun x="-190" y="-197" visible="false" />
+        <MMSun x="0" y="0" visible="false" />
+        <EyeRay1 x="41" y="35" />
+        <EyeRay2 x="122" y="23" />
+        <EyeIdle1 x="308" y="518" />
+        <EyeIdle2 x="388" y="499" />
+    </MainMenu>
+
+    <!-- ===================================================================== -->
+    <!-- 9. More Games Screen Thumbnails & Navigation                          -->
+    <!-- ===================================================================== -->
+    <MoreGames>
+        <Thumb0 x="82" y="150" w="352" h="211" visible="true" />
+        <Thumb1 x="464" y="150" w="352" h="211" visible="true" />
+        <Thumb2 x="82" y="390" w="352" h="211" visible="true" />
+        <Thumb3 x="464" y="390" w="352" h="211" visible="true" />
+        <BackBtn x="231" y="626" visible="true" />
+    </MoreGames>
+
+    <!-- ===================================================================== -->
+    <!-- 10. Initial Loading Screen Components                                 -->
+    <!-- ===================================================================== -->
+    <LoadingScreen>
+        <LoadingBar x="175" y="504" />
+        <ClickToPlay y="595" />
+    </LoadingScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 11. In-Game HUD & Menubar Typography                                  -->
+    <!-- ===================================================================== -->
+    <InGameHUD>
+        <LevelBanner offsetX="56" offsetY="56" />
+        <LivesBanner centerX="450" centerY="338" />
+        <Menubar livesX="39" stageCX="281" scoreRX="506" zumaX="575" menuX="759" />
+        <LivesPos x="39" y="8" spacing="37" />
+        <StageName centerX="281" y="11" font="Cancun12" color="#FFF000" />
+        <ScoreText rightX="506" y="11" font="Cancun12" color="#FFF000" />
+        <ProgressBar x="575" y="3" w="250" h="34" />
+        <MenuBtn x="759" y="6" w="94" h="38" />
+        <MenubarMargins top="70" bottom="141" left="281" right="211" />
+    </InGameHUD>
+
+    <!-- ===================================================================== -->
+    <!-- 12. Stage Complete Banner & Frog Animation                            -->
+    <!-- ===================================================================== -->
+    <StageComplete>
+        <StageText x="600" y="247" align="top-center" />
+        <CompleteText x="600" y="347" align="center" />
+        <FrogWriting y="347" align="top-center" />
+        <FrogWaypoints bx="281" cx="938" dx="600" y="347" align="center" />
+        <FrogTarget x="600" y="297" align="center" />
+    </StageComplete>
+
+    <!-- ===================================================================== -->
+    <!-- 13. Temple Cleared / Congratulations Dialog Box                       -->
+    <!-- ===================================================================== -->
+    <TempleCleared>
+        <ContinueBtn x="690" y="547" align="center" />
+        <Title x="600" y="120" align="center" />
+        <TikiHead x="330" y="257" align="center" />
+        <DialogText x="500" y="277" width="534" height="211" align="center" />
+        <FrogMedallion x="400" y="387" align="center" />
+        <FrogReply x="500" y="447" align="center" />
+    </TempleCleared>
+
+    <!-- ===================================================================== -->
+    <!-- 14. End Credits Screen Layout                                         -->
+    <!-- ===================================================================== -->
+    <CreditsScreen>
+        <!-- Distance in pixels from right screen edge for Whatever button (130 px = 10 px margin) -->
+        <WhateverBtn offsetX="130" />
+        <!-- Center X coordinate for scrolling credit text lines (dead center: 600) -->
+        <CreditsText centerX="600" />
+        <!-- Starting Y coordinate where credits roll up onto the display -->
+        <ScrollStart y="695" />
+    </CreditsScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 15. Help & Instructions Screen Elements                               -->
+    <!-- ===================================================================== -->
+    <HelpScreen>
+        <HelpBack x="15" y="72" />
+        <Skull x="91" y="28" />
+        <Coin x="397" y="63" />
+        <Frog x="703" y="91" />
+        <TopText1 x="42" y="56" />
+        <TopText2 x="11" y="56" />
+        <SwapClick x="788" y="77" />
+        <SwapMouse x="816" y="84" />
+        <BallTarget x="338" y="225" />
+        <DontShowCheckbox x="20" y="632" />
+        <DoneBtn x="633" y="632" w="253" h="48" />
+        <DevTemple5 x="316" y="160" />
+        <DevMouseM x="654" y="204" />
+    </HelpScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 16. Universal Modal & In-Game Dialog Windows                          -->
+    <!-- ===================================================================== -->
+    <Dialogs>
+        <Dialog minTop="14" align="center" />
+        <DevDialog width="534" minTop="14" align="center" />
+    </Dialogs>
+
+    <!-- ===================================================================== -->
+    <!-- 17. DevTester Help Screen & Testing Kit Cheats Layout                 -->
+    <!-- ===================================================================== -->
+    <DevHelpScreen>
+        <HeaderTitle x="450" y="39" />
+        <HeaderSubtitle x="450" y="110" />
+        <Columns col1X="228" col2X="672" />
+        <AdvHeader y="152" />
+        <Temple5Preview x="94" y="160" />
+        <AdvBullets x="42" y="290" spacing="25" />
+        <GauntHeader y="152" />
+        <GauntBullets x="482" y="186" spacing="30" />
+        <CheatHeader y="397" />
+        <CheatBullets x="42" y="428" spacing="25" />
+        <DemoBalls x="672" y="415" spacing="32" />
+        <DemoMouse x="714" y="492" />
+        <DemoClick x="644" y="509" />
+        <DemoClear x="672" y="426" />
+        <DevDialog width="534" minTop="14" />
+    </DevHelpScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 18. In-Game Frog Shooter Components & Offsets (1:1 Unscaled Pixels)  -->
+    <!-- ===================================================================== -->
+    <FrogShooter>
+        <Eyes offsetX="-29" offsetY="-12" rotCenterX="29" rotCenterY="12" />
+        <Tongue offsetX="-16" offsetY="-3" rotCenterX="16" rotCenterY="3" restLen="37" />
+        <NextBall offsetX="-7" offsetY="-32" rotCenterX="7" rotCenterY="32" />
+        <MouthBall offsetX="1" offsetY="25" />
+        <BodyBottom offsetX="-54" offsetY="-54" rotCenterX="54" rotCenterY="54" />
+        <BodyTop offsetX="-23" offsetY="-42" rotCenterX="23" rotCenterY="42" />
+    </FrogShooter>
+</Layout>

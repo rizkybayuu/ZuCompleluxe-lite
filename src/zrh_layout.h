@@ -15,6 +15,29 @@ extern "C" {
  * and must naturally inherit dynamically from Zuma.exe engine memory at runtime */
 #define ZRH_COORD_AUTO  (-999999)
 
+#define ZRH_MAX_COMPOSITE_BUTTONS 4
+#define ZRH_MAX_COMPOSITE_PARTS   5
+
+typedef struct {
+    int target_slot;   /* 0=AdventureBtn, 1=GauntletBtn, 2=OptionsBtn, 3=MoreGamesBtn, 4=QuitBtn */
+    int trigger_idx;   /* 1-based cell index in trigger image */
+    int hover_idx;     /* 1-based cell index in composite image */
+    int down_idx;      /* 1-based cell index in composite image */
+} ZRH_CompositePart;
+
+typedef struct {
+    int enabled;
+    int visible;
+    char image[64];
+    char trigger[64];
+    int cols;
+    int trigger_cols;
+    int x, y;          /* ZRH_COORD_AUTO if omitted */
+    int normal_idx;    /* 1-based cell index for passive/normal state */
+    int part_count;
+    ZRH_CompositePart parts[ZRH_MAX_COMPOSITE_PARTS];
+} ZRH_CompositeButton;
+
 typedef struct {
     int valid;
 
@@ -230,6 +253,29 @@ typedef struct {
     int frog_mouth_ball_offset_x, frog_mouth_ball_offset_y;
     int frog_body_bottom_offset_x, frog_body_bottom_offset_y, frog_body_bottom_rot_x, frog_body_bottom_rot_y;
     int frog_body_top_offset_x, frog_body_top_offset_y, frog_body_top_rot_x, frog_body_top_rot_y;
+
+    /* Element Visibility Flags (1 = visible / default, 0 = hidden) */
+    int mm_sky_visible;
+    int mm_btn1_visible, mm_btn2_visible, mm_btn3_visible, mm_btn4_visible, mm_btn5_visible;
+    int mm_welcome_visible, mm_user_switch_visible;
+    int mm_eyes_visible, mm_hat_visible, mm_sun_visible, mm_sun_face_visible;
+    int adv_back_visible;
+    int adv_temple1_visible, adv_temple2_visible, adv_temple2v_visible;
+    int adv_temple3_visible, adv_temple3v_visible, adv_temple4_visible;
+    int adv_middle_visible;
+    int adv_btn_mainmenu_visible, adv_btn_play_visible;
+    int adv_hs_title_visible, adv_hs_scores_visible, adv_hs_names_visible;
+    int gaunt_btn_practice_visible, gaunt_btn_survival_visible;
+    int gaunt_btn_back_visible, gaunt_btn_mainmenu_visible;
+    int gaunt_btn_next_visible, gaunt_btn_play_visible;
+    int gaunt_title_visible;
+    int gaunt_hs_title_visible, gaunt_hs_scores_visible, gaunt_hs_names_visible;
+    int mg_t0_visible, mg_t1_visible, mg_t2_visible, mg_t3_visible, mg_btn_back_visible;
+
+    /* Composite Multi-Target Buttons (e.g. MainMenu mmbutton + mmbutton_trigger) */
+    ZRH_CompositeButton mm_composites[ZRH_MAX_COMPOSITE_BUTTONS];
+    int mm_composite_count;
+
     bool has_frog_shooter;
 } ZRH_LayoutConfig;
 

@@ -951,7 +951,42 @@ static bool resolve_extracolor_sites(
     return true;
 }
 
-/* ---- Part 3: AnimHook dynamic resolution (Full build) ---- */
+/* ---- Part 3: AnimHook & Image Hierarchy dynamic resolution ---- */
+
+static bool resolve_img_hierarchy_sites(
+    const sec_views_t *v, zc_resolved_sites_t *out, char *err, size_t err_sz
+) {
+    out->has_img_hier = false;
+    if (!find_unique_aob_in(v->text_data, v->text_size, v->text_va,
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 28 01 00 00 A1 ?? ?? ?? ?? 33 45 04 53 56 8B 75 08",
+            &out->anim_loadimg_va)) {
+        set_err(err, err_sz, "ImageLib::GetImage signature failed");
+        return false;
+    }
+
+    size_t gi_off = (size_t)(out->anim_loadimg_va - v->text_va);
+    size_t win_sz = (gi_off + 0x320 <= v->text_size) ? 0x320 : (v->text_size - gi_off);
+    uint32_t jpg_base = 0, png_base = 0;
+
+    if (!find_unique_aob_in(v->text_data + gi_off, win_sz, out->anim_loadimg_va,
+            "83 7D E0 10 8B 45 CC C7 45 E4 00 00 00 00 73 03 8D 45 CC 68 ?? ?? ?? ?? 50 E8",
+            &jpg_base) ||
+        !find_unique_aob_in(v->text_data + gi_off, win_sz, out->anim_loadimg_va,
+            "83 7D E0 10 8B 45 CC 73 03 8D 45 CC 68 ?? ?? ?? ?? 50 E8",
+            &png_base)) {
+        set_err(err, err_sz, "ImageLib::GetImage JPG/PNG branch AOB failed");
+        return false;
+    }
+
+    out->img_jpg_p1_va   = jpg_base + 20u;
+    out->img_jpg_p2_va   = jpg_base + 45u;
+    out->img_jpg_call_va = jpg_base + 70u;
+    out->img_png_p1_va   = png_base + 13u;
+    out->img_png_p2_va   = png_base + 38u;
+    out->img_png_call_va = png_base + 63u;
+    out->has_img_hier    = true;
+    return true;
+}
 
 static bool resolve_animhook_sites(
     const zc_pe_t *pe, const sec_views_t *v, zc_resolved_sites_t *out, char *err, size_t err_sz
@@ -964,10 +999,7 @@ static bool resolve_animhook_sites(
         set_err(err, err_sz, "AnimHook HOOK_VA signature failed");
         return false;
     }
-    if (!find_unique_aob_in(v->text_data, v->text_size, v->text_va,
-            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 28 01 00 00 A1 ?? ?? ?? ?? 33 45 04 53 56 8B 75 08",
-            &out->anim_loadimg_va)) {
-        set_err(err, err_sz, "AnimHook LOADIMG_VA signature failed");
+    if (!out->anim_loadimg_va && !resolve_img_hierarchy_sites(v, out, err, err_sz)) {
         return false;
     }
     /* Locate BitsChanged near or across .text */
@@ -1693,6 +1725,7 @@ bool zc_resolve_all_sites(
     if (!init_views(pe, &v, err_buf, err_buf_sz)) return false;
     if (!resolve_pe_metadata(pe, &v, out, err_buf, err_buf_sz)) return false;
     if (!resolve_baseline_81(pe, &v, out, err_buf, err_buf_sz)) return false;
+    if (!resolve_img_hierarchy_sites(&v, out, err_buf, err_buf_sz)) return false;
     if (!is_lite) {
         if (!resolve_extracolor_sites(pe, &v, out, err_buf, err_buf_sz)) return false;
         if (!resolve_animhook_sites(pe, &v, out, err_buf, err_buf_sz)) return false;

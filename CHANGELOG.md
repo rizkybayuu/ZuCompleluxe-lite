@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.3] - 2026-11-20
+
+### Added
+- **Art Designer Credit (`src/zumacplxcredit.dll.c`)**:
+  - Expanded the extended credits table to `46` entries (`ZCC_CREDITS_TOTAL = 46`), adding **`Art Designer`** (`RizyDr "OrbSlingers"`) right after `Jacob "JCB Game Studios"` above the interactive `GitHub` button.
+- **Layout Element Visibility Control (`visible="true|false"`, `src/zrh_layout.{h,c}`, `src/zumareshandler.dll.c`, `assets/*/properties/layout.xml`)**:
+  - Added `visible="true|false"` across `40` layout elements (`12` MainMenu, `13` Adventure, `10` Gauntlet, `5` MoreGames) with `parse_xml_attr_bool()`, `ApplyWidgetVisibility()` (`Widget::SetVisible` `+0x10`, `mVisible` `+0x19`, `mMouseVisible` `+0x1A`), `15` verified MainMenu hooks (`MMSky`, `AdventureBtn`..`QuitBtn`, `WelcomeText`, `UserSwitchText`, `FrogEyes`, `Hat`/`EyeBlink`, `Sun`/`Sun1`, `MMSun`), Adventure/Gauntlet/MoreGames guards, and `[ZRES_VIS]` logging.
+  - Added `assets/full-game/properties/layout.xml` setting `visible="false"` on vanilla 2D `<MMSky>`, `<FrogEyes>`, `<Hat>`, `<Sun>`, and `<MMSun>` for the 3D Main Menu scene (while `assets/patch-only/properties/layout.xml` and `zc_asset_patcher.c` default every element to `visible="true"`).
+- **Composite Multi-Target Button & Trigger Mask Engine (`<CompositeButton>`, `src/zrh_layout.{h,c}`, `src/zumareshandler.dll.c`, `src/app/zc_asset_patcher.{h,c}`)**:
+  - Added `<MainMenu space="1200x675">` canvas-space coordinate projection (`MainMenuSpaceX`/`MainMenuSpaceY`) and `<CompositeButton>` / `<Part>` XML parsing (`ZRH_CompositeButton`, `ZRH_CompositePart`).
+  - Implemented dynamic `ZumaButton` vtable hooking (`dtor` `+0x00`, `Draw` `+0x40`, `IsPointVisible` `+0x78`) with single-draw-per-frame deduplication (`g_mm_draw_gen`, `last_draw_gen`, `last_draw_frame`) and pixel-accurate trigger-mask hit testing (`black=false`, `white=true`) driving `mmbutton.png` (`7` cells: normal + Adventure/Gauntlet/Options hover & down) from `mmbutton_trigger.jpg` (`3` cells).
+  - Extended `zc_asset_patch_xml_and_media()` to inject `MM_BUTTON` (`cols="7"`) and `MM_BUTTON_TRIGGER` (`cols="3"`) into `<Resources id="MainMenu">` of `properties/resources_extra.xml` strictly in Full-Game Mode when `mmbutton` is deployed (omitted cleanly in Patch-Only Mode while retaining runtime DLL support).
+- **Adaptive Native-Alpha Mask Protection & Non-Destructive Backup (`src/app/zc_resource.{h,c}`, `src/app/zc_pe_patcher.c`, `src/app/zc_image_scaler.c`, `src/zumareshandler.dll.c`)**:
+  - Added header-level native-alpha detection (`zc_file_has_native_alpha()`, `zrh_file_has_native_alpha()`) for `.png` (color types `4`/`6` or `tRNS`) and `.webp` (`VP8X`/`VP8L` alpha).
+  - Added `zc_resource_backup_native_alpha_masks()` to back up legacy `_<stem>.*` / `<stem>_.*` masks (`.webp`, `.png`, `.jpg`, `.jpeg`, `.gif`) into `bak/images/` (fully restored via `--restore`), runtime legacy mask suppression in `zumareshandler.dll` (`[ZRES_ALPHA]`), and `zc_image_scaler.c` skip-scaling for superseded `mmarcadebutton`/`mmgauntletbutton`/`mmoptionsbutton` when `mmbutton` is present.
+
+### Changed
+- **Level & Menu CPU/GPU Performance Optimization (`src/zumablends.c`, `src/zumareshandler.dll.c`)**:
+  - **Specialized SSE2 SIMD Blend Loops & Zero-Add D3D7 Skip (`src/zumablends.c`)**:
+    - Refactored `sse2_blend_row_fast` into specialized `noinline` SSE2 helpers (`sse2_blend_row_hardlight` via XOR sign-flip symmetry + branchless binary `{0,255}` alpha fast-path, `sse2_blend_row_multiply`, `sse2_blend_row_screen` via `sse2_alpha_mix_u8` and `sse2_div255_epu16`), eliminating XMM register spills and redundant alpha-lerp arithmetic.
+    - Added SSE2 `populate_hw_hardlight_sse2` and `populate_hw_single_sse2` (`Multiply`/`Screen`), fixed the Pass 2 `s_hw_supported[3]` validation check, and added `has_add` tracking so D3D7 Pass 2 `Add` texture uploads (`zhu_img_bits_changed`) and full-screen quads are skipped completely whenever RGB Add is zero (`0` pixel diffs across `test_sse2_blends.exe`).
+  - **Version Synchronization (`v0.7.3`)**:
+    - Bumped version strings and manifests to `v0.7.3` across `src/app/zc_update.h`, `src/zumadllchecker.dll.c`, `res/app_lite.manifest`, `res/zucompleluxe_lite.rc`, `CMakeLists.txt`, `pyproject.toml`, `builder/__init__.py`, `build_app_lite.bat`, `README.md`, and `CHANGELOG.md`.
+  - **Revised HD 3D Screen PNG Fallbacks & Full-Game Main Menu Assets (`assets/full-game/imagescustomres/`, `assets/full-game/properties/layout.xml`)**:
+    - Replaced legacy `loadingscreen.jpg` and deprecated `loadingscreen_overlay.png` with static `1200x675` PNG fallbacks `loadingscreen.png` and `mmscreen.png` (so Lite resolves them cleanly via native `.png -> .jpg -> .gif` order without `zumawebploader.dll`), and deployed native-alpha Main Menu buttons (`mmbutton.png`, `mmbutton_trigger.jpg`, `mmmoregamesbutton.png` (`ABOUT`), `mmquitbutton.png`), revised `loaderbar.jpg` / `_loaderbar.jpg`, and `assets/full-game/properties/layout.xml`.
+  - **Lite Exclusion Alignment for `zumatransition.dll` (`6` Full-Only Omitted Sidecars)**:
+    - Updated `zumadllchecker.dll`, `zc_update.c`, `zc_clay_ui.{h,c}`, `zc_resource.{h,c}`, `zc_pe_stages.c`, `zc_pe_patcher.c` (`--restore` cleanup for `properties\overlay.xml` and `properties\transitions.xml`), `build_lite.bat`, `builder/patch_imports.py`, `builder/verify_pe.py`, and `builder/zc_fullgame_gen.c` (skipping `transitions/` subdirectories in Lite builds so Full-only animated screen transitions remain omitted cleanly in Lite without extra asset bloat).
+
+### Fixed
+- **`ZuCompleluxe Project` Title Resilience on Credits Screen (`src/zumacplxcredit.dll.c`)**:
+  - Replaced the unhooked `55 8B EC` prologue check at `rva_draw_image_rect + 0xE0` with `zhu_get_graphics_fns` AOB/on-disk resolution (`zuma_hook_util.h`) and fallback `0xE9` trampoline acceptance so `Graphics::DrawImage(dst, src)` always resolves cleanly even when hooked by prior DLLs, and guarded entry `38` text suppression unless glyph drawing succeeds.
+- **GauntletScreen Per-Frame `SlowStretchBlt` Bottleneck (`src/zumareshandler.dll.c`)**:
+  - Added cached bilinear pre-scaled `MemoryImage` thumbnail rendering (`bilinear_stretch_crop`, `get_cached_scaled_gaunt_thumb`) inside `hk_draw_gauntlet_thumbnail`, keyed on source image pointer, `mBitsChanged` + 16-pixel CRC signature, and target dimensions so `GauntletScreen` draws `1:1` via `DrawImg` instead of running PopCap's software `SlowStretchBlt` every frame.
+- **`<MainMenu>` Tag Resolution & `Sexy::Widget` Visibility Offsets (`src/zrh_layout.c`, `src/zumareshandler.dll.c`)**:
+  - Skipped self-closing `<MainMenu ... />` button tags inside `<AdventureButtons>`/`<GauntletButtons>` so `<MainMenu space="1200x675">` and `<CompositeButton>` always resolve cleanly, and corrected `Sexy::Widget` visibility checks/writes to `+0x19` (`mVisible`) and `+0x1A` (`mMouseVisible`) instead of `+0x18` (`mDirty`).
+
+### Removed
+- **Deprecated Split Loading Screen Overlay (`assets/full-game/imagescustomres/`)**:
+  - Removed deprecated `loadingscreen_overlay.png` and old `loadingscreen.jpg` (superseded by the single revised `1200x675` `loadingscreen.png` fallback).
+
+## [0.7.2] - 2026-11-18
+
+### Added
+- **Decoupled Priority & Blending Sidecars (`zumapriority.dll`, `zumablends.dll`, `src/zuma_hook_util.h`)**:
+  - Split `zumapriolayer.dll` into focused, independently composable modules:
+    - `zumapriority.dll` (`src/zumapriority.c`, `.h`, `.def`) unifying Priority `0..20` rendering across XML sprites/cutouts, Earthquake Bake, and curve/ball/shadow/sparkle Z-order layers.
+    - `zumablends.dll` (`src/zumablends.c`, `.h`, `.def`) as a standalone engine implementing all **33 Affinity blend modes** (`Normal`..`Erase`) with dual-backend **D3D7 GPU hardware + Runtime SSE2 128-bit SIMD** acceleration for `HardLight`, `Multiply`, and `Screen`.
+  - Added shared `src/zuma_hook_util.h` for 100% AOB dynamic resolution, on-disk baseline fallback (`zhu_find_pattern_on_disk`), `DDImage` constructor/destructor/vtable detection (`zhu_get_ddimage_ctor`, `zhu_get_ddimage_dtor_and_vtbl`, `zhu_is_ddimage`), and safe trampoline chaining across sidecars.
+- **Hybrid D3D7 GPU Hardware + Runtime SSE2 SIMD Blend Engine (`src/zumablends.c`, `src/zuma_hook_util.h`)**:
+  - Implemented `ZBL_HwBlendHook` (`.zprio` Cave G) + an 8-slot LRU managed `DDImage*` texture cache with `DDImage::~DDImage` auto-eviction for native D3D7 1-pass (`Multiply`, `Screen`) and 2-pass (`HardLight`) hardware blending whenever `is_3d == 1` and `ValidateDevice` confirms support.
+  - Added CPUID-detected **128-bit SSE2 SIMD** vectorization (`sse2_blend_row_fast` using `_mm_mullo_epi16`, branchless `(t + (t >> 8)) >> 8` `div255`, and 4-pixel `sa == 0` skipping) for `HardLight`, `Multiply`, and `Screen` whenever software `Lock/Unlock` runs (`is_3d == 0` or D3D7 fallback), verified at `0` pixel diffs across `2,430,000` `1200x675` test pixels.
+- **100% Adaptive `assets/full-game/` Pipeline & Non-Destructive Backup (`builder/zc_fullgame_gen.c`, `src/app/zc_resource.*`, `src/app/zc_image_scaler.*`, `src/app/zc_asset_patcher.*`, `src/app/zc_pe_patcher.c`)**:
+  - Added pure-C `builder/zc_fullgame_gen.c` (with zlib PNG encoding and automatic `.webp` -> RGBA `.png` conversion into `.build/lite_fullgame/` when building Lite) to dynamically scan every domain directory under `assets/full-game/` (`levels/`, `imagescustomres/`, etc.) from RCDATA base `2400`.
+  - Implemented Option-A conflict-only backups (`bak/<domain>/`) that leave unrelated vanilla files untouched, **2-domain backups** (`bak/images/` + `bak/imagescustomres/`) whenever `assets/full-game/imagescustomres/` overrides a stem, `bak/.fullgame_deployed` state tracking across mode transitions (`Patch-Only` <-> `Full-Game` <-> `Restore Original`), and automatic skip-scaling for `imagescustomres/` overrides in Full-Game Mode.
+- **HD Loading Screen, PNG Companion Overlay & Custom Loader Bar (`assets/full-game/imagescustomres/`)**:
+  - Added custom `1200x675` HD `loadingscreen.jpg` paired with `loadingscreen_overlay.png` (`1200x675` static overlay auto-converted from Full's WebP via `zc_fullgame_gen`).
+  - Added custom `562x62` `loaderbar.jpg` and `_loaderbar.jpg` alpha mask under `assets/full-game/imagescustomres/` with non-destructive two-domain conflict backups (`bak/images/`, `bak/imagescustomres/`) and skip-scaling in Full-Game Mode.
+- **5 New Playable Custom Levels & Progression Roadmap (`assets/full-game/levels/`, `docs/level_progression_roadmap.md`)**:
+  - Integrated `loopy`, `snakepit`, `groovefest`, `spaceinvaders`, and `triangle` alongside existing custom levels (with Lite-ready PNG overlays in `assets/full-game/imagescustomres/` and `levels/`), removed all trailing-`'c'` filename/XML suffixes across all 15 reconstructed levels, kept unique level `tzompantli` exclusive to Stage 1-6, and routed Stages 3/6/9/12 to `triangle` (Stage 13 remains `dummy`).
+  - Added `docs/level_progression_roadmap.md` documenting Stage 1–9 unique 3/4/5-curve levels, Stage 10–12 dual 6/7-curve levels, and the 8-planet Stage 13 Solar System plan.
+
+### Changed
+- **Lite Sidecar Expansion & PE Loader Alignment (`8` -> `9` Active Sidecars)**:
+  - Expanded Lite Edition from 8 to **9 active sidecars** (`zumadllchecker.dll`, `zumapriority.dll`, `zumablends.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapathattr.dll`), clearly marking all 5 Full-only sidecars (`zumawebploader.dll`, `zumawebpplayer.dll`, `zumaoverlay.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`) as `[OMITTED]` in `zumadllchecker.dll` and the Lite About modal (`src/app/zc_update.c`).
+  - Removed curve/ball/sparkle priority `0..20` code from `zumapathattr.dll` (now focused strictly on Curve Version 1 float32, `ZPV1` trailer, and portal teleportation) and delegated all Priority `0..20` layers to `zumapriority.dll`.
+  - Expanded `zc_stage_imports()` static arrays from `10` to `24` slots in `src/app/zc_pe_stages.c` and aligned `zc_pe_stages_ext.c`, `src/app/zc_clay_ui.c` (`decode_comp_mask` backward compatibility in `zc_config.c`), `build_app_lite.bat`, `build_lite.bat`, `builder/bootstrap.bat`, `builder/patch_imports.py`, `builder/patch_priolayer.py`, `builder/patch_assets.py`, `builder/update_level_resources.py`, and `builder/verify_pe.py`.
+- **Universal `.png -> .jpg -> .gif` Image Lookup Priority (`zc_pe_stages.c`, `zc_site_resolver.*`, `builder/patch_anim_hook.py`)**:
+  - Dynamically resolved `ImageLib::GetImage` JPG/PNG branch probes via AOB so Lite Edition tries `.png` before `.jpg` and `.gif` consistently across `imagescustomres/` and `images/`, and replaced legacy hardcoded `.anim` VAs in `builder/patch_anim_hook.py` with 100% unique AOB resolution.
+- **CMake & Version Synchronization (`CMakeLists.txt`, `cmake/sources.cmake`, `v0.7.2`)**:
+  - Synchronized `CMakeLists.txt` and `cmake/sources.cmake` with `zumapriority.dll`, `zumablends.dll`, and `zc_fullgame_gen`, and bumped version metadata to `v0.7.2` across `src/app/zc_update.h`, `src/zumadllchecker.dll.c`, `res/app_lite.manifest`, `res/zucompleluxe_lite.rc`, `CMakeLists.txt`, `pyproject.toml`, `builder/__init__.py`, `build_app_lite.bat`, `README.md`, and `CHANGELOG.md`.
+
+### Removed
+- **Legacy Monolithic Sidecar**: Removed `src/zumapriolayer.{c,h,def}`, hardcoded `custom_levels[]` cleanup lists in `zc_pe_patcher.c`, and legacy `c`-suffixed level directories under `assets/full-game/levels/`.
+
+### Fixed
+- **Gauntlet Thumbnail Resize Initialization (`src/zumareshandler.dll.c`, `src/zumadisplay.dll.c`)**:
+  - Added `EnsureGraphicsFns()` guards at entry to `hk_draw_gauntlet_thumbnail`, `hk_cached_thumbnail_scale`, and `hk_draw_gauntlet_card`, plus `zhu_find_pattern_on_disk` fallback so Gauntlet thumbnails and stage cards scale consistently across custom resolutions regardless of lazy hook ordering.
+
 ## [0.7.1] - 2026-11-14
 
 ### Added
