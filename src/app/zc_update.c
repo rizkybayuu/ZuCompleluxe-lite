@@ -20,10 +20,47 @@
 #define ID_ABOUT_BTN_BUY_COFFEE    4011
 #define ID_ABOUT_BTN_GITHUB        4012
 #define ID_ABOUT_BTN_CLOSE         4013
+#define ID_ABOUT_BTN_GITLAB        4014
 
 #ifndef ZC_BUILD_LITE
 #define WM_APP_GH_AUTH_EVENT       (WM_APP + 105)
 #endif
+
+static inline const char *zc_get_github_repo_url(bool is_lite) {
+#ifdef ZC_BUILD_LITE
+    (void)is_lite;
+    return ZC_GITHUB_REPO_LITE_URL;
+#else
+    return is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL;
+#endif
+}
+
+static inline const char *zc_get_gitlab_repo_url(bool is_lite) {
+#ifdef ZC_BUILD_LITE
+    (void)is_lite;
+    return ZC_GITLAB_REPO_LITE_URL;
+#else
+    return is_lite ? ZC_GITLAB_REPO_LITE_URL : ZC_GITLAB_REPO_FULL_URL;
+#endif
+}
+
+static inline const char *zc_get_github_api_url(bool is_lite) {
+#ifdef ZC_BUILD_LITE
+    (void)is_lite;
+    return ZC_GITHUB_API_LITE_URL;
+#else
+    return is_lite ? ZC_GITHUB_API_LITE_URL : ZC_GITHUB_API_FULL_URL;
+#endif
+}
+
+static inline const char *zc_get_gitlab_api_url(bool is_lite) {
+#ifdef ZC_BUILD_LITE
+    (void)is_lite;
+    return ZC_GITLAB_API_LITE_URL;
+#else
+    return is_lite ? ZC_GITLAB_API_LITE_URL : ZC_GITLAB_API_FULL_URL;
+#endif
+}
 
 static volatile LONG s_update_check_busy = 0;
 static HWND s_about_btn_check_hwnd = NULL;
@@ -248,7 +285,26 @@ static int extract_json_int(const char *json, const char *key, int default_val) 
     return default_val;
 }
 
-static bool select_best_release_asset(const char *json, char *out_url, size_t url_sz,
+static int score_release_asset_filename(const char *lower_fname, bool is_lite) {
+    if (!lower_fname || !lower_fname[0]) return -1;
+    if (!strstr(lower_fname, ".zip") && !strstr(lower_fname, ".exe")) return -1;
+
+    const char *target_prefix = is_lite ? "zucompleluxe-lite" : "zucompleluxe";
+    if (is_lite) {
+        if (!strstr(lower_fname, "lite")) return -1;
+    } else {
+        if (strstr(lower_fname, "lite")) return -1;
+    }
+
+    int score = 0;
+    if (strstr(lower_fname, target_prefix)) score += 50;
+    if (strstr(lower_fname, "windows")) score += 30;
+    if (strstr(lower_fname, ".zip")) score += 20;
+    return score;
+}
+
+static bool select_best_release_asset(const char *json, zc_update_provider_t provider,
+                                      char *out_url, size_t url_sz,
                                       char *out_api_url, size_t api_url_sz,
                                       char *out_name, size_t name_sz, bool is_lite) {
     if (!json || !out_url || url_sz == 0) return false;
@@ -265,75 +321,50 @@ static bool select_best_release_asset(const char *json, char *out_url, size_t ur
     char best_filename[128] = {0};
     int best_score = -1;
 
-    const char *cur = assets_start;
-    const char *prev_bound = assets_start;
-    const char *key = "\"browser_download_url\":";
-    size_t key_len = strlen(key);
+    if (provider == ZC_PROVIDER_GITLAB) {
+        /* Scan only assets.links (exclude assets.sources tarballs/zips) */
+        const char *links_start = strstr(assets_start, "\"links\":");
+        if (!links_start) return false;
+        const char *scan_end = strstr(links_start, "\"evidences\":");
+        const char *links_end = strstr(links_start, "\"_links\":");
+        if (links_end && (!scan_end || links_end < scan_end)) scan_end = links_end;
+        if (!scan_end) scan_end = links_start + strlen(links_start);
 
-    const char *target_prefix = is_lite ? "zucompleluxe-lite" : "zucompleluxe";
-
-    while ((cur = strstr(cur, key)) != NULL) {
-        const char *entry_search_start = prev_bound;
-        cur += key_len;
-        while (*cur == ' ' || *cur == '\t' || *cur == '\r' || *cur == '\n') cur++;
-        if (*cur == '\"') {
-            cur++;
-            const char *url_start = cur;
-            while (*cur && *cur != '\"') cur++;
-            if (*cur == '\"') {
-                size_t ulen = (size_t)(cur - url_start);
-                char temp_url[512];
-                if (ulen < sizeof(temp_url)) {
-                    memcpy(temp_url, url_start, ulen);
-                    temp_url[ulen] = '\0';
-
-                    const char *fname = strrchr(temp_url, '/');
-                    fname = fname ? fname + 1 : temp_url;
-
-                    char lower_fname[128] = {0};
-                    for (int i = 0; fname[i] && i < 127; i++) {
-                        lower_fname[i] = (char)tolower((unsigned char)fname[i]);
-                    }
-
-                    int score = 0;
-                    if (strstr(lower_fname, target_prefix)) score += 50;
-                    if (strstr(lower_fname, "windows")) score += 30;
-                    if (strstr(lower_fname, ".zip")) score += 20;
-
-                    if (is_lite) {
-                        if (!strstr(lower_fname, "lite")) score = -1;
-                    } else {
-                        if (strstr(lower_fname, "lite")) score = -1;
-                    }
-
-                    if (score > best_score) {
-                        best_score = score;
-                        best_url = url_start;
-                        best_url_len = ulen;
-                        strncpy(best_filename, fname, sizeof(best_filename) - 1);
-                        best_filename[sizeof(best_filename) - 1] = '\0';
-
-                        /* Extract GitHub REST asset API URL ("url": ".../releases/assets/<id>")
-                           within [entry_search_start, url_start) so nested "uploader" URLs are ignored. */
-                        best_api_url[0] = '\0';
-                        const char *u_scan = entry_search_start;
-                        while ((u_scan = strstr(u_scan, "\"url\":")) != NULL && u_scan < url_start) {
-                            u_scan += 6;
-                            while (*u_scan == ' ' || *u_scan == '\t' || *u_scan == '\r' || *u_scan == '\n') u_scan++;
-                            if (*u_scan == '\"') {
-                                u_scan++;
-                                const char *v_start = u_scan;
-                                while (*u_scan && *u_scan != '\"' && u_scan < url_start) u_scan++;
-                                if (*u_scan == '\"') {
-                                    size_t vlen = (size_t)(u_scan - v_start);
-                                    if (vlen > 0 && vlen < sizeof(best_api_url)) {
-                                        char cand[256];
-                                        memcpy(cand, v_start, vlen);
-                                        cand[vlen] = '\0';
-                                        if (strstr(cand, "/releases/assets/")) {
-                                            snprintf(best_api_url, sizeof(best_api_url), "%s", cand);
-                                            break;
-                                        }
+        const char *link_keys[2] = { "\"url\":", "\"direct_asset_url\":" };
+        for (int pass = 0; pass < 2; ++pass) {
+            const char *cur = links_start;
+            const char *key = link_keys[pass];
+            size_t key_len = strlen(key);
+            while (cur < scan_end && (cur = strstr(cur, key)) != NULL && cur < scan_end) {
+                cur += key_len;
+                while (cur < scan_end && (*cur == ' ' || *cur == '\t' || *cur == '\r' || *cur == '\n')) cur++;
+                if (cur < scan_end && *cur == '\"') {
+                    cur++;
+                    const char *url_start = cur;
+                    while (cur < scan_end && *cur && *cur != '\"') cur++;
+                    if (cur < scan_end && *cur == '\"') {
+                        size_t ulen = (size_t)(cur - url_start);
+                        char temp_url[512];
+                        if (ulen > 0 && ulen < sizeof(temp_url)) {
+                            memcpy(temp_url, url_start, ulen);
+                            temp_url[ulen] = '\0';
+                            if (!strstr(temp_url, "/-/archive/")) {
+                                const char *fname = strrchr(temp_url, '/');
+                                fname = fname ? fname + 1 : temp_url;
+                                char lower_fname[128] = {0};
+                                for (int i = 0; fname[i] && i < 127; i++) {
+                                    lower_fname[i] = (char)tolower((unsigned char)fname[i]);
+                                }
+                                int score = score_release_asset_filename(lower_fname, is_lite);
+                                if (score > 0) {
+                                    /* Prefer API generic package URL over web redirect so private token headers work cleanly */
+                                    if (strstr(temp_url, "/packages/generic/")) score += 5;
+                                    if (score > best_score) {
+                                        best_score = score;
+                                        best_url = url_start;
+                                        best_url_len = ulen;
+                                        strncpy(best_filename, fname, sizeof(best_filename) - 1);
+                                        best_filename[sizeof(best_filename) - 1] = '\0';
                                     }
                                 }
                             }
@@ -342,7 +373,74 @@ static bool select_best_release_asset(const char *json, char *out_url, size_t ur
                 }
             }
         }
-        prev_bound = cur;
+    } else {
+        const char *cur = assets_start;
+        const char *prev_bound = assets_start;
+        const char *key = "\"browser_download_url\":";
+        size_t key_len = strlen(key);
+
+        while ((cur = strstr(cur, key)) != NULL) {
+            const char *entry_search_start = prev_bound;
+            cur += key_len;
+            while (*cur == ' ' || *cur == '\t' || *cur == '\r' || *cur == '\n') cur++;
+            if (*cur == '\"') {
+                cur++;
+                const char *url_start = cur;
+                while (*cur && *cur != '\"') cur++;
+                if (*cur == '\"') {
+                    size_t ulen = (size_t)(cur - url_start);
+                    char temp_url[512];
+                    if (ulen < sizeof(temp_url)) {
+                        memcpy(temp_url, url_start, ulen);
+                        temp_url[ulen] = '\0';
+
+                        const char *fname = strrchr(temp_url, '/');
+                        fname = fname ? fname + 1 : temp_url;
+
+                        char lower_fname[128] = {0};
+                        for (int i = 0; fname[i] && i < 127; i++) {
+                            lower_fname[i] = (char)tolower((unsigned char)fname[i]);
+                        }
+
+                        int score = score_release_asset_filename(lower_fname, is_lite);
+                        if (score > best_score) {
+                            best_score = score;
+                            best_url = url_start;
+                            best_url_len = ulen;
+                            strncpy(best_filename, fname, sizeof(best_filename) - 1);
+                            best_filename[sizeof(best_filename) - 1] = '\0';
+
+                            /* Extract GitHub REST asset API URL ("url": ".../releases/assets/<id>")
+                               within [entry_search_start, url_start) so nested "uploader" URLs are ignored. */
+                            best_api_url[0] = '\0';
+                            const char *u_scan = entry_search_start;
+                            while ((u_scan = strstr(u_scan, "\"url\":")) != NULL && u_scan < url_start) {
+                                u_scan += 6;
+                                while (*u_scan == ' ' || *u_scan == '\t' || *u_scan == '\r' || *u_scan == '\n') u_scan++;
+                                if (*u_scan == '\"') {
+                                    u_scan++;
+                                    const char *v_start = u_scan;
+                                    while (*u_scan && *u_scan != '\"' && u_scan < url_start) u_scan++;
+                                    if (*u_scan == '\"') {
+                                        size_t vlen = (size_t)(u_scan - v_start);
+                                        if (vlen > 0 && vlen < sizeof(best_api_url)) {
+                                            char cand[256];
+                                            memcpy(cand, v_start, vlen);
+                                            cand[vlen] = '\0';
+                                            if (strstr(cand, "/releases/assets/")) {
+                                                snprintf(best_api_url, sizeof(best_api_url), "%s", cand);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            prev_bound = cur;
+        }
     }
 
     if (best_url && best_url_len > 0 && best_score > 0) {
@@ -492,6 +590,66 @@ static bool zc_http_exchange(
     InternetCloseHandle(hConn);
     InternetCloseHandle(hNet);
     return true;
+}
+
+static volatile LONG s_gl_refresh_busy = 0;
+
+static bool zc_try_refresh_gitlab_session(const char *failed_token, char *out_new_token, size_t tok_sz) {
+    if (out_new_token && tok_sz > 0) out_new_token[0] = '\0';
+    while (InterlockedCompareExchange(&s_gl_refresh_busy, 1, 0) != 0) {
+        Sleep(25);
+    }
+
+    bool ok_res = false;
+    char user[64] = {0}, cur_tok[512] = {0}, cid[128] = {0}, rtok[512] = {0};
+    if (zc_config_get_gitlab_session(user, sizeof(user), cur_tok, sizeof(cur_tok)) &&
+        failed_token && failed_token[0] && cur_tok[0] && strcmp(cur_tok, failed_token) != 0) {
+        if (out_new_token && tok_sz > 0) {
+            snprintf(out_new_token, tok_sz, "%s", cur_tok);
+        }
+        ok_res = true;
+    } else if (zc_config_get_gitlab_oauth_client_id(cid, sizeof(cid)) && cid[0] &&
+               zc_config_get_gitlab_refresh_token(rtok, sizeof(rtok)) && rtok[0]) {
+        const char *hdrs = "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                           "Accept: application/json\r\n"
+                           "Content-Type: application/x-www-form-urlencoded\r\n";
+        char post_body[768];
+        snprintf(post_body, sizeof(post_body),
+                 "client_id=%s&grant_type=refresh_token&refresh_token=%s", cid, rtok);
+
+        DWORD status = 0;
+        char *resp = NULL;
+        bool ex_ok = zc_http_exchange("POST", "https://gitlab.com/oauth/token", hdrs, post_body, 0,
+                                      &status, NULL, 0, &resp, NULL);
+        SecureZeroMemory(post_body, sizeof(post_body));
+
+        if (ex_ok && status == 200 && resp) {
+            char new_acc[512] = {0}, new_ref[512] = {0};
+            if (extract_json_value(resp, "access_token", new_acc, sizeof(new_acc), false) && new_acc[0]) {
+                extract_json_value(resp, "refresh_token", new_ref, sizeof(new_ref), false);
+                const char *u = user[0] ? user : "gitlab-user";
+                zc_config_set_gitlab_session(u, new_acc);
+                zc_config_set_gitlab_refresh_token(u, new_ref[0] ? new_ref : rtok);
+                if (out_new_token && tok_sz > 0) {
+                    snprintf(out_new_token, tok_sz, "%s", new_acc);
+                }
+                ok_res = true;
+            }
+            SecureZeroMemory(new_acc, sizeof(new_acc));
+            SecureZeroMemory(new_ref, sizeof(new_ref));
+        }
+        if (resp) {
+            SecureZeroMemory(resp, strlen(resp));
+            free(resp);
+        }
+    }
+
+    SecureZeroMemory(user, sizeof(user));
+    SecureZeroMemory(cur_tok, sizeof(cur_tok));
+    SecureZeroMemory(cid, sizeof(cid));
+    SecureZeroMemory(rtok, sizeof(rtok));
+    InterlockedExchange(&s_gl_refresh_busy, 0);
+    return ok_res;
 }
 #endif
 
@@ -1304,8 +1462,14 @@ static void show_themed_notice_dialog(HWND parent_hwnd, const char *title, const
 /* ========================================================================= */
 /* Update Download & Atomic Self-Swap Engine                                  */
 /* ========================================================================= */
-static void download_and_apply_update(HWND parent_hwnd, const char *download_url, const char *api_asset_url, const char *asset_name, const char *html_url, bool is_lite) {
+static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t provider, const char *download_url, const char *api_asset_url, const char *asset_name, const char *html_url, bool is_lite) {
     if ((!download_url || !download_url[0]) && (!api_asset_url || !api_asset_url[0])) return;
+
+    bool use_gitlab = (provider == ZC_PROVIDER_GITLAB) || (download_url && strstr(download_url, "gitlab.com") != NULL);
+    const char *prov_name = use_gitlab ? "GitLab" : "GitHub";
+    const char *repo_fallback = use_gitlab
+        ? zc_get_gitlab_repo_url(is_lite)
+        : zc_get_github_repo_url(is_lite);
 
     char exe_path[MAX_PATH] = {0};
     GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
@@ -1329,10 +1493,13 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     bool is_zip = (asset_name && strstr(asset_name, ".zip") != NULL) || (download_url && strstr(download_url, ".zip") != NULL);
     const char *target_dl_path = is_zip ? zip_path : new_path;
 
-    update_status_modal_show(parent_hwnd, "Downloading Update", "Connecting to GitHub...");
+    char init_conn_msg[128];
+    snprintf(init_conn_msg, sizeof(init_conn_msg), "Connecting to %s...", prov_name);
+    update_status_modal_show(parent_hwnd, "Downloading Update", init_conn_msg);
 
     HCURSOR hPrevCursor = SetCursor(LoadCursor(NULL, IDC_WAIT));
     bool download_ok = false;
+    bool gl_refreshed = false;
 
     for (int attempt = 1; attempt <= 3; attempt++) {
         if (attempt > 1) {
@@ -1348,8 +1515,51 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
             snprintf(resolved_url, sizeof(resolved_url), "%s", download_url);
         }
 
+        char dl_hdrs[512] = {0};
 #ifndef ZC_BUILD_LITE
-        if (!is_lite && api_asset_url && api_asset_url[0]) {
+        if (!is_lite && use_gitlab) {
+            char gl_user[64] = {0}, gl_token[512] = {0};
+            if (zc_config_get_gitlab_session(gl_user, sizeof(gl_user), gl_token, sizeof(gl_token)) && resolved_url[0]) {
+                char auth_hdrs[640];
+                snprintf(auth_hdrs, sizeof(auth_hdrs),
+                         "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                         "Authorization: Bearer %s\r\n",
+                         gl_token);
+
+                DWORD redir_status = 0;
+                char loc_url[1024] = {0};
+                zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, INTERNET_FLAG_NO_AUTO_REDIRECT,
+                                 &redir_status, loc_url, sizeof(loc_url), NULL, NULL);
+
+                if (redir_status == 401 && !gl_refreshed) {
+                    if (zc_try_refresh_gitlab_session(gl_token, gl_token, sizeof(gl_token)) && gl_token[0]) {
+                        gl_refreshed = true;
+                        snprintf(auth_hdrs, sizeof(auth_hdrs),
+                                 "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                                 "Authorization: Bearer %s\r\n",
+                                 gl_token);
+                        redir_status = 0;
+                        loc_url[0] = '\0';
+                        zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, INTERNET_FLAG_NO_AUTO_REDIRECT,
+                                         &redir_status, loc_url, sizeof(loc_url), NULL, NULL);
+                    }
+                }
+                SecureZeroMemory(gl_token, sizeof(gl_token));
+
+                if (redir_status == 401 || redir_status == 403 || redir_status == 404) {
+                    SecureZeroMemory(auth_hdrs, sizeof(auth_hdrs));
+                    break;
+                }
+
+                if (loc_url[0] && strncmp(loc_url, "http", 4) == 0) {
+                    snprintf(resolved_url, sizeof(resolved_url), "%s", loc_url);
+                    dl_hdrs[0] = '\0';
+                } else {
+                    snprintf(dl_hdrs, sizeof(dl_hdrs), "%s", auth_hdrs);
+                }
+                SecureZeroMemory(auth_hdrs, sizeof(auth_hdrs));
+            }
+        } else if (!is_lite && api_asset_url && api_asset_url[0]) {
             char gh_user[64] = {0}, gh_token[256] = {0};
             if (zc_config_get_github_session(gh_user, sizeof(gh_user), gh_token, sizeof(gh_token))) {
                 char auth_hdrs[512];
@@ -1379,11 +1589,17 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
         (void)api_asset_url;
 #endif
 
-        if (!resolved_url[0]) continue;
+        if (!resolved_url[0]) {
+            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
+            continue;
+        }
 
         DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
         HINTERNET hInternet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, access_type, NULL, NULL, 0);
-        if (!hInternet) continue;
+        if (!hInternet) {
+            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
+            continue;
+        }
 
         DWORD timeout_connect = 15000;
         DWORD timeout_receive = 20000;
@@ -1391,8 +1607,10 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
         InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
 
-        HINTERNET hUrl = InternetOpenUrlA(hInternet, resolved_url, NULL, 0,
+        DWORD dl_hdrs_len = dl_hdrs[0] ? (DWORD)strlen(dl_hdrs) : 0;
+        HINTERNET hUrl = InternetOpenUrlA(hInternet, resolved_url, dl_hdrs[0] ? dl_hdrs : NULL, dl_hdrs_len,
                                           INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
+        SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
         if (!hUrl) {
             InternetCloseHandle(hInternet);
             continue;
@@ -1467,9 +1685,12 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     if (!download_ok) {
         update_status_modal_close(parent_hwnd);
         DeleteFileA(target_dl_path);
-        show_themed_notice_dialog(parent_hwnd, "Update Download Failed", "Download Interrupted",
-                                  "Could not download the update package after 3 attempts.\nPlease check your connection or download directly from GitHub.");
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : (is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL), NULL, NULL, SW_SHOWNORMAL);
+        char fail_msg[256];
+        snprintf(fail_msg, sizeof(fail_msg),
+                 "Could not download the update package after 3 attempts.\nPlease check your connection or download directly from %s.",
+                 prov_name);
+        show_themed_notice_dialog(parent_hwnd, "Update Download Failed", "Download Interrupted", fail_msg);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
@@ -1495,7 +1716,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
             DeleteFileA(new_path);
             show_themed_notice_dialog(parent_hwnd, "Update Extraction Failed", "Archive Corrupted",
                                       "Could not extract the binary from the downloaded archive.\nOpening the release page in your browser...");
-            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : (is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL), NULL, NULL, SW_SHOWNORMAL);
+            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
             return;
         }
     }
@@ -1505,7 +1726,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     FILE *fnew = fopen(new_path, "rb");
     if (!fnew) {
         update_status_modal_close(parent_hwnd);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : (is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL), NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
     fseek(fnew, 0, SEEK_END);
@@ -1520,7 +1741,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
         DeleteFileA(new_path);
         show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary",
                                   "The downloaded binary appears to be corrupted or invalid.\nOpening release page...");
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : (is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL), NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
@@ -1596,7 +1817,8 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
             data->hwnd_btn_now = CreateWindowA("BUTTON", "Update Now", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                                r_now.left, r_now.top, r_now.right - r_now.left, r_now.bottom - r_now.top,
                                                hwnd, (HMENU)ID_UPDATE_BTN_NOW, hinst, NULL);
-            data->hwnd_btn_github = CreateWindowA("BUTTON", "View on GitHub", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+            const char *view_lbl = (data && data->res.provider == ZC_PROVIDER_GITLAB) ? "View on GitLab" : "View on GitHub";
+            data->hwnd_btn_github = CreateWindowA("BUTTON", view_lbl, WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                                   r_gh.left, r_gh.top, r_gh.right - r_gh.left, r_gh.bottom - r_gh.top,
                                                   hwnd, (HMENU)ID_UPDATE_BTN_GITHUB, hinst, NULL);
             data->hwnd_btn_later = CreateWindowA("BUTTON", "Later", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
@@ -1751,6 +1973,7 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
             if (cmd == ID_UPDATE_BTN_NOW) {
                 if (data) {
                     char url[512], api_url[256], asset[128], html[256];
+                    zc_update_provider_t prov = data->res.provider;
                     snprintf(url, sizeof(url), "%s", data->res.download_url);
                     snprintf(api_url, sizeof(api_url), "%s", data->res.api_asset_url);
                     snprintf(asset, sizeof(asset), "%s", data->res.asset_name);
@@ -1758,12 +1981,15 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                     HWND p = data->res.parent_hwnd;
                     data->is_done = true;
                     DestroyWindow(hwnd);
-                    download_and_apply_update(p, url, api_url, asset, html, g_ui_state.is_lite);
+                    download_and_apply_update(p, prov, url, api_url, asset, html, g_ui_state.is_lite);
                 }
                 return 0;
             } else if (cmd == ID_UPDATE_BTN_GITHUB) {
                 if (data) {
-                    ShellExecuteA(hwnd, "open", (data->res.html_url[0]) ? data->res.html_url : (g_ui_state.is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL), NULL, NULL, SW_SHOWNORMAL);
+                    const char *repo_url = (data->res.provider == ZC_PROVIDER_GITLAB)
+                        ? zc_get_gitlab_repo_url(g_ui_state.is_lite)
+                        : zc_get_github_repo_url(g_ui_state.is_lite);
+                    ShellExecuteA(hwnd, "open", (data->res.html_url[0]) ? data->res.html_url : repo_url, NULL, NULL, SW_SHOWNORMAL);
                     data->is_done = true;
                     DestroyWindow(hwnd);
                 }
@@ -1847,101 +2073,145 @@ static void show_update_available_dialog(HWND parent_hwnd, const ZCUpdateCheckRe
 }
 
 /* ========================================================================= */
-/* Update Check Thread Worker                                                */
+/* Update Check Thread Worker (Dual Provider: GitHub <-> GitLab)             */
 /* ========================================================================= */
-static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
-    ZCUpdateCheckResult *res = (ZCUpdateCheckResult*)lpParam;
-    if (!res) return 0;
-
-    if (!res->is_manual) {
-        Sleep(1200);
-    }
+static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_lite, bool is_manual, ZCUpdateCheckResult *out_res) {
+    if (!out_res) return false;
+    memset(out_res, 0, sizeof(*out_res));
+    out_res->provider = provider;
 
     char *json_buf = (char*)malloc(65536);
     if (!json_buf) {
-        res->network_ok = false;
-        PostMessageA(g_ui_state.hwnd ? g_ui_state.hwnd : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return false;
     }
 
-    bool is_lite = g_ui_state.is_lite;
-    const char *api_url = is_lite ? ZC_GITHUB_API_LITE_URL : ZC_GITHUB_API_FULL_URL;
+    const char *prov_name = (provider == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *api_url = (provider == ZC_PROVIDER_GITLAB)
+        ? zc_get_gitlab_api_url(is_lite)
+        : zc_get_github_api_url(is_lite);
 
     bool fetch_success = false;
-    for (int attempt = 1; attempt <= 3; attempt++) {
-        if (res->is_manual) {
+    bool gl_refreshed = false;
+    for (int attempt = 1; attempt <= 2; attempt++) {
+        if (is_manual) {
+            char status_txt[128];
             if (attempt == 1) {
-                update_status_modal_set_text("Connecting to GitHub Releases...");
+                snprintf(status_txt, sizeof(status_txt), "Connecting to %s Releases...", prov_name);
             } else {
-                char retry_msg[128];
-                snprintf(retry_msg, sizeof(retry_msg), "Connection slow, retrying (Attempt %d of 3)...", attempt);
-                update_status_modal_set_text(retry_msg);
+                snprintf(status_txt, sizeof(status_txt), "%s slow, retrying (%d/2)...", prov_name, attempt);
             }
+            update_status_modal_set_text(status_txt);
         }
 
         DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
         HINTERNET hInternet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, access_type, NULL, NULL, 0);
         if (!hInternet) {
-            if (attempt < 3) { Sleep(800 * attempt); continue; }
+            if (attempt < 2) { Sleep(500); continue; }
             break;
         }
 
-        DWORD timeout_connect = 10000;
-        DWORD timeout_receive = 12000;
+        DWORD timeout_connect = 8000;
+        DWORD timeout_receive = 10000;
         InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
 
-        char headers[512];
+        char headers[640];
+        char used_gl_token[512] = {0};
+        if (provider == ZC_PROVIDER_GITLAB) {
 #ifndef ZC_BUILD_LITE
-        char gh_user[64] = {0}, gh_token[256] = {0};
-        if (!is_lite && zc_config_get_github_session(gh_user, sizeof(gh_user), gh_token, sizeof(gh_token))) {
+            char gl_user[64] = {0}, gl_token[512] = {0};
+            if (!is_lite && zc_config_get_gitlab_session(gl_user, sizeof(gl_user), gl_token, sizeof(gl_token))) {
+                snprintf(used_gl_token, sizeof(used_gl_token), "%s", gl_token);
+                snprintf(headers, sizeof(headers),
+                         "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                         "Accept: application/json\r\n"
+                         "Authorization: Bearer %s\r\n",
+                         gl_token);
+            } else {
+                snprintf(headers, sizeof(headers),
+                         "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                         "Accept: application/json\r\n");
+            }
+            SecureZeroMemory(gl_token, sizeof(gl_token));
+#else
             snprintf(headers, sizeof(headers),
                      "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
-                     "Accept: application/vnd.github.v3+json\r\n"
-                     "Authorization: Bearer %s\r\n",
-                     gh_token);
+                     "Accept: application/json\r\n");
+#endif
         } else {
+#ifndef ZC_BUILD_LITE
+            char gh_user[64] = {0}, gh_token[256] = {0};
+            if (!is_lite && zc_config_get_github_session(gh_user, sizeof(gh_user), gh_token, sizeof(gh_token))) {
+                snprintf(headers, sizeof(headers),
+                         "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                         "Accept: application/vnd.github.v3+json\r\n"
+                         "Authorization: Bearer %s\r\n",
+                         gh_token);
+            } else {
+                snprintf(headers, sizeof(headers),
+                         "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                         "Accept: application/vnd.github.v3+json\r\n");
+            }
+            SecureZeroMemory(gh_token, sizeof(gh_token));
+#else
             snprintf(headers, sizeof(headers),
                      "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
                      "Accept: application/vnd.github.v3+json\r\n");
-        }
-        SecureZeroMemory(gh_token, sizeof(gh_token));
-#else
-        snprintf(headers, sizeof(headers),
-                 "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
-                 "Accept: application/vnd.github.v3+json\r\n");
 #endif
+        }
 
         HINTERNET hUrl = InternetOpenUrlA(hInternet, api_url, headers, (DWORD)strlen(headers),
                                           INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
         SecureZeroMemory(headers, sizeof(headers));
         if (!hUrl) {
+            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
             InternetCloseHandle(hInternet);
-            if (attempt < 3) { Sleep(800 * attempt); continue; }
+            if (attempt < 2) { Sleep(500); continue; }
             break;
         }
 
         DWORD status_code = 0;
         DWORD status_len = sizeof(status_code);
         if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
-            res->http_status = status_code;
+            out_res->http_status = status_code;
+#ifndef ZC_BUILD_LITE
+            if (provider == ZC_PROVIDER_GITLAB && !is_lite && status_code == 401 && !gl_refreshed) {
+                InternetCloseHandle(hUrl);
+                InternetCloseHandle(hInternet);
+                bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
+                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+                if (ref_ok) {
+                    gl_refreshed = true;
+                    attempt = 0;
+                    continue;
+                }
+                out_res->network_ok = true;
+                out_res->has_release = false;
+                out_res->update_available = false;
+                free(json_buf);
+                return false;
+            }
+#endif
             if (status_code == 404 || status_code == 401 || status_code == 403) {
-                res->network_ok = true;
-                res->has_release = false;
-                res->update_available = false;
+                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+                out_res->network_ok = true;
+                out_res->has_release = false;
+                out_res->update_available = false;
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
                 free(json_buf);
-                PostMessageA(g_ui_state.hwnd ? g_ui_state.hwnd : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-                return 0;
+                return false;
             } else if (status_code != 200) {
+                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
-                if (attempt < 3) { Sleep(800 * attempt); continue; }
+                if (attempt < 2) { Sleep(500); continue; }
                 break;
             }
         }
+        SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
 
         DWORD total_read = 0;
         DWORD bytes_read = 0;
@@ -1957,34 +2227,132 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
             break;
         }
 
-        if (attempt < 3) Sleep(800 * attempt);
+        if (attempt < 2) Sleep(500);
     }
 
     if (!fetch_success) {
         free(json_buf);
-        res->network_ok = false;
-        PostMessageA(g_ui_state.hwnd ? g_ui_state.hwnd : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return false;
     }
 
-    res->network_ok = true;
-    res->has_release = extract_json_value(json_buf, "tag_name", res->latest_tag, sizeof(res->latest_tag), false);
-    if (res->has_release) {
-        extract_json_value(json_buf, "name", res->release_title, sizeof(res->release_title), false);
-        extract_json_value(json_buf, "html_url", res->html_url, sizeof(res->html_url), false);
-        extract_json_value(json_buf, "body", res->release_notes, sizeof(res->release_notes), true);
+    out_res->network_ok = true;
+    out_res->has_release = extract_json_value(json_buf, "tag_name", out_res->latest_tag, sizeof(out_res->latest_tag), false);
+    if (out_res->has_release) {
+        extract_json_value(json_buf, "name", out_res->release_title, sizeof(out_res->release_title), false);
 
-        select_best_release_asset(json_buf, res->download_url, sizeof(res->download_url),
-                                  res->api_asset_url, sizeof(res->api_asset_url),
-                                  res->asset_name, sizeof(res->asset_name), is_lite);
+        if (provider == ZC_PROVIDER_GITLAB) {
+            const char *links_obj = strstr(json_buf, "\"_links\":");
+            if (!links_obj || !extract_json_value(links_obj, "self", out_res->html_url, sizeof(out_res->html_url), false)) {
+                snprintf(out_res->html_url, sizeof(out_res->html_url), "%s/-/releases/%s",
+                         zc_get_gitlab_repo_url(is_lite), out_res->latest_tag);
+            }
+            if (!extract_json_value(json_buf, "description", out_res->release_notes, sizeof(out_res->release_notes), true)) {
+                extract_json_value(json_buf, "body", out_res->release_notes, sizeof(out_res->release_notes), true);
+            }
+        } else {
+            extract_json_value(json_buf, "html_url", out_res->html_url, sizeof(out_res->html_url), false);
+            extract_json_value(json_buf, "body", out_res->release_notes, sizeof(out_res->release_notes), true);
+        }
 
-        int cmp = compare_semver_tags(ZC_APP_VERSION_STR, res->latest_tag);
-        res->update_available = (cmp > 0);
+        select_best_release_asset(json_buf, provider,
+                                  out_res->download_url, sizeof(out_res->download_url),
+                                  out_res->api_asset_url, sizeof(out_res->api_asset_url),
+                                  out_res->asset_name, sizeof(out_res->asset_name), is_lite);
+
+        int cmp = compare_semver_tags(ZC_APP_VERSION_STR, out_res->latest_tag);
+        out_res->update_available = (cmp > 0);
     } else {
-        res->update_available = false;
+        out_res->update_available = false;
     }
 
     free(json_buf);
+    return out_res->has_release;
+}
+
+static void pick_better_release_result(const ZCUpdateCheckResult *primary, const ZCUpdateCheckResult *backup, ZCUpdateCheckResult *dst) {
+    if (primary->has_release && backup->has_release) {
+        int cmp = compare_semver_tags(primary->latest_tag, backup->latest_tag);
+        if (cmp > 0 || (backup->update_available && !primary->update_available)) {
+            *dst = *backup;
+            return;
+        }
+        *dst = *primary;
+        return;
+    }
+    if (backup->has_release) {
+        *dst = *backup;
+        return;
+    }
+    if (primary->has_release) {
+        *dst = *primary;
+        return;
+    }
+    if (backup->network_ok && !primary->network_ok) {
+        *dst = *backup;
+        return;
+    }
+    *dst = *primary;
+}
+
+static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
+    ZCUpdateCheckResult *res = (ZCUpdateCheckResult*)lpParam;
+    if (!res) return 0;
+
+    HWND parent = res->parent_hwnd;
+    bool is_manual = res->is_manual;
+    bool is_lite = g_ui_state.is_lite;
+
+    if (!is_manual) {
+        Sleep(1200);
+    }
+
+    ZCUpdateCheckResult chosen;
+    memset(&chosen, 0, sizeof(chosen));
+
+    if (is_lite) {
+        ZCUpdateCheckResult gh_res, gl_res;
+        fetch_release_from_provider(ZC_PROVIDER_GITHUB, true, is_manual, &gh_res);
+        if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, true, is_manual, &gl_res);
+            pick_better_release_result(&gh_res, &gl_res, &chosen);
+        } else {
+            chosen = gh_res;
+        }
+    } else {
+#ifndef ZC_BUILD_LITE
+        bool has_gh = zc_config_has_github_session();
+        bool has_gl = zc_config_has_gitlab_session();
+
+        if (!has_gh && !has_gl) {
+            chosen.provider = ZC_PROVIDER_GITLAB;
+            chosen.network_ok = true;
+            chosen.has_release = false;
+            chosen.http_status = 401;
+        } else if (has_gh && has_gl) {
+            ZCUpdateCheckResult gh_res, gl_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
+            if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
+                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
+                pick_better_release_result(&gh_res, &gl_res, &chosen);
+            } else {
+                chosen = gh_res;
+            }
+        } else if (has_gh) {
+            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &chosen);
+        } else {
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &chosen);
+        }
+#else
+        chosen.network_ok = true;
+        chosen.has_release = false;
+#endif
+    }
+
+    chosen.parent_hwnd = parent;
+    chosen.is_manual = is_manual;
+    *res = chosen;
+
     PostMessageA(g_ui_state.hwnd ? g_ui_state.hwnd : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
     return 0;
 }
@@ -1995,7 +2363,7 @@ void zc_trigger_update_check(HWND parent_hwnd, bool is_manual) {
     }
 
     if (is_manual) {
-        update_status_modal_show(parent_hwnd, "Checking for Updates", "Connecting to GitHub Releases...");
+        update_status_modal_show(parent_hwnd, "Checking for Updates", "Connecting to release servers...");
     }
 
     ZCUpdateCheckResult *res = (ZCUpdateCheckResult*)calloc(1, sizeof(ZCUpdateCheckResult));
@@ -2039,7 +2407,7 @@ void zc_handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     if (!res->network_ok) {
         if (res->is_manual) {
             show_themed_notice_dialog(res->parent_hwnd, "Update Check Failed", "Connection Error",
-                                      "Could not connect to GitHub Releases. Please check your internet connection.");
+                                      "Could not connect to GitHub or GitLab Releases. Please check your internet connection.");
         }
         free(res);
         return;
@@ -2048,29 +2416,49 @@ void zc_handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     if (!res->has_release) {
 #ifndef ZC_BUILD_LITE
         if (!g_ui_state.is_lite && (res->http_status == 404 || res->http_status == 401 || res->http_status == 403 || res->http_status == 0)) {
-            char gh_user[64] = {0};
-            bool connected = zc_config_get_github_session(gh_user, sizeof(gh_user), NULL, 0);
-            char warn_body[640];
-            if (!connected) {
+            char gh_user[64] = {0}, gl_user[64] = {0};
+            bool has_gh = zc_config_get_github_session(gh_user, sizeof(gh_user), NULL, 0);
+            bool has_gl = zc_config_get_gitlab_session(gl_user, sizeof(gl_user), NULL, 0);
+            char warn_body[768];
+            const char *btn_lbl = "Connect to GitLab...";
+            bool connect_gitlab = true;
+
+            if (!has_gh && !has_gl) {
                 snprintf(warn_body, sizeof(warn_body),
                          "Could not connect to the private ZuCompleluxe repository.\n\n"
-                         "You must connect your GitHub account to access updates for ZuCompleluxe Full Edition.\n\n"
+                         "You must connect your GitLab (or GitHub) account to access updates for ZuCompleluxe Full Edition.\n"
+                         "Both 'Connect to GitHub...' and 'Connect to GitLab...' are available under the Help menu.\n\n"
                          "Note: ZuCompleluxe Full Edition is intended exclusively for beta-testers. "
                          "If you are not a beta-tester, please use ZuCompleluxe Lite instead.");
+            } else if (has_gh && !has_gl) {
+                snprintf(warn_body, sizeof(warn_body),
+                         "GitHub (@%s) returned HTTP %lu and no GitLab backup session is connected.\n\n"
+                         "ZuCompleluxe Full Edition supports both GitHub and GitLab private repositories for beta-testers. "
+                         "Connect GitLab as a backup below (or via Help -> Connect to GitLab...).",
+                         gh_user, (unsigned long)res->http_status);
+            } else if (!has_gh && has_gl) {
+                connect_gitlab = false;
+                btn_lbl = "Connect to GitHub...";
+                snprintf(warn_body, sizeof(warn_body),
+                         "Signed into GitLab as @%s, but the private repository check returned HTTP %lu (or no published release yet).\n\n"
+                         "Check your GitLab repository permissions or connect GitHub as an alternate source.",
+                         gl_user, (unsigned long)res->http_status);
             } else {
                 snprintf(warn_body, sizeof(warn_body),
-                         "Signed in as @%s, but the private ZuCompleluxe repository could not be accessed (HTTP %lu).\n\n"
-                         "ZuCompleluxe Full Edition is intended exclusively for beta-testers with repository access. "
-                         "If your session expired or you need another account, connect again below; otherwise, please use ZuCompleluxe Lite instead.",
-                         gh_user, (unsigned long)res->http_status);
+                         "Signed into GitHub (@%s) and GitLab (@%s), but no accessible release was found (HTTP %lu).\n\n"
+                         "If a token expired, reconnect via Help -> Connect to GitHub... or Connect to GitLab...",
+                         gh_user, gl_user, (unsigned long)res->http_status);
             }
+
             HWND owner = res->parent_hwnd;
             free(res);
-            if (zc_show_themed_notice_action_dialog(owner, "GitHub Connection Required",
+            if (zc_show_themed_notice_action_dialog(owner, "Repository Connection Required",
                                                     "Private Repository Access Required",
                                                     warn_body, 560,
-                                                    "Connect to GitHub...", "Close", 160, 92)) {
-                if (zc_show_github_connect_dialog(owner)) {
+                                                    btn_lbl, "Close", 160, 92)) {
+                bool ok = connect_gitlab ? zc_show_gitlab_connect_dialog(owner)
+                                         : zc_show_github_connect_dialog(owner);
+                if (ok) {
                     zc_trigger_update_check(owner, true);
                 }
             }
@@ -2079,7 +2467,7 @@ void zc_handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 #endif
         if (res->is_manual) {
             show_themed_notice_dialog(res->parent_hwnd, "No Releases Found", "Up to Date",
-                                      "No published releases were found on GitHub.");
+                                      "No published releases were found on GitHub or GitLab.");
         }
         free(res);
         return;
@@ -2088,7 +2476,7 @@ void zc_handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     if (res->update_available) {
         if (g_zc_auto_update_mode == ZC_AUTO_UPDATE_SILENT && !res->is_manual) {
             // Auto install in silent mode
-            download_and_apply_update(res->parent_hwnd, res->download_url, res->api_asset_url, res->asset_name, res->html_url, g_ui_state.is_lite);
+            download_and_apply_update(res->parent_hwnd, res->provider, res->download_url, res->api_asset_url, res->asset_name, res->html_url, g_ui_state.is_lite);
         } else {
             show_update_available_dialog(res->parent_hwnd, res);
         }
@@ -2449,6 +2837,7 @@ typedef struct {
     HWND hwnd_btn_check;
     HWND hwnd_btn_coffee;
     HWND hwnd_btn_github;
+    HWND hwnd_btn_gitlab;
     HWND hwnd_btn_close;
     bool is_done;
     bool is_lite;
@@ -2469,7 +2858,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             HINSTANCE hinst = cs->hInstance;
             ZCClayAboutLayout clay;
-            zc_clay_layout_about(560, 0, &clay);
+            zc_clay_layout_about(580, 0, &clay);
 
             data->hwnd_btn_check = CreateWindowA(
                 "BUTTON", "Check for Updates", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
@@ -2491,6 +2880,13 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 clay.rc_btn_github.right - clay.rc_btn_github.left,
                 clay.rc_btn_github.bottom - clay.rc_btn_github.top,
                 hwnd, (HMENU)ID_ABOUT_BTN_GITHUB, hinst, NULL
+            );
+            data->hwnd_btn_gitlab = CreateWindowA(
+                "BUTTON", "GitLab", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                clay.rc_btn_gitlab.left, clay.rc_btn_gitlab.top,
+                clay.rc_btn_gitlab.right - clay.rc_btn_gitlab.left,
+                clay.rc_btn_gitlab.bottom - clay.rc_btn_gitlab.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_GITLAB, hinst, NULL
             );
             data->hwnd_btn_close = CreateWindowA(
                 "BUTTON", "Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
@@ -2543,6 +2939,12 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                     SetWindowPos(data->hwnd_btn_github, NULL, clay.rc_btn_github.left, clay.rc_btn_github.top,
                                  clay.rc_btn_github.right - clay.rc_btn_github.left,
                                  clay.rc_btn_github.bottom - clay.rc_btn_github.top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+                if (data->hwnd_btn_gitlab && IsWindow(data->hwnd_btn_gitlab)) {
+                    SetWindowPos(data->hwnd_btn_gitlab, NULL, clay.rc_btn_gitlab.left, clay.rc_btn_gitlab.top,
+                                 clay.rc_btn_gitlab.right - clay.rc_btn_gitlab.left,
+                                 clay.rc_btn_gitlab.bottom - clay.rc_btn_gitlab.top,
                                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 }
                 if (data->hwnd_btn_close && IsWindow(data->hwnd_btn_close)) {
@@ -2682,7 +3084,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                         text_col = RGB(255, 255, 255); /* Crisp white text on dark navy blue */
                         border_col = th->text_accent_blue;
                     }
-                } else if (cid == ID_ABOUT_BTN_GITHUB) {
+                } else if (cid == ID_ABOUT_BTN_GITHUB || cid == ID_ABOUT_BTN_GITLAB) {
                     /* Standard framed button */
                     bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
                     text_col = th->btn_text;
@@ -2748,6 +3150,9 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             } else if (cmd == ID_ABOUT_BTN_GITHUB) {
                 zc_open_github(hwnd, data ? data->is_lite : false);
                 return 0;
+            } else if (cmd == ID_ABOUT_BTN_GITLAB) {
+                zc_open_gitlab(hwnd, data ? data->is_lite : false);
+                return 0;
             } else if (cmd == ID_ABOUT_BTN_CLOSE || cmd == IDCANCEL || cmd == IDOK) {
                 if (data) data->is_done = true;
                 DestroyWindow(hwnd);
@@ -2789,7 +3194,7 @@ void zc_show_about_dialog(HWND parent_hwnd, bool is_lite) {
     }
 
     ZCClayAboutLayout clay_calc;
-    zc_clay_layout_about(560, 0, &clay_calc);
+    zc_clay_layout_about(580, 0, &clay_calc);
     int dlg_w = clay_calc.dialog_width;
     int dlg_h = clay_calc.dialog_height;
 
@@ -2847,8 +3252,11 @@ void zc_open_kofi(HWND hwnd) {
 }
 
 void zc_open_github(HWND hwnd, bool is_lite) {
-    const char *url = is_lite ? ZC_GITHUB_REPO_LITE_URL : ZC_GITHUB_REPO_FULL_URL;
-    ShellExecuteA(hwnd, "open", url, NULL, NULL, SW_SHOWNORMAL);
+    ShellExecuteA(hwnd, "open", zc_get_github_repo_url(is_lite), NULL, NULL, SW_SHOWNORMAL);
+}
+
+void zc_open_gitlab(HWND hwnd, bool is_lite) {
+    ShellExecuteA(hwnd, "open", zc_get_gitlab_repo_url(is_lite), NULL, NULL, SW_SHOWNORMAL);
 }
 
 #ifndef ZC_BUILD_LITE
@@ -2885,6 +3293,7 @@ typedef struct {
     volatile LONG worker_id;
     CRITICAL_SECTION lock;
     HWND hwnd;
+    zc_update_provider_t provider;
     zc_gh_ui_mode_t mode;
     bool authenticated;
     bool session_changed;
@@ -2894,7 +3303,7 @@ typedef struct {
     bool is_done;
     char username[64];
     char user_code[32];
-    char verification_uri[128];
+    char verification_uri[256];
     char pending_token[512];
     char status_line[256];
     char detail_line[512];
@@ -2938,6 +3347,7 @@ static void gh_copy_to_clipboard(HWND owner, const char *txt) {
 }
 
 static bool gh_verify_token_and_repo(
+    zc_update_provider_t provider,
     const char *token,
     char *out_login, size_t login_sz,
     bool *out_repo_ok, DWORD *out_repo_status,
@@ -2949,36 +3359,75 @@ static bool gh_verify_token_and_repo(
     if (out_user_status) *out_user_status = 0;
     if (!token || !token[0]) return false;
 
-    char hdrs[512];
-    snprintf(hdrs, sizeof(hdrs),
-             "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
-             "Accept: application/vnd.github.v3+json\r\n"
-             "Authorization: Bearer %s\r\n",
-             token);
-
+    char hdrs[640];
     DWORD u_status = 0;
     char *u_body = NULL;
-    bool ok = zc_http_exchange("GET", "https://api.github.com/user", hdrs, NULL, 0,
-                               &u_status, NULL, 0, &u_body, NULL);
-    if (out_user_status) *out_user_status = u_status;
-
+    bool ok = false;
     bool user_ok = false;
-    if (ok && u_status == 200 && u_body) {
-        user_ok = extract_json_value(u_body, "login", out_login, login_sz, false);
-    }
-    if (u_body) {
-        SecureZeroMemory(u_body, strlen(u_body));
-        free(u_body);
-    }
 
-    if (user_ok) {
-        DWORD r_status = 0;
-        char *r_body = NULL;
-        bool r_ex = zc_http_exchange("GET", "https://api.github.com/repos/rizkybayuu/ZuCompleluxe", hdrs, NULL, 0,
-                                     &r_status, NULL, 0, &r_body, NULL);
-        if (r_body) free(r_body);
-        if (out_repo_status) *out_repo_status = r_status;
-        if (out_repo_ok) *out_repo_ok = (r_ex && r_status == 200);
+    if (provider == ZC_PROVIDER_GITLAB) {
+        snprintf(hdrs, sizeof(hdrs),
+                 "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                 "Accept: application/json\r\n"
+                 "Authorization: Bearer %s\r\n",
+                 token);
+        ok = zc_http_exchange("GET", "https://gitlab.com/api/v4/user", hdrs, NULL, 0,
+                              &u_status, NULL, 0, &u_body, NULL);
+        if (ok && u_status == 401) {
+            if (u_body) { SecureZeroMemory(u_body, strlen(u_body)); free(u_body); u_body = NULL; }
+            snprintf(hdrs, sizeof(hdrs),
+                     "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                     "Accept: application/json\r\n"
+                     "PRIVATE-TOKEN: %s\r\n",
+                     token);
+            ok = zc_http_exchange("GET", "https://gitlab.com/api/v4/user", hdrs, NULL, 0,
+                                  &u_status, NULL, 0, &u_body, NULL);
+        }
+        if (out_user_status) *out_user_status = u_status;
+        if (ok && u_status == 200 && u_body) {
+            user_ok = extract_json_value(u_body, "username", out_login, login_sz, false);
+        }
+        if (u_body) {
+            SecureZeroMemory(u_body, strlen(u_body));
+            free(u_body);
+        }
+        if (user_ok) {
+            DWORD r_status = 0;
+            char *r_body = NULL;
+            bool r_ex = zc_http_exchange("GET", ZC_GITLAB_PROJ_FULL_URL, hdrs, NULL, 0,
+                                         &r_status, NULL, 0, &r_body, NULL);
+            if (r_body) free(r_body);
+            if (out_repo_status) *out_repo_status = r_status;
+            if (out_repo_ok) *out_repo_ok = (r_ex && r_status == 200);
+        }
+    } else {
+        snprintf(hdrs, sizeof(hdrs),
+                 "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
+                 "Accept: application/vnd.github.v3+json\r\n"
+                 "Authorization: Bearer %s\r\n",
+                 token);
+
+        ok = zc_http_exchange("GET", "https://api.github.com/user", hdrs, NULL, 0,
+                              &u_status, NULL, 0, &u_body, NULL);
+        if (out_user_status) *out_user_status = u_status;
+
+        if (ok && u_status == 200 && u_body) {
+            user_ok = extract_json_value(u_body, "login", out_login, login_sz, false);
+        }
+        if (u_body) {
+            SecureZeroMemory(u_body, strlen(u_body));
+            free(u_body);
+        }
+
+        if (user_ok) {
+            DWORD r_status = 0;
+            char *r_body = NULL;
+            bool r_ex = zc_http_exchange("GET", "https://api.github.com/repos/rizkybayuu/ZuCompleluxe", hdrs, NULL, 0,
+                                         &r_status, NULL, 0, &r_body, NULL);
+            if (r_body) free(r_body);
+            if (out_repo_status) *out_repo_status = r_status;
+            if (out_repo_ok) *out_repo_ok = (r_ex && r_status == 200);
+        }
     }
 
     SecureZeroMemory(hdrs, sizeof(hdrs));
@@ -2994,13 +3443,18 @@ static void gh_post_ui_refresh(ZCGHAuthState *st) {
 
 static void gh_commit_verified_session(
     ZCGHAuthState *st, LONG my_id,
-    const char *login, const char *token,
+    const char *login, const char *token, const char *refresh_token,
     bool repo_ok, DWORD repo_st,
     const char *status_fmt
 ) {
     if (!st || st->cancelled || st->worker_id != my_id) return;
     EnterCriticalSection(&st->lock);
-    zc_config_set_github_session(login, token);
+    if (st->provider == ZC_PROVIDER_GITLAB) {
+        zc_config_set_gitlab_session(login, token);
+        zc_config_set_gitlab_refresh_token(login, refresh_token);
+    } else {
+        zc_config_set_github_session(login, token);
+    }
     st->authenticated = true;
     st->session_changed = true;
     st->repo_checked = true;
@@ -3024,9 +3478,13 @@ static void gh_commit_verified_session(
 static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
     ZCGHAuthState *st = (ZCGHAuthState*)lp;
     LONG my_id = st->worker_id;
+    zc_update_provider_t prov = st->provider;
+    const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
 
     char user[64] = {0}, tok[512] = {0};
-    bool has = zc_config_get_github_session(user, sizeof(user), tok, sizeof(tok));
+    bool has = (prov == ZC_PROVIDER_GITLAB)
+        ? zc_config_get_gitlab_session(user, sizeof(user), tok, sizeof(tok))
+        : zc_config_get_github_session(user, sizeof(user), tok, sizeof(tok));
 
     if (!st->cancelled && st->worker_id == my_id) {
         if (!has || !tok[0]) {
@@ -3035,20 +3493,29 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
             st->mode = GH_UI_IDLE;
             st->username[0] = '\0';
             snprintf(st->status_line, sizeof(st->status_line), "Not connected");
-            snprintf(st->detail_line, sizeof(st->detail_line), "No saved GitHub session found.");
+            snprintf(st->detail_line, sizeof(st->detail_line), "No saved %s session found.", prov_name);
             LeaveCriticalSection(&st->lock);
             gh_post_ui_refresh(st);
         } else {
             char login[64] = {0};
             bool repo_ok = false;
             DWORD repo_st = 0, user_st = 0;
-            bool user_ok = gh_verify_token_and_repo(tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
+            bool user_ok = gh_verify_token_and_repo(prov, tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
+            if (!user_ok && prov == ZC_PROVIDER_GITLAB && user_st == 401) {
+                char refreshed_tok[512] = {0};
+                if (zc_try_refresh_gitlab_session(tok, refreshed_tok, sizeof(refreshed_tok)) && refreshed_tok[0]) {
+                    snprintf(tok, sizeof(tok), "%s", refreshed_tok);
+                    user_ok = gh_verify_token_and_repo(prov, tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
+                }
+                SecureZeroMemory(refreshed_tok, sizeof(refreshed_tok));
+            }
 
             if (!st->cancelled && st->worker_id == my_id) {
                 EnterCriticalSection(&st->lock);
                 if (user_ok && login[0]) {
                     if (strcmp(login, user) != 0) {
-                        zc_config_set_github_session(login, tok);
+                        if (prov == ZC_PROVIDER_GITLAB) zc_config_set_gitlab_session(login, tok);
+                        else zc_config_set_github_session(login, tok);
                     }
                     st->authenticated = true;
                     st->session_changed = true;
@@ -3069,11 +3536,12 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
                 } else {
                     st->authenticated = false;
                     st->mode = GH_UI_IDLE;
-                    zc_config_clear_github_session();
+                    if (prov == ZC_PROVIDER_GITLAB) zc_config_clear_gitlab_session();
+                    else zc_config_clear_github_session();
                     st->username[0] = '\0';
                     snprintf(st->status_line, sizeof(st->status_line), "Session Expired (HTTP %lu)", (unsigned long)user_st);
                     snprintf(st->detail_line, sizeof(st->detail_line),
-                             "Your cached GitHub session is no longer valid and has been cleared. Please sign in again.");
+                             "Your cached %s session is no longer valid and has been cleared. Please sign in again.", prov_name);
                 }
                 LeaveCriticalSection(&st->lock);
                 gh_post_ui_refresh(st);
@@ -3089,6 +3557,9 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
 static DWORD WINAPI gh_verify_manual_token_thread(LPVOID lp) {
     ZCGHAuthState *st = (ZCGHAuthState*)lp;
     LONG my_id = st->worker_id;
+    zc_update_provider_t prov = st->provider;
+    const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
 
     char tok[512] = {0};
     EnterCriticalSection(&st->lock);
@@ -3100,18 +3571,19 @@ static DWORD WINAPI gh_verify_manual_token_thread(LPVOID lp) {
         char login[64] = {0};
         bool repo_ok = false;
         DWORD repo_st = 0, user_st = 0;
-        bool user_ok = gh_verify_token_and_repo(tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
+        bool user_ok = gh_verify_token_and_repo(prov, tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
 
         if (!st->cancelled && st->worker_id == my_id) {
             if (user_ok && login[0]) {
-                gh_commit_verified_session(st, my_id, login, tok, repo_ok, repo_st,
+                gh_commit_verified_session(st, my_id, login, tok, NULL, repo_ok, repo_st,
                                            "Connected as @%s (Credential Vault Saved)");
             } else {
                 EnterCriticalSection(&st->lock);
                 st->mode = GH_UI_TOKEN_INPUT;
                 snprintf(st->status_line, sizeof(st->status_line), "Token Rejected (HTTP %lu)", (unsigned long)user_st);
                 snprintf(st->detail_line, sizeof(st->detail_line),
-                         "GitHub API did not accept that token. Ensure 'repo' scope is checked, paste again, and click Verify & Connect.");
+                         "%s API did not accept that token. Ensure '%s' scope is checked, paste again, and click Verify & Connect.",
+                         prov_name, req_scope);
                 LeaveCriticalSection(&st->lock);
                 gh_post_ui_refresh(st);
             }
@@ -3124,31 +3596,46 @@ static DWORD WINAPI gh_verify_manual_token_thread(LPVOID lp) {
 }
 
 static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client_id) {
+    bool is_gl = (st->provider == ZC_PROVIDER_GITLAB);
+    const char *prov_name = is_gl ? "GitLab" : "GitHub";
+    const char *device_url = is_gl ? "https://gitlab.com/oauth/authorize_device" : "https://github.com/login/device/code";
+    const char *token_url = is_gl ? "https://gitlab.com/oauth/token" : "https://github.com/login/oauth/access_token";
+    const char *scope_str = is_gl ? "read_api" : "repo";
+    const char *default_uri = is_gl ? "https://gitlab.com/oauth/device" : "https://github.com/login/device";
+    const char *display_host = is_gl ? "gitlab.com/oauth/device" : "github.com/login/device";
+    int default_exp = is_gl ? 300 : 900;
+
     char post_body[256];
-    snprintf(post_body, sizeof(post_body), "client_id=%s&scope=repo", client_id);
+    snprintf(post_body, sizeof(post_body), "client_id=%s&scope=%s", client_id, scope_str);
     const char *hdrs = "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
                        "Accept: application/json\r\n"
                        "Content-Type: application/x-www-form-urlencoded\r\n";
 
     DWORD dc_status = 0;
     char *dc_resp = NULL;
-    bool dc_ok = zc_http_exchange("POST", "https://github.com/login/device/code", hdrs, post_body, 0,
+    bool dc_ok = zc_http_exchange("POST", device_url, hdrs, post_body, 0,
                                   &dc_status, NULL, 0, &dc_resp, NULL);
 
     char device_code[256] = {0};
     char user_code[32] = {0};
-    char verify_uri[128] = {0};
+    char verify_uri[256] = {0};
     int interval = 5;
-    int expires_in = 900;
+    int expires_in = default_exp;
 
     if (dc_ok && dc_status == 200 && dc_resp) {
         extract_json_value(dc_resp, "device_code", device_code, sizeof(device_code), false);
         extract_json_value(dc_resp, "user_code", user_code, sizeof(user_code), false);
-        extract_json_value(dc_resp, "verification_uri", verify_uri, sizeof(verify_uri), false);
+        if (is_gl) {
+            if (!extract_json_value(dc_resp, "verification_uri_complete", verify_uri, sizeof(verify_uri), false) || !verify_uri[0]) {
+                extract_json_value(dc_resp, "verification_uri", verify_uri, sizeof(verify_uri), false);
+            }
+        } else {
+            extract_json_value(dc_resp, "verification_uri", verify_uri, sizeof(verify_uri), false);
+        }
         interval = extract_json_int(dc_resp, "interval", 5);
-        expires_in = extract_json_int(dc_resp, "expires_in", 900);
+        expires_in = extract_json_int(dc_resp, "expires_in", default_exp);
         if (interval < 5) interval = 5;
-        if (!verify_uri[0]) snprintf(verify_uri, sizeof(verify_uri), "https://github.com/login/device");
+        if (!verify_uri[0]) snprintf(verify_uri, sizeof(verify_uri), "%s", default_uri);
     }
     if (dc_resp) free(dc_resp);
 
@@ -3156,9 +3643,9 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
         if (!st->cancelled && st->worker_id == my_id) {
             EnterCriticalSection(&st->lock);
             st->mode = GH_UI_IDLE;
-            snprintf(st->status_line, sizeof(st->status_line), "GitHub OAuth Error (HTTP %lu)", (unsigned long)dc_status);
+            snprintf(st->status_line, sizeof(st->status_line), "%s OAuth Error (HTTP %lu)", prov_name, (unsigned long)dc_status);
             snprintf(st->detail_line, sizeof(st->detail_line),
-                     "Could not start GitHub Device Flow. Check internet connectivity and your OAuthClientId.");
+                     "Could not start %s Device Flow. Check internet connectivity and your OAuthClientId.", prov_name);
             LeaveCriticalSection(&st->lock);
             gh_post_ui_refresh(st);
         }
@@ -3172,7 +3659,7 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
         snprintf(st->verification_uri, sizeof(st->verification_uri), "%s", verify_uri);
         snprintf(st->status_line, sizeof(st->status_line), "Waiting for Browser Authorization...");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Enter the one-time code below at github.com/login/device in your browser (already copied to clipboard).");
+                 "Enter the one-time code below at %s in your browser (already copied to clipboard).", display_host);
         LeaveCriticalSection(&st->lock);
         HWND h = st->hwnd;
         if (h && IsWindow(h)) {
@@ -3197,34 +3684,37 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
 
         DWORD tok_status = 0;
         char *tok_resp = NULL;
-        bool tok_ex = zc_http_exchange("POST", "https://github.com/login/oauth/access_token", hdrs, poll_body, 0,
+        bool tok_ex = zc_http_exchange("POST", token_url, hdrs, poll_body, 0,
                                        &tok_status, NULL, 0, &tok_resp, NULL);
         if (tok_ex && tok_resp) {
             char access_tok[512] = {0};
+            char refresh_tok[512] = {0};
             char err_code[64] = {0};
             if (extract_json_value(tok_resp, "access_token", access_tok, sizeof(access_tok), false) && access_tok[0]) {
+                extract_json_value(tok_resp, "refresh_token", refresh_tok, sizeof(refresh_tok), false);
                 SecureZeroMemory(tok_resp, strlen(tok_resp));
                 free(tok_resp);
 
                 char login[64] = {0};
                 bool repo_ok = false;
                 DWORD repo_st = 0, user_st = 0;
-                bool user_ok = gh_verify_token_and_repo(access_tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
+                bool user_ok = gh_verify_token_and_repo(st->provider, access_tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
 
                 if (!st->cancelled && st->worker_id == my_id) {
                     if (user_ok && login[0]) {
-                        gh_commit_verified_session(st, my_id, login, access_tok, repo_ok, repo_st,
-                                                   "Connected as @%s (Credential Vault Saved)");
+                        gh_commit_verified_session(st, my_id, login, access_tok, refresh_tok[0] ? refresh_tok : NULL,
+                                                   repo_ok, repo_st, "Connected as @%s (Credential Vault Saved)");
                     } else {
                         EnterCriticalSection(&st->lock);
                         st->mode = GH_UI_IDLE;
-                        snprintf(st->status_line, sizeof(st->status_line), "GitHub Verification Failed (HTTP %lu)", (unsigned long)user_st);
+                        snprintf(st->status_line, sizeof(st->status_line), "%s Verification Failed (HTTP %lu)", prov_name, (unsigned long)user_st);
                         snprintf(st->detail_line, sizeof(st->detail_line), "Could not retrieve authenticated user profile.");
                         LeaveCriticalSection(&st->lock);
                         gh_post_ui_refresh(st);
                     }
                 }
                 SecureZeroMemory(access_tok, sizeof(access_tok));
+                SecureZeroMemory(refresh_tok, sizeof(refresh_tok));
                 return;
             } else if (extract_json_value(tok_resp, "error", err_code, sizeof(err_code), false)) {
                 free(tok_resp);
@@ -3237,7 +3727,7 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
                     if (!st->cancelled && st->worker_id == my_id) {
                         EnterCriticalSection(&st->lock);
                         st->mode = GH_UI_IDLE;
-                        snprintf(st->status_line, sizeof(st->status_line), "GitHub Sign-In Cancelled (%s)", err_code);
+                        snprintf(st->status_line, sizeof(st->status_line), "%s Sign-In Cancelled (%s)", prov_name, err_code);
                         snprintf(st->detail_line, sizeof(st->detail_line), "Authorization did not complete. Please try again.");
                         LeaveCriticalSection(&st->lock);
                         gh_post_ui_refresh(st);
@@ -3262,9 +3752,16 @@ static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client
 static DWORD WINAPI gh_browser_login_thread(LPVOID lp) {
     ZCGHAuthState *st = (ZCGHAuthState*)lp;
     LONG my_id = st->worker_id;
+    bool is_gl = (st->provider == ZC_PROVIDER_GITLAB);
+    const char *prov_name = is_gl ? "GitLab" : "GitHub";
+    const char *macro_name = is_gl ? "ZC_GITLAB_OAUTH_CLIENT_ID" : "ZC_GITHUB_OAUTH_CLIENT_ID";
+    const char *ini_sec = is_gl ? "GitLabAuth" : "GitHubAuth";
 
     char client_id[128] = {0};
-    if (zc_config_get_oauth_client_id(client_id, sizeof(client_id)) && client_id[0]) {
+    bool has_cid = is_gl
+        ? zc_config_get_gitlab_oauth_client_id(client_id, sizeof(client_id))
+        : zc_config_get_oauth_client_id(client_id, sizeof(client_id));
+    if (has_cid && client_id[0]) {
         gh_run_device_flow(st, my_id, client_id);
         gh_state_release(st);
         return 0;
@@ -3276,9 +3773,10 @@ static DWORD WINAPI gh_browser_login_thread(LPVOID lp) {
         st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
         snprintf(st->status_line, sizeof(st->status_line), "Browser OAuth App Not Configured");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Sign in via Browser uses GitHub OAuth Device Flow, which requires a configured OAuth Client ID "
-                 "(ZC_GITHUB_OAUTH_CLIENT_ID or [GitHubAuth] OAuthClientId in properties/zucomplexconf.inf). "
-                 "Click 'Enter Access Token' or configure an OAuth App once available.");
+                 "Sign in via Browser uses %s OAuth Device Flow, which requires a configured OAuth Client ID "
+                 "(%s or [%s] OAuthClientId in properties/zucomplexconf.inf). "
+                 "Click 'Enter Access Token' or configure an OAuth App once available.",
+                 prov_name, macro_name, ini_sec);
         LeaveCriticalSection(&st->lock);
         gh_post_ui_refresh(st);
     }
@@ -3340,6 +3838,7 @@ static void gh_launch_worker(ZCGHAuthState *st, LPTHREAD_START_ROUTINE proc) {
 }
 
 static void gh_get_button_labels(
+    zc_update_provider_t provider,
     zc_gh_ui_mode_t mode,
     const char **out_pri,
     const char **out_sec,
@@ -3350,6 +3849,7 @@ static void gh_get_button_labels(
     if (out_pri_dis) *out_pri_dis = false;
     if (out_sec_dis) *out_sec_dis = false;
     if (mode == GH_UI_IDLE) {
+        (void)provider;
         *out_pri = "Sign in via Browser";
         *out_sec = "Enter Access Token";
         *out_cls = "Close";
@@ -3576,12 +4076,15 @@ static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
     if (!st) return;
     EnterCriticalSection(&st->lock);
     zc_gh_ui_mode_t m = st->mode;
-    char uri[128] = {0};
+    zc_update_provider_t prov = st->provider;
+    const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
+    char uri[256] = {0};
     snprintf(uri, sizeof(uri), "%s", st->verification_uri);
     if (m == GH_UI_IDLE) {
         st->mode = GH_UI_BUSY;
-        snprintf(st->status_line, sizeof(st->status_line), "Starting GitHub Browser Sign-In...");
-        snprintf(st->detail_line, sizeof(st->detail_line), "Checking GitHub OAuth Device Flow configuration...");
+        snprintf(st->status_line, sizeof(st->status_line), "Starting %s Browser Sign-In...", prov_name);
+        snprintf(st->detail_line, sizeof(st->detail_line), "Checking %s OAuth Device Flow configuration...", prov_name);
         LeaveCriticalSection(&st->lock);
         gh_sync_ui(st);
         gh_launch_worker(st, gh_browser_login_thread);
@@ -3601,7 +4104,8 @@ static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
         if (!start[0]) {
             snprintf(st->status_line, sizeof(st->status_line), "Token Required");
             snprintf(st->detail_line, sizeof(st->detail_line),
-                     "Paste a GitHub Personal Access Token into the field below before clicking Verify & Connect.");
+                     "Paste a %s Personal Access Token (%s scope) into the field below before clicking Verify & Connect.",
+                     prov_name, req_scope);
             LeaveCriticalSection(&st->lock);
             gh_sync_ui(st);
         } else {
@@ -3609,7 +4113,7 @@ static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
             st->token_cursor = (int)strlen(st->pending_token);
             st->token_select_all = false;
             st->mode = GH_UI_BUSY;
-            snprintf(st->status_line, sizeof(st->status_line), "Verifying GitHub Token...");
+            snprintf(st->status_line, sizeof(st->status_line), "Verifying %s Token...", prov_name);
             snprintf(st->detail_line, sizeof(st->detail_line),
                      "Authenticating account and checking private ZuCompleluxe repository access...");
             LeaveCriticalSection(&st->lock);
@@ -3633,7 +4137,13 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
     if (!st) return;
     EnterCriticalSection(&st->lock);
     zc_gh_ui_mode_t m = st->mode;
-    char code[32] = {0}, uri[128] = {0};
+    zc_update_provider_t prov = st->provider;
+    const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
+    const char *tok_page_url = (prov == ZC_PROVIDER_GITLAB)
+        ? "https://gitlab.com/-/user_settings/personal_access_tokens?name=ZuCompleluxe-Updater&scopes=read_api"
+        : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo";
+    char code[32] = {0}, uri[256] = {0};
     snprintf(code, sizeof(code), "%s", st->user_code);
     snprintf(uri, sizeof(uri), "%s", st->verification_uri);
     if (m == GH_UI_IDLE) {
@@ -3641,9 +4151,10 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
         SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
         st->token_cursor = 0;
         st->token_select_all = false;
-        snprintf(st->status_line, sizeof(st->status_line), "Enter GitHub Personal Access Token");
+        snprintf(st->status_line, sizeof(st->status_line), "Enter %s Personal Access Token", prov_name);
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Click 'Open Token Page' to generate a token with repo access, paste it below, and click 'Verify & Connect'.");
+                 "Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                 req_scope);
         LeaveCriticalSection(&st->lock);
         gh_sync_ui(st);
     } else if (m == GH_UI_DEVICE_WAIT) {
@@ -3651,11 +4162,13 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
         gh_copy_to_clipboard(hwnd, code);
     } else if (m == GH_UI_TOKEN_INPUT) {
         LeaveCriticalSection(&st->lock);
-        ShellExecuteA(hwnd, "open",
-                      uri[0] ? uri : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo",
-                      NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(hwnd, "open", uri[0] ? uri : tok_page_url, NULL, NULL, SW_SHOWNORMAL);
     } else if (m == GH_UI_CONNECTED) {
-        zc_config_clear_github_session();
+        if (prov == ZC_PROVIDER_GITLAB) {
+            zc_config_clear_gitlab_session();
+        } else {
+            zc_config_clear_github_session();
+        }
         st->authenticated = false;
         st->session_changed = false;
         st->repo_checked = false;
@@ -3664,7 +4177,7 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
         st->mode = GH_UI_IDLE;
         snprintf(st->status_line, sizeof(st->status_line), "Not connected");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Cached GitHub session removed. Full updates require an authorized beta-tester account.");
+                 "Cached %s session removed. Full updates require an authorized beta-tester account.", prov_name);
         LeaveCriticalSection(&st->lock);
         if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
             zc_update_menu_checks(g_ui_state.hwnd);
@@ -3957,7 +4470,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
         case WM_APP_GH_AUTH_EVENT: {
             if (!st) return 0;
             if (wParam == 1) {
-                char uri[128] = {0}, code[32] = {0};
+                char uri[256] = {0}, code[32] = {0};
                 EnterCriticalSection(&st->lock);
                 snprintf(uri, sizeof(uri), "%s", st->verification_uri);
                 snprintf(code, sizeof(code), "%s", st->user_code);
@@ -3990,16 +4503,19 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             DeleteObject(bg_br);
             SetBkMode(mem_dc, TRANSPARENT);
 
+            zc_update_provider_t prov = ZC_PROVIDER_GITHUB;
+            zc_gh_ui_mode_t mode = GH_UI_IDLE;
             char status_buf[256] = {0};
             char detail_buf[512] = {0};
             char ucode_buf[32] = {0};
             char tok_buf[512] = {0};
-            zc_gh_ui_mode_t mode = GH_UI_IDLE;
             bool repo_checked = false, repo_ok = false, authed = false;
             bool tok_focused = false, tok_sel_all = false, caret_vis = false;
             int tok_cursor = 0;
+
             if (st) {
                 EnterCriticalSection(&st->lock);
+                prov = st->provider;
                 mode = st->mode;
                 authed = st->authenticated;
                 repo_checked = st->repo_checked;
@@ -4034,13 +4550,18 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
             HFONT hf_reg = g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
             HFONT hf_mono = g_ui_state.font_mono_regular ? g_ui_state.font_mono_regular : hf_reg;
 
+            const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+            char hdr_title[64], hdr_sub[128];
+            snprintf(hdr_title, sizeof(hdr_title), "Connect to %s", prov_name);
+            snprintf(hdr_sub, sizeof(hdr_sub), "Save a %s login session for Full beta-tester updates.", prov_name);
+
             SetTextColor(mem_dc, th->text_accent_blue);
             SelectObject(mem_dc, hf_title);
-            DrawTextA(mem_dc, "Connect to GitHub", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, hdr_title, -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, hf_reg);
-            DrawTextA(mem_dc, "Save a GitHub login session for Full beta-tester updates.",
+            DrawTextA(mem_dc, hdr_sub,
                       -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             COLORREF card_bg = is_dark ? RGB(26, 32, 44) : RGB(255, 255, 255);
@@ -4090,7 +4611,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
 
             const char *lbl_pri = NULL, *lbl_sec = NULL, *lbl_cls = NULL;
             bool pri_dis = false, sec_dis = false;
-            gh_get_button_labels(mode, &lbl_pri, &lbl_sec, &lbl_cls, &pri_dis, &sec_dis);
+            gh_get_button_labels(prov, mode, &lbl_pri, &lbl_sec, &lbl_cls, &pri_dis, &sec_dis);
 
             gh_draw_clay_btn(
                 mem_dc, clay.rc_btn_primary, lbl_pri,
@@ -4166,7 +4687,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-bool zc_show_github_connect_dialog(HWND parent_hwnd) {
+static bool show_repo_connect_dialog(HWND parent_hwnd, zc_update_provider_t provider) {
     HINSTANCE hinst = GetModuleHandle(NULL);
     static bool s_gh_class_registered = false;
     if (!s_gh_class_registered) {
@@ -4183,11 +4704,17 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
     ZCGHAuthState *st = (ZCGHAuthState*)calloc(1, sizeof(ZCGHAuthState));
     if (!st) return false;
     st->ref_cnt = 1;
+    st->provider = provider;
     st->caret_visible = true;
     InitializeCriticalSection(&st->lock);
 
+    const char *prov_name = (provider == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
     char user[64] = {0};
-    if (zc_config_get_github_session(user, sizeof(user), NULL, 0) && user[0]) {
+    bool has_sess = (provider == ZC_PROVIDER_GITLAB)
+        ? zc_config_get_gitlab_session(user, sizeof(user), NULL, 0)
+        : zc_config_get_github_session(user, sizeof(user), NULL, 0);
+
+    if (has_sess && user[0]) {
         st->authenticated = true;
         st->mode = GH_UI_CONNECTED;
         snprintf(st->username, sizeof(st->username), "%s", user);
@@ -4199,7 +4726,8 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
         st->mode = GH_UI_IDLE;
         snprintf(st->status_line, sizeof(st->status_line), "Not connected");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Connect a GitHub account to access private beta-tester releases for ZuCompleluxe Full Edition. Non-beta-testers can use ZuCompleluxe Lite without logging in.");
+                 "Connect a %s account to access private beta-tester releases for ZuCompleluxe Full Edition. Non-beta-testers can use ZuCompleluxe Lite without logging in.",
+                 prov_name);
     }
 
     ZCClayGitHubConnectLayout clay;
@@ -4227,9 +4755,12 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
         if (parent_was_enabled) EnableWindow(hwnd_owner, FALSE);
     }
 
+    char win_title[64];
+    snprintf(win_title, sizeof(win_title), "Connect to %s", prov_name);
+
     HWND hdlg = CreateWindowExA(
         WS_EX_DLGMODALFRAME, "ZCGitHubConnectModal",
-        "Connect to GitHub",
+        win_title,
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | WS_VISIBLE,
         cx, cy, final_w, final_h, hwnd_owner, NULL, hinst, st
     );
@@ -4249,8 +4780,17 @@ bool zc_show_github_connect_dialog(HWND parent_hwnd) {
         SetFocus(hwnd_owner);
     }
 
-    bool res = st->session_changed && (!st->repo_checked || st->repo_accessible) && zc_config_has_github_session();
+    bool has_after = (provider == ZC_PROVIDER_GITLAB) ? zc_config_has_gitlab_session() : zc_config_has_github_session();
+    bool res = st->session_changed && (!st->repo_checked || st->repo_accessible) && has_after;
     gh_state_release(st);
     return res;
+}
+
+bool zc_show_github_connect_dialog(HWND parent_hwnd) {
+    return show_repo_connect_dialog(parent_hwnd, ZC_PROVIDER_GITHUB);
+}
+
+bool zc_show_gitlab_connect_dialog(HWND parent_hwnd) {
+    return show_repo_connect_dialog(parent_hwnd, ZC_PROVIDER_GITLAB);
 }
 #endif

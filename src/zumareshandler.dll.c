@@ -2682,29 +2682,127 @@ static void THISCALL hk_draw_gauntlet_thumbnail(void *g, void *img, int x, int y
     }
 }
 
+typedef void *(__stdcall *ZPRGetListFn)(void *holemgr, int pri);
+typedef int (__cdecl *ZEPCheckHolePrioFn)(void *holemgr, int hole_idx, int pri);
+
+static int DrawThumbSpritesAtPriority(void *level, void *gCanvas, int pri, ZPRGetListFn pfnZprGetList) {
+    void *list_obj = NULL;
+    if (pri >= 0 && pri <= 4) {
+        list_obj = (char *)level + pri * 12 + 4;
+    } else if (pri >= 5 && pri <= 9 && pfnZprGetList) {
+        list_obj = pfnZprGetList(level, pri);
+    }
+    if (!list_obj || IsBadReadPtr(list_obj, 8)) return 0;
+    void **head = *(void ***)((char *)list_obj + 4);
+    if (!head || IsBadReadPtr(head, 8)) return 0;
+    int drawn = 0;
+    void **node = (void **)*head;
+    int guard = 0;
+    while (node && node != head && guard < 256) {
+        if (IsBadReadPtr(node, 0x20)) break;
+        int sx = *(int *)((char *)node + 0x0C);
+        int sy = *(int *)((char *)node + 0x10);
+        void *simg = *(void **)((char *)node + 0x1C);
+        if (simg) {
+            DrawImg(gCanvas, simg, sx, sy);
+            drawn++;
+        }
+        node = (void **)*node;
+        guard++;
+    }
+    return drawn;
+}
+
+typedef void * (__cdecl *fThumbStrConcat)(void *out_str, const char *prefix, const void *rhs_str);
+typedef void * (THISCALL *fThumbGetImage)(void *app, const void *path_str);
+typedef void   (__cdecl *fThumbZumaFree)(void *ptr);
+
+static fThumbStrConcat s_pfnThumbStrConcat = NULL;
+static void          **s_ppThumbApp        = NULL;
+static fThumbGetImage  s_pfnThumbGetImage  = NULL;
+static fThumbZumaFree  s_pfnThumbZumaFree  = NULL;
+
+static void * __stdcall hk_GetLevelThumbnail(const void *pLevelIdStdStr) {
+    if (!pLevelIdStdStr || !s_pfnThumbStrConcat || !s_ppThumbApp || !s_pfnThumbGetImage) {
+        return NULL;
+    }
+    void *app = *s_ppThumbApp;
+    if (!app) return NULL;
+
+    static const char *const kThumbTiers[3] = {
+        "levels/perm_thumbnails/",
+        "levels/zupather_thumbnails/",
+        "levels/cached_thumbnails/"
+    };
+
+    for (int i = 0; i < 3; ++i) {
+        unsigned char tmp_str[28];
+        memset(tmp_str, 0, sizeof(tmp_str));
+        void *constructed = s_pfnThumbStrConcat(tmp_str, kThumbTiers[i], pLevelIdStdStr);
+        void *img = s_pfnThumbGetImage(app, constructed ? constructed : (const void *)tmp_str);
+
+        /* MSVC 7.1 std::string cleanup: capacity at +0x18 >= 16 heap-allocates buffer at +0x04 */
+        unsigned int cap = *(unsigned int *)(tmp_str + 0x18);
+        if (cap >= 0x10U && s_pfnThumbZumaFree) {
+            void *heap_buf = *(void **)(tmp_str + 0x04);
+            if (heap_buf) s_pfnThumbZumaFree(heap_buf);
+        }
+        if (img) return img;
+    }
+    return NULL;
+}
+
 static void THISCALL hk_cached_thumbnail_scale(void *g, void *img, const int *destRect, const int *srcRect) {
     if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !img || !g_pfnDrawImageStretch) return;
 
-    /* Render golden skull hole(s) onto canvas before downscaling to thumbnail */
+    /* Render <Sprite> / <Cutout> layers (pri=0..9, excluding pri>=10 overlays & blend modes)
+     * interleaved with rotated golden skull hole(s) onto canvas before downscaling to thumbnail */
     void *caller_ebp = (char *)img + 0x100;
     char *level = *(char **)((char *)caller_ebp + 8);
     void *gCanvas = (void *)((char *)caller_ebp - 0x1B0);
     int num_holes = level ? *(int *)(level + 0x74) : 0;
-    LogF("[ZRES] hk_cached_thumbnail_scale: img=%p, ebp=%p, level=%p, gCanvas=%p, num_holes=%d",
-         img, caller_ebp, level, gCanvas, num_holes);
 
-    if (level && gCanvas && num_holes > 0 && num_holes <= 32) {
+    if (level && gCanvas) {
         typedef void (THISCALL *LevelDrawHoleFn)(void *level, void *g, int hole_idx);
         void *pDH = FindPattern("55 8B EC 83 EC 10 8B 45 0C 6B C0 38 56 8D B4 08 84 00 00 00");
         LevelDrawHoleFn pfnDrawHole = (LevelDrawHoleFn)pDH;
-        for (int i = 0; i < num_holes; i++) {
-            int hx = *(int *)(level + 0x90 + i * 0x38);
-            int hy = *(int *)(level + 0x94 + i * 0x38);
-            float hr = *(float *)(level + 0xA0 + i * 0x38);
-            LogF("[ZRES]   Rendering skull hole[%d]: x=%d, y=%d, rot=%.3f onto canvas %p", i, hx, hy, hr, gCanvas);
-            pfnDrawHole(level, gCanvas, i);
+
+        HMODULE hZpr = GetModuleHandleA("zumapriority.dll");
+        ZPRGetListFn pfnZprGetList = NULL;
+        if (hZpr) {
+            pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList");
+            if (!pfnZprGetList) pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList@8");
         }
+
+        HMODULE hZep = GetModuleHandleA("zumaextrapath.dll");
+        ZEPCheckHolePrioFn pfnCheckHolePrio = hZep ? (ZEPCheckHolePrioFn)(uintptr_t)GetProcAddress(hZep, "ZEP_CheckHolePriority") : NULL;
+
+        int max_pri = pfnZprGetList ? 9 : 4;
+        uint32_t drawn_holes_mask = 0;
+        int total_sprites = 0;
+
+        for (int pri = 0; pri <= max_pri; pri++) {
+            total_sprites += DrawThumbSpritesAtPriority(level, gCanvas, pri, pfnZprGetList);
+            if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
+                for (int i = 0; i < num_holes; i++) {
+                    int match = pfnCheckHolePrio ? (pfnCheckHolePrio(level, i, pri) != 0) : (pri == 0);
+                    if (match) {
+                        pfnDrawHole(level, gCanvas, i);
+                        drawn_holes_mask |= (1u << i);
+                    }
+                }
+            }
+        }
+        if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
+            for (int i = 0; i < num_holes; i++) {
+                if (!(drawn_holes_mask & (1u << i))) {
+                    pfnDrawHole(level, gCanvas, i);
+                }
+            }
+        }
+        LogF("[ZRES] hk_cached_thumbnail_scale: img=%p, level=%p, num_holes=%d, sprites_drawn=%d (max_pri=%d)",
+             img, level, num_holes, total_sprites, max_pri);
     }
 
     int img_w = *(int *)((char *)img + 4);
@@ -4540,6 +4638,13 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char*)pLevelDefaultBg + 11, 640, TARGET_W, "LevelDefaultBgW");
     }
 
+    /* 9c-1b. BackgroundAlpha transition canvas (e.g. riverbed quake1..8): Image::Create(640, 480) */
+    void *pBgAlphaBuf = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D A8 89 5D FC E8");
+    if (pBgAlphaBuf) {
+        VerifyAndPatchDword((char*)pBgAlphaBuf + 1, 480, TARGET_H, "BgAlphaTransitionBufH");
+        VerifyAndPatchDword((char*)pBgAlphaBuf + 6, 640, TARGET_W, "BgAlphaTransitionBufW");
+    }
+
     /* 9c-2. Level background image buffer pre-clear: hook Graphics ctor in Level::Load */
     void *pLevelBgGfx = FindPattern("8B 43 4C 50 8D 8D 58 FF FF FF E8");
     if (pLevelBgGfx) {
@@ -5370,6 +5475,39 @@ static void ApplyUIPatches(void) {
     void *pHoleRotCheck = FindPattern("84 C0 8B 7D 08 75 37 8B 46 10");
     if (pHoleRotCheck) {
         VerifyAndPatchByte((char *)pHoleRotCheck + 5, 0x75, 0xEB, "HoleMgr_ForceRotatedDraw");
+    }
+
+    /* 9w2. Hook LevelMgr::GetLevelThumbnail for 3-tier lookup priority:
+     * perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/ (then original fallback) */
+    unsigned char *pThumbOrd = (unsigned char *)FindPattern("56 8D 45 D8 68 ?? ?? ?? ?? 50 E8");
+    if (pThumbOrd &&
+        pThumbOrd[0x0A] == 0xE8 && pThumbOrd[0x12] == 0x8B && pThumbOrd[0x13] == 0x0D &&
+        pThumbOrd[0x20] == 0xE8 && pThumbOrd[0x38] == 0xE8 &&
+        pThumbOrd[0x58] == 0x56 && pThumbOrd[0x59] == 0x8D && pThumbOrd[0x5A] == 0x55 &&
+        pThumbOrd[0x5B] == 0xBC && pThumbOrd[0x5C] == 0x68 && pThumbOrd[0x61] == 0x52 && pThumbOrd[0x62] == 0xE8) {
+        DWORD va_first = *(DWORD *)(pThumbOrd + 5);
+        DWORD va_second = *(DWORD *)(pThumbOrd + 0x58 + 5);
+        unsigned char *pThumbFn = pThumbOrd - 0x20;
+        if (!IsBadReadPtr((const void *)(uintptr_t)va_first, 26) &&
+            !IsBadReadPtr((const void *)(uintptr_t)va_second, 24) &&
+            strncmp((const char *)(uintptr_t)va_first, "levels/cached_thumbnails/", 25) == 0 &&
+            strncmp((const char *)(uintptr_t)va_second, "levels/perm_thumbnails/", 23) == 0 &&
+            pThumbFn[0] == 0x55 && pThumbFn[1] == 0x8B && pThumbFn[2] == 0xEC) {
+            s_pfnThumbStrConcat = (fThumbStrConcat)(pThumbOrd + 0x0F + *(int *)(pThumbOrd + 0x0B));
+            s_ppThumbApp        = *(void ***)(pThumbOrd + 0x14);
+            s_pfnThumbGetImage  = (fThumbGetImage)(pThumbOrd + 0x25 + *(int *)(pThumbOrd + 0x21));
+            s_pfnThumbZumaFree  = (fThumbZumaFree)(pThumbOrd + 0x3D + *(int *)(pThumbOrd + 0x39));
+
+            DWORD old_prot;
+            if (VirtualProtect(pThumbFn, 5, PAGE_EXECUTE_READWRITE, &old_prot)) {
+                pThumbFn[0] = 0xE9;
+                *(int *)(pThumbFn + 1) = (int)((uintptr_t)hk_GetLevelThumbnail - ((uintptr_t)pThumbFn + 5));
+                VirtualProtect(pThumbFn, 5, old_prot, &old_prot);
+                FlushInstructionCache(GetCurrentProcess(), pThumbFn, 5);
+                LogF("[ZRES] Hooked LevelMgr::GetLevelThumbnail (%p -> %p): perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/",
+                     pThumbFn, hk_GetLevelThumbnail);
+            }
+        }
     }
 
     /* 9x. DDImage::ReInit System Memory & Safety Patch:

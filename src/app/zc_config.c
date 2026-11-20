@@ -47,11 +47,18 @@ static const char *s_safeguard_ini_keys[ZC_SAFEGUARD_COUNT] = {
 };
 
 #ifndef ZC_BUILD_LITE
-#define ZC_CRED_TARGET_GITHUB  "ZuCompleluxe/GitHubSession"
+#define ZC_CRED_TARGET_GITHUB          "ZuCompleluxe/GitHubSession"
+#define ZC_CRED_TARGET_GITLAB          "ZuCompleluxe/GitLabSession"
+#define ZC_CRED_TARGET_GITLAB_REFRESH  "ZuCompleluxe/GitLabRefresh"
 
 static char s_gh_username[64] = {0};
 static char s_gh_token[512] = {0};
 static char s_gh_oauth_client_id[128] = {0};
+
+static char s_gl_username[64] = {0};
+static char s_gl_token[512] = {0};
+static char s_gl_refresh_token[512] = {0};
+static char s_gl_oauth_client_id[128] = {0};
 
 static bool cred_extract_blob_utf8(const CREDENTIALA *cred, char *out_tok, size_t tok_sz) {
     if (!cred || !cred->CredentialBlob || cred->CredentialBlobSize == 0 || !out_tok || tok_sz == 0) {
@@ -78,19 +85,42 @@ static bool cred_extract_blob_utf8(const CREDENTIALA *cred, char *out_tok, size_
     return (out_tok[0] != '\0');
 }
 
-static bool wincred_save_github_session(const char *username, const char *token) {
-    if (!token || !token[0]) return false;
+static bool wincred_save_session(const char *target_name, const char *username, const char *default_user, const char *token) {
+    if (!target_name || !token || !token[0]) return false;
     DWORD tok_len = (DWORD)strlen(token);
     if (tok_len > 480) tok_len = 480;
     CREDENTIALA cred;
     memset(&cred, 0, sizeof(cred));
     cred.Type = CRED_TYPE_GENERIC;
-    cred.TargetName = (LPSTR)ZC_CRED_TARGET_GITHUB;
+    cred.TargetName = (LPSTR)target_name;
     cred.CredentialBlobSize = tok_len;
     cred.CredentialBlob = (LPBYTE)token;
     cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
-    cred.UserName = (LPSTR)((username && username[0]) ? username : "github-user");
+    cred.UserName = (LPSTR)((username && username[0]) ? username : default_user);
     return (CredWriteA(&cred, 0) != FALSE);
+}
+
+static void wincred_load_session(const char *target, const char *ini_section,
+                                 const char *default_user, const char *read_path,
+                                 char *out_user, size_t user_sz,
+                                 char *out_tok, size_t tok_sz) {
+    if (!target || !out_user || !out_tok) return;
+    PCREDENTIALA cred = NULL;
+    if (CredReadA(target, CRED_TYPE_GENERIC, 0, &cred) && cred) {
+        char tmp_tok[512] = {0};
+        if (cred_extract_blob_utf8(cred, tmp_tok, sizeof(tmp_tok))) {
+            strncpy(out_tok, tmp_tok, tok_sz - 1);
+            out_tok[tok_sz - 1] = '\0';
+            if (cred->UserName && cred->UserName[0]) {
+                strncpy(out_user, cred->UserName, user_sz - 1);
+                out_user[user_sz - 1] = '\0';
+            } else {
+                GetPrivateProfileStringA(ini_section, "Username", default_user, out_user, (DWORD)user_sz, read_path);
+            }
+        }
+        SecureZeroMemory(tmp_tok, sizeof(tmp_tok));
+        CredFree(cred);
+    }
 }
 #endif
 
@@ -265,6 +295,84 @@ static bool decode_comp_mask(const char *mask, bool comp[ZC_COMP_COUNT]) {
 }
 
 /* ========================================================================= */
+/* Shared [Sidecars] Configuration Mapping (Synced with zumadllchecker.dll)  */
+/* ========================================================================= */
+static const struct {
+    const char *dll_name;
+    int comp_idx;
+} k_zc_sidecar_inf_map[] = {
+    { "zumacplxcredit.dll",  5 },
+    { "zumacustommap.dll",   4 },
+    { "zumatestingkit.dll",  6 },
+    { "zumawebploader.dll",  10 },
+    { "zumawebpplayer.dll",  11 },
+    { "zumaoverlay.dll",     130 },
+    { "zumatransition.dll",  133 },
+    { "zumaextrapath.dll",   2 },
+    { "zumaextracolor.dll",  1 },
+    { "zumapriority.dll",    3 },
+    { "zumablends.dll",      131 },
+    { "zumapathattr.dll",    9 },
+    { "zumaextraoption.dll", 135 },
+    { "zumablindcolor.dll",  136 },
+    { "zumadisplay.dll",     7 },
+    { "zumareshandler.dll",  8 }
+};
+
+static bool make_dir_conf_path(const char *zuma_dir, bool ensure_dir, char *out_path, size_t sz) {
+    if (!zuma_dir || !zuma_dir[0] || !out_path || sz == 0) return false;
+    char prop_dir[MAX_PATH];
+    snprintf(prop_dir, sizeof(prop_dir), "%s\\properties", zuma_dir);
+    prop_dir[sizeof(prop_dir) - 1] = '\0';
+    if (ensure_dir) CreateDirectoryA(prop_dir, NULL);
+    snprintf(out_path, sz, "%s\\zucomplexconf.inf", prop_dir);
+    out_path[sz - 1] = '\0';
+    return true;
+}
+
+static void read_sidecars_section(const char *inf_path, bool comp[ZC_COMP_COUNT]) {
+    if (!inf_path || !inf_path[0] || !comp) return;
+    if (GetFileAttributesA(inf_path) == INVALID_FILE_ATTRIBUTES) return;
+    for (size_t i = 0; i < sizeof(k_zc_sidecar_inf_map) / sizeof(k_zc_sidecar_inf_map[0]); ++i) {
+        int ci = k_zc_sidecar_inf_map[i].comp_idx;
+        if (ci < 0 || ci >= ZC_COMP_COUNT) continue;
+        if (g_ui_state.is_lite && g_comp_metas[ci].omitted_in_lite) continue;
+        int val = (int)GetPrivateProfileIntA("Sidecars", k_zc_sidecar_inf_map[i].dll_name, -1, inf_path);
+        if (val == 0 || val == 1) {
+            comp[ci] = (val != 0);
+        }
+    }
+}
+
+static void write_sidecars_section(const char *inf_path, const bool comp[ZC_COMP_COUNT]) {
+    if (!inf_path || !inf_path[0] || !comp) return;
+    for (size_t i = 0; i < sizeof(k_zc_sidecar_inf_map) / sizeof(k_zc_sidecar_inf_map[0]); ++i) {
+        int ci = k_zc_sidecar_inf_map[i].comp_idx;
+        if (ci < 0 || ci >= ZC_COMP_COUNT) continue;
+        const char *val_str = (g_ui_state.is_lite && g_comp_metas[ci].omitted_in_lite)
+            ? "0"
+            : (comp[ci] ? "1" : "0");
+        WritePrivateProfileStringA("Sidecars", k_zc_sidecar_inf_map[i].dll_name, val_str, inf_path);
+    }
+}
+
+void zc_config_pull_sidecars_from_dir(const char *zuma_dir) {
+    char target_inf[MAX_PATH] = {0};
+    if (!make_dir_conf_path(zuma_dir, false, target_inf, sizeof(target_inf))) return;
+    if (GetFileAttributesA(target_inf) != INVALID_FILE_ATTRIBUTES) {
+        read_sidecars_section(target_inf, g_ui_state.comp_checked);
+    }
+}
+
+void zc_config_push_sidecars_to_dir(const char *zuma_dir, const bool *comp_checked) {
+    if (!comp_checked) return;
+    char target_inf[MAX_PATH] = {0};
+    if (!make_dir_conf_path(zuma_dir, true, target_inf, sizeof(target_inf))) return;
+    write_sidecars_section(target_inf, comp_checked);
+    WritePrivateProfileStringA(NULL, NULL, NULL, target_inf);
+}
+
+/* ========================================================================= */
 /* Load & Save Configuration (properties/zucomplexconf.inf)                  */
 /* ========================================================================= */
 void load_zc_config(bool is_lite) {
@@ -329,6 +437,10 @@ void load_zc_config(bool is_lite) {
     char comp_mask[ZC_COMP_COUNT + 8] = {0};
     GetPrivateProfileStringA("Zuma", "CompMask", "", comp_mask, sizeof(comp_mask), read_path);
     decode_comp_mask(comp_mask, g_ui_state.comp_checked);
+    read_sidecars_section(read_path, g_ui_state.comp_checked);
+    if (g_ui_state.zuma_dir[0]) {
+        zc_config_pull_sidecars_from_dir(g_ui_state.zuma_dir);
+    }
 
     /* Load independently persisted Patch-Only settings so toggling to Full-Game and back never discards them */
     int po_w = (int)GetPrivateProfileIntA("PatchOnly", "Width", 0, read_path);
@@ -353,25 +465,24 @@ void load_zc_config(bool is_lite) {
     }
 
 #ifndef ZC_BUILD_LITE
-    /* Load GitHub session cleanly from Windows Credential Manager (Full Edition) */
+    /* Load GitHub & GitLab sessions cleanly from Windows Credential Manager (Full Edition) */
     SecureZeroMemory(s_gh_username, sizeof(s_gh_username));
     SecureZeroMemory(s_gh_token, sizeof(s_gh_token));
+    SecureZeroMemory(s_gl_username, sizeof(s_gl_username));
+    SecureZeroMemory(s_gl_token, sizeof(s_gl_token));
+    SecureZeroMemory(s_gl_refresh_token, sizeof(s_gl_refresh_token));
+    SecureZeroMemory(s_gl_oauth_client_id, sizeof(s_gl_oauth_client_id));
     GetPrivateProfileStringA("GitHubAuth", "OAuthClientId", "", s_gh_oauth_client_id, sizeof(s_gh_oauth_client_id), read_path);
+    GetPrivateProfileStringA("GitLabAuth", "OAuthClientId", "", s_gl_oauth_client_id, sizeof(s_gl_oauth_client_id), read_path);
     if (!is_lite) {
-        PCREDENTIALA cred = NULL;
-        if (CredReadA(ZC_CRED_TARGET_GITHUB, CRED_TYPE_GENERIC, 0, &cred) && cred) {
-            char tmp_tok[512] = {0};
-            if (cred_extract_blob_utf8(cred, tmp_tok, sizeof(tmp_tok))) {
-                strncpy(s_gh_token, tmp_tok, sizeof(s_gh_token) - 1);
-                if (cred->UserName && cred->UserName[0]) {
-                    strncpy(s_gh_username, cred->UserName, sizeof(s_gh_username) - 1);
-                } else {
-                    GetPrivateProfileStringA("GitHubAuth", "Username", "github-user", s_gh_username, sizeof(s_gh_username), read_path);
-                }
-            }
-            SecureZeroMemory(tmp_tok, sizeof(tmp_tok));
-            CredFree(cred);
-        }
+        wincred_load_session(ZC_CRED_TARGET_GITHUB, "GitHubAuth", "github-user", read_path,
+                             s_gh_username, sizeof(s_gh_username), s_gh_token, sizeof(s_gh_token));
+        wincred_load_session(ZC_CRED_TARGET_GITLAB, "GitLabAuth", "gitlab-user", read_path,
+                             s_gl_username, sizeof(s_gl_username), s_gl_token, sizeof(s_gl_token));
+        char dummy_gl_user[64] = {0};
+        wincred_load_session(ZC_CRED_TARGET_GITLAB_REFRESH, "GitLabAuth", "gitlab-user", read_path,
+                             dummy_gl_user, sizeof(dummy_gl_user), s_gl_refresh_token, sizeof(s_gl_refresh_token));
+        SecureZeroMemory(dummy_gl_user, sizeof(dummy_gl_user));
     }
 #endif
 
@@ -466,6 +577,15 @@ void save_zc_config(bool is_lite) {
     char comp_mask[ZC_COMP_COUNT + 1];
     encode_comp_mask(g_ui_state.comp_checked, comp_mask);
     WritePrivateProfileStringA("Zuma", "CompMask", comp_mask, inf_path);
+    write_sidecars_section(inf_path, g_ui_state.comp_checked);
+    if (g_ui_state.is_valid_dir && g_ui_state.zuma_dir[0]) {
+        char target_inf[MAX_PATH] = {0};
+        make_dir_conf_path(g_ui_state.zuma_dir, true, target_inf, sizeof(target_inf));
+        if (target_inf[0] && _stricmp(target_inf, inf_path) != 0) {
+            write_sidecars_section(target_inf, g_ui_state.comp_checked);
+            WritePrivateProfileStringA(NULL, NULL, NULL, target_inf);
+        }
+    }
 
     snprintf(num_buf, sizeof(num_buf), "%d", (g_ui_state.patch_only_w >= 480) ? g_ui_state.patch_only_w : 640);
     WritePrivateProfileStringA("PatchOnly", "Width", num_buf, inf_path);
@@ -480,12 +600,20 @@ void save_zc_config(bool is_lite) {
         if (s_gh_oauth_client_id[0]) {
             WritePrivateProfileStringA("GitHubAuth", "OAuthClientId", s_gh_oauth_client_id, inf_path);
         }
+        if (s_gl_oauth_client_id[0]) {
+            WritePrivateProfileStringA("GitLabAuth", "OAuthClientId", s_gl_oauth_client_id, inf_path);
+        }
         /* Clear any legacy SessionBlob entry from .inf; token secret lives in Windows Credential Manager */
         WritePrivateProfileStringA("GitHubAuth", "SessionBlob", NULL, inf_path);
         if (s_gh_token[0]) {
             WritePrivateProfileStringA("GitHubAuth", "Username", s_gh_username, inf_path);
         } else {
             WritePrivateProfileStringA("GitHubAuth", "Username", NULL, inf_path);
+        }
+        if (s_gl_token[0]) {
+            WritePrivateProfileStringA("GitLabAuth", "Username", s_gl_username, inf_path);
+        } else {
+            WritePrivateProfileStringA("GitLabAuth", "Username", NULL, inf_path);
         }
     }
 #endif
@@ -586,7 +714,7 @@ bool zc_config_set_github_session(const char *username, const char *token) {
         strncpy(s_gh_username, "github-user", sizeof(s_gh_username) - 1);
     }
     strncpy(s_gh_token, token, sizeof(s_gh_token) - 1);
-    wincred_save_github_session(s_gh_username, s_gh_token);
+    wincred_save_session(ZC_CRED_TARGET_GITHUB, s_gh_username, "github-user", s_gh_token);
     save_zc_config(g_ui_state.is_lite);
     return true;
 }
@@ -621,6 +749,101 @@ bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz) {
         return true;
     }
     return false;
+}
+
+/* ========================================================================= */
+/* GitLab Session Helpers (Windows Credential Manager Vault)                 */
+/* ========================================================================= */
+bool zc_config_has_gitlab_session(void) {
+    return (s_gl_token[0] != '\0');
+}
+
+bool zc_config_get_gitlab_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz) {
+    if (!s_gl_token[0]) {
+        if (out_username && user_sz > 0) out_username[0] = '\0';
+        if (out_token && tok_sz > 0) out_token[0] = '\0';
+        return false;
+    }
+    if (out_username && user_sz > 0) {
+        strncpy(out_username, s_gl_username, user_sz - 1);
+        out_username[user_sz - 1] = '\0';
+    }
+    if (out_token && tok_sz > 0) {
+        strncpy(out_token, s_gl_token, tok_sz - 1);
+        out_token[tok_sz - 1] = '\0';
+    }
+    return true;
+}
+
+bool zc_config_set_gitlab_session(const char *username, const char *token) {
+    if (!token || !token[0]) return false;
+    SecureZeroMemory(s_gl_username, sizeof(s_gl_username));
+    SecureZeroMemory(s_gl_token, sizeof(s_gl_token));
+    if (username && username[0]) {
+        strncpy(s_gl_username, username, sizeof(s_gl_username) - 1);
+    } else {
+        strncpy(s_gl_username, "gitlab-user", sizeof(s_gl_username) - 1);
+    }
+    strncpy(s_gl_token, token, sizeof(s_gl_token) - 1);
+    wincred_save_session(ZC_CRED_TARGET_GITLAB, s_gl_username, "gitlab-user", s_gl_token);
+    save_zc_config(g_ui_state.is_lite);
+    return true;
+}
+
+void zc_config_clear_gitlab_session(void) {
+    SecureZeroMemory(s_gl_username, sizeof(s_gl_username));
+    SecureZeroMemory(s_gl_token, sizeof(s_gl_token));
+    SecureZeroMemory(s_gl_refresh_token, sizeof(s_gl_refresh_token));
+    CredDeleteA(ZC_CRED_TARGET_GITLAB, CRED_TYPE_GENERIC, 0);
+    CredDeleteA(ZC_CRED_TARGET_GITLAB_REFRESH, CRED_TYPE_GENERIC, 0);
+    save_zc_config(g_ui_state.is_lite);
+}
+
+bool zc_config_get_gitlab_oauth_client_id(char *out_cid, size_t cid_sz) {
+    if (!out_cid || cid_sz == 0) return false;
+    out_cid[0] = '\0';
+
+    char inf_path[MAX_PATH] = {0};
+    zc_config_get_file_path(g_ui_state.is_lite, inf_path, sizeof(inf_path));
+    if (inf_path[0]) {
+        char live_cid[128] = {0};
+        GetPrivateProfileStringA("GitLabAuth", "OAuthClientId", "", live_cid, sizeof(live_cid), inf_path);
+        if (live_cid[0]) {
+            snprintf(s_gl_oauth_client_id, sizeof(s_gl_oauth_client_id), "%s", live_cid);
+        }
+    }
+
+    if (s_gl_oauth_client_id[0]) {
+        strncpy(out_cid, s_gl_oauth_client_id, cid_sz - 1);
+        return true;
+    }
+    if (ZC_GITLAB_OAUTH_CLIENT_ID[0]) {
+        strncpy(out_cid, ZC_GITLAB_OAUTH_CLIENT_ID, cid_sz - 1);
+        return true;
+    }
+    return false;
+}
+
+bool zc_config_get_gitlab_refresh_token(char *out_rtok, size_t rtok_sz) {
+    if (!out_rtok || rtok_sz == 0) return false;
+    if (!s_gl_refresh_token[0]) {
+        out_rtok[0] = '\0';
+        return false;
+    }
+    strncpy(out_rtok, s_gl_refresh_token, rtok_sz - 1);
+    out_rtok[rtok_sz - 1] = '\0';
+    return true;
+}
+
+bool zc_config_set_gitlab_refresh_token(const char *username, const char *refresh_token) {
+    SecureZeroMemory(s_gl_refresh_token, sizeof(s_gl_refresh_token));
+    if (!refresh_token || !refresh_token[0]) {
+        CredDeleteA(ZC_CRED_TARGET_GITLAB_REFRESH, CRED_TYPE_GENERIC, 0);
+        return true;
+    }
+    strncpy(s_gl_refresh_token, refresh_token, sizeof(s_gl_refresh_token) - 1);
+    const char *u = (username && username[0]) ? username : (s_gl_username[0] ? s_gl_username : "gitlab-user");
+    return wincred_save_session(ZC_CRED_TARGET_GITLAB_REFRESH, u, "gitlab-user", s_gl_refresh_token);
 }
 #endif
 

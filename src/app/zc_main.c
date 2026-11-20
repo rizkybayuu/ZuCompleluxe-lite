@@ -110,6 +110,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                         zc_update_menu_checks(hwnd);
                     }
                     return 0;
+                case ID_MENU_HELP_GITLAB_CONNECT:
+                    if (!g_is_lite_edition) {
+                        zc_show_gitlab_connect_dialog(hwnd);
+                        zc_update_menu_checks(hwnd);
+                    }
+                    return 0;
 #endif
 
                 case ID_MENU_HELP_SHORTCUTS:

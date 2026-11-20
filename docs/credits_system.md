@@ -30,17 +30,23 @@ struct CreditEntry {
 };
 ```
 
-### Extended Entries (39–41)
+### Extended Entries (38–67, `ZCC_CREDITS_TOTAL = 68`)
 
-The following entries are appended after the last vanilla credit:
+The following entries are appended after the 38 vanilla credits (`0..37`, terminating with `Tristan Monnastes` at `spacing = 40`):
 
-| Index | Type | Text | Spacing |
+| Index | Font / Role | Text | Purpose |
 |---|---|---|---|
-| 39 | text | `ZuCompleluxe Project` | 50 (default) |
-| 40 | text | `Rizky Bayuu "Lamp?x"` | 35 |
-| 41 | button | GitHub URL | 60 |
+| `38` | `FONT_TITLE` | `ZuCompleluxe Project` | Scaled `NativeAlien48` (`2/3` scale) header banner |
+| `39` | Logo Hook | `images/zumacompleluxelogo.png` (`380x179`) | Centered mod logo rendered below title |
+| `40..46` | `FONT_HEADER` / `FONT_NAME` | `Project Lead`, `Software Developer`, `Reverse Engineer`, `Concept Designer`, `Level Designer`, `3D Artist` -> `Rizky Bayuu "Lamp?x"` | Lead developer & primary engineering/3D/level roles |
+| `47..49` | `FONT_HEADER` / `FONT_NAME` | `2D Concept Artist`, `UI Art Designer` -> `RizyDr "OrbSlingers/MUZ"` | 2D screen concepts & UI art design |
+| `50..52` | `FONT_HEADER` / `FONT_NAME` | `Sphere Set Designer`, `Colorblind Symbol Designer` -> `JCB Game Studios` | Extra Colors Sphere Set & Colorblind symbol design |
+| `53..55` | `FONT_HEADER` / `FONT_NAME` / `FONT_DIALOG` | `Sphere Set Tutorial Author` -> `exavity` + **`Tutorial`** button | Interactive `IMAGE_DIALOG_BUTTON` (`120x48`) opening the Google Docs sphere set tutorial |
+| `56..62` | `FONT_HEADER` / `FONT_NAME` | `Beta Testers` -> `Alex Zuma`, `JCB Game Studios`, `Scavenger`, `RizyDr "OrbSlingers/MUZ"`, `Baldi145`, `Aizad Md Saleh` | Ordered by testing contribution |
+| `63..66` | `FONT_HEADER` / `FONT_NAME` | `Special Thanks To` -> `Teal "Blitz"`, `IMCurseDC`, `Nash` | Feedback & testing contributors |
+| `67` | `FONT_DIALOG` | **`GitHub`** button | Interactive `IMAGE_DIALOG_BUTTON` (`120x48`) opening the GitHub repository |
 
-Entry 41 is the interactive GitHub button rendered with a custom highlight sprite. Its `spacing=60` ensures sufficient visual separation from the credit text above it.
+Both interactive buttons (`Tutorial` at entry `55` and `GitHub` at entry `67`) share the `ZccLinkButton` state array (`ZCC_BTN_COUNT = 2`), rendering `IMAGE_DIALOG_BUTTON` hover/press states and `CURSOR_HAND` cursor feedback without stealing clicks or flickering between buttons.
 
 ---
 

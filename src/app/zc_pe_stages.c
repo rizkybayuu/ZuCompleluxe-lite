@@ -210,6 +210,8 @@ static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumablends.dll", false, 2, {
         "ZBL_DrawNode", "ZBL_HwBlendHook"
     } },
+    { "zumaextraoption.dll", false, 1, { "ZEO_IsActive" } },
+    { "zumablindcolor.dll",  false, 1, { "ZBC_IsActive" } },
 };
 
 static bool desc_is_dll_name(const zc_pe_t *pe, uint32_t name_rva, const char *target_dll) {

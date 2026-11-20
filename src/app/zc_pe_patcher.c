@@ -5,6 +5,7 @@
 #include "zc_pe_stages.h"
 #include "zc_pe_verifier.h"
 #include "zc_asset_patcher.h"
+#include "zc_config.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -289,7 +290,8 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
 
     // Clean up extra balls, powerups, baDotz_extra, dialog buttons, dev media, and temple 5
     const char *cleanup_images[] = {
-        "baDotz_extra.gif", "DialogButtonLocked.jpg", "_Dialogbuttonlocked.gif", "advtemple5_tut.jpg",
+        "baDotz_extra.gif", "baSymbol.jpg", "baDotSymbol.jpg", "_baSymbol.jpg", "_baDotSymbol.jpg", "zumacompleluxelogo.png",
+        "DialogButtonLocked.jpg", "_Dialogbuttonlocked.gif", "advtemple5_tut.jpg",
         "advdoor5.jpg", "advtemple5.jpg", "_advtemple5.gif",
         "helpback_dev.jpg", "helpfront_dev.jpg", "_helpfront_dev.gif",
         "tut_mouse_m.jpg", "tut_mouse_m_.jpg", "outscreen.jpg",
@@ -319,6 +321,7 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         "zumaextrapath.dll", "zumaextracolor.dll", "zumacustommap.dll",
         "zumacplxcredit.dll", "zumatestingkit.dll", "zumadisplay.dll",
         "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
+        "zumaextraoption.dll", "zumablindcolor.dll",
         "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll"
     };
     for (size_t i = 0; i < sizeof(sidecar_dlls) / sizeof(sidecar_dlls[0]); ++i) {
@@ -516,9 +519,12 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         zc_resource_backup_fullgame_conflicts(opts->target_zuma_dir, allow_customres, backup_existing_customres, logger);
     }
 
-    // 7. Extract Sidecar DLLs
+    // 7. Extract Sidecar DLLs & Sync Shared [Sidecars] Configuration
     logger("[EXTRACTION] Extracting native sidecar DLL modules...");
     zc_resource_extract_sidecars(opts->target_zuma_dir, opts->is_lite, opts->comp_checked, logger);
+    if (opts->comp_checked) {
+        zc_config_push_sidecars_to_dir(opts->target_zuma_dir, opts->comp_checked);
+    }
 
     // 8. Extract Assets and Layout XML
     logger("[ASSETS] Deploying game XML definitions and visual assets...");

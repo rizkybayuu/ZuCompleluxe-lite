@@ -35,10 +35,20 @@ typedef struct SpriteBlendEntry {
     int  blend_mode;
 } SpriteBlendEntry;
 
-#define MAX_BLEND_ENTRIES 128
+#define MAX_BLEND_ENTRIES 256
 static SpriteBlendEntry g_blend_entries[MAX_BLEND_ENTRIES];
 static int g_num_blend_entries = 0;
 static int g_blend_parsed = 0;
+static CRITICAL_SECTION g_hw_cs;
+static int              g_hw_cs_init = 0;
+
+static void ensure_hw_cs(void)
+{
+    if (!g_hw_cs_init) {
+        InitializeCriticalSection(&g_hw_cs);
+        g_hw_cs_init = 1;
+    }
+}
 
 static ZBL_Sites g_sites = {0, 0};
 static void *g_draw_src_fn = NULL;
@@ -226,7 +236,7 @@ static int get_active_level_id(char *out, size_t cap)
     return zhu_read_msvc_string(desc + 0x04, out, cap);
 }
 
-static void parse_levels_xml_blends(void)
+static void parse_levels_xml_blends_locked(void)
 {
     if (g_blend_parsed) return;
     g_blend_parsed = 1;
@@ -309,11 +319,14 @@ static void parse_levels_xml_blends(void)
                 }
             }
 
-            if (pri >= 0 && g_num_blend_entries < MAX_BLEND_ENTRIES) {
-                SpriteBlendEntry *e = &g_blend_entries[g_num_blend_entries++];
-                snprintf(e->level_id, sizeof(e->level_id), "%s", cur_level);
-                e->pri = pri;
-                e->blend_mode = ZBL_ParseBlendName(blend_name);
+            if (pri >= 0 && blend_name[0] != 0 && g_num_blend_entries < MAX_BLEND_ENTRIES) {
+                int bm = ZBL_ParseBlendName(blend_name);
+                if (bm != ZBL_BLEND_NORMAL) {
+                    SpriteBlendEntry *e = &g_blend_entries[g_num_blend_entries++];
+                    snprintf(e->level_id, sizeof(e->level_id), "%s", cur_level);
+                    e->pri = pri;
+                    e->blend_mode = bm;
+                }
             }
         }
     }
@@ -326,22 +339,30 @@ static int get_blend_mode_for_pri(int pri)
     char active_id[64] = {0};
     get_active_level_id(active_id, sizeof(active_id));
 
-    parse_levels_xml_blends();
+    ensure_hw_cs();
+    EnterCriticalSection(&g_hw_cs);
+    parse_levels_xml_blends_locked();
 
+    int found = ZBL_BLEND_NORMAL;
     if (active_id[0]) {
         for (int i = 0; i < g_num_blend_entries; i++) {
             if (g_blend_entries[i].pri == pri && _stricmp(g_blend_entries[i].level_id, active_id) == 0) {
-                return g_blend_entries[i].blend_mode;
+                found = g_blend_entries[i].blend_mode;
+                LeaveCriticalSection(&g_hw_cs);
+                return found;
             }
         }
     }
 
     for (int i = 0; i < g_num_blend_entries; i++) {
         if (g_blend_entries[i].pri == pri && (!g_blend_entries[i].level_id[0] || !active_id[0])) {
-            return g_blend_entries[i].blend_mode;
+            found = g_blend_entries[i].blend_mode;
+            LeaveCriticalSection(&g_hw_cs);
+            return found;
         }
     }
 
+    LeaveCriticalSection(&g_hw_cs);
     return ZBL_BLEND_NORMAL;
 }
 
@@ -1156,29 +1177,27 @@ typedef struct HwBlendCacheSlot {
     int       h;
     int       last_mode;
     int       last_has_add;
+    int       in_use;
+    int       pending_evict;
     uint32_t  last_bits_changed;
     uint32_t  last_used_seq;
 } HwBlendCacheSlot;
 
 static HwBlendCacheSlot g_hw_cache[MAX_HW_CACHE];
 static uint32_t         g_hw_seq = 0;
-static CRITICAL_SECTION g_hw_cs;
-static int              g_hw_cs_init = 0;
 static ZHU_Hook         s_hk_dd_dtor;
+
+#define MAX_DEFERRED_DESTROY 128
+static void *g_hw_deferred[MAX_DEFERRED_DESTROY];
+static int   g_hw_deferred_cnt = 0;
+static volatile DWORD s_hw_render_tid = 0;
+static __thread int   t_in_hw_draw = 0;
 
 static uint8_t s_hl_M[256][256];
 static uint8_t s_hl_A[256][256];
 static uint8_t s_mul_M[256][256];
 static uint8_t s_premul[256][256];
 static int     s_luts_init = 0;
-
-static void ensure_hw_cs(void)
-{
-    if (!g_hw_cs_init) {
-        InitializeCriticalSection(&g_hw_cs);
-        g_hw_cs_init = 1;
-    }
-}
 
 static void init_hw_luts(void)
 {
@@ -1244,6 +1263,39 @@ static void destroy_managed_dd_image(void *dd)
     ZBL_DDImgScalarDtorFn fnDtor = (ZBL_DDImgScalarDtorFn)vt[0];
     if (fnDtor && !IsBadCodePtr((FARPROC)(uintptr_t)fnDtor)) {
         fnDtor(dd, 1);
+    }
+}
+
+static void enqueue_deferred_destroy_locked(void *dd)
+{
+    if (!dd) return;
+    for (int i = 0; i < g_hw_deferred_cnt; i++) {
+        if (g_hw_deferred[i] == dd) return;
+    }
+    if (g_hw_deferred_cnt < MAX_DEFERRED_DESTROY) {
+        g_hw_deferred[g_hw_deferred_cnt++] = dd;
+    }
+}
+
+static void flush_deferred_destroys(int force_any_thread)
+{
+    if (!g_hw_cs_init || t_in_hw_draw > 0) return;
+    if (!force_any_thread) {
+        DWORD rtid = s_hw_render_tid;
+        if (rtid != 0 && GetCurrentThreadId() != rtid) return;
+    }
+    void *batch[MAX_DEFERRED_DESTROY];
+    int cnt = 0;
+    EnterCriticalSection(&g_hw_cs);
+    if (g_hw_deferred_cnt > 0) {
+        cnt = g_hw_deferred_cnt;
+        if (cnt > MAX_DEFERRED_DESTROY) cnt = MAX_DEFERRED_DESTROY;
+        memcpy(batch, g_hw_deferred, (size_t)cnt * sizeof(void *));
+        g_hw_deferred_cnt = 0;
+    }
+    LeaveCriticalSection(&g_hw_cs);
+    for (int i = 0; i < cnt; i++) {
+        if (batch[i]) destroy_managed_dd_image(batch[i]);
     }
 }
 
@@ -1489,6 +1541,9 @@ static int try_hw_blend_draw(
     if (!dst_r && src_r && !g_draw_src_fn) return 0;
     if (!dst_r && !src_r && !g_sites.draw_image) return 0;
 
+    if (s_hw_render_tid == 0) s_hw_render_tid = GetCurrentThreadId();
+    flush_deferred_destroys(0);
+
     int img_w = *(const int *)((const uint8_t *)img + 4);
     int img_h = *(const int *)((const uint8_t *)img + 8);
     if (img_w <= 0 || img_h <= 0) return 0;
@@ -1500,35 +1555,38 @@ static int try_hw_blend_draw(
     ensure_hw_cs();
     init_hw_luts();
 
-    void *evict_m = NULL, *evict_a = NULL;
     void *use_m = NULL, *use_a = NULL;
     int need_rebuild = 0;
+    int pinned_slot = -1;
 
     EnterCriticalSection(&g_hw_cs);
     int slot_idx = -1;
     for (int i = 0; i < MAX_HW_CACHE; i++) {
-        if (g_hw_cache[i].src_img == img) { slot_idx = i; break; }
+        if (g_hw_cache[i].src_img == img && !g_hw_cache[i].pending_evict) { slot_idx = i; break; }
     }
     if (slot_idx < 0) {
         for (int i = 0; i < MAX_HW_CACHE; i++) {
-            if (!g_hw_cache[i].src_img) { slot_idx = i; break; }
+            if (!g_hw_cache[i].src_img && g_hw_cache[i].in_use == 0) { slot_idx = i; break; }
         }
     }
     if (slot_idx < 0) {
         uint32_t best_seq = 0xFFFFFFFFu;
-        slot_idx = 0;
         for (int i = 0; i < MAX_HW_CACHE; i++) {
-            if (g_hw_cache[i].last_used_seq < best_seq) {
+            if (g_hw_cache[i].in_use == 0 && g_hw_cache[i].last_used_seq < best_seq) {
                 best_seq = g_hw_cache[i].last_used_seq;
                 slot_idx = i;
             }
         }
     }
+    if (slot_idx < 0) {
+        LeaveCriticalSection(&g_hw_cs);
+        return 0;
+    }
 
     HwBlendCacheSlot *sl = &g_hw_cache[slot_idx];
-    if (sl->src_img != img || sl->dd_iface != dd_iface || sl->w != img_w || sl->h != img_h) {
-        evict_m = sl->hw_img_M;
-        evict_a = sl->hw_img_A;
+    if (sl->src_img != img || sl->dd_iface != dd_iface || sl->w != img_w || sl->h != img_h || sl->pending_evict) {
+        enqueue_deferred_destroy_locked(sl->hw_img_M);
+        enqueue_deferred_destroy_locked(sl->hw_img_A);
         memset(sl, 0, sizeof(*sl));
         sl->src_img = img;
         sl->dd_iface = dd_iface;
@@ -1575,6 +1633,10 @@ static int try_hw_blend_draw(
                 use_m = NULL;
             }
         }
+        if (use_m) {
+            sl->in_use++;
+            pinned_slot = slot_idx;
+        }
         sl->last_used_seq = ++g_hw_seq;
     } else {
         use_m = NULL;
@@ -1582,8 +1644,7 @@ static int try_hw_blend_draw(
     int has_add = (use_m && sl) ? sl->last_has_add : 1;
     LeaveCriticalSection(&g_hw_cs);
 
-    if (evict_m) destroy_managed_dd_image(evict_m);
-    if (evict_a) destroy_managed_dd_image(evict_a);
+    flush_deferred_destroys(0);
 
     if (!use_m) {
         if (!s_hw_path_logged) {
@@ -1602,6 +1663,7 @@ static int try_hw_blend_draw(
     uint8_t saved_colorize = *(uint8_t *)((uint8_t *)g + 0x48);
     *(uint8_t *)((uint8_t *)g + 0x48) = 0;
 
+    t_in_hw_draw++;
     if (mode == ZBL_BLEND_HARD_LIGHT) {
         s_hw_mode = 2; /* Pass 1: Multiply (DST * M) */
         invoke_dd_draw_form(g, use_m, x, y, dst_r, src_r);
@@ -1616,6 +1678,7 @@ static int try_hw_blend_draw(
         s_hw_mode = 4;
         invoke_dd_draw_form(g, use_m, x, y, dst_r, src_r);
     }
+    t_in_hw_draw--;
 
     s_hw_mode = 0;
     *(uint8_t *)((uint8_t *)g + 0x48) = saved_colorize;
@@ -1623,31 +1686,39 @@ static int try_hw_blend_draw(
         rs(s_dev, 19, 5); /* restore D3DBLEND_SRCALPHA */
         rs(s_dev, 20, 6); /* restore D3DBLEND_INVSRCALPHA */
     }
+
+    if (pinned_slot >= 0) {
+        EnterCriticalSection(&g_hw_cs);
+        HwBlendCacheSlot *psl = &g_hw_cache[pinned_slot];
+        if (psl->in_use > 0) psl->in_use--;
+        if (psl->in_use == 0 && psl->pending_evict) {
+            enqueue_deferred_destroy_locked(psl->hw_img_M);
+            enqueue_deferred_destroy_locked(psl->hw_img_A);
+            memset(psl, 0, sizeof(*psl));
+        }
+        LeaveCriticalSection(&g_hw_cs);
+        flush_deferred_destroys(0);
+    }
     return is_hw_accel_mode(mode);
 }
 
 static void evict_hw_cache_for_image(void *img)
 {
     if (!img || !g_hw_cs_init) return;
-    void *dm[MAX_HW_CACHE] = {0};
-    void *da[MAX_HW_CACHE] = {0};
-    int cnt = 0;
     EnterCriticalSection(&g_hw_cs);
     for (int i = 0; i < MAX_HW_CACHE; i++) {
         if (g_hw_cache[i].src_img == img || img == (void *)(uintptr_t)-1) {
-            if (g_hw_cache[i].hw_img_M || g_hw_cache[i].hw_img_A) {
-                dm[cnt] = g_hw_cache[i].hw_img_M;
-                da[cnt] = g_hw_cache[i].hw_img_A;
-                cnt++;
+            if (g_hw_cache[i].in_use > 0) {
+                g_hw_cache[i].pending_evict = 1;
+            } else {
+                enqueue_deferred_destroy_locked(g_hw_cache[i].hw_img_M);
+                enqueue_deferred_destroy_locked(g_hw_cache[i].hw_img_A);
+                memset(&g_hw_cache[i], 0, sizeof(g_hw_cache[i]));
             }
-            memset(&g_hw_cache[i], 0, sizeof(g_hw_cache[i]));
         }
     }
     LeaveCriticalSection(&g_hw_cs);
-    for (int i = 0; i < cnt; i++) {
-        if (dm[i]) destroy_managed_dd_image(dm[i]);
-        if (da[i]) destroy_managed_dd_image(da[i]);
-    }
+    flush_deferred_destroys(0);
 }
 
 static void __attribute__((thiscall)) hk_DDImageDtor(void *self)
@@ -1675,11 +1746,13 @@ void ZBL_API ZBL_Init(const ZBL_Sites *sites)
 
 void ZBL_API ZBL_ResetLevelCache(void)
 {
+    ensure_hw_cs();
     s_level_log_count = 0;
     s_level_blend_logged = 0;
     memset(s_level_blend_counts, 0, sizeof(s_level_blend_counts));
+    EnterCriticalSection(&g_hw_cs);
     g_blend_parsed = 0;
-    evict_hw_cache_for_image((void *)(uintptr_t)-1);
+    LeaveCriticalSection(&g_hw_cs);
 }
 
 void ZBL_API ZBL_BlendImage(void *g, void *img, int x, int y, int blend_mode)
@@ -1862,6 +1935,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID r)
         if (r == NULL) {
             zhu_uninstall_trampoline(&s_hk_dd_dtor);
             evict_hw_cache_for_image((void *)(uintptr_t)-1);
+            flush_deferred_destroys(1);
         }
     }
     return TRUE;

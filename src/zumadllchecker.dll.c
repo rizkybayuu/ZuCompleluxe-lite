@@ -4,7 +4,19 @@
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+
+#define CLAY_IMPLEMENTATION
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#endif
+#include "app/clay.h"
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #ifndef ZUCOMPLELUXE_VERSION
 #define ZUCOMPLELUXE_VERSION "v0.7.3"
@@ -37,27 +49,29 @@ typedef struct {
 } ModuleDep;
 
 static ModuleDep g_modules[] = {
-    { "zumadllchecker.dll", "zumadllchecker.dll", "Core Gatekeeper & Integrity Checker",   true,  false, false, true,  {0}, {0}, false },
-    { "zumacplxcredit.dll", "zumacplxcredit.dll", "Developer Credits Screen Mod",          false, false, false, true,  {0}, {0}, false },
-    { "zumacustommap.dll",  "zumacustommap.dll",  "Gauntlet Custom Map Extender",          false, false, false, true,  {0}, {0}, false },
-    { "zumatestingkit.dll", "zumatestingkit.dll", "Dev Testing Kit & Secret Temple 5",     false, false, false, true,  {0}, {0}, false },
-    { "zumawebploader.dll", "zumawebploader.dll", "Universal WebP->PNG->JPG->GIF Loader",  false, false, true,  true,  {0}, {0}, false },
-    { "zumawebpplayer.dll", "zumawebpplayer.dll", "Universal Animated WebP Engine",        false, false, true,  true,  {0}, {0}, false },
-    { "zumaoverlay.dll",    "zumaoverlay.dll",    "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true,  {0}, {0}, false },
-    { "zumatransition.dll", "zumatransition.dll", "Hybrid WebP Screen Transition Engine",  false, false, true,  true,  {0}, {0}, false },
-    { "zumaextrapath.dll",  "zumaextrapath.dll",  "Multi-Path Curve Engine (4-10)",        false, false, true,  true,  {0}, {0}, false },
-    { "zumaextracolor.dll", "zumaextracolor.dll", "12-Ball Color Pipeline Engine",         false, false, true,  true,  {0}, {0}, false },
-    { "zumapriority.dll",   "zumapriority.dll",   "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
-    { "zumablends.dll",     "zumablends.dll",     "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
-    { "zumapathattr.dll",   "zumapathattr.dll",   "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (13..14) */
-    { "zumadisplay.dll",    "zumadisplay.dll",    "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
-    { "zumareshandler.dll", "zumareshandler.dll", "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
+    { "zumadllchecker.dll",  "zumadllchecker.dll",  "Core Gatekeeper & Integrity Checker",   true,  false, false, true,  {0}, {0}, false },
+    { "zumacplxcredit.dll",  "zumacplxcredit.dll",  "Developer Credits Screen Mod",          false, false, false, true,  {0}, {0}, false },
+    { "zumacustommap.dll",   "zumacustommap.dll",   "Gauntlet Custom Map Extender",          false, false, false, true,  {0}, {0}, false },
+    { "zumatestingkit.dll",  "zumatestingkit.dll",  "Dev Testing Kit & Secret Temple 5",     false, false, false, true,  {0}, {0}, false },
+    { "zumawebploader.dll",  "zumawebploader.dll",  "Universal WebP->PNG->JPG->GIF Loader",  false, false, true,  true,  {0}, {0}, false },
+    { "zumawebpplayer.dll",  "zumawebpplayer.dll",  "Universal Animated WebP Engine",        false, false, true,  true,  {0}, {0}, false },
+    { "zumaoverlay.dll",     "zumaoverlay.dll",     "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true,  {0}, {0}, false },
+    { "zumatransition.dll",  "zumatransition.dll",  "Hybrid WebP Screen Transition Engine",  false, false, true,  true,  {0}, {0}, false },
+    { "zumaextrapath.dll",   "zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",        false, false, true,  true,  {0}, {0}, false },
+    { "zumaextracolor.dll",  "zumaextracolor.dll",  "12-Ball Color Pipeline Engine",         false, false, true,  true,  {0}, {0}, false },
+    { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
+    { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
+    { "zumapathattr.dll",    "zumapathattr.dll",    "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
+    { "zumaextraoption.dll", "zumaextraoption.dll", "Extended Options (WebP & Blindcolor)",  false, false, false, true,  {0}, {0}, false },
+    { "zumablindcolor.dll",  "zumablindcolor.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (15..16) */
+    { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
+    { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  13
-#define RES_MODULE_START       13
+#define GAMEPLAY_MODULE_COUNT  15
+#define RES_MODULE_START       15
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -89,6 +103,20 @@ static bool g_linkHover = false;
 static HCURSOR g_hCurArrow = NULL;
 static HCURSOR g_hCurHand = NULL;
 static HBRUSH g_hBrDlgBg = NULL;
+
+enum {
+    ZDC_FONT_NORMAL = 0,
+    ZDC_FONT_SEMIBOLD,
+    ZDC_FONT_BOLD,
+    ZDC_FONT_NOTE,
+    ZDC_FONT_LINK,
+    ZDC_FONT_COUNT
+};
+
+static HFONT    g_zdcFonts[ZDC_FONT_COUNT] = { NULL };
+static uint8_t *s_clay_arena_mem = NULL;
+static bool     s_clay_init_done = false;
+static HDC      s_measure_dc = NULL;
 
 /* Detect Windows System App Theme (0 = Dark, 1 = Light) */
 static BOOL DetectSystemDarkMode(void) {
@@ -333,7 +361,114 @@ static void LoadZumaMetadata(void) {
     }
 }
 
-/* Check existence of all sidecar DLLs in modules/ */
+/* Shared 3-way configuration path: <ZumaDir>\properties\zucomplexconf.inf */
+static void GetZumaConfInfPath(char *out_path, size_t cap, bool ensure_dir) {
+    if (!out_path || cap < 8) return;
+    char dir[MAX_PATH];
+    DWORD len = GetModuleFileNameA(NULL, dir, sizeof(dir));
+    if (len > 0 && len < sizeof(dir)) {
+        char *sl = strrchr(dir, '\\');
+        if (sl) *sl = '\0';
+        char prop[MAX_PATH];
+        snprintf(prop, sizeof(prop), "%s\\properties", dir);
+        prop[sizeof(prop) - 1] = '\0';
+        if (ensure_dir) CreateDirectoryA(prop, NULL);
+        snprintf(out_path, cap, "%s\\zucomplexconf.inf", prop);
+        out_path[cap - 1] = '\0';
+        return;
+    }
+    if (ensure_dir) CreateDirectoryA("properties", NULL);
+    snprintf(out_path, cap, "properties\\zucomplexconf.inf");
+    out_path[cap - 1] = '\0';
+}
+
+/* Mapping from g_modules[] index (0..16) to CompMask index in ZuCompleluxe.exe (0..138) */
+static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
+      0, /* 0:  zumadllchecker.dll */
+      5, /* 1:  zumacplxcredit.dll */
+      4, /* 2:  zumacustommap.dll  */
+      6, /* 3:  zumatestingkit.dll */
+     10, /* 4:  zumawebploader.dll */
+     11, /* 5:  zumawebpplayer.dll */
+    130, /* 6:  zumaoverlay.dll    */
+    133, /* 7:  zumatransition.dll */
+      2, /* 8:  zumaextrapath.dll  */
+      1, /* 9:  zumaextracolor.dll */
+      3, /* 10: zumapriority.dll   */
+    131, /* 11: zumablends.dll     */
+      9, /* 12: zumapathattr.dll   */
+    135, /* 13: zumaextraoption.dll*/
+    136, /* 14: zumablindcolor.dll */
+      7, /* 15: zumadisplay.dll    */
+      8  /* 16: zumareshandler.dll */
+};
+
+static void LoadCheckerConfigFromInf(void) {
+    char inf_path[MAX_PATH];
+    GetZumaConfInfPath(inf_path, sizeof(inf_path), false);
+    if (GetFileAttributesA(inf_path) == INVALID_FILE_ATTRIBUTES) return;
+
+    char comp_mask[160] = {0};
+    GetPrivateProfileStringA("Zuma", "CompMask", "", comp_mask, sizeof(comp_mask), inf_path);
+    size_t mask_len = strlen(comp_mask);
+
+    for (int i = 0; i < MODULE_COUNT; i++) {
+        if (g_modules[i].is_mandatory || !g_modules[i].exists) continue;
+#ifdef ZUCOMPLELUXE_LITE
+        if (g_modules[i].is_lite_excluded) continue;
+#endif
+        int val = (int)GetPrivateProfileIntA("Sidecars", g_modules[i].filename, -1, inf_path);
+        if (val == 0 || val == 1) {
+            g_modules[i].enabled = (val != 0);
+        } else {
+            int ci = k_mod_to_compmask_idx[i];
+            if (mask_len >= 124 && ci >= 0 && (size_t)ci < mask_len &&
+                (comp_mask[ci] == '0' || comp_mask[ci] == '1')) {
+                g_modules[i].enabled = (comp_mask[ci] == '1');
+            }
+        }
+    }
+}
+
+static void SyncCompMaskSectionKey(const char *inf_path, const char *section) {
+    char comp_mask[160] = {0};
+    GetPrivateProfileStringA(section, "CompMask", "", comp_mask, sizeof(comp_mask), inf_path);
+    size_t len = strlen(comp_mask);
+    if (len < 124) return;
+    while (len < 140 && len < sizeof(comp_mask) - 1) {
+        comp_mask[len++] = '1';
+    }
+    comp_mask[len] = '\0';
+
+    for (int i = 0; i < MODULE_COUNT; i++) {
+        int ci = k_mod_to_compmask_idx[i];
+        if (ci >= 0 && (size_t)ci < len) {
+            comp_mask[ci] = g_modules[i].enabled ? '1' : '0';
+        }
+    }
+    WritePrivateProfileStringA(section, "CompMask", comp_mask, inf_path);
+}
+
+static void SaveCheckerConfigToInf(void) {
+    char inf_path[MAX_PATH];
+    GetZumaConfInfPath(inf_path, sizeof(inf_path), true);
+
+    for (int i = 0; i < MODULE_COUNT; i++) {
+        if (g_modules[i].is_mandatory) continue;
+#ifdef ZUCOMPLELUXE_LITE
+        if (g_modules[i].is_lite_excluded) {
+            WritePrivateProfileStringA("Sidecars", g_modules[i].filename, "0", inf_path);
+            continue;
+        }
+#endif
+        WritePrivateProfileStringA("Sidecars", g_modules[i].filename, g_modules[i].enabled ? "1" : "0", inf_path);
+    }
+
+    SyncCompMaskSectionKey(inf_path, "Zuma");
+    SyncCompMaskSectionKey(inf_path, "PatchOnly");
+}
+
+/* Check existence of all sidecar DLLs in modules/ and restore [Sidecars] states */
 static void CheckModules(void) {
     for (int i = 0; i < MODULE_COUNT; i++) {
 #ifdef ZUCOMPLELUXE_LITE
@@ -350,6 +485,7 @@ static void CheckModules(void) {
         g_modules[i].exists = (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
         g_modules[i].enabled = g_modules[i].exists;
     }
+    LoadCheckerConfigFromInf();
 }
 
 /* Draw a classic Windows GroupBox with seamless background-cut title */
@@ -544,87 +680,775 @@ static void DrawClassicButton(DRAWITEMSTRUCT *dis, const char *label, bool isDef
     SelectObject(hdc, oldFont);
 }
 
-/* Render a single module table row (checkbox, name, description, status) */
-static void DrawModuleRow(HDC hdc, int i, int rowY, COLORREF colTextPri, COLORREF colTextSec, COLORREF colSuccess, COLORREF colError, COLORREF colDisabled, COLORREF colBadgeBg, COLORREF colBadgeBorder, COLORREF colBadgeText, COLORREF dlgBg, HFONT hFontNormal, HFONT hFontSemibold, HFONT hFontBold) {
+static inline Clay_Color ZDC_ClayColor(COLORREF col, uint8_t alpha) {
+    return (Clay_Color){ (float)GetRValue(col), (float)GetGValue(col), (float)GetBValue(col), (float)alpha };
+}
+
+static inline Clay_String ZDC_ClayStr(const char *s) {
+    Clay_String str;
+    str.isStaticallyAllocated = false;
+    str.chars = (s != NULL) ? s : "";
+    str.length = (s != NULL) ? (int32_t)strlen(s) : 0;
+    return str;
+}
+
+static inline RECT ZDC_GetClayRect(Clay_ElementId id, int defX, int defY, int defW, int defH) {
+    Clay_ElementData d = Clay_GetElementData(id);
+    if (d.found) {
+        RECT r = {
+            (int)(d.boundingBox.x + 0.5f),
+            (int)(d.boundingBox.y + 0.5f),
+            (int)(d.boundingBox.x + d.boundingBox.width + 0.5f),
+            (int)(d.boundingBox.y + d.boundingBox.height + 0.5f)
+        };
+        return r;
+    }
+    RECT r = { defX, defY, defX + defW, defY + defH };
+    return r;
+}
+
+static void ZDC_EnsureFonts(void) {
+    if (g_zdcFonts[ZDC_FONT_NORMAL]) return;
+    g_zdcFonts[ZDC_FONT_NORMAL] = CreateFontA(
+        15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    g_zdcFonts[ZDC_FONT_SEMIBOLD] = CreateFontA(
+        15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    g_zdcFonts[ZDC_FONT_BOLD] = CreateFontA(
+        15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    g_zdcFonts[ZDC_FONT_NOTE] = CreateFontA(
+        13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+    g_zdcFonts[ZDC_FONT_LINK] = CreateFontA(
+        15, 0, 0, 0, FW_SEMIBOLD, FALSE, TRUE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+}
+
+static void ZDC_DestroyFonts(void) {
+    for (int i = 0; i < ZDC_FONT_COUNT; i++) {
+        if (g_zdcFonts[i]) {
+            DeleteObject(g_zdcFonts[i]);
+            g_zdcFonts[i] = NULL;
+        }
+    }
+    if (s_measure_dc) {
+        DeleteDC(s_measure_dc);
+        s_measure_dc = NULL;
+    }
+    if (s_clay_arena_mem) {
+        Clay_SetCurrentContext(NULL);
+        free(s_clay_arena_mem);
+        s_clay_arena_mem = NULL;
+        s_clay_init_done = false;
+    }
+}
+
+static void ZDC_ClayErrorHandler(Clay_ErrorData err) {
+    (void)err;
+}
+
+static Clay_Dimensions ZDC_ClayMeasureText(Clay_StringSlice text, Clay_TextElementConfig *config, void *userData) {
+    (void)userData;
+    ZDC_EnsureFonts();
+
+    if (!s_measure_dc) {
+        s_measure_dc = CreateCompatibleDC(NULL);
+    }
+    bool release_dc = false;
+    HDC hdc = s_measure_dc;
+    if (!hdc) {
+        hdc = GetDC(NULL);
+        release_dc = true;
+    }
+
+    uint16_t fid = (config && config->fontId < ZDC_FONT_COUNT) ? config->fontId : ZDC_FONT_NORMAL;
+    HFONT font = g_zdcFonts[fid] ? g_zdcFonts[fid] : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT oldFont = (HFONT)SelectObject(hdc, font);
+
+    RECT rc = { 0, 0, 0, 0 };
+    if (text.length > 0 && text.chars) {
+        DrawTextA(hdc, text.chars, (int)text.length, &rc, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
+    } else {
+        DrawTextA(hdc, " ", 1, &rc, DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE);
+        rc.right = rc.left;
+    }
+
+    SelectObject(hdc, oldFont);
+    if (release_dc) ReleaseDC(NULL, hdc);
+
+    Clay_Dimensions dim;
+    dim.width  = (float)(rc.right - rc.left);
+    dim.height = (float)(rc.bottom - rc.top);
+    return dim;
+}
+
+static void ZDC_InitClay(void) {
+    if (s_clay_init_done) return;
+    if (!s_clay_arena_mem) {
+        uint32_t minMem = Clay_MinMemorySize();
+        size_t cap = (size_t)minMem + 1024u * 1024u;
+        s_clay_arena_mem = (uint8_t *)malloc(cap);
+        if (!s_clay_arena_mem) return;
+        memset(s_clay_arena_mem, 0, cap);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(cap, s_clay_arena_mem);
+        Clay_ErrorHandler errHandler = { ZDC_ClayErrorHandler, NULL };
+        Clay_Initialize(arena, (Clay_Dimensions){ 656.0f, 640.0f }, errHandler);
+        Clay_SetMeasureTextFunction(ZDC_ClayMeasureText, NULL);
+        s_clay_init_done = true;
+    }
+}
+
+static void ZDC_DeclareKVRow(const char *label, const char *value, bool isLink, COLORREF colSec, COLORREF colVal, COLORREF colLink) {
+    CLAY_AUTO_ID({
+        .layout = {
+            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+            .childGap = 6,
+            .childAlignment = { .y = CLAY_ALIGN_Y_TOP }
+        }
+    }) {
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(92.0f), CLAY_SIZING_FIT(0) }
+            }
+        }) {
+            CLAY_TEXT(ZDC_ClayStr(label), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_NORMAL,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(colSec, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
+        if (isLink) {
+            CLAY(CLAY_ID("ZDC_DeveloperLink"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0) }
+                }
+            }) {
+                CLAY_TEXT(ZDC_ClayStr(value), CLAY_TEXT_CONFIG({
+                    .fontId = ZDC_FONT_LINK,
+                    .fontSize = 15,
+                    .textColor = ZDC_ClayColor(colLink, 255),
+                    .wrapMode = CLAY_TEXT_WRAP_NONE
+                }));
+            }
+        } else {
+            CLAY_AUTO_ID({
+                .layout = {
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }
+                }
+            }) {
+                CLAY_TEXT(ZDC_ClayStr(value), CLAY_TEXT_CONFIG({
+                    .fontId = ZDC_FONT_NORMAL,
+                    .fontSize = 15,
+                    .textColor = ZDC_ClayColor(colVal, 255),
+                    .wrapMode = CLAY_TEXT_WRAP_WORDS
+                }));
+            }
+        }
+    }
+}
+
+static void ZDC_DeclareTableHeader(COLORREF colTextSec) {
+    CLAY_AUTO_ID({
+        .layout = {
+            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+            .padding = { .left = 4, .right = 4, .top = 0, .bottom = 2 },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+        }
+    }) {
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(52), CLAY_SIZING_FIT(0) },
+                .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY_TEXT(CLAY_STRING("Enable"), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_SEMIBOLD,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(colTextSec, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(156), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 10 }
+            }
+        }) {
+            CLAY_TEXT(CLAY_STRING("Module"), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_SEMIBOLD,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(colTextSec, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }
+            }
+        }) {
+            CLAY_TEXT(CLAY_STRING("Description"), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_SEMIBOLD,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(colTextSec, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(112), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 5 }
+            }
+        }) {
+            CLAY_TEXT(CLAY_STRING("Status"), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_SEMIBOLD,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(colTextSec, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
+    }
+}
+
+static void ZDC_DeclareModuleRow(
+    int i,
+    COLORREF colBg, COLORREF colTextPri, COLORREF colTextSec,
+    COLORREF colSuccess, COLORREF colError, COLORREF colDisabled,
+    COLORREF colBadgeBg, COLORREF colBadgeBorder, COLORREF colBadgeText
+) {
 #ifdef ZUCOMPLELUXE_LITE
     bool isExcluded = g_modules[i].is_lite_excluded;
 #else
     bool isExcluded = false;
 #endif
     bool isUnusable = g_modules[i].is_mandatory || !g_modules[i].exists || isExcluded;
+    bool canToggle  = !isUnusable;
+    bool isRowHover = canToggle && g_modules[i].hover;
 
-    /* Checkbox clickable rect */
-    g_modules[i].rc_checkbox.left   = 34;
-    g_modules[i].rc_checkbox.top    = rowY - 1;
-    g_modules[i].rc_checkbox.right  = 54;
-    g_modules[i].rc_checkbox.bottom = rowY + 17;
+    COLORREF nameCol = isUnusable ? BlendColor(colTextPri, colBg, 0.70f)
+                                  : (g_modules[i].enabled ? colTextPri : colDisabled);
+    COLORREF descCol = isUnusable ? BlendColor(colTextSec, colBg, 0.70f)
+                                  : (g_modules[i].enabled ? colTextSec : colDisabled);
 
-    /* Entire row clickable rect */
-    g_modules[i].rc_row.left   = 28;
-    g_modules[i].rc_row.top    = rowY - 2;
-    g_modules[i].rc_row.right  = 620;
-    g_modules[i].rc_row.bottom = rowY + 18;
+    Clay_Color rowBg = { 0, 0, 0, 0 };
+    if (isRowHover) {
+        COLORREF hl = g_isDarkMode ? RGB(44, 46, 54) : RGB(224, 227, 235);
+        rowBg = ZDC_ClayColor(hl, 255);
+    }
 
-    /* Draw Checkbox with strict 50% opacity when unusable (required, missing, or excluded) */
-    DrawModernCheckbox(hdc, &g_modules[i].rc_checkbox,
-                       g_modules[i].enabled,
-                       g_modules[i].is_mandatory,
-                       !g_modules[i].exists,
-                       isExcluded,
-                       isUnusable ? false : g_modules[i].hover,
-                       g_isDarkMode,
-                       dlgBg);
+    CLAY(CLAY_IDI("ZDC_ModRow", i), {
+        .layout = {
+            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(20) },
+            .padding = { .left = 4, .right = 4, .top = 1, .bottom = 1 },
+            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+        },
+        .backgroundColor = rowBg,
+        .cornerRadius = CLAY_CORNER_RADIUS(3)
+    }) {
+        /* Col 1: Checkbox slot */
+        CLAY(CLAY_IDI("ZDC_ModChk", i), {
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(52), CLAY_SIZING_FIXED(18) }
+            }
+        }) {}
 
-    /* Column 2: Module name */
-    SelectObject(hdc, hFontNormal);
-    COLORREF nameCol = isUnusable ? BlendColor(colTextPri, dlgBg, 0.70f) : (g_modules[i].enabled ? colTextPri : colDisabled);
-    SetTextColor(hdc, nameCol);
-    TextOutA(hdc, 88, rowY, g_modules[i].disp_name, (int)strlen(g_modules[i].disp_name));
+        /* Col 2: Module filename */
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(156), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 10, .right = 6 }
+            }
+        }) {
+            CLAY_TEXT(ZDC_ClayStr(g_modules[i].disp_name), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_NORMAL,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(nameCol, 255),
+                .wrapMode = CLAY_TEXT_WRAP_NONE
+            }));
+        }
 
-    /* Column 3: Description */
-    COLORREF descCol = isUnusable ? BlendColor(colTextSec, dlgBg, 0.70f) : (g_modules[i].enabled ? colTextSec : colDisabled);
-    SetTextColor(hdc, descCol);
-    TextOutA(hdc, 232, rowY, g_modules[i].desc, (int)strlen(g_modules[i].desc));
+        /* Col 3: Description (auto-wrapped) */
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .padding = { .right = 8 }
+            }
+        }) {
+            CLAY_TEXT(ZDC_ClayStr(g_modules[i].desc), CLAY_TEXT_CONFIG({
+                .fontId = ZDC_FONT_NORMAL,
+                .fontSize = 15,
+                .textColor = ZDC_ClayColor(descCol, 255),
+                .wrapMode = CLAY_TEXT_WRAP_WORDS
+            }));
+        }
 
-    /* Column 4: Status */
-    if (g_modules[i].is_mandatory) {
-        SelectObject(hdc, hFontBold);
-        const char *reqText = "[OK] Required";
-        SIZE sz;
-        GetTextExtentPoint32A(hdc, reqText, (int)strlen(reqText), &sz);
-
-        RECT rcBadge = { 491, rowY - 2, 491 + sz.cx + 8, rowY + sz.cy + 1 };
-        HBRUSH hBr = CreateSolidBrush(colBadgeBg);
-        HPEN hPen = CreatePen(PS_SOLID, 1, colBadgeBorder);
-        HBRUSH oldBr = (HBRUSH)SelectObject(hdc, hBr);
-        HPEN oldPen = (HPEN)SelectObject(hdc, hPen);
-        RoundRect(hdc, rcBadge.left, rcBadge.top, rcBadge.right, rcBadge.bottom, 4, 4);
-        SelectObject(hdc, oldBr);
-        SelectObject(hdc, oldPen);
-        DeleteObject(hBr);
-        DeleteObject(hPen);
-
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, colBadgeText);
-        TextOutA(hdc, 495, rowY, reqText, (int)strlen(reqText));
-    } else {
-        SelectObject(hdc, hFontSemibold);
+        /* Col 4: Status badge / text */
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_FIXED(112), CLAY_SIZING_FIT(0) },
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            if (g_modules[i].is_mandatory) {
+                CLAY_AUTO_ID({
+                    .layout = {
+                        .padding = { .left = 5, .right = 5, .top = 1, .bottom = 1 }
+                    },
+                    .backgroundColor = ZDC_ClayColor(colBadgeBg, 255),
+                    .cornerRadius = CLAY_CORNER_RADIUS(4),
+                    .border = { .color = ZDC_ClayColor(colBadgeBorder, 255), .width = { 1, 1, 1, 1, 0 } }
+                }) {
+                    CLAY_TEXT(CLAY_STRING("[OK] Required"), CLAY_TEXT_CONFIG({
+                        .fontId = ZDC_FONT_BOLD,
+                        .fontSize = 15,
+                        .textColor = ZDC_ClayColor(colBadgeText, 255),
+                        .wrapMode = CLAY_TEXT_WRAP_NONE
+                    }));
+                }
+            } else {
+                const char *statusStr = "[OK] Present";
+                COLORREF statusCol = colSuccess;
 #ifdef ZUCOMPLELUXE_LITE
-        if (g_modules[i].is_lite_excluded) {
-            SetTextColor(hdc, colDisabled);
-            TextOutA(hdc, 495, rowY, "[OMITTED]", 9);
-        } else
+                if (g_modules[i].is_lite_excluded) {
+                    statusStr = "[OMITTED]";
+                    statusCol = colDisabled;
+                } else
 #endif
-        if (!g_modules[i].exists) {
-            SetTextColor(hdc, colError);
-            TextOutA(hdc, 495, rowY, "[MISSING]", 9);
-        } else if (!g_modules[i].enabled) {
-            COLORREF colOff = g_isDarkMode ? RGB(251, 146, 60) : RGB(194, 65, 12);
-            SetTextColor(hdc, colOff);
-            TextOutA(hdc, 495, rowY, "[OFF] Disabled", 14);
-        } else {
-            SetTextColor(hdc, colSuccess);
-            TextOutA(hdc, 495, rowY, "[OK] Present", 12);
+                if (!g_modules[i].exists) {
+                    statusStr = "[MISSING]";
+                    statusCol = colError;
+                } else if (!g_modules[i].enabled) {
+                    statusStr = "[OFF] Disabled";
+                    statusCol = g_isDarkMode ? RGB(251, 146, 60) : RGB(194, 65, 12);
+                }
+                CLAY_AUTO_ID({
+                    .layout = { .padding = { .left = 5 } }
+                }) {
+                    CLAY_TEXT(ZDC_ClayStr(statusStr), CLAY_TEXT_CONFIG({
+                        .fontId = ZDC_FONT_SEMIBOLD,
+                        .fontSize = 15,
+                        .textColor = ZDC_ClayColor(statusCol, 255),
+                        .wrapMode = CLAY_TEXT_WRAP_NONE
+                    }));
+                }
+            }
+        }
+    }
+}
+
+static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
+    (void)clientH;
+    ZDC_InitClay();
+    ZDC_EnsureFonts();
+
+    static char s_patchBuf[64];
+    static char s_resStr[48];
+#ifdef ZUCOMPLELUXE_LITE
+    snprintf(s_patchBuf, sizeof(s_patchBuf), "ZuCompleluxe %s Lite", ZUCOMPLELUXE_VERSION);
+#else
+    snprintf(s_patchBuf, sizeof(s_patchBuf), "ZuCompleluxe %s", ZUCOMPLELUXE_VERSION);
+#endif
+    snprintf(s_resStr, sizeof(s_resStr), "%d x %d", g_res.w, g_res.h);
+
+    COLORREF colBg          = g_isDarkMode ? RGB(32, 32, 36)   : GetSysColor(COLOR_BTNFACE);
+    COLORREF colBorder      = g_isDarkMode ? RGB(65, 65, 72)   : RGB(180, 180, 185);
+    COLORREF colTextPri     = g_isDarkMode ? RGB(235, 235, 240): RGB(20, 20, 20);
+    COLORREF colTextSec     = g_isDarkMode ? RGB(160, 160, 168): RGB(105, 105, 112);
+    COLORREF colSuccess     = g_isDarkMode ? RGB(74, 222, 128) : RGB(22, 128, 61);
+    COLORREF colError       = g_isDarkMode ? RGB(248, 113, 113): RGB(220, 38, 38);
+    COLORREF colDisabled    = g_isDarkMode ? RGB(130, 130, 138): RGB(130, 130, 135);
+    COLORREF colWarning     = g_isDarkMode ? RGB(250, 204, 21) : RGB(180, 83, 9);
+    COLORREF colBadgeBg     = g_isDarkMode ? RGB(12, 45, 72)   : RGB(224, 242, 254);
+    COLORREF colBadgeBorder = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
+    COLORREF colBadgeText   = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
+    COLORREF colLink = g_isDarkMode
+        ? (g_linkHover ? RGB(121, 192, 255) : RGB(88, 166, 255))
+        : (g_linkHover ? RGB(5, 80, 174)    : RGB(9, 105, 218));
+
+    bool isCustomAssets = (g_res.has_zres && (g_res.w != 640 || g_res.h != 480));
+
+    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)clientW, (float)(clientH > 800 ? clientH : 800) });
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ZDC_Root"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)clientW), CLAY_SIZING_FIT(0) },
+            .padding = { .left = 16, .right = 16, .top = 12, .bottom = 14 },
+            .childGap = 12
+        }
+    }) {
+        /* --- 1. Game & Patch Information GroupBox Container --- */
+        CLAY(CLAY_ID("ZDC_GroupInfo"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 14, .right = 14, .top = 20, .bottom = 10 }
+            }
+        }) {
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .childGap = 20
+                }
+            }) {
+                /* Left column */
+                CLAY_AUTO_ID({
+                    .layout = {
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                        .sizing = { CLAY_SIZING_PERCENT(0.55f), CLAY_SIZING_FIT(0) },
+                        .childGap = 5
+                    }
+                }) {
+                    ZDC_DeclareKVRow("Product:",       g_meta.productName,  false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("Publisher:",     g_meta.companyName,  false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("Version:",       g_meta.fileVersion,  false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("Special Build:", g_meta.specialBuild, false, colTextSec, colTextPri, colLink);
+                }
+
+                /* Right column */
+                CLAY_AUTO_ID({
+                    .layout = {
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                        .childGap = 5
+                    }
+                }) {
+                    ZDC_DeclareKVRow("Patch:",       s_patchBuf,     false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("Developer:",   "Rizky Bayuu",  true,  colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("License:",     "MIT License",  false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("Target File:", g_meta.fileName,false, colTextSec, colTextPri, colLink);
+                }
+            }
+        }
+
+        /* --- 2. Sidecar Module Dependencies GroupBox Container --- */
+        CLAY(CLAY_ID("ZDC_GroupModules"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 12, .right = 12, .top = 20, .bottom = 10 },
+                .childGap = 2
+            }
+        }) {
+            ZDC_DeclareTableHeader(colTextSec);
+
+            CLAY(CLAY_ID("ZDC_Sep1"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } },
+                .backgroundColor = ZDC_ClayColor(colBorder, 255)
+            }) {}
+
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .padding = { .top = 3 },
+                    .childGap = 1
+                }
+            }) {
+                for (int i = 0; i < GAMEPLAY_MODULE_COUNT; i++) {
+                    ZDC_DeclareModuleRow(i, colBg, colTextPri, colTextSec, colSuccess, colError, colDisabled,
+                                         colBadgeBg, colBadgeBorder, colBadgeText);
+                }
+            }
+        }
+
+        /* --- 3. Display & Custom Resolution System (.zres) GroupBox Container --- */
+        CLAY(CLAY_ID("ZDC_GroupRes"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 12, .right = 12, .top = 20, .bottom = 10 },
+                .childGap = 4
+            }
+        }) {
+            /* Resolution info block */
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .padding = { .left = 4, .right = 4, .bottom = 2 },
+                    .childGap = 4
+                }
+            }) {
+                /* Line 1: Resolution / Aspect Ratio / Limit */
+                CLAY_AUTO_ID({
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                        .childGap = 18,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY_AUTO_ID({
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0) },
+                            .childGap = 6,
+                            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                        }
+                    }) {
+                        CLAY_TEXT(CLAY_STRING("Resolution:"), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_NORMAL, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                        CLAY_TEXT(ZDC_ClayStr(s_resStr), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_BOLD, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colTextPri, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                    }
+
+                    CLAY_AUTO_ID({
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                            .childGap = 6,
+                            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                        }
+                    }) {
+                        CLAY_TEXT(CLAY_STRING("Aspect Ratio:"), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_NORMAL, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                        CLAY_TEXT(ZDC_ClayStr(g_res.ratioStr), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_SEMIBOLD, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colTextPri, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                    }
+
+                    CLAY_AUTO_ID({
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0) },
+                            .childGap = 6,
+                            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                        }
+                    }) {
+                        CLAY_TEXT(CLAY_STRING("Limit:"), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_NORMAL, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                        CLAY_TEXT(CLAY_STRING("480 x 320"), CLAY_TEXT_CONFIG({
+                            .fontId = ZDC_FONT_SEMIBOLD, .fontSize = 15,
+                            .textColor = ZDC_ClayColor(colWarning, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                        }));
+                    }
+                }
+
+                /* Line 2: Asset Mode (auto-padded & wrapped) */
+                CLAY_AUTO_ID({
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                        .childGap = 6,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY_TEXT(CLAY_STRING("Asset Mode:"), CLAY_TEXT_CONFIG({
+                        .fontId = ZDC_FONT_NORMAL, .fontSize = 15,
+                        .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                    }));
+                    CLAY_TEXT(ZDC_ClayStr(isCustomAssets ? "imagescustomres/" : "images/"), CLAY_TEXT_CONFIG({
+                        .fontId = ZDC_FONT_SEMIBOLD, .fontSize = 15,
+                        .textColor = ZDC_ClayColor(colTextPri, 255), .wrapMode = CLAY_TEXT_WRAP_NONE
+                    }));
+                    CLAY_AUTO_ID({
+                        .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) } }
+                    }) {
+                        CLAY_TEXT(
+                            ZDC_ClayStr(isCustomAssets
+                                ? "(Auto-loads scaled UI graphics; fallback to images/)"
+                                : "(Vanilla 640x480 standard assets)"),
+                            CLAY_TEXT_CONFIG({
+                                .fontId = ZDC_FONT_NOTE, .fontSize = 13,
+                                .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_WORDS
+                            })
+                        );
+                    }
+                }
+            }
+
+            CLAY(CLAY_ID("ZDC_Sep2"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } },
+                .backgroundColor = ZDC_ClayColor(colBorder, 255)
+            }) {}
+
+            ZDC_DeclareTableHeader(colTextSec);
+
+            CLAY(CLAY_ID("ZDC_Sep3"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } },
+                .backgroundColor = ZDC_ClayColor(colBorder, 255)
+            }) {}
+
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .padding = { .top = 2 },
+                    .childGap = 1
+                }
+            }) {
+                for (int i = RES_MODULE_START; i < RES_MODULE_START + RES_MODULE_COUNT; i++) {
+                    ZDC_DeclareModuleRow(i, colBg, colTextPri, colTextSec, colSuccess, colError, colDisabled,
+                                         colBadgeBg, colBadgeBorder, colBadgeText);
+                }
+            }
+        }
+
+        /* --- 4. Footer Row: Wrapped Tip + Quit/Run Button Slots --- */
+        CLAY(CLAY_ID("ZDC_Footer"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .padding = { .left = 4, .right = 0, .top = 0, .bottom = 0 },
+                .childGap = 12,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .childGap = 2
+                }
+            }) {
+#ifdef ZUCOMPLELUXE_LITE
+                CLAY_TEXT(CLAY_STRING("Lite: WebP, Overlay, Multi-Path & 12-Colors omitted. F11 for fullscreen."), CLAY_TEXT_CONFIG({
+                    .fontId = ZDC_FONT_NOTE, .fontSize = 13,
+                    .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_WORDS
+                }));
+#else
+                CLAY_TEXT(CLAY_STRING("Tip: Click checkboxes to toggle optional sidecars. Press F11 for borderless fullscreen."), CLAY_TEXT_CONFIG({
+                    .fontId = ZDC_FONT_NOTE, .fontSize = 13,
+                    .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_WORDS
+                }));
+#endif
+                CLAY_TEXT(CLAY_STRING("Press Run to start Zuma Deluxe, or Quit to exit."), CLAY_TEXT_CONFIG({
+                    .fontId = ZDC_FONT_NOTE, .fontSize = 13,
+                    .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_WORDS
+                }));
+            }
+
+            CLAY_AUTO_ID({
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0) },
+                    .childGap = 10,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("ZDC_BtnQuit"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(70), CLAY_SIZING_FIXED(26) } }
+                }) {}
+                CLAY(CLAY_ID("ZDC_BtnRun"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(70), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+        }
+    }
+
+    return Clay_EndLayout(0.016f);
+}
+
+static void ZDC_RenderClayCommandsGdi(HDC hdc, Clay_RenderCommandArray cmds) {
+    if (!hdc || cmds.length <= 0) return;
+
+    for (int32_t i = 0; i < cmds.length; i++) {
+        Clay_RenderCommand *cmd = &cmds.internalArray[i];
+        RECT rc = {
+            (int)(cmd->boundingBox.x + 0.5f),
+            (int)(cmd->boundingBox.y + 0.5f),
+            (int)(cmd->boundingBox.x + cmd->boundingBox.width + 0.5f),
+            (int)(cmd->boundingBox.y + cmd->boundingBox.height + 0.5f)
+        };
+
+        switch (cmd->commandType) {
+        case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
+            if (cmd->renderData.rectangle.backgroundColor.a <= 0.5f) break;
+            COLORREF col = RGB((BYTE)cmd->renderData.rectangle.backgroundColor.r,
+                               (BYTE)cmd->renderData.rectangle.backgroundColor.g,
+                               (BYTE)cmd->renderData.rectangle.backgroundColor.b);
+            HBRUSH hBr = CreateSolidBrush(col);
+            float rad = cmd->renderData.rectangle.cornerRadius.topLeft;
+            if (rad > 0.0f) {
+                HBRUSH oldBr = (HBRUSH)SelectObject(hdc, hBr);
+                HPEN oldPen = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
+                int d = (int)(rad * 2.0f + 0.5f);
+                RoundRect(hdc, rc.left, rc.top, rc.right + 1, rc.bottom + 1, d, d);
+                SelectObject(hdc, oldBr);
+                SelectObject(hdc, oldPen);
+            } else {
+                FillRect(hdc, &rc, hBr);
+            }
+            DeleteObject(hBr);
+            break;
+        }
+
+        case CLAY_RENDER_COMMAND_TYPE_BORDER: {
+            COLORREF col = RGB((BYTE)cmd->renderData.border.color.r,
+                               (BYTE)cmd->renderData.border.color.g,
+                               (BYTE)cmd->renderData.border.color.b);
+            int penW = (int)cmd->renderData.border.width.top;
+            if (penW < 1) penW = 1;
+            HPEN hPen = CreatePen(PS_SOLID, penW, col);
+            HPEN oldPen = (HPEN)SelectObject(hdc, hPen);
+            HBRUSH oldBr = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            float rad = cmd->renderData.border.cornerRadius.topLeft;
+            if (rad > 0.0f) {
+                int d = (int)(rad * 2.0f + 0.5f);
+                RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, d, d);
+            } else {
+                Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+            }
+            SelectObject(hdc, oldBr);
+            SelectObject(hdc, oldPen);
+            DeleteObject(hPen);
+            break;
+        }
+
+        case CLAY_RENDER_COMMAND_TYPE_TEXT: {
+            COLORREF col = RGB((BYTE)cmd->renderData.text.textColor.r,
+                               (BYTE)cmd->renderData.text.textColor.g,
+                               (BYTE)cmd->renderData.text.textColor.b);
+            uint16_t fid = (cmd->renderData.text.fontId < ZDC_FONT_COUNT) ? cmd->renderData.text.fontId : ZDC_FONT_NORMAL;
+            HFONT font = g_zdcFonts[fid] ? g_zdcFonts[fid] : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, col);
+            HFONT oldFont = (HFONT)SelectObject(hdc, font);
+            DrawTextA(hdc,
+                      cmd->renderData.text.stringContents.chars,
+                      (int)cmd->renderData.text.stringContents.length,
+                      &rc,
+                      DT_LEFT | DT_TOP | DT_NOPREFIX | DT_SINGLELINE | DT_NOCLIP);
+            SelectObject(hdc, oldFont);
+            break;
+        }
+
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
+            HRGN rgn = CreateRectRgn(rc.left, rc.top, rc.right, rc.bottom);
+            SelectClipRgn(hdc, rgn);
+            DeleteObject(rgn);
+            break;
+        }
+
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END: {
+            SelectClipRgn(hdc, NULL);
+            break;
+        }
+
+        default:
+            break;
         }
     }
 }
@@ -635,13 +1459,18 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
     case WM_CREATE: {
         ApplyDwmTitleBarTheme(hwnd, g_isDarkMode);
 
+        RECT rcQuit = ZDC_GetClayRect(CLAY_ID("ZDC_BtnQuit"), 490, 560, 70, 26);
+        RECT rcRun  = ZDC_GetClayRect(CLAY_ID("ZDC_BtnRun"),  570, 560, 70, 26);
+
         g_hBtnQuit = CreateWindowExA(0, "BUTTON", "Quit",
                                      WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                     484, 535, 68, 25, hwnd, (HMENU)IDC_BTN_QUIT, GetModuleHandle(NULL), NULL);
+                                     rcQuit.left, rcQuit.top, rcQuit.right - rcQuit.left, rcQuit.bottom - rcQuit.top,
+                                     hwnd, (HMENU)IDC_BTN_QUIT, GetModuleHandle(NULL), NULL);
 
         g_hBtnRun = CreateWindowExA(0, "BUTTON", "Run",
                                     WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                                    562, 535, 68, 25, hwnd, (HMENU)IDC_BTN_RUN, GetModuleHandle(NULL), NULL);
+                                    rcRun.left, rcRun.top, rcRun.right - rcRun.left, rcRun.bottom - rcRun.top,
+                                    hwnd, (HMENU)IDC_BTN_RUN, GetModuleHandle(NULL), NULL);
         return 0;
     }
 
@@ -666,19 +1495,15 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
 
     case WM_DRAWITEM: {
         DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT*)lParam;
-        HFONT hBtnFont = CreateFontA(14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                     CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+        ZDC_EnsureFonts();
+        HFONT hBtnFont = g_zdcFonts[ZDC_FONT_SEMIBOLD];
         if (dis->CtlID == IDC_BTN_RUN) {
             DrawClassicButton(dis, "Run", true, g_btnRunHover, g_isDarkMode, hBtnFont);
-            DeleteObject(hBtnFont);
             return TRUE;
         } else if (dis->CtlID == IDC_BTN_QUIT) {
             DrawClassicButton(dis, "Quit", false, g_btnQuitHover, g_isDarkMode, hBtnFont);
-            DeleteObject(hBtnFont);
             return TRUE;
         }
-        DeleteObject(hBtnFont);
         break;
     }
 
@@ -709,232 +1534,77 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         HBITMAP hbm = CreateCompatibleBitmap(hdcWindow, w, h);
         HBITMAP oldBm = (HBITMAP)SelectObject(hdc, hbm);
 
-        COLORREF colBg          = g_isDarkMode ? RGB(32, 32, 36)   : GetSysColor(COLOR_BTNFACE);
-        COLORREF colBorder      = g_isDarkMode ? RGB(65, 65, 72)   : RGB(180, 180, 185);
-        COLORREF colTextPri     = g_isDarkMode ? RGB(235, 235, 240): RGB(20, 20, 20);
-        COLORREF colTextSec     = g_isDarkMode ? RGB(160, 160, 168): RGB(105, 105, 112);
-        COLORREF colSuccess     = g_isDarkMode ? RGB(74, 222, 128) : RGB(22, 128, 61);
-        COLORREF colError       = g_isDarkMode ? RGB(248, 113, 113): RGB(220, 38, 38);
-        COLORREF colDisabled    = g_isDarkMode ? RGB(130, 130, 138): RGB(130, 130, 135);
-        COLORREF colWarning     = g_isDarkMode ? RGB(250, 204, 21) : RGB(180, 83, 9);
-        COLORREF colBadgeBg     = g_isDarkMode ? RGB(12, 45, 72)   : RGB(224, 242, 254);
-        COLORREF colBadgeBorder = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
-        COLORREF colBadgeText   = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
+        COLORREF colBg      = g_isDarkMode ? RGB(32, 32, 36)   : GetSysColor(COLOR_BTNFACE);
+        COLORREF colBorder  = g_isDarkMode ? RGB(65, 65, 72)   : RGB(180, 180, 185);
+        COLORREF colTextPri = g_isDarkMode ? RGB(235, 235, 240): RGB(20, 20, 20);
 
         HBRUSH hBrBg = CreateSolidBrush(colBg);
         FillRect(hdc, &clientRc, hBrBg);
         DeleteObject(hBrBg);
 
-        /* Comfortable standard font sizes */
-        HFONT hFontBold = CreateFontA(15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
-        HFONT hFontSemibold = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                          CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
-        HFONT hFontNormal = CreateFontA(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
-        HFONT hFontNote = CreateFontA(13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+        Clay_RenderCommandArray cmds = ZDC_BuildClayLayout(w, h);
 
-        /* --- 1. Game & Patch Information GroupBox --- */
-        RECT rcGroup1 = { 16, 10, 630, 112 };
-        DrawClassicGroupBox(hdc, &rcGroup1, " Game & Patch Information ", colBorder, colBg, colTextPri, hFontSemibold);
-
-        SelectObject(hdc, hFontNormal);
-        SetBkMode(hdc, TRANSPARENT);
-
-        /* Left column: Vanilla Game Info */
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 32, 28, "Product:", 8);
-        TextOutA(hdc, 32, 48, "Publisher:", 10);
-        TextOutA(hdc, 32, 68, "Version:", 8);
-        TextOutA(hdc, 32, 88, "Special Build:", 14);
-
-        SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 132, 28, g_meta.productName, (int)strlen(g_meta.productName));
-        TextOutA(hdc, 132, 48, g_meta.companyName, (int)strlen(g_meta.companyName));
-        TextOutA(hdc, 132, 68, g_meta.fileVersion, (int)strlen(g_meta.fileVersion));
-        TextOutA(hdc, 132, 88, g_meta.specialBuild, (int)strlen(g_meta.specialBuild));
-
-        /* Right column: ZuCompleluxe Project & Author Info */
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 350, 28, "Patch:", 6);
-        TextOutA(hdc, 350, 48, "Developer:", 10);
-        TextOutA(hdc, 350, 68, "License:", 8);
-        TextOutA(hdc, 350, 88, "Target File:", 12);
-
-        SetTextColor(hdc, colTextPri);
-        char patchBuf[64];
-#ifdef ZUCOMPLELUXE_LITE
-        snprintf(patchBuf, sizeof(patchBuf), "ZuCompleluxe %s Lite", ZUCOMPLELUXE_VERSION);
-#else
-        snprintf(patchBuf, sizeof(patchBuf), "ZuCompleluxe %s", ZUCOMPLELUXE_VERSION);
-#endif
-        TextOutA(hdc, 432, 28, patchBuf, (int)strlen(patchBuf));
-
-        /* Interactive Hyperlink: Rizky Bayuu */
-        HFONT hFontLink = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, FALSE, TRUE, FALSE,
-                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
-        SelectObject(hdc, hFontLink);
-
-        SIZE szLink;
-        GetTextExtentPoint32A(hdc, "Rizky Bayuu", 11, &szLink);
-        g_rcLink.left = 432;
-        g_rcLink.top = 48;
-        g_rcLink.right = 432 + szLink.cx;
-        g_rcLink.bottom = 48 + szLink.cy;
-
-        COLORREF colLink = g_isDarkMode 
-            ? (g_linkHover ? RGB(121, 192, 255) : RGB(88, 166, 255))
-            : (g_linkHover ? RGB(5, 80, 174)    : RGB(9, 105, 218));
-        SetTextColor(hdc, colLink);
-        TextOutA(hdc, 432, 48, "Rizky Bayuu", 11);
-        DeleteObject(hFontLink);
-
-        SelectObject(hdc, hFontNormal);
-        SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 432, 68, "MIT License", 11);
-        TextOutA(hdc, 432, 88, g_meta.fileName, (int)strlen(g_meta.fileName));
-
-        /* --- 2. Sidecar Module Dependencies GroupBox (Gameplay & Content: 12 Modules) --- */
-        RECT rcGroup2 = { 16, 118, 630, 395 };
-#ifdef ZUCOMPLELUXE_LITE
-        DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) [Lite Edition] ", colBorder, colBg, colTextPri, hFontSemibold);
-#else
-        DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) ", colBorder, colBg, colTextPri, hFontSemibold);
-#endif
-
-        /* Table 1 Column Headers */
-        SelectObject(hdc, hFontSemibold);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 135, "Enable", 6);
-        TextOutA(hdc, 88, 135, "Module", 6);
-        TextOutA(hdc, 232, 135, "Description", 11);
-        TextOutA(hdc, 495, 135, "Status", 6);
-
-        /* Separator line under table 1 header */
-        HPEN hPenSep = CreatePen(PS_SOLID, 1, colBorder);
-        HPEN oldPen = (HPEN)SelectObject(hdc, hPenSep);
-        MoveToEx(hdc, 26, 152, NULL);
-        LineTo(hdc, 620, 152);
-        SelectObject(hdc, oldPen);
-        DeleteObject(hPenSep);
-
-        /* Render 12 Gameplay & Content Sidecars (indices 0..11) */
-        int rowY = 158;
-        int rowGap = 19;
-
-        for (int i = 0; i < GAMEPLAY_MODULE_COUNT; i++) {
-            DrawModuleRow(hdc, i, rowY, colTextPri, colTextSec, colSuccess, colError, colDisabled,
-                          colBadgeBg, colBadgeBorder, colBadgeText, colBg, hFontNormal, hFontSemibold, hFontBold);
-            rowY += rowGap;
+        /* Sync dynamic interactive hit rects from Clay */
+        g_rcLink = ZDC_GetClayRect(CLAY_ID("ZDC_DeveloperLink"), 432, 48, 80, 16);
+        for (int i = 0; i < MODULE_COUNT; i++) {
+            g_modules[i].rc_row = ZDC_GetClayRect(CLAY_IDI("ZDC_ModRow", i), 28, 160 + i * 20, 592, 20);
+            g_modules[i].rc_checkbox = ZDC_GetClayRect(CLAY_IDI("ZDC_ModChk", i), 32, 160 + i * 20, 52, 18);
         }
 
-        /* --- 3. Display & Custom Resolution System GroupBox --- */
-        RECT rcGroup3 = { 16, 401, 630, 525 };
-#ifdef ZUCOMPLELUXE_LITE
-        DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) [Lite Edition] ", colBorder, colBg, colTextPri, hFontSemibold);
-#else
-        DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) ", colBorder, colBg, colTextPri, hFontSemibold);
-#endif
-
-        /* Line 1: Resolution Summary Row */
-        SelectObject(hdc, hFontNormal);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 417, "Resolution:", 11);
-
-        char resStr[48];
-        snprintf(resStr, sizeof(resStr), "%d x %d", g_res.w, g_res.h);
-        SelectObject(hdc, hFontBold);
-        SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 108, 417, resStr, (int)strlen(resStr));
-
-        SelectObject(hdc, hFontNormal);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 194, 417, "Aspect Ratio:", 13);
-        SelectObject(hdc, hFontSemibold);
-        SetTextColor(hdc, colTextPri);
-        TextOutA(hdc, 282, 417, g_res.ratioStr, (int)strlen(g_res.ratioStr));
-
-        SelectObject(hdc, hFontNormal);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 480, 417, "Limit:", 6);
-        SelectObject(hdc, hFontSemibold);
-        SetTextColor(hdc, colWarning);
-        TextOutA(hdc, 524, 417, "480 x 320", 9);
-
-        /* Line 2: Asset Mode & imagescustomres/ explanation */
-        SelectObject(hdc, hFontNormal);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 435, "Asset Mode:", 11);
-
-        if (g_res.has_zres && (g_res.w != 640 || g_res.h != 480)) {
-            SelectObject(hdc, hFontSemibold);
-            SetTextColor(hdc, colTextPri);
-            TextOutA(hdc, 114, 435, "imagescustomres/", 16);
-            SelectObject(hdc, hFontNote);
-            SetTextColor(hdc, colTextSec);
-            TextOutA(hdc, 236, 437, "(Auto-loads scaled UI graphics; fallback to images/)", 52);
-        } else {
-            SelectObject(hdc, hFontSemibold);
-            SetTextColor(hdc, colTextPri);
-            TextOutA(hdc, 114, 435, "images/", 7);
-            SelectObject(hdc, hFontNote);
-            SetTextColor(hdc, colTextSec);
-            TextOutA(hdc, 170, 437, "(Vanilla 640x480 standard assets)", 33);
+        /* Keep owner-drawn buttons aligned if layout changes */
+        RECT rcQuit = ZDC_GetClayRect(CLAY_ID("ZDC_BtnQuit"), 490, h - 40, 70, 26);
+        RECT rcRun  = ZDC_GetClayRect(CLAY_ID("ZDC_BtnRun"),  570, h - 40, 70, 26);
+        if (g_hBtnQuit) {
+            RECT curQ;
+            GetWindowRect(g_hBtnQuit, &curQ);
+            MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&curQ, 2);
+            if (!EqualRect(&curQ, &rcQuit)) {
+                MoveWindow(g_hBtnQuit, rcQuit.left, rcQuit.top, rcQuit.right - rcQuit.left, rcQuit.bottom - rcQuit.top, FALSE);
+            }
+        }
+        if (g_hBtnRun) {
+            RECT curR;
+            GetWindowRect(g_hBtnRun, &curR);
+            MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&curR, 2);
+            if (!EqualRect(&curR, &rcRun)) {
+                MoveWindow(g_hBtnRun, rcRun.left, rcRun.top, rcRun.right - rcRun.left, rcRun.bottom - rcRun.top, FALSE);
+            }
         }
 
-        /* Separator line between resolution info and table 2 */
-        HPEN hPenSep2 = CreatePen(PS_SOLID, 1, colBorder);
-        HPEN oldPen2 = (HPEN)SelectObject(hdc, hPenSep2);
-        MoveToEx(hdc, 26, 453, NULL);
-        LineTo(hdc, 620, 453);
-        SelectObject(hdc, oldPen2);
-        DeleteObject(hPenSep2);
+        /* Draw classic groupboxes around Clay containers */
+        RECT rcGroup1 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupInfo"),    16, 12,  w - 32, 102);
+        RECT rcGroup2 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupModules"), 16, 126, w - 32, 300);
+        RECT rcGroup3 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupRes"),     16, 438, w - 32, 130);
 
-        /* Table 2 Column Headers for Resolution Modules */
-        SelectObject(hdc, hFontSemibold);
-        SetTextColor(hdc, colTextSec);
-        TextOutA(hdc, 30, 459, "Enable", 6);
-        TextOutA(hdc, 88, 459, "Module", 6);
-        TextOutA(hdc, 232, 459, "Description", 11);
-        TextOutA(hdc, 495, 459, "Status", 6);
-
-        /* Separator line under table 2 header */
-        HPEN hPenSep3 = CreatePen(PS_SOLID, 1, colBorder);
-        HPEN oldPen3 = (HPEN)SelectObject(hdc, hPenSep3);
-        MoveToEx(hdc, 26, 477, NULL);
-        LineTo(hdc, 620, 477);
-        SelectObject(hdc, oldPen3);
-        DeleteObject(hPenSep3);
-
-        /* Render 2 Resolution Sidecars (indices 12..13: zumadisplay.dll, zumareshandler.dll) */
-        int rowY2 = 483;
-        for (int i = RES_MODULE_START; i < RES_MODULE_START + RES_MODULE_COUNT; i++) {
-            DrawModuleRow(hdc, i, rowY2, colTextPri, colTextSec, colSuccess, colError, colDisabled,
-                          colBadgeBg, colBadgeBorder, colBadgeText, colBg, hFontNormal, hFontSemibold, hFontBold);
-            rowY2 += rowGap;
-        }
-
-        /* --- 4. Bottom Footer Note --- */
-        SelectObject(hdc, hFontNote);
-        SetTextColor(hdc, colTextSec);
+        DrawClassicGroupBox(hdc, &rcGroup1, " Game & Patch Information ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
 #ifdef ZUCOMPLELUXE_LITE
-        TextOutA(hdc, 20, 535, "Lite: WebP, Overlay, Multi-Path & 12-Colors omitted. F11 for fullscreen.", 72);
-        TextOutA(hdc, 20, 551, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
+        DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) [Lite Edition] ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
+        DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) [Lite Edition] ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
 #else
-        TextOutA(hdc, 20, 535, "Tip: Click checkboxes to toggle optional sidecars. Press F11 for borderless fullscreen.", 87);
-        TextOutA(hdc, 20, 551, "Press Run to start Zuma Deluxe, or Quit to exit.", 48);
+        DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
+        DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
 #endif
 
-        DeleteObject(hFontBold);
-        DeleteObject(hFontSemibold);
-        DeleteObject(hFontNormal);
-        DeleteObject(hFontNote);
+        /* Draw Clay layout (separators, hover tints, badges, texts) */
+        ZDC_RenderClayCommandsGdi(hdc, cmds);
+
+        /* Draw custom vector checkboxes over Clay checkbox slots */
+        for (int i = 0; i < MODULE_COUNT; i++) {
+#ifdef ZUCOMPLELUXE_LITE
+            bool isExcluded = g_modules[i].is_lite_excluded;
+#else
+            bool isExcluded = false;
+#endif
+            bool isUnusable = g_modules[i].is_mandatory || !g_modules[i].exists || isExcluded;
+            DrawModernCheckbox(hdc, &g_modules[i].rc_checkbox,
+                               g_modules[i].enabled,
+                               g_modules[i].is_mandatory,
+                               !g_modules[i].exists,
+                               isExcluded,
+                               isUnusable ? false : g_modules[i].hover,
+                               g_isDarkMode,
+                               colBg);
+        }
 
         BitBlt(hdcWindow, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
 
@@ -1081,6 +1751,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             DeleteObject(g_hBrDlgBg);
             g_hBrDlgBg = NULL;
         }
+        ZDC_DestroyFonts();
         PostQuitMessage(0);
         return 0;
     }
@@ -1127,9 +1798,21 @@ static void ApplyModuleStates(void) {
     }
 }
 
+/* Query live module enabled state from memory (used by zumaextraoption.dll & siblings) */
+__declspec(dllexport) int __cdecl ZDC_IsModuleEnabled(const char *dll_name) {
+    if (!dll_name || !dll_name[0]) return 0;
+    for (int i = 0; i < MODULE_COUNT; i++) {
+        if (_stricmp(g_modules[i].filename, dll_name) == 0) {
+            return (g_modules[i].exists && g_modules[i].enabled) ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
 /* Exported main entry point called by Zuma's module loader (.zldr) */
 __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     if (getenv("ZUMA_NO_CHECKER") || strstr(GetCommandLineA(), "--no-checker") || strstr(GetCommandLineA(), "-fast")) {
+        CheckModules();
         ApplyModuleStates();
         return 1;
     }
@@ -1155,7 +1838,14 @@ __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     wc.hbrBackground = NULL;
     RegisterClassExA(&wc);
 
-    RECT rc = { 0, 0, 646, 577 };
+    /* Compute adaptive window dimensions from Clay layout */
+    const int clientW = 656;
+    ZDC_BuildClayLayout(clientW, 800);
+    RECT rcRoot = ZDC_GetClayRect(CLAY_ID("ZDC_Root"), 0, 0, clientW, 616);
+    int clientH = rcRoot.bottom - rcRoot.top;
+    if (clientH < 520) clientH = 616;
+
+    RECT rc = { 0, 0, clientW, clientH };
     DWORD dwStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     DWORD dwExStyle = WS_EX_DLGMODALFRAME;
     AdjustWindowRectEx(&rc, dwStyle, FALSE, dwExStyle);
@@ -1180,6 +1870,7 @@ __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     );
 
     if (!hwnd) {
+        ZDC_DestroyFonts();
         return 0;
     }
 
@@ -1207,6 +1898,7 @@ __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
         ExitProcess(0);
     }
 
+    SaveCheckerConfigToInf();
     ApplyModuleStates();
 
     return g_dialogResult;

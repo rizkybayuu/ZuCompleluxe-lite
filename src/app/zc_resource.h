@@ -34,13 +34,15 @@ extern "C" {
 #define IDR_DLL_OVERLAY     2013
 #define IDR_DLL_BLENDS      2014
 #define IDR_DLL_TRANSITION  2015
+#define IDR_DLL_EXTRAOPTION 2016
+#define IDR_DLL_BLINDCOLOR  2017
 
 /* Configuration XMLs */
 #define IDR_XML_LAYOUT      2100
 #define IDR_XML_OVERLAY     2101
 #define IDR_XML_TRANSITIONS 2102
 
-/* Core Handcrafted Media Assets (2201 - 2217) */
+/* Core Handcrafted Media Assets (2201 - 2218) */
 #define IDR_ASSET_BALL_BLACK         2201
 #define IDR_ASSET_BALL_CREAM         2202
 #define IDR_ASSET_BALL_CYAN          2203
@@ -56,6 +58,9 @@ extern "C" {
 #define IDR_ASSET_TUT_MOUSE          2212
 #define IDR_ASSET_OUTSCREEN          2213
 #define IDR_ASSET_BADOTZ_EXTRA       2214
+#define IDR_ASSET_BASYMBOL           2216
+#define IDR_ASSET_BADOTSYMBOL        2217
+#define IDR_ASSET_ZCLOGO             2218
 
 /* 22 Menubar Reconstruction Tiles (2260 - 2281) */
 #define IDR_MB_BRIDGE_A              2260
@@ -102,7 +107,7 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
 typedef struct {
     int res_id;
     const char *domain;   /* Top-level folder under assets/full-game (levels, imagescustomres, etc.) */
-    const char *sub_dir;  /* First subdirectory under domain (level ID, cached_thumbnails, etc.) or "" */
+    const char *sub_dir;  /* First subdirectory under domain (level ID, perm_thumbnails, cached_thumbnails, etc.) or "" */
     const char *rel_path; /* Relative path from target root using '/' */
     const char *stem;     /* Lowercased base filename without extension */
     bool is_image;

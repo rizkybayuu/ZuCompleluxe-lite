@@ -32,7 +32,7 @@ typedef enum {
     ZC_DROPDOWN_SPHERES = 2
 } zc_dropdown_t;
 
-#define ZC_COMP_COUNT 135
+#define ZC_COMP_COUNT 140
 
 typedef enum {
     ZC_COMP_TYPE_CORE = 0,               /* Blue: Core / Required */
@@ -381,6 +381,7 @@ typedef struct {
     RECT rc_btn_check_updates;
     RECT rc_btn_buy_coffee;
     RECT rc_btn_github;
+    RECT rc_btn_gitlab;
     RECT rc_btn_close;
     int  dialog_width;
     int  dialog_height;

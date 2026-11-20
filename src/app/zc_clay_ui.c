@@ -69,7 +69,7 @@ static const zc_theme_colors_t *get_theme(void) {
     return zc_get_theme();
 }
 
-/* Metadata Definition for all 124 Patch Components */
+/* Metadata Definition for all 140 Patch Components */
 const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumadllchecker.dll", "modules/", 0, ZC_COMP_TYPE_CORE, false, -1,
       "Core DLL Checker - Validates integrity and prerequisites for all loaded sidecars." },
@@ -341,6 +341,16 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Screen Transition Engine - Drives hybrid time-warped animated WebP camera transitions between UI panels." },
     { "transitions.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, true, 133,
       "Child of zumatransition.dll - Configures animated WebP camera transition routes and time-warp curves." },
+    { "zumaextraoption.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Extended Options Sidecar - Adds Animated WebP & Blindcolor Mode checkboxes directly inside in-game OptionsDialog." },
+    { "zumablindcolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Colorblind Symbol Overlay Engine - Renders high-contrast glowing symbols on full-color balls, bullets, frog mouth, and back indicator." },
+    { "_baSymbol.jpg", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 136,
+      "Child of zumablindcolor.dll - 12-color 32x32 colorblind ball & frog mouth symbol alpha overlay sheet." },
+    { "_baDotSymbol.jpg", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 136,
+      "Child of zumablindcolor.dll - 12-color 15x15 colorblind frog next-ball indicator symbol alpha sheet." },
+    { "zumacompleluxelogo.png", "images/", 2, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 5,
+      "Child of zumacplxcredit.dll - Zuma Compleluxe logo banner rendered on the Credits screen." },
 };
 
 #define ZC_COMP_CAT_COUNT 4
@@ -370,8 +380,11 @@ static int zc_collect_cat_indices(int cat_id, int out_idxs[ZC_COMP_COUNT]) {
             for (int c = 0; c < 5; ++c) out_idxs[n++] = base + c;
             out_idxs[n++] = 125 + row;
         }
-        /* Remaining gameplay/dev/temple5 images (45..53) */
+        /* Remaining gameplay/dev/temple5/blindcolor/credits images (45..53, 137..139) */
         for (int i = 45; i <= 53; ++i) out_idxs[n++] = i;
+        out_idxs[n++] = 137;
+        out_idxs[n++] = 138;
+        out_idxs[n++] = 139;
         return n;
     }
     for (int i = 0; i < ZC_COMP_COUNT; ++i) {
@@ -809,6 +822,7 @@ static void refresh_zuma_status(void) {
     if (g_ui_state.is_valid_dir) {
         strncpy(g_ui_state.zuma_exe_name, exe, sizeof(g_ui_state.zuma_exe_name) - 1);
         g_ui_state.is_patched = zc_is_already_patched(g_ui_state.zuma_dir);
+        zc_config_pull_sidecars_from_dir(g_ui_state.zuma_dir);
     } else {
         g_ui_state.is_patched = false;
     }
@@ -3672,7 +3686,7 @@ bool zc_clay_layout_about(
 ) {
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
-    if (width <= 0) width = 520;
+    if (width <= 0) width = 580;
 
     if (!s_clay_init_done) {
         init_embedded_fonts();
@@ -3768,7 +3782,7 @@ bool zc_clay_layout_about(
             #undef DECLARE_ABOUT_ROW
         }
 
-        /* Bottom Action Buttons: Check for Updates + Coffee + GitHub + Close */
+        /* Bottom Action Buttons: Check for Updates + Coffee + GitHub + GitLab + Close */
         CLAY(CLAY_ID("AboutBottomButtons"), {
             .layout = {
                 .layoutDirection = CLAY_LEFT_TO_RIGHT,
@@ -3778,19 +3792,22 @@ bool zc_clay_layout_about(
             }
         }) {
             CLAY(CLAY_ID("AboutBtnCheckUpdates"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(134), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnBuyCoffee"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(134), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnSpacer"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnGitHub"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnGitLab"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnClose"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
             }) {}
         }
     }
@@ -3822,6 +3839,7 @@ bool zc_clay_layout_about(
     out_layout->rc_btn_check_updates = zc_get_clay_rect(CLAY_ID("AboutBtnCheckUpdates"));
     out_layout->rc_btn_buy_coffee = zc_get_clay_rect(CLAY_ID("AboutBtnBuyCoffee"));
     out_layout->rc_btn_github = zc_get_clay_rect(CLAY_ID("AboutBtnGitHub"));
+    out_layout->rc_btn_gitlab = zc_get_clay_rect(CLAY_ID("AboutBtnGitLab"));
     out_layout->rc_btn_close = zc_get_clay_rect(CLAY_ID("AboutBtnClose"));
 
     out_layout->dialog_width = width;

@@ -112,6 +112,18 @@ if errorlevel 1 (
     if "%~1"=="" pause
     exit /b 1
 )
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumaextraoption.dll" "src\zumaextraoption.c" "src\zumaextraoption.def" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if errorlevel 1 (
+    echo [ERROR] Shared sidecar build failed: zumaextraoption.dll
+    if "%~1"=="" pause
+    exit /b 1
+)
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumablindcolor.dll" "src\zumablindcolor.c" "src\zumablindcolor.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if errorlevel 1 (
+    echo [ERROR] Shared sidecar build failed: zumablindcolor.dll
+    if "%~1"=="" pause
+    exit /b 1
+)
 if not exist "bin\modules\zumacustommap.dll" (
     gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumacustommap.dll" "src\zumacustommap.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
     if errorlevel 1 exit /b 1
@@ -130,7 +142,7 @@ for %%M in (zumadllchecker zumacplxcredit zumatestingkit zumareshandler) do (
         exit /b 1
     )
 )
-for %%M in (zumacustommap zumadisplay zumapriority zumablends zumapathattr) do (
+for %%M in (zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumablindcolor) do (
     .build\zc_zdll_pack.exe pack "bin\modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
     if errorlevel 1 (
         echo [ERROR] Failed to pack shared module: %%M.dll

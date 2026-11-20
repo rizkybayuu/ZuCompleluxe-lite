@@ -105,9 +105,11 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_DISPLAY,    "zumadisplay.dll",     false, 7 },
         { IDR_DLL_RESHANDLER, "zumareshandler.dll",  false, 8 },
         { IDR_DLL_PRIORITY,   "zumapriority.dll",    false, 3 },
-        { IDR_DLL_BLENDS,     "zumablends.dll",      false, 131 },
-        { IDR_DLL_PATHATTR,   "zumapathattr.dll",    false, 9 },
-        { IDR_DLL_WEBPLOADER, "zumawebploader.dll",  true,  10 },
+        { IDR_DLL_BLENDS,      "zumablends.dll",      false, 131 },
+        { IDR_DLL_PATHATTR,    "zumapathattr.dll",    false, 9   },
+        { IDR_DLL_EXTRAOPTION, "zumaextraoption.dll", false, 135 },
+        { IDR_DLL_BLINDCOLOR,  "zumablindcolor.dll",  false, 136 },
+        { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
         { IDR_DLL_TRANSITION, "zumatransition.dll",  true,  133 },
@@ -197,6 +199,9 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
         { IDR_ASSET_HELPFRONT_MASK,  "_helpfront_dev.gif",      50 /* Dev help front */ },
         { IDR_ASSET_TUT_MOUSE,       "tut_mouse_m.jpg",         51 /* Dev help tut */ },
         { IDR_ASSET_OUTSCREEN,       "outscreen.jpg",           53 /* Outscreen */ },
+        { IDR_ASSET_BASYMBOL,        "_baSymbol.jpg",           137 /* Colorblind ball symbol alpha sheet */ },
+        { IDR_ASSET_BADOTSYMBOL,     "_baDotSymbol.jpg",        138 /* Colorblind frog dot symbol alpha sheet */ },
+        { IDR_ASSET_ZCLOGO,          "zumacompleluxelogo.png",  139 /* Credits logo banner */ },
     };
 
     char log_buf[256];
@@ -211,6 +216,18 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
                 logger(log_buf);
             }
         }
+    }
+
+    /* Clean up legacy non-underscore symbol filenames so PopCap alpha-image resolution uses _baSymbol/_baDotSymbol */
+    if (!comp_checked || comp_checked[137]) {
+        char legacy_sym[MAX_PATH];
+        snprintf(legacy_sym, sizeof(legacy_sym), "%s\\baSymbol.jpg", img_dir);
+        DeleteFileA(legacy_sym);
+    }
+    if (!comp_checked || comp_checked[138]) {
+        char legacy_dot[MAX_PATH];
+        snprintf(legacy_dot, sizeof(legacy_dot), "%s\\baDotSymbol.jpg", img_dir);
+        DeleteFileA(legacy_dot);
     }
 
     /* Also replicate tut_mouse_r_.jpg -> tut_mouse_m_.jpg if needed */
@@ -675,7 +692,7 @@ bool zc_resource_backup_fullgame_conflicts(const char *target_zuma_dir, bool all
         if (_stricmp(it->domain, "levels") == 0) {
             if (!it->sub_dir || !it->sub_dir[0]) {
                 backup_dir_conflicts(target_zuma_dir, rel_dir_bs, rel_dir_bs, it->stem, it->is_image, exact_fname);
-            } else if (_stricmp(it->sub_dir, "cached_thumbnails") == 0) {
+            } else if (_stricmp(it->sub_dir, "cached_thumbnails") == 0 || _stricmp(it->sub_dir, "perm_thumbnails") == 0) {
                 backup_dir_conflicts(target_zuma_dir, rel_dir_bs, rel_dir_bs, it->stem, it->is_image, exact_fname);
             } else {
                 bool seen = false;
@@ -811,7 +828,7 @@ bool zc_resource_restore_fullgame_domains(const char *target_zuma_dir, zc_log_fn
         rel_to_win_parent_dir(it->rel_path, rel_dir_bs, sizeof(rel_dir_bs), exact_fname, sizeof(exact_fname));
 
         if (_stricmp(it->domain, "levels") == 0 && it->sub_dir && it->sub_dir[0] &&
-            _stricmp(it->sub_dir, "cached_thumbnails") != 0) {
+            _stricmp(it->sub_dir, "cached_thumbnails") != 0 && _stricmp(it->sub_dir, "perm_thumbnails") != 0) {
             bool seen = false;
             for (size_t j = 0; j < cleaned_count; ++j) {
                 if (_stricmp(cleaned_levels[j], it->sub_dir) == 0) { seen = true; break; }
@@ -827,7 +844,7 @@ bool zc_resource_restore_fullgame_domains(const char *target_zuma_dir, zc_log_fn
                 }
             }
         } else if (it->is_image && (_stricmp(it->domain, "imagescustomres") == 0 ||
-                   (_stricmp(it->domain, "levels") == 0 && it->sub_dir && _stricmp(it->sub_dir, "cached_thumbnails") == 0))) {
+                   (_stricmp(it->domain, "levels") == 0 && it->sub_dir && (_stricmp(it->sub_dir, "cached_thumbnails") == 0 || _stricmp(it->sub_dir, "perm_thumbnails") == 0)))) {
             char dir_p[MAX_PATH];
             snprintf(dir_p, sizeof(dir_p), "%s\\%s", target_zuma_dir, rel_dir_bs);
             if (GetFileAttributesA(dir_p) != INVALID_FILE_ATTRIBUTES) {

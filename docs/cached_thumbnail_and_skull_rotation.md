@@ -6,15 +6,17 @@ This document provides a comprehensive technical reference for the cached map th
 
 ## 1. Background & Architecture Overview
 
-In Zuma Deluxe, levels display a 320×240 preview thumbnail in the Gauntlet level selection menu. These thumbnails are stored on disk in `levels/cached_thumbnails/<id>.png`. 
+In Zuma Deluxe, levels display a 320×240 preview thumbnail in the Gauntlet level selection menu. Vanilla `LevelMgr::GetLevelThumbnail` (`0x00439810`) checks `levels/cached_thumbnails/<id>` first and falls back to `levels/perm_thumbnails/<id>`.
+
+In **ZuCompleluxe**, `zumareshandler.dll` hooks `LevelMgr::GetLevelThumbnail` (`0x00439810`) via dynamic AOB scanning (`pThumbOrd - 0x20` -> `hk_GetLevelThumbnail`) to enforce the 3-tier lookup priority: **`levels/perm_thumbnails/` -> `levels/zupather_thumbnails/` -> `levels/cached_thumbnails/`** (before falling back to dynamic generation). Full-Game Edition ships all 16 pre-rendered `320x240` `.jpg` level thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg`, backed up per-file non-destructively in `bak/levels/perm_thumbnails/`.
 
 If a thumbnail does not exist when a level is registered or previewed, the engine dynamically invokes `Board::CreateCachedThumbnail` (`0x00418C40`), which calls `CreateCachedThumbnail` (`0x0040CBB0`).
 
 ### High-Level Thumbnail Pipeline
 1. **Canvas Construction**: An offscreen canvas `MemoryImage` (default 800×600 or custom 1200×675 in ZuCompleluxe) and corresponding `Graphics` context are instantiated.
 2. **Background Rendering**: The level's background image is loaded and blitted onto the canvas.
-3. **Hole Rendering**: The level's `HoleMgr` (`0x00407250`) renders skull holes at the terminus of all active curves.
-4. **Downscaling & File Export**: The canvas is stretched down to 320×240 via `Graphics::DrawImageStretch` (`0x0044D5F0`) and saved to PNG format via `WritePNGImage` (`0x00499660`).
+3. **Sprite, Cutout & Hole Rendering (`pri=0..9`)**: `hk_cached_thumbnail_scale` iterates priorities `0..4` (or `0..9` when `zumapriority.dll` is present, cleanly excluding `pri>=10` overlays and blend modes) via `DrawThumbSpritesAtPriority()`, drawing all `<Sprite>` and `<Cutout>` layers interleaved with rotated `HoleMgr` skulls (`HoleMgr::DrawHole`).
+4. **Downscaling & File Export**: The canvas is cropped to 4:3 and stretched down to 320×240 via `Graphics::DrawImageStretch` (`0x0044D5F0`) and saved to PNG format via `WritePNGImage` (`0x00499660`).
 
 ---
 
@@ -130,10 +132,19 @@ To solve this completely across both thumbnails and gameplay, `zumareshandler.dl
   - `img` is located at `[ebp - 0x100]`. Caller EBP is obtained via `caller_ebp = (char *)img + 0x100`.
   - `level` (`HoleMgr`) is at `[caller_ebp + 8]`.
   - `gCanvas` is at `[caller_ebp - 0x1B0]`.
-- **Hole Rendering**:
-  Iterates `i = 0 .. num_holes - 1` and calls `HoleMgr::DrawHole(level, gCanvas, i)`. With Patch A active, both the sun disc and closed skull cover are drawn rotated to the exact curve tangent angle before downscaling.
+- **Priority-Ordered Sprite, Cutout & Skull Rendering (`pri=0..9`)**:
+  Walks priority `0..4` natively (and `5..9` via `zumapriority.dll::ZPR_GetList` when loaded), calling `DrawThumbSpritesAtPriority()` for `<Sprite>` / `<Cutout>` layers and `HoleMgr::DrawHole(level, gCanvas, i)` interleaved by `ZEP_CheckHolePriority` (drawing any remaining higher-priority holes afterward). `pri >= 10` overlays and blend modes (`zumablends.dll`) are intentionally omitted so thumbnails showcase crisp geometry and bridges without dark overlay tinting.
 - **Aspect-Fill Blit**:
   Crops the source widescreen canvas (1200×675, 16:9) to standard 4:3 before downscaling to 320×240, eliminating horizontal stretching and distortion.
+
+### Patch C: `LevelMgr::GetLevelThumbnail` 3-Tier Lookup Hook (`9w2` -> `hk_GetLevelThumbnail`)
+- **Hook Site**: Dynamic AOB `56 8D 45 D8 68 ?? ?? ?? ?? 50 E8` (`pThumbOrd - 0x20` = `0x00439810`, entry prologue `55 8B EC 6A FF`) inside `LevelMgr::GetLevelThumbnail`.
+- **Effect**: Redirects `LevelMgr::GetLevelThumbnail` to `hk_GetLevelThumbnail`, which constructs paths via Zuma's native `std::operator+`, invokes `SexyAppBase::GetImage`, and frees heap strings with Zuma's CRT `operator delete` in exact 3-tier order:
+  1. `levels/perm_thumbnails/<id>` (highest priority: permanent/bundled official art)
+  2. `levels/zupather_thumbnails/<id>` (ZuPather-exported custom map `320x240` `.jpg` thumbnails)
+  3. `levels/cached_thumbnails/<id>` (runtime-cached fallback PNGs)
+  If none exists, returns `NULL` so the engine falls back to `Board::CreateCachedThumbnail`.
+- **Full-Game Backup & Restore (`zc_resource.c`)**: Pre-rendered thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg` are backed up per-file before deployment into `bak/levels/perm_thumbnails/` (preserving untouched vanilla files like `coaster.jpg` and `serpents.jpg`), and restored cleanly on `--restore`.
 
 ---
 

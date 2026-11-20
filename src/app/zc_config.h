@@ -55,16 +55,26 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark);
 void zc_config_get_file_path(bool is_lite, char *out_path, size_t sz);
 void load_zc_config(bool is_lite);
 void save_zc_config(bool is_lite);
+void zc_config_pull_sidecars_from_dir(const char *zuma_dir);
+void zc_config_push_sidecars_to_dir(const char *zuma_dir, const bool *comp_checked);
 void apply_zc_theme_preference(HWND hwnd, zc_theme_pref_t pref);
 void toggle_zc_theme(HWND hwnd);
 
 #ifndef ZC_BUILD_LITE
-/* GitHub Session Storage (Windows Credential Manager) */
+/* GitHub & GitLab Session Storage (Windows Credential Manager) */
 bool zc_config_has_github_session(void);
 bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
 bool zc_config_set_github_session(const char *username, const char *token);
 void zc_config_clear_github_session(void);
 bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz);
+
+bool zc_config_has_gitlab_session(void);
+bool zc_config_get_gitlab_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
+bool zc_config_set_gitlab_session(const char *username, const char *token);
+void zc_config_clear_gitlab_session(void);
+bool zc_config_get_gitlab_oauth_client_id(char *out_cid, size_t cid_sz);
+bool zc_config_get_gitlab_refresh_token(char *out_rtok, size_t rtok_sz);
+bool zc_config_set_gitlab_refresh_token(const char *username, const char *refresh_token);
 #endif
 
 /* Patch Preset Management */

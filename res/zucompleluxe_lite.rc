@@ -8,7 +8,7 @@
 105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
 106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"
 
-/* 9 Lite Sidecar DLL Modules (zlib-compressed .zdll containers) */
+/* 11 Lite Sidecar DLL Modules (zlib-compressed .zdll containers) */
 2001 RCDATA ".build/packed_lite_modules/zumadllchecker.zdll"
 2006 RCDATA ".build/packed_lite_modules/zumacustommap.zdll"
 2007 RCDATA ".build/packed_lite_modules/zumacplxcredit.zdll"
@@ -18,6 +18,8 @@
 2011 RCDATA ".build/packed_lite_modules/zumapriority.zdll"
 2012 RCDATA ".build/packed_lite_modules/zumapathattr.zdll"
 2014 RCDATA ".build/packed_lite_modules/zumablends.zdll"
+2016 RCDATA ".build/packed_lite_modules/zumaextraoption.zdll"
+2017 RCDATA ".build/packed_lite_modules/zumablindcolor.zdll"
 
 2100 RCDATA "assets/patch-only/properties/layout.xml"
 
@@ -30,6 +32,9 @@
 2211 RCDATA "assets/patch-only/media/_helpfront_dev.gif"
 2212 RCDATA "assets/patch-only/media/tut_mouse_m.jpg"
 2213 RCDATA "assets/patch-only/media/outscreen.jpg"
+2216 RCDATA "assets/patch-only/images/_baSymbol.jpg"
+2217 RCDATA "assets/patch-only/images/_baDotSymbol.jpg"
+2218 RCDATA "assets/patch-only/images/zumacompleluxelogo.png"
 
 /* 22 Menubar Reconstruction Tiles */
 2260 RCDATA "assets/patch-only/media/menubar_bridge_a.png"

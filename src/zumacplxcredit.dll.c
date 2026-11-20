@@ -9,18 +9,19 @@
  * zumacplxcredit.dll - Exclusive Developer Credits & Interactive Link Sidecar for Zuma Deluxe v1.0.0.1
  *
  * Implements:
- * - Extended Credits table (46 entries total) terminating with:
+ * - Extended Credits table (68 entries total) terminating with:
  *     38: "ZuCompleluxe Project" (scaled Native Alien font, 66.67% scale)
- *     39: "Developer" (FONT_HEADER / NativeAlienExtended18)
- *     40: "Rizky Bayuu \"Lamp?x\"" (FONT_NAME / NativeAlienExtended16)
- *     41: "6 Extra Spheres Mod" (FONT_HEADER / NativeAlienExtended18)
- *     42: "Jacob \"JCB Game Studios\"" (FONT_NAME / NativeAlienExtended16)
- *     43: "Art Designer" (FONT_HEADER / NativeAlienExtended18)
- *     44: "RizyDr \"OrbSlingers\"" (FONT_NAME / NativeAlienExtended16)
- *     45: Interactive "GitHub" dialog button (IMAGE_DIALOG_BUTTON, 120x48)
- * - Interactive Button: normal (cel 0), hover with IDC_HAND cursor (cel 1), pressed (cel 2)
- * - Click handler: opens https://github.com/rizkybayuu/ZuCompleluxe (Full)
- *                  or https://github.com/rizkybayuu/ZuCompleluxe-lite (Lite) via ShellExecuteA
+ *     39: images/zumacompleluxelogo.png (centered logo banner)
+ *     40..46: Project Lead / Software Developer / Reverse Engineer / Concept Designer /
+ *             Level Designer / 3D Artist -> Rizky Bayuu "Lamp?x"
+ *     47..49: 2D Concept Artist / UI Art Designer -> RizyDr "OrbSlingers/MUZ"
+ *     50..52: Sphere Set Designer / Colorblind Symbol Designer -> JCB Game Studios
+ *     53..55: Sphere Set Tutorial Author -> exavity + interactive "Tutorial" button (Google Docs)
+ *     56..62: Beta Testers (ordered by testing contribution: Alex Zuma, JCB Game Studios,
+ *             Scavanger "Hostile", RizyDr "OrbSlingers/MUZ", Baldi145, Aizad Md Saleh)
+ *     63..66: Special Thanks To (Teal "Blitz", IMCurseDC, Nash)
+ *     67: Interactive "GitHub" + "GitLab" side-by-side dialog buttons (IMAGE_DIALOG_BUTTON, 120x48)
+ * - Interactive Buttons: normal (cel 0), hover with IDC_HAND cursor (cel 1), pressed (cel 2)
  * - Dynamic symbol resolution via .zdata configuration (zero hardcoded addresses)
  */
 
@@ -29,10 +30,18 @@
 #ifdef ZUCOMPLELUXE_LITE
 #define ZCC_GITHUB_URL  "https://github.com/rizkybayuu/ZuCompleluxe-lite"
 #define ZCC_GITHUB_DESC "ZuCompleluxe Lite GitHub repository"
+#define ZCC_GITLAB_URL  "https://gitlab.com/rizkybayuu/ZuCompleluxe-lite"
+#define ZCC_GITLAB_DESC "ZuCompleluxe Lite GitLab repository"
 #else
 #define ZCC_GITHUB_URL  "https://github.com/rizkybayuu/ZuCompleluxe"
 #define ZCC_GITHUB_DESC "ZuCompleluxe GitHub repository"
+#define ZCC_GITLAB_URL  "https://gitlab.com/zucompleluxe-beta-tester/ZuCompleluxe"
+#define ZCC_GITLAB_DESC "ZuCompleluxe GitLab repository"
 #endif
+
+#define ZCC_EXAVITY_DOC_URL  "https://docs.google.com/document/d/1r_KdqZQQsUdAmtNl4gLhT8th3Cg8yfGYHp8cUhTfJVI/"
+#define ZCC_EXAVITY_DOC_DESC "exavity Sphere Set Tutorial Document"
+#define ZCC_LOGO_SENTINEL    "__ZCC_LOGO__"
 
 /* Logging to zumatest.log if present in current working directory */
 static void logf_(const char *fmt, ...)
@@ -111,6 +120,7 @@ typedef struct {
 
 typedef void (__thiscall *DrawImageRectFn)(void *g, void *img, int x, int y, const void *srcRect);
 typedef void (__thiscall *DrawImageFn)(void *g, void *img, const void *destRect, const void *srcRect);
+typedef void *(__thiscall *SexyGetImgFn)(void *app, void *msvc_str);
 typedef HINSTANCE (WINAPI *ShellExecuteAFn)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT);
 
 static DrawImageRectFn g_fn_draw_image_rect  = NULL;
@@ -236,12 +246,33 @@ typedef struct {
     int spacing;       /* +0x08 */
 } ZccCreditEntry;
 
-#define ZCC_CREDITS_TOTAL 46
+#define ZCC_CREDITS_TOTAL 68
 static ZccCreditEntry g_extended_credits[ZCC_CREDITS_TOTAL];
 static int g_credits_inited = 0;
-static void *g_credits_screen = NULL;
-static RECT g_btn_rect = { 0, 0, 0, 0 };
-static int g_btn_visible = 0;
+
+typedef struct {
+    const char *label;
+    const char *url;
+    const char *desc;
+    RECT        rect;
+    int         visible;
+    int         is_down;
+    int         is_over;
+    int         was_foreground;
+    int         ignore_click_until_up;
+    int         prev_lbutton;
+    DWORD       last_open_time;
+    DWORD       last_seen_tick;
+} ZccLinkButton;
+
+#define ZCC_BTN_COUNT 3
+static ZccLinkButton g_link_buttons[ZCC_BTN_COUNT] = {
+    { "Tutorial", ZCC_EXAVITY_DOC_URL, ZCC_EXAVITY_DOC_DESC, {0,0,0,0}, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { "GitHub",   ZCC_GITHUB_URL,      ZCC_GITHUB_DESC,      {0,0,0,0}, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { "GitLab",   ZCC_GITLAB_URL,      ZCC_GITLAB_DESC,      {0,0,0,0}, 0, 0, 0, 0, 0, 0, 0, 0 }
+};
+static const char s_pair_suppressed_str[] = "";
+static int s_any_btn_was_over = 0;
 
 /* Glyph table for 66.67% scaled NativeAlien font: "ZuCompleluxe Project" */
 typedef struct {
@@ -365,8 +396,85 @@ static int draw_scaled_zucompleluxe_project_(void *creditsScreen, void *g, int l
     return 1;
 }
 
-static void open_github_url_(void)
+static void *load_zcc_logo_image_(void)
 {
+    static void *s_logo_img = NULL;
+    static DWORD s_last_probe = 0;
+    static int s_probed = 0;
+
+    if (s_logo_img) {
+        if (!IsBadReadPtr(s_logo_img, 0x20)) return s_logo_img;
+        s_logo_img = NULL;
+    }
+
+    DWORD now = GetTickCount();
+    if (s_probed && (now - s_last_probe) < 1000u) return NULL;
+    s_probed = 1;
+    s_last_probe = now;
+
+    void **p_app = zhu_get_app_ptr(logf_);
+    void *fn = zhu_get_sexy_get_image(logf_);
+    if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app || !fn) return NULL;
+
+    ZHU_MsvcString ms;
+    zhu_init_temp_msvc_string(&ms, "images/zumacompleluxelogo");
+    void *img = ((SexyGetImgFn)(uintptr_t)fn)(*p_app, &ms);
+    if (img && !IsBadReadPtr(img, 0x30)) {
+        *((uint8_t *)img + 0x2D) = 1; /* mHasTrans */
+        *((uint8_t *)img + 0x2E) = 1; /* mHasAlpha */
+        s_logo_img = img;
+        logf_("Loaded images/zumacompleluxelogo -> %p (%dx%d)",
+              img, *(const int *)((const uint8_t *)img + 4), *(const int *)((const uint8_t *)img + 8));
+    }
+    return s_logo_img;
+}
+
+static void draw_zcc_logo_(void *g, int lineY)
+{
+    void *img = load_zcc_logo_image_();
+    if (!g || !img || IsBadReadPtr(img, 0x20)) {
+        g_extended_credits[39].spacing = -33;
+        return;
+    }
+
+    int imgW = *(const int *)((const uint8_t *)img + 4);
+    int imgH = *(const int *)((const uint8_t *)img + 8);
+    if (imgW <= 0 || imgH <= 0 || imgW > 4096 || imgH > 4096) {
+        g_extended_credits[39].spacing = -33;
+        return;
+    }
+
+    int cx = get_credits_center_x_();
+    int drawW = imgW;
+    int drawH = imgH;
+
+    if (drawW <= 460 && drawH <= 200 && g_fn_draw_image_rect) {
+        struct { int x, y, w, h; } srcRect = { 0, 0, imgW, imgH };
+        g_fn_draw_image_rect(g, img, cx - drawW / 2, lineY, &srcRect);
+    } else if (g_fn_draw_image) {
+        if (drawW > 420) {
+            drawH = (drawH * 420) / drawW;
+            drawW = 420;
+        }
+        if (drawH > 190) {
+            drawW = (drawW * 190) / drawH;
+            drawH = 190;
+        }
+        struct { int x, y, w, h; } srcRect  = { 0, 0, imgW, imgH };
+        struct { int x, y, w, h; } destRect = { cx - drawW / 2, lineY, drawW, drawH };
+        g_fn_draw_image(g, img, &destRect, &srcRect);
+    } else {
+        g_extended_credits[39].spacing = -33;
+        return;
+    }
+
+    /* Entry 39 uses FONT_HEADER (height 33); adjust spacing so Role 40 begins 20px below logo bottom. */
+    g_extended_credits[39].spacing = drawH - 33 + 20;
+}
+
+static void open_link_url_(const char *url, const char *desc)
+{
+    if (!url || !url[0]) return;
     HWND hwnd = NULL;
     if (g_p_zuma_app && *g_p_zuma_app) {
         hwnd = *(HWND *)((uint8_t *)(*g_p_zuma_app) + 0x2fc);
@@ -380,8 +488,8 @@ static void open_github_url_(void)
         }
     }
     if (g_fn_shellexecute) {
-        logf_("Opening " ZCC_GITHUB_DESC " in default browser...");
-        g_fn_shellexecute(hwnd, "open", ZCC_GITHUB_URL, NULL, NULL, SW_SHOWNORMAL);
+        logf_("Opening %s in default browser...", desc ? desc : url);
+        g_fn_shellexecute(hwnd, "open", url, NULL, NULL, SW_SHOWNORMAL);
         /* Keep game window intact (do not minimize), matching PopCap More Games button behavior */
     } else {
         logf_("Error: Failed to resolve ShellExecuteA from shell32.dll");
@@ -401,45 +509,56 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
             g_extended_credits[37].spacing = 40;
         }
 
-        /* Entry 38: Title "ZuCompleluxe Project" -> scaled NativeAlien (FONT_HUGE) */
-        g_extended_credits[38].font = (g_p_font_title && *g_p_font_title) ? *g_p_font_title : NULL;
-        g_extended_credits[38].text = "ZuCompleluxe Project";
-        g_extended_credits[38].spacing = 15;
+        void *f_title  = (g_p_font_title  && *g_p_font_title)  ? *g_p_font_title  : NULL;
+        void *f_header = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
+        void *f_name   = (g_p_font_name   && *g_p_font_name)   ? *g_p_font_name   : NULL;
+        void *f_dialog = (g_p_font_dialog && *g_p_font_dialog) ? *g_p_font_dialog : NULL;
 
-        /* Entry 39: Role "Developer" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
-        g_extended_credits[39].font = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
-        g_extended_credits[39].text = "Developer";
-        g_extended_credits[39].spacing = 0;
+        /* 38..39: Title & Centered Logo */
+        g_extended_credits[38] = (ZccCreditEntry){ f_title,  "ZuCompleluxe Project",      -20 };
+        g_extended_credits[39] = (ZccCreditEntry){ f_header, ZCC_LOGO_SENTINEL,            166 };
 
-        /* Entry 40: Name "Rizky Bayuu \"Lamp?x\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
-        g_extended_credits[40].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
-        g_extended_credits[40].text = "Rizky Bayuu \"Lamp?x\"";
-        g_extended_credits[40].spacing = 25;
+        /* 40..46: Lead / Engineering / Design / Level / 3D Artist */
+        g_extended_credits[40] = (ZccCreditEntry){ f_header, "Project Lead",                -4 };
+        g_extended_credits[41] = (ZccCreditEntry){ f_header, "Software Developer",          -4 };
+        g_extended_credits[42] = (ZccCreditEntry){ f_header, "Reverse Engineer",            -4 };
+        g_extended_credits[43] = (ZccCreditEntry){ f_header, "Concept Designer",            -4 };
+        g_extended_credits[44] = (ZccCreditEntry){ f_header, "Level Designer",              -4 };
+        g_extended_credits[45] = (ZccCreditEntry){ f_header, "3D Artist",                    2 };
+        g_extended_credits[46] = (ZccCreditEntry){ f_name,   "Rizky Bayuu \"Lamp?x\"",      28 };
 
-        /* Entry 41: Role "6 Extra Spheres Mod" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
-        g_extended_credits[41].font = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
-        g_extended_credits[41].text = "6 Extra Spheres Mod";
-        g_extended_credits[41].spacing = 0;
+        /* 47..49: 2D Concept & UI Art */
+        g_extended_credits[47] = (ZccCreditEntry){ f_header, "2D Concept Artist",           -4 };
+        g_extended_credits[48] = (ZccCreditEntry){ f_header, "UI Art Designer",              2 };
+        g_extended_credits[49] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",  28 };
 
-        /* Entry 42: Name "Jacob \"JCB Game Studios\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
-        g_extended_credits[42].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
-        g_extended_credits[42].text = "Jacob \"JCB Game Studios\"";
-        g_extended_credits[42].spacing = 25;
+        /* 50..52: Sphere Set & Colorblind Symbol Design */
+        g_extended_credits[50] = (ZccCreditEntry){ f_header, "Sphere Set Designer",         -4 };
+        g_extended_credits[51] = (ZccCreditEntry){ f_header, "Colorblind Symbol Designer",   2 };
+        g_extended_credits[52] = (ZccCreditEntry){ f_name,   "JCB Game Studios",            28 };
 
-        /* Entry 43: Role "Art Designer" -> NativeAlienExtended18 (FONT_HEADER / TITLE) */
-        g_extended_credits[43].font = (g_p_font_header && *g_p_font_header) ? *g_p_font_header : NULL;
-        g_extended_credits[43].text = "Art Designer";
-        g_extended_credits[43].spacing = 0;
+        /* 53..55: Sphere Set Tutorial Author & Interactive Button */
+        g_extended_credits[53] = (ZccCreditEntry){ f_header, "Sphere Set Tutorial Author",   2 };
+        g_extended_credits[54] = (ZccCreditEntry){ f_name,   "exavity",                     16 };
+        g_extended_credits[55] = (ZccCreditEntry){ f_dialog, "Tutorial",                    42 };
 
-        /* Entry 44: Name "RizyDr \"OrbSlingers\"" -> NativeAlienExtended16 (FONT_NAME / BROWNTITLE) */
-        g_extended_credits[44].font = (g_p_font_name && *g_p_font_name) ? *g_p_font_name : NULL;
-        g_extended_credits[44].text = "RizyDr \"OrbSlingers\"";
-        g_extended_credits[44].spacing = 35;
+        /* 56..62: Beta Testers (ordered by testing contribution) */
+        g_extended_credits[56] = (ZccCreditEntry){ f_header, "Beta Testers",                 2 };
+        g_extended_credits[57] = (ZccCreditEntry){ f_name,   "Alex Zuma",                    0 };
+        g_extended_credits[58] = (ZccCreditEntry){ f_name,   "JCB Game Studios",             0 };
+        g_extended_credits[59] = (ZccCreditEntry){ f_name,   "Scavanger \"Hostile\"",        0 };
+        g_extended_credits[60] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",   0 };
+        g_extended_credits[61] = (ZccCreditEntry){ f_name,   "Baldi145",                     0 };
+        g_extended_credits[62] = (ZccCreditEntry){ f_name,   "Aizad Md Saleh",              28 };
 
-        /* Entry 45: GitHub Button -> FONT_DIALOG (style like "Whatever" button) */
-        g_extended_credits[45].font = (g_p_font_dialog && *g_p_font_dialog) ? *g_p_font_dialog : NULL;
-        g_extended_credits[45].text = "GitHub";
-        g_extended_credits[45].spacing = 60;
+        /* 63..66: Special Thanks To */
+        g_extended_credits[63] = (ZccCreditEntry){ f_header, "Special Thanks To",            2 };
+        g_extended_credits[64] = (ZccCreditEntry){ f_name,   "Teal \"Blitz\"",               0 };
+        g_extended_credits[65] = (ZccCreditEntry){ f_name,   "IMCurseDC",                    0 };
+        g_extended_credits[66] = (ZccCreditEntry){ f_name,   "Nash",                        35 };
+
+        /* 67: GitHub Repository Button */
+        g_extended_credits[67] = (ZccCreditEntry){ f_dialog, "GitHub",                      60 };
 
         g_credits_inited = 1;
         logf_("Extended credits table initialized (total entries: %d)", ZCC_CREDITS_TOTAL);
@@ -452,181 +571,301 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
     return (void *)(&g_extended_credits[0].text);
 }
 
-static int g_btn_is_down = 0;
+static void update_credits_button_cursor_(DWORD now)
+{
+    if (!g_p_zuma_app || !*g_p_zuma_app) return;
+    int any_over = 0;
+    for (int i = 0; i < ZCC_BTN_COUNT; i++) {
+        if (g_link_buttons[i].visible && g_link_buttons[i].is_over &&
+            (now - g_link_buttons[i].last_seen_tick) < 120u) {
+            any_over = 1;
+            break;
+        }
+    }
+    typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
+    if (any_over) {
+        ((fSetCursor)0x465180)(*g_p_zuma_app, 1);
+        s_any_btn_was_over = 1;
+    } else if (s_any_btn_was_over) {
+        ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
+        s_any_btn_was_over = 0;
+    }
+}
+
+static void get_dialog_button_metrics_(int *out_cel_w, int *out_cel_h, int *out_vis_min_x, int *out_vis_max_x, int *out_vis_cx)
+{
+    static void *s_cached_img = NULL;
+    static int   s_cel_w      = 120;
+    static int   s_cel_h      = 48;
+    static int   s_vis_min_x  = 11;
+    static int   s_vis_max_x  = 117;
+    static int   s_vis_cx     = 64;
+
+    void *img = (g_p_img_dialog_button && *g_p_img_dialog_button) ? *g_p_img_dialog_button : NULL;
+    if (img && img != s_cached_img && !IsBadReadPtr(img, 0x20)) {
+        int imgW = *(const int *)((const uint8_t *)img + 4);
+        int imgH = *(const int *)((const uint8_t *)img + 8);
+        int celW = (imgW >= 300) ? (imgW / 3) : 120;
+        int celH = (imgH > 0 && imgH <= 512) ? imgH : 48;
+
+        /* Fallback matches vanilla dialogbutton.jpg opaque frame [11..117] (visual center 64 inside 120px cel). */
+        int minX = (11 * celW + 60) / 120;
+        int maxX = (117 * celW + 60) / 120;
+        int cx   = (64 * celW + 60) / 120;
+
+        uint32_t *bits = zhu_img_get_bits(img);
+        if (bits && imgW >= celW && celH > 0 && !IsBadReadPtr(bits, (size_t)imgW * (size_t)celH * 4u)) {
+            int scanMin = celW;
+            int scanMax = -1;
+            for (int y = 0; y < celH; y++) {
+                const uint32_t *row = bits + (size_t)y * (size_t)imgW;
+                for (int x = 0; x < celW; x++) {
+                    if ((row[x] >> 24) >= 128u) {
+                        if (x < scanMin) scanMin = x;
+                        if (x > scanMax) scanMax = x;
+                    }
+                }
+            }
+            if (scanMin <= scanMax) {
+                minX = scanMin;
+                maxX = scanMax;
+                cx   = (scanMin + scanMax) / 2;
+                s_cached_img = img;
+                logf_("Measured IMAGE_DIALOG_BUTTON cel=%dx%d visibleX=[%d..%d] center=%d",
+                      celW, celH, minX, maxX, cx);
+            }
+        }
+        s_cel_w     = celW;
+        s_cel_h     = celH;
+        s_vis_min_x = minX;
+        s_vis_max_x = maxX;
+        s_vis_cx    = cx;
+    }
+
+    if (out_cel_w)     *out_cel_w     = s_cel_w;
+    if (out_cel_h)     *out_cel_h     = s_cel_h;
+    if (out_vis_min_x) *out_vis_min_x = s_vis_min_x;
+    if (out_vis_max_x) *out_vis_max_x = s_vis_max_x;
+    if (out_vis_cx)    *out_vis_cx    = s_vis_cx;
+}
+
+static void update_and_draw_single_button_(ZccLinkButton *btn, void *g, int btnX, int btnY, int btnW, int btnH, int visMinX, int visMaxX, int screenH)
+{
+    if (!btn) return;
+
+    btn->rect.left   = btnX + visMinX;
+    btn->rect.top    = btnY;
+    btn->rect.right  = btnX + visMaxX + 1;
+    btn->rect.bottom = btnY + btnH;
+    btn->visible     = (btnY + btnH > 0 && btnY < screenH);
+    btn->last_seen_tick = GetTickCount();
+
+    int cel = 0; /* 0 = Normal, 1 = Hover, 2 = Pressed */
+    DWORD now = btn->last_seen_tick;
+
+    if (btn->visible) {
+        HWND hwnd = NULL;
+        if (g_p_zuma_app && *g_p_zuma_app) {
+            hwnd = *(HWND *)((uint8_t *)(*g_p_zuma_app) + 0x2fc);
+        }
+        if (!hwnd) hwnd = GetActiveWindow();
+
+        void *app = (g_p_zuma_app && *g_p_zuma_app) ? *g_p_zuma_app : NULL;
+        void *wm = app ? *(void **)((uint8_t *)app + 0x2dc) : NULL;
+        int mx = -1, my = -1;
+        if (wm) {
+            mx = *(int *)((uint8_t *)wm + 0x54);
+            my = *(int *)((uint8_t *)wm + 0x58);
+        } else if (hwnd) {
+            POINT pt;
+            if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
+                mx = pt.x;
+                my = pt.y;
+                HMODULE hMod = GetModuleHandleA("zumadisplay.dll");
+                if (!hMod) hMod = GetModuleHandleA("zumareshandler.dll");
+                if (hMod) {
+                    typedef void (__cdecl *fn_S2G)(int, int, int *, int *);
+                    fn_S2G pfn = (fn_S2G)GetProcAddress(hMod, "ZRH_ScreenToGameCoords");
+                    if (pfn) pfn(mx, my, &mx, &my);
+                }
+            }
+        }
+
+        int is_foreground = (hwnd && GetForegroundWindow() == hwnd);
+        if (!btn->was_foreground && is_foreground) {
+            btn->ignore_click_until_up = 1;
+            btn->is_down = 0;
+        }
+        btn->was_foreground = is_foreground;
+
+        int is_lbutton_phys = (is_foreground && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
+        if (!is_lbutton_phys) {
+            btn->ignore_click_until_up = 0;
+        }
+        int is_lbutton_down = (is_lbutton_phys && !btn->ignore_click_until_up);
+        int lbutton_just_down = (is_lbutton_down && !btn->prev_lbutton);
+        int lbutton_just_up   = (!is_lbutton_down && btn->prev_lbutton);
+        btn->prev_lbutton = is_lbutton_down;
+
+        int is_over = (mx >= btn->rect.left && mx < btn->rect.right &&
+                       my >= btn->rect.top  && my < btn->rect.bottom);
+        btn->is_over = is_over;
+
+        if (lbutton_just_down && is_over) {
+            btn->is_down = 1;
+        }
+
+        if (btn->is_down) {
+            if (is_lbutton_down) {
+                cel = is_over ? 2 : 0;
+            } else {
+                btn->is_down = 0;
+                if (is_over && lbutton_just_up) {
+                    if (now - btn->last_open_time > 1500) {
+                        btn->last_open_time = now;
+                        btn->ignore_click_until_up = 1;
+                        open_link_url_(btn->url, btn->desc);
+                    }
+                }
+                cel = is_over ? 1 : 0;
+            }
+        } else {
+            cel = is_over ? 1 : 0;
+        }
+    } else {
+        btn->is_down = 0;
+        btn->is_over = 0;
+    }
+
+    if (g_fn_draw_image_rect && g_p_img_dialog_button && *g_p_img_dialog_button) {
+        void *img = *g_p_img_dialog_button;
+        struct { int x, y, w, h; } srcRect;
+        srcRect.x = cel * btnW;
+        srcRect.y = 0;
+        srcRect.w = btnW;
+        srcRect.h = btnH;
+        g_fn_draw_image_rect(g, img, btnX, btnY, &srcRect);
+    }
+}
+
+static void draw_credit_button_label_(void *g, void *font, const char *label, int center_x, int lineY)
+{
+    if (!g || !font || !label || IsBadReadPtr(font, 0x30)) return;
+    void **fvt = *(void ***)font;
+    if (!fvt || IsBadReadPtr(fvt, 0x30)) return;
+
+    typedef int  (__thiscall *FontAscentFn)(void *f);
+    typedef int  (__thiscall *FontWidthFn)(void *f, const ZHU_MsvcString *s);
+    typedef void (__thiscall *FontDrawStrFn)(void *f, void *gfx, int x, int y, const ZHU_MsvcString *s, const void *color, const void *clip);
+
+    FontAscentFn  fn_ascent = (FontAscentFn)fvt[1];
+    FontWidthFn   fn_width  = (FontWidthFn)fvt[7];
+    FontDrawStrFn fn_draw   = (FontDrawStrFn)fvt[10];
+    if (!fn_ascent || !fn_width || !fn_draw) return;
+
+    ZHU_MsvcString ms;
+    zhu_init_temp_msvc_string(&ms, label);
+    int ascent = fn_ascent(font);
+    int w = fn_width(font, &ms);
+    fn_draw(font, g, center_x - w / 2, lineY + ascent, &ms, (const uint8_t *)g + 0x20, (const uint8_t *)g + 0x10);
+}
+
+static void handle_link_button_(ZccLinkButton *btn, void *creditsScreen, void *g, int lineY)
+{
+    (void)creditsScreen;
+    if (!btn) return;
+
+    int screenH = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x60) : 480;
+    if (screenH <= 0) screenH = 480;
+
+    int btnW = 120, btnH = 48, visMinX = 11, visMaxX = 117, visCx = 64;
+    get_dialog_button_metrics_(&btnW, &btnH, &visMinX, &visMaxX, &visCx);
+
+    int cx = get_credits_center_x_();
+    int btnX = cx - visCx;
+    int btnY = lineY - 11;
+
+    update_and_draw_single_button_(btn, g, btnX, btnY, btnW, btnH, visMinX, visMaxX, screenH);
+    update_credits_button_cursor_(GetTickCount());
+}
+
+static void handle_repo_pair_buttons_(void *g, void *font, int lineY)
+{
+    int screenH = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x60) : 480;
+    if (screenH <= 0) screenH = 480;
+
+    int btnW = 120, btnH = 48, visMinX = 11, visMaxX = 117, visCx = 64;
+    get_dialog_button_metrics_(&btnW, &btnH, &visMinX, &visMaxX, &visCx);
+
+    int visW = visMaxX - visMinX + 1;
+    if (visW <= 0) visW = 107;
+    int gap = 16;
+    int pairW = visW * 2 + gap;
+    int cx = get_credits_center_x_();
+    int leftVisX = cx - pairW / 2;
+    int rightVisX = leftVisX + visW + gap;
+    int btnY = lineY - 11;
+
+    update_and_draw_single_button_(&g_link_buttons[1], g, leftVisX - visMinX, btnY, btnW, btnH, visMinX, visMaxX, screenH);
+    update_and_draw_single_button_(&g_link_buttons[2], g, rightVisX - visMinX, btnY, btnW, btnH, visMinX, visMaxX, screenH);
+    update_credits_button_cursor_(GetTickCount());
+
+    void *dlg_font = font ? font : ((g_p_font_dialog && *g_p_font_dialog) ? *g_p_font_dialog : NULL);
+    draw_credit_button_label_(g, dlg_font, "GitHub", leftVisX + visW / 2, lineY);
+    draw_credit_button_label_(g, dlg_font, "GitLab", rightVisX + visW / 2, lineY);
+}
 
 EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *font, const char *text, int lineY)
 {
-    (void)font;
     if (!text) return;
 
     if (strcmp(text, "ZuCompleluxe Project") == 0) {
         if (draw_scaled_zucompleluxe_project_(creditsScreen, g, lineY)) {
-            /* Suppress Zuma's default unscaled DrawString for this entry */
             g_extended_credits[38].text = "";
         }
-    } else {
-        /* Restore entry 38 text so it is ready for subsequent frames */
-        if (g_extended_credits[38].text[0] == '\0') {
-            g_extended_credits[38].text = "ZuCompleluxe Project";
-        }
+    } else if (g_extended_credits[38].text[0] == '\0') {
+        g_extended_credits[38].text = "ZuCompleluxe Project";
     }
 
-    if (strcmp(text, "GitHub") == 0) {
-        g_credits_screen = creditsScreen;
+    if (strcmp(text, ZCC_LOGO_SENTINEL) == 0) {
+        draw_zcc_logo_(g, lineY);
+        g_extended_credits[39].text = "";
+    } else if (g_extended_credits[39].text[0] == '\0') {
+        g_extended_credits[39].text = ZCC_LOGO_SENTINEL;
+    }
 
-        int screenH = (g_p_zuma_app && *g_p_zuma_app) ? *(int *)((uint8_t *)(*g_p_zuma_app) + 0x60) : 480;
-        if (screenH <= 0) screenH = 480;
+    if (text == s_pair_suppressed_str || strcmp(text, "GitHub") == 0) {
+        handle_repo_pair_buttons_(g, font, lineY);
+        g_extended_credits[67].text = s_pair_suppressed_str;
+        return;
+    } else if (g_extended_credits[67].text == s_pair_suppressed_str) {
+        g_extended_credits[67].text = "GitHub";
+    }
 
-        int btnW = 120;
-        int btnH = 48;
-        int cx = get_credits_center_x_();
-        int btnX = cx - 60;
-        int btnY = lineY - 11;
-
-        /* Hitbox in root window client coordinates (CreditsScreen has xo=0, yo=0 fullscreen) */
-        g_btn_rect.left = btnX;
-        g_btn_rect.top = btnY;
-        g_btn_rect.right = btnX + btnW;
-        g_btn_rect.bottom = btnY + btnH;
-        g_btn_visible = (btnY + btnH > 0 && btnY < screenH);
-
-        int cel = 0; /* 0 = Normal, 1 = Hover, 2 = Pressed */
-        static int s_was_over = 0;
-        if (g_btn_visible) {
-            HWND hwnd = NULL;
-            if (g_p_zuma_app && *g_p_zuma_app) {
-                hwnd = *(HWND *)((uint8_t *)(*g_p_zuma_app) + 0x2fc);
-            }
-            if (!hwnd) hwnd = GetActiveWindow();
-
-            void *app = (g_p_zuma_app && *g_p_zuma_app) ? *g_p_zuma_app : NULL;
-            void *wm = app ? *(void **)((uint8_t *)app + 0x2dc) : NULL;
-            int mx = -1, my = -1;
-            if (wm) {
-                mx = *(int *)((uint8_t *)wm + 0x54);
-                my = *(int *)((uint8_t *)wm + 0x58);
-            } else if (hwnd) {
-                POINT pt;
-                if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
-                    mx = pt.x;
-                    my = pt.y;
-                    HMODULE hMod = GetModuleHandleA("zumadisplay.dll");
-                    if (!hMod) hMod = GetModuleHandleA("zumareshandler.dll");
-                    if (hMod) {
-                        typedef void (__cdecl *fn_S2G)(int, int, int *, int *);
-                        fn_S2G pfn = (fn_S2G)GetProcAddress(hMod, "ZRH_ScreenToGameCoords");
-                        if (pfn) pfn(mx, my, &mx, &my);
-                    }
-                }
-            }
-
-            int is_foreground = (hwnd && GetForegroundWindow() == hwnd);
-            static int s_was_foreground = 0;
-            static int s_ignore_click_until_up = 0;
-            static int s_prev_lbutton = 0;
-            static DWORD s_last_open_time = 0;
-
-            if (!s_was_foreground && is_foreground) {
-                /* Window was just activated by clicking it from background.
-                 * Completely ignore this click so it never triggers the button or link! */
-                s_ignore_click_until_up = 1;
-                g_btn_is_down = 0;
-            }
-            s_was_foreground = is_foreground;
-
-            int is_lbutton_phys = (is_foreground && ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0));
-            if (!is_lbutton_phys) {
-                s_ignore_click_until_up = 0;
-            }
-            int is_lbutton_down = (is_lbutton_phys && !s_ignore_click_until_up);
-            int lbutton_just_down = (is_lbutton_down && !s_prev_lbutton);
-            int lbutton_just_up = (!is_lbutton_down && s_prev_lbutton);
-            s_prev_lbutton = is_lbutton_down;
-
-            int is_over = (mx >= g_btn_rect.left && mx < g_btn_rect.right &&
-                           my >= g_btn_rect.top && my < g_btn_rect.bottom);
-
-            if (lbutton_just_down && is_over) {
-                g_btn_is_down = 1;
-            }
-
-            if (g_btn_is_down) {
-                if (is_lbutton_down) {
-                    /* While button is held down:
-                     * If dragged inside -> pressed cel = 2
-                     * If dragged outside -> normal cel = 0
-                     */
-                    cel = is_over ? 2 : 0;
-                } else {
-                    /* Mouse button released! */
-                    g_btn_is_down = 0;
-                    if (is_over && lbutton_just_up) {
-                        DWORD now = GetTickCount();
-                        if (now - s_last_open_time > 1500) {
-                            s_last_open_time = now;
-                            s_ignore_click_until_up = 1;
-                            open_github_url_();
-                        }
-                    }
-                    cel = is_over ? 1 : 0;
-                }
-            } else {
-                /* Button is not in mouse-down state */
-                cel = is_over ? 1 : 0;
-            }
-
-            /* Set PopCap GameApp cursor: 1 = CURSOR_HAND, 0 = CURSOR_POINTER via 0x465180.
-             * Only restore CURSOR_POINTER on leave so other buttons (e.g. WHATEVER) keep their cursor. */
-            if (g_p_zuma_app && *g_p_zuma_app) {
-                typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
-                if (is_over) {
-                    ((fSetCursor)0x465180)(*g_p_zuma_app, 1);
-                    s_was_over = 1;
-                } else if (s_was_over) {
-                    ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
-                    s_was_over = 0;
-                }
-            }
-        } else {
-            g_btn_is_down = 0;
-            if (s_was_over && g_p_zuma_app && *g_p_zuma_app) {
-                typedef void (__attribute__((thiscall)) *fSetCursor)(void *app, int cursor);
-                ((fSetCursor)0x465180)(*g_p_zuma_app, 0);
-                s_was_over = 0;
-            }
-        }
-
-        if (g_fn_draw_image_rect && g_p_img_dialog_button && *g_p_img_dialog_button) {
-            void *img = *g_p_img_dialog_button;
-            struct { int x, y, w, h; } srcRect;
-            srcRect.x = cel * 120;
-            srcRect.y = 0;
-            srcRect.w = 120;
-            srcRect.h = 48;
-            g_fn_draw_image_rect(g, img, btnX, btnY, &srcRect);
-        }
+    if (strcmp(text, g_link_buttons[0].label) == 0) {
+        handle_link_button_(&g_link_buttons[0], creditsScreen, g, lineY);
     }
 }
 
 EXPORT int __cdecl ZCC_OnMouseDown(void *widget, int x, int y)
 {
     (void)widget;
-    if (g_btn_visible) {
-        void *app = (g_p_zuma_app && *g_p_zuma_app) ? *g_p_zuma_app : NULL;
-        void *wm = app ? *(void **)((uint8_t *)app + 0x2dc) : NULL;
-        int mx = x, my = y;
-        if (wm) {
-            mx = *(int *)((uint8_t *)wm + 0x54);
-            my = *(int *)((uint8_t *)wm + 0x58);
-        }
+    void *app = (g_p_zuma_app && *g_p_zuma_app) ? *g_p_zuma_app : NULL;
+    void *wm = app ? *(void **)((uint8_t *)app + 0x2dc) : NULL;
+    int mx = x, my = y;
+    if (wm) {
+        mx = *(int *)((uint8_t *)wm + 0x54);
+        my = *(int *)((uint8_t *)wm + 0x58);
+    }
 
-        int hit = (x >= g_btn_rect.left && x < g_btn_rect.right &&
-                   y >= g_btn_rect.top && y < g_btn_rect.bottom) ||
-                  (mx >= g_btn_rect.left && mx < g_btn_rect.right &&
-                   my >= g_btn_rect.top && my < g_btn_rect.bottom);
-
+    DWORD now = GetTickCount();
+    for (int i = 0; i < ZCC_BTN_COUNT; i++) {
+        ZccLinkButton *btn = &g_link_buttons[i];
+        if (!btn->visible || (now - btn->last_seen_tick) >= 120u) continue;
+        int hit = (x  >= btn->rect.left && x  < btn->rect.right && y  >= btn->rect.top && y  < btn->rect.bottom) ||
+                  (mx >= btn->rect.left && mx < btn->rect.right && my >= btn->rect.top && my < btn->rect.bottom);
         if (hit) {
-            g_btn_is_down = 1;
+            btn->is_down = 1;
             return 1; /* Handled */
         }
     }

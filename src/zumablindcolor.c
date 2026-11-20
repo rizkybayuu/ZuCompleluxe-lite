@@ -1,0 +1,862 @@
+/* zumablindcolor.c - High-Contrast Glowing Colorblind Symbol Overlay Sidecar
+ *
+ * Part of ZuCompleluxe / ZuCompleluxe-lite (Full & Lite Edition compatible)
+ *
+ * Features:
+ *   - 100% AOB dynamic resolution (zero hardcoded virtual addresses)
+ *   - Preserves original full PopCap ball and baDotz colors untouched
+ *   - Loads PopCap alpha-image resources images/_baSymbol.jpg (384x32, 12x 32x32)
+ *     and images/_baDotSymbol.jpg (180x15, 12x 15x15) via SexyAppBase::GetImage
+ *     ("images/baSymbol" / "images/baDotSymbol", with explicit "_" fallback)
+ *   - Pre-bakes 6 uncolorized 32-bit ARGB sheets in-memory (no 2D colorize
+ *     double-premultiplication quirk; identical 3D D3D7 and 2D Software output):
+ *       * Core+Outline+Shadow sheets (Normal blend): natural un-thickened
+ *         linear alpha core framed by a tight pure-black (0,0,0) outline and
+ *         soft color-matched outer shadow
+ *       * Glow sheets (Additive blend): dual-scale 2D Gaussian color-matched
+ *         neon glow, rim-trough shaped and circularly feathered at cell edge
+ *       * Powerup sheets (Normal + Additive): radial center-fade (0.38x at
+ *         center, 1.0x outer contour) so Bomb, Slow, Backwards, and Accuracy
+ *         icons stay sharp alongside the outlined glowing emblem
+ *   - Draws symbols on track balls, powerup balls, flying shot bullets, and
+ *     the frog-mouth ball; draws baDotSymbol over baDotz on the frog's back:
+ *       * 3D Hardware Acceleration ON : DrawImageRotated / DrawImageRotatedPivot
+ *       * 3D Hardware Acceleration OFF: upright 2D symbols with PopCap-matched
+ *         baDotz orbit kinematics
+ */
+#define ZBC_BUILD
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0501
+#endif
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include <string.h>
+#include <math.h>
+#include "zumablindcolor.h"
+#include "zuma_hook_util.h"
+
+/* ------------------------------ Typedefs ------------------------------ */
+
+typedef void  (__attribute__((thiscall)) *ZbcBallDrawFn)(void *ball, void *g);
+typedef void  (__attribute__((thiscall)) *ZbcGunDrawFn)(void *gun, void *g);
+typedef void *(__attribute__((thiscall)) *ZbcSexyGetImgFn)(void *app, void *msvc_str);
+typedef void  (__attribute__((thiscall)) *ZbcDrawImgSrcFn)(void *g, void *img, int x, int y, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZbcDrawImgRotFn)(void *g, void *img, float x, float y, double angle, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZbcDrawImgRotPivotFn)(void *g, void *img, float x, float y, double angle, int rcx, int rcy, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZbcSetColorizeFn)(void *g, uint8_t colorize);
+typedef void  (__attribute__((thiscall)) *ZbcSetDrawModeFn)(void *g, int mode);
+typedef int   (__cdecl *ZdcIsModuleEnabledFn)(const char *dll_name);
+
+/* ------------------------------ Logging ------------------------------ */
+
+static int s_log_count = 0;
+
+static void logf_(const char *fmt, ...)
+{
+    if (s_log_count >= 120) return;
+    char logpath[MAX_PATH];
+    DWORD len = GetModuleFileNameA(NULL, logpath, MAX_PATH);
+    FILE *f = NULL;
+    if (len > 0 && len < MAX_PATH) {
+        char *slash = strrchr(logpath, '\\');
+        if (slash && (size_t)(slash + 1 - logpath) + sizeof("zumatest.log") <= MAX_PATH) {
+            strcpy(slash + 1, "zumatest.log");
+            if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) f = fopen(logpath, "a");
+        }
+    }
+    if (!f && GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
+        f = fopen("zumatest.log", "a");
+    }
+    if (!f) return;
+    s_log_count++;
+    fprintf(f, "[%8lu][BlindColor] ", (unsigned long)GetTickCount());
+    va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
+    fputc('\n', f);
+    fflush(f);
+    fclose(f);
+}
+
+/* ------------------------------ Config & State ------------------------------ */
+
+static volatile LONG s_zbc_enabled = 0;
+static int s_conf_loaded = 0;
+
+static int get_zuma_dir(char *out, size_t cap)
+{
+    if (!out || cap < 8) return 0;
+    DWORD len = GetModuleFileNameA(NULL, out, (DWORD)cap);
+    if (len == 0 || len >= cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    char *sl = strrchr(out, '\\');
+    if (sl) *sl = '\0';
+    return 1;
+}
+
+static void get_conf_inf_path(char *out, size_t cap)
+{
+    char dir[MAX_PATH];
+    if (get_zuma_dir(dir, sizeof(dir))) {
+        snprintf(out, cap, "%s\\properties\\zucomplexconf.inf", dir);
+        out[cap - 1] = '\0';
+    } else {
+        snprintf(out, cap, "properties\\zucomplexconf.inf");
+        out[cap - 1] = '\0';
+    }
+}
+
+static int is_extraoption_active(const char *inf_path)
+{
+    HMODULE hZeo = GetModuleHandleA("zumaextraoption.dll");
+    if (hZeo) return 1;
+
+    HMODULE hZdc = GetModuleHandleA("zumadllchecker.dll");
+    if (hZdc) {
+        ZdcIsModuleEnabledFn fn = (ZdcIsModuleEnabledFn)(uintptr_t)GetProcAddress(hZdc, "ZDC_IsModuleEnabled");
+        if (fn && !fn("zumaextraoption.dll")) return 0;
+    }
+
+    char dir[MAX_PATH];
+    if (get_zuma_dir(dir, sizeof(dir))) {
+        char mod_path[MAX_PATH];
+        snprintf(mod_path, sizeof(mod_path), "%s\\modules\\zumaextraoption.dll", dir);
+        mod_path[sizeof(mod_path) - 1] = '\0';
+        if (GetFileAttributesA(mod_path) == INVALID_FILE_ATTRIBUTES) {
+            return 0;
+        }
+    }
+    if (inf_path && inf_path[0]) {
+        if (GetPrivateProfileIntA("Sidecars", "zumaextraoption.dll", 1, inf_path) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void load_initial_conf(void)
+{
+    if (s_conf_loaded) return;
+    s_conf_loaded = 1;
+    char inf_path[MAX_PATH];
+    get_conf_inf_path(inf_path, sizeof(inf_path));
+    /* Default OFF when zumaextraoption.dll provides the user toggle in OptionsDialog;
+     * default ON when running standalone without zumaextraoption.dll. */
+    int def_val = is_extraoption_active(inf_path) ? 0 : 1;
+    int enabled = (GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", def_val, inf_path) != 0) ? 1 : 0;
+    InterlockedExchange(&s_zbc_enabled, enabled);
+    logf_("Init conf BlindcolorMode=%d (def=%d)", enabled, def_val);
+}
+
+int ZBC_API __cdecl ZBC_IsActive(void)
+{
+    return 1;
+}
+
+void ZBC_API __cdecl ZBC_SetEnabled(int enabled)
+{
+    s_conf_loaded = 1;
+    InterlockedExchange(&s_zbc_enabled, enabled ? 1 : 0);
+}
+
+int ZBC_API __cdecl ZBC_IsEnabled(void)
+{
+    load_initial_conf();
+    return (int)s_zbc_enabled;
+}
+
+/* ------------------------------ Resolved Engine Symbols ------------------------------ */
+
+static ZbcDrawImgRotFn      s_fn_draw_rot       = NULL;
+static ZbcDrawImgRotPivotFn s_fn_draw_rot_pivot = NULL;
+static ZbcSetColorizeFn     s_fn_set_colorize   = NULL;
+
+static ZHU_Hook s_hk_ball_draw;
+static ZHU_Hook s_hk_gun_draw;
+
+static volatile int s_drawing_gun_ball = 0;
+
+/* ------------------------------ Hardware Acceleration Query ------------------------------ */
+
+static int query_is_3d_accelerated(void)
+{
+    void **p_app = zhu_get_app_ptr(logf_);
+    if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app) return 0;
+    const uint8_t *app = (const uint8_t *)(*p_app);
+    if (IsBadReadPtr(app + 0x31C, sizeof(void *))) return 0;
+    const uint8_t *dd_iface = *(const uint8_t * const *)(app + 0x31C);
+    if (!dd_iface || IsBadReadPtr(dd_iface + 0x10, 1)) return 0;
+    return dd_iface[0x10] != 0;
+}
+
+/* ------------------------------ High-Contrast + Glowing Emblem Synthesis ------------------------------ */
+
+static void *s_img_symbol_core         = NULL; /* 384x32, 32x32 cells, Normal blend */
+static void *s_img_symbol_powerup      = NULL; /* 384x32, 32x32 cells, Normal blend (center-faded) */
+static void *s_img_symbol_glow         = NULL; /* 384x32, 32x32 cells, Additive neon bloom */
+static void *s_img_symbol_powerup_glow = NULL; /* 384x32, 32x32 cells, Additive neon bloom (center-faded) */
+static void *s_img_dot_core            = NULL; /* 180x15, 15x15 cells, Normal blend */
+static void *s_img_dot_glow            = NULL; /* 180x15, 15x15 cells, Additive neon bloom */
+static int   s_symbols_probed          = 0;
+
+typedef struct ZbcEmblemStyle {
+    float   outline_a;  /* pure black (0,0,0) outline opacity */
+    uint8_t sh_r, sh_g, sh_b;
+    float   sh_a;       /* color-matched soft outer shadow opacity (Normal pass) */
+    uint8_t core_r, core_g, core_b;
+    uint8_t glow_r, glow_g, glow_b;
+    float   glow_gain;  /* color-matched additive neon glow intensity */
+    float   rim_trough; /* glow retention over black outline (keeps outline crisp) */
+} ZbcEmblemStyle;
+
+/* Engine index order 0..11:
+ *   0:Blue, 1:Yellow, 2:Red, 3:Green, 4:Purple, 5:White,
+ *   6:Orange, 7:Navy, 8:Cyan, 9:Black, 10:Cream, 11:Brown */
+static const ZbcEmblemStyle k_emblem_palette[12] = {
+    { 0.94f,   0,  36, 120, 0.50f, 232, 248, 255,  60, 195, 255, 1.00f, 0.22f }, /*  0 Blue   */
+    { 0.96f, 138,  86,   0, 0.72f, 255, 254, 226, 255, 222,  50, 0.78f, 0.14f }, /*  1 Yellow */
+    { 0.94f, 130,  10,  14, 0.50f, 255, 234, 234, 255, 105,  95, 1.05f, 0.22f }, /*  2 Red    */
+    { 0.95f,   0,  86,  20, 0.62f, 232, 255, 238,  65, 255, 110, 0.92f, 0.16f }, /*  3 Green  */
+    { 0.94f,  88,  10, 120, 0.55f, 250, 234, 255, 235, 105, 255, 0.98f, 0.20f }, /*  4 Purple */
+    { 0.96f,  46,  56,  72, 0.68f, 255, 255, 255, 200, 228, 255, 0.72f, 0.12f }, /*  5 White  */
+    { 0.95f, 140,  46,   0, 0.64f, 255, 244, 224, 255, 158,  45, 0.92f, 0.16f }, /*  6 Orange */
+    { 0.78f,   4,  18,  72, 0.30f, 226, 242, 255, 105, 180, 255, 1.18f, 0.40f }, /*  7 Navy   */
+    { 0.95f,   0,  82, 104, 0.64f, 228, 255, 255,  70, 248, 255, 0.94f, 0.16f }, /*  8 Cyan   */
+    { 0.75f,  10,  12,  16, 0.25f, 255, 255, 255, 232, 240, 255, 1.15f, 0.45f }, /*  9 Black  */
+    { 0.96f, 122,  84,  26, 0.70f, 255, 252, 236, 255, 230, 140, 0.75f, 0.14f }, /* 10 Cream  */
+    { 0.94f,  84,  38,   6, 0.52f, 255, 242, 220, 255, 182,  92, 0.98f, 0.22f }  /* 11 Brown  */
+};
+
+static uint8_t clamp_u8(float v)
+{
+    int iv = (int)(v + 0.5f);
+    if (iv < 0) return 0;
+    if (iv > 255) return 255;
+    return (uint8_t)iv;
+}
+
+static float clamp_01(float v)
+{
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
+/* Detect whether PopCap loaded the sheet as an alpha-only image
+ * ((alpha<<24)|0x00FFFFFF, e.g. from _baSymbol.jpg) or opaque luminance RGB. */
+static int detect_alpha_channel_mode(const uint32_t *bits, int w, int h)
+{
+    uint32_t min_a = 255;
+    uint32_t max_a = 0;
+    size_t total = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < total; i++) {
+        uint32_t a = (bits[i] >> 24) & 0xFFu;
+        if (a < min_a) min_a = a;
+        if (a > max_a) max_a = a;
+    }
+    return (min_a < 250u && max_a > 20u) ? 1 : 0;
+}
+
+static void extract_cell_mask(const uint32_t *bits, int sheet_w, int cell_idx, int cw, int ch,
+                              int use_alpha, float *out_mask, uint32_t thresh)
+{
+    int x0 = cell_idx * cw;
+    float denom = (float)(255u - thresh);
+    for (int ly = 0; ly < ch; ly++) {
+        const uint32_t *row = bits + (size_t)ly * (size_t)sheet_w + x0;
+        for (int lx = 0; lx < cw; lx++) {
+            uint32_t px = row[lx];
+            uint32_t raw;
+            if (use_alpha) {
+                raw = (px >> 24) & 0xFFu;
+            } else {
+                uint32_t r = (px >> 16) & 0xFFu;
+                uint32_t g = (px >>  8) & 0xFFu;
+                uint32_t b =  px        & 0xFFu;
+                raw = r;
+                if (g > raw) raw = g;
+                if (b > raw) raw = b;
+            }
+            size_t idx = (size_t)ly * (size_t)cw + (size_t)lx;
+            if (raw <= thresh) {
+                out_mask[idx] = 0.0f;
+            } else {
+                out_mask[idx] = clamp_01((float)(raw - thresh) / denom);
+            }
+        }
+    }
+}
+
+static void compute_cell_rim(const float *mask, int cw, int ch, float *out_rim)
+{
+    int small_cell = (cw < 24);
+    int rad = small_cell ? 1 : 2;
+    for (int ly = 0; ly < ch; ly++) {
+        for (int lx = 0; lx < cw; lx++) {
+            float best = 0.0f;
+            for (int dy = -rad; dy <= rad; dy++) {
+                int ny = ly + dy;
+                if (ny < 0 || ny >= ch) continue;
+                for (int dx = -rad; dx <= rad; dx++) {
+                    int nx = lx + dx;
+                    if (nx < 0 || nx >= cw) continue;
+                    float d = sqrtf((float)(dx * dx + dy * dy));
+                    float w;
+                    if (!small_cell) {
+                        w = (d <= 1.05f) ? 1.0f : (d < 1.65f ? (1.65f - d) / 0.60f : 0.0f);
+                    } else {
+                        w = (d <= 1.05f) ? 0.78f : (d < 1.48f ? 0.30f : 0.0f);
+                    }
+                    if (w <= 0.0f) continue;
+                    float v = mask[ny * cw + nx] * w;
+                    if (v > best) best = v;
+                }
+            }
+            out_rim[ly * cw + lx] = best;
+        }
+    }
+}
+
+static void gaussian_blur_cell(const float *src, int cw, int ch, float sigma, int radius, float *dst)
+{
+    float kern[15];
+    float tmp[32 * 32];
+    if (radius > 7) radius = 7;
+
+    float wsum = 0.0f;
+    float denom = 2.0f * sigma * sigma;
+    for (int k = -radius; k <= radius; k++) {
+        float w = expf(-((float)(k * k)) / denom);
+        kern[k + radius] = w;
+        wsum += w;
+    }
+    for (int k = 0; k <= 2 * radius; k++) kern[k] /= wsum;
+
+    /* Horizontal separable pass (zero-padded at cell boundary) */
+    for (int ly = 0; ly < ch; ly++) {
+        const float *srow = src + ly * cw;
+        float *trow = tmp + ly * cw;
+        for (int lx = 0; lx < cw; lx++) {
+            float acc = 0.0f;
+            for (int k = -radius; k <= radius; k++) {
+                int nx = lx + k;
+                if (nx >= 0 && nx < cw) {
+                    acc += srow[nx] * kern[k + radius];
+                }
+            }
+            trow[lx] = acc;
+        }
+    }
+
+    /* Vertical separable pass */
+    for (int ly = 0; ly < ch; ly++) {
+        float *drow = dst + ly * cw;
+        for (int lx = 0; lx < cw; lx++) {
+            float acc = 0.0f;
+            for (int k = -radius; k <= radius; k++) {
+                int ny = ly + k;
+                if (ny >= 0 && ny < ch) {
+                    acc += tmp[ny * cw + lx] * kern[k + radius];
+                }
+            }
+            drow[lx] = acc;
+        }
+    }
+}
+
+static float compute_center_fade(float r, int powerup_center_fade)
+{
+    if (!powerup_center_fade) return 1.0f;
+    if (r <= 5.0f) return 0.38f;
+    if (r >= 9.0f) return 1.0f;
+    return 0.38f + 0.62f * ((r - 5.0f) / 4.0f);
+}
+
+static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
+                            float rim_scale, float core_scale, int powerup_center_fade)
+{
+    if (!img || IsBadReadPtr(img, 0x40)) return 0;
+    int w = *(const int *)((const uint8_t *)img + 4);
+    int h = *(const int *)((const uint8_t *)img + 8);
+    if (w < cw * 6 || h != ch || cw > 32 || ch > 32) return 0;
+
+    uint32_t *bits = zhu_img_get_bits(img);
+    if (!bits || IsBadWritePtr(bits, (size_t)w * (size_t)h * 4u)) return 0;
+
+    int use_alpha = detect_alpha_channel_mode(bits, w, h);
+    int num_cells = w / cw;
+    if (num_cells > 12) num_cells = 12;
+
+    float mask_m[32 * 32];
+    float rim_m[32 * 32];
+    float sh_blur[32 * 32];
+    float cx = ((float)(cw - 1)) * 0.5f;
+    float cy = ((float)(ch - 1)) * 0.5f;
+    int small_cell = (cw < 24);
+    float r_in  = small_cell ? 5.5f : 12.8f;
+    float r_out = small_cell ? 7.3f : 15.6f;
+
+    for (int c = 0; c < num_cells; c++) {
+        const ZbcEmblemStyle *st = &k_emblem_palette[c];
+        extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
+        compute_cell_rim(mask_m, cw, ch, rim_m);
+        if (!small_cell) {
+            gaussian_blur_cell(mask_m, cw, ch, 2.35f, 6, sh_blur);
+        } else {
+            gaussian_blur_cell(mask_m, cw, ch, 1.15f, 3, sh_blur);
+        }
+
+        int x0 = c * cw;
+        for (int ly = 0; ly < ch; ly++) {
+            uint32_t *drow = bits + (size_t)ly * (size_t)w + x0;
+            for (int lx = 0; lx < cw; lx++) {
+                int idx = ly * cw + lx;
+                float dx = (float)lx - cx;
+                float dy = (float)ly - cy;
+                float r  = sqrtf(dx * dx + dy * dy);
+                float cfade  = compute_center_fade(r, powerup_center_fade);
+                float edge   = (r <= r_in) ? 1.0f : (r >= r_out ? 0.0f : (r_out - r) / (r_out - r_in));
+                float a_sh   = clamp_01(sh_blur[idx] * st->sh_a * 1.45f * rim_scale * cfade * edge);
+                float a_outl = clamp_01(rim_m[idx] * st->outline_a * rim_scale * cfade);
+                float a_core = clamp_01(mask_m[idx] * core_scale * cfade);
+
+                /* Bottom-to-top Porter-Duff composite: core over pure-black outline over colored shadow */
+                float om_outl = 1.0f - a_outl;
+                float a1      = a_outl + a_sh * om_outl;
+                float k_sh    = a_sh * om_outl;
+                float om_core = 1.0f - a_core;
+                float a_final = a_core + a1 * om_core;
+
+                if (a_final < 0.004f) {
+                    drow[lx] = 0x00000000u;
+                } else {
+                    float inv = 1.0f / a_final;
+                    float rf = ((float)st->core_r * a_core + (float)st->sh_r * k_sh * om_core) * inv;
+                    float gf = ((float)st->core_g * a_core + (float)st->sh_g * k_sh * om_core) * inv;
+                    float bf = ((float)st->core_b * a_core + (float)st->sh_b * k_sh * om_core) * inv;
+                    drow[lx] = ((uint32_t)clamp_u8(a_final * 255.0f) << 24) |
+                               ((uint32_t)clamp_u8(rf) << 16) |
+                               ((uint32_t)clamp_u8(gf) <<  8) |
+                               ((uint32_t)clamp_u8(bf));
+                }
+            }
+        }
+    }
+
+    *((uint8_t *)img + 0x2C) = 1; /* mForcedMode */
+    *((uint8_t *)img + 0x2D) = 1; /* mHasTrans   */
+    *((uint8_t *)img + 0x2E) = 1; /* mHasAlpha   */
+    zhu_img_bits_changed(img);
+    return 1;
+}
+
+static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
+                            float glow_scale, int powerup_center_fade)
+{
+    if (!img || IsBadReadPtr(img, 0x40)) return 0;
+    int w = *(const int *)((const uint8_t *)img + 4);
+    int h = *(const int *)((const uint8_t *)img + 8);
+    if (w < cw * 6 || h != ch || cw > 32 || ch > 32) return 0;
+
+    uint32_t *bits = zhu_img_get_bits(img);
+    if (!bits || IsBadWritePtr(bits, (size_t)w * (size_t)h * 4u)) return 0;
+
+    int use_alpha = detect_alpha_channel_mode(bits, w, h);
+    int num_cells = w / cw;
+    if (num_cells > 12) num_cells = 12;
+
+    float mask_m[32 * 32];
+    float rim_m[32 * 32];
+    float g1[32 * 32];
+    float g2[32 * 32];
+
+    float cx = ((float)(cw - 1)) * 0.5f;
+    float cy = ((float)(ch - 1)) * 0.5f;
+    int small_cell = (cw < 24);
+    float r_in  = small_cell ? 5.5f : 12.8f;
+    float r_out = small_cell ? 7.3f : 15.6f;
+
+    for (int c = 0; c < num_cells; c++) {
+        const ZbcEmblemStyle *st = &k_emblem_palette[c];
+        extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
+        compute_cell_rim(mask_m, cw, ch, rim_m);
+
+        if (!small_cell) {
+            gaussian_blur_cell(mask_m, cw, ch, 1.35f, 4, g1);
+            gaussian_blur_cell(mask_m, cw, ch, 3.10f, 7, g2);
+        } else {
+            gaussian_blur_cell(mask_m, cw, ch, 0.70f, 3, g1);
+            gaussian_blur_cell(mask_m, cw, ch, 1.40f, 4, g2);
+        }
+
+        int x0 = c * cw;
+        for (int ly = 0; ly < ch; ly++) {
+            uint32_t *drow = bits + (size_t)ly * (size_t)w + x0;
+            for (int lx = 0; lx < cw; lx++) {
+                int idx = ly * cw + lx;
+                float g_raw = small_cell ? (0.50f * g1[idx] + 0.65f * g2[idx])
+                                         : (0.65f * g1[idx] + 0.95f * g2[idx]);
+                float dx = (float)lx - cx;
+                float dy = (float)ly - cy;
+                float r  = sqrtf(dx * dx + dy * dy);
+                float cfade    = compute_center_fade(r, powerup_center_fade);
+                float edge     = (r <= r_in) ? 1.0f : (r >= r_out ? 0.0f : (r_out - r) / (r_out - r_in));
+                float rim_only = rim_m[idx] * (1.0f - mask_m[idx]);
+                float trough   = 1.0f - (1.0f - st->rim_trough) * rim_only;
+                float ga = clamp_01(g_raw * st->glow_gain * glow_scale * cfade * edge * trough);
+                if (ga < 0.004f) {
+                    drow[lx] = 0x00000000u;
+                } else {
+                    drow[lx] = ((uint32_t)clamp_u8(ga * 255.0f) << 24) |
+                               ((uint32_t)st->glow_r << 16) |
+                               ((uint32_t)st->glow_g <<  8) |
+                               ((uint32_t)st->glow_b);
+                }
+            }
+        }
+    }
+
+    *((uint8_t *)img + 0x2C) = 1; /* mForcedMode */
+    *((uint8_t *)img + 0x2D) = 1; /* mHasTrans   */
+    *((uint8_t *)img + 0x2E) = 1; /* mHasAlpha   */
+    zhu_img_bits_changed(img);
+    return 1;
+}
+
+static void *load_game_image(const char *path)
+{
+    void **p_app = zhu_get_app_ptr(logf_);
+    void *fn = zhu_get_sexy_get_image(logf_);
+    if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app || !fn) return NULL;
+    ZHU_MsvcString ms;
+    zhu_init_temp_msvc_string(&ms, path);
+    return ((ZbcSexyGetImgFn)(uintptr_t)fn)(*p_app, &ms);
+}
+
+static void *load_symbol_sheet_copy(const char *base_path, const char *alpha_path, int cw, int ch)
+{
+    void *img = load_game_image(base_path);
+    if (!img) img = load_game_image(alpha_path);
+    if (!img || IsBadReadPtr(img, 0x40)) return NULL;
+    int w = *(const int *)((const uint8_t *)img + 4);
+    int h = *(const int *)((const uint8_t *)img + 8);
+    if (w < cw * 6 || h != ch) return NULL;
+    return img;
+}
+
+static void ensure_symbols_loaded(void)
+{
+    if (s_img_symbol_core         && IsBadReadPtr(s_img_symbol_core, 0x20))         s_img_symbol_core = NULL;
+    if (s_img_symbol_powerup      && IsBadReadPtr(s_img_symbol_powerup, 0x20))      s_img_symbol_powerup = NULL;
+    if (s_img_symbol_glow         && IsBadReadPtr(s_img_symbol_glow, 0x20))         s_img_symbol_glow = NULL;
+    if (s_img_symbol_powerup_glow && IsBadReadPtr(s_img_symbol_powerup_glow, 0x20)) s_img_symbol_powerup_glow = NULL;
+    if (s_img_dot_core            && IsBadReadPtr(s_img_dot_core, 0x20))            s_img_dot_core = NULL;
+    if (s_img_dot_glow            && IsBadReadPtr(s_img_dot_glow, 0x20))            s_img_dot_glow = NULL;
+
+    if (s_img_symbol_core && s_img_symbol_powerup && s_img_symbol_glow &&
+        s_img_symbol_powerup_glow && s_img_dot_core && s_img_dot_glow) {
+        return;
+    }
+
+    DWORD now = GetTickCount();
+    static DWORD s_last_probe = 0;
+    if (s_symbols_probed && (now - s_last_probe) < 1000u) return;
+    s_symbols_probed = 1;
+    s_last_probe = now;
+
+    if (!s_img_symbol_core) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_core_sheet(img, 32, 32, 18u, 1.0f, 1.0f, 0)) {
+            s_img_symbol_core = img;
+            logf_("Baked symbol core sheet -> %p (%dx%d)", img,
+                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+        }
+    }
+    if (!s_img_symbol_powerup) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_core_sheet(img, 32, 32, 18u, 0.70f, 0.85f, 1)) {
+            s_img_symbol_powerup = img;
+            logf_("Baked symbol powerup sheet -> %p (%dx%d)", img,
+                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+        }
+    }
+    if (!s_img_symbol_glow) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_glow_sheet(img, 32, 32, 18u, 1.0f, 0)) {
+            s_img_symbol_glow = img;
+            logf_("Baked symbol glow sheet -> %p (%dx%d)", img,
+                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+        }
+    }
+    if (!s_img_symbol_powerup_glow) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_glow_sheet(img, 32, 32, 18u, 0.62f, 1)) {
+            s_img_symbol_powerup_glow = img;
+            logf_("Baked symbol powerup glow sheet -> %p (%dx%d)", img,
+                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+        }
+    }
+    if (!s_img_dot_core) {
+        void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
+        if (dimg && build_core_sheet(dimg, 15, 15, 36u, 0.85f, 1.0f, 0)) {
+            s_img_dot_core = dimg;
+            logf_("Baked dot core sheet -> %p (%dx%d)", dimg,
+                  *(int *)((uint8_t *)dimg + 4), *(int *)((uint8_t *)dimg + 8));
+        }
+    }
+    if (!s_img_dot_glow) {
+        void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
+        if (dimg && build_glow_sheet(dimg, 15, 15, 36u, 0.55f, 0)) {
+            s_img_dot_glow = dimg;
+            logf_("Baked dot glow sheet -> %p (%dx%d)", dimg,
+                  *(int *)((uint8_t *)dimg + 4), *(int *)((uint8_t *)dimg + 8));
+        }
+    }
+}
+
+/* ------------------------------ Graphics Mode Helpers ------------------------------ */
+
+static void set_gfx_draw_mode(void *g, int mode)
+{
+    const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
+    if (gf && gf->set_draw_mode) {
+        ((ZbcSetDrawModeFn)(uintptr_t)gf->set_draw_mode)(g, mode);
+    } else {
+        *(int *)((uint8_t *)g + 0x44) = mode;
+    }
+}
+
+static void set_gfx_colorize(void *g, uint8_t colorize)
+{
+    if (s_fn_set_colorize) {
+        s_fn_set_colorize(g, colorize);
+    } else {
+        *(uint8_t *)((uint8_t *)g + 0x48) = colorize;
+    }
+}
+
+/* ------------------------------ Symbol Overlay Rendering ------------------------------ */
+
+static int clamp_color_idx(int c)
+{
+    if (c < 0) return 0;
+    if (c > 11) return 11;
+    return c;
+}
+
+static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle_rad, int is_powerup, int is_3d)
+{
+    void *core_img = is_powerup ? s_img_symbol_powerup : s_img_symbol_core;
+    void *glow_img = is_powerup ? s_img_symbol_powerup_glow : s_img_symbol_glow;
+    if (!g || !core_img) return;
+
+    int img_w = *(const int *)((const uint8_t *)core_img + 4);
+    color = clamp_color_idx(color);
+    int sheet_idx = color;
+    if (sheet_idx * 32 + 32 > img_w) sheet_idx %= (img_w / 32);
+    int src[4] = { sheet_idx * 32, 0, 32, 32 };
+
+    uint8_t *gb = (uint8_t *)g;
+    int     saved_mode     = *(const int *)(gb + 0x44);
+    uint8_t saved_colorize = *(const uint8_t *)(gb + 0x48);
+
+    /* Always draw uncolorized (mColorizeImages=0) so 2D & 3D render pre-baked ARGB identically */
+    set_gfx_colorize(g, 0);
+
+    float dx = cx - 16.0f;
+    float dy = cy - 16.0f;
+    const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
+    ZbcDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZbcDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
+
+    /* Pass 1: Dark contrast rim + bolded luminous core (Normal blend) */
+    set_gfx_draw_mode(g, 0);
+    if (is_3d && s_fn_draw_rot) {
+        s_fn_draw_rot(g, core_img, dx, dy, (double)angle_rad, src);
+    } else if (draw_src_fn) {
+        draw_src_fn(g, core_img, (int)(dx + 0.5f), (int)(dy + 0.5f), src);
+    }
+
+    /* Pass 2: Neon Gaussian bloom aura (Additive blend) */
+    if (glow_img) {
+        set_gfx_draw_mode(g, 1);
+        if (is_3d && s_fn_draw_rot) {
+            s_fn_draw_rot(g, glow_img, dx, dy, (double)angle_rad, src);
+        } else if (draw_src_fn) {
+            draw_src_fn(g, glow_img, (int)(dx + 0.5f), (int)(dy + 0.5f), src);
+        }
+    }
+
+    set_gfx_draw_mode(g, saved_mode);
+    set_gfx_colorize(g, saved_colorize);
+}
+
+static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, int is_3d)
+{
+    void *core_img = s_img_dot_core;
+    void *glow_img = s_img_dot_glow;
+    if (!g || !core_img) return;
+
+    int img_w = *(const int *)((const uint8_t *)core_img + 4);
+    color = clamp_color_idx(color);
+    int sheet_idx = color;
+    if (sheet_idx * 15 + 15 > img_w) sheet_idx %= (img_w / 15);
+    int src[4] = { sheet_idx * 15, 0, 15, 15 };
+
+    uint8_t *gb = (uint8_t *)g;
+    int     saved_mode     = *(const int *)(gb + 0x44);
+    uint8_t saved_colorize = *(const uint8_t *)(gb + 0x48);
+
+    set_gfx_colorize(g, 0);
+
+    const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
+    ZbcDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZbcDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
+
+    int ix2d = 0, iy2d = 0;
+    if (!(is_3d && s_fn_draw_rot_pivot)) {
+        /* Match PopCap DrawImageRotatedPivot CCW Y-down screen orbit for offset (+0.5, -24.5) */
+        float ca = cosf(g_angle);
+        float sa = sinf(g_angle);
+        float dot_cx = (float)gx + 0.5f * ca - 24.5f * sa;
+        float dot_cy = (float)gy - 0.5f * sa - 24.5f * ca;
+        ix2d = (int)(dot_cx - 7.5f + 0.5f);
+        iy2d = (int)(dot_cy - 7.5f + 0.5f);
+    }
+
+    /* Pass 1: Core + rim (Normal blend) */
+    set_gfx_draw_mode(g, 0);
+    if (is_3d && s_fn_draw_rot_pivot) {
+        s_fn_draw_rot_pivot(g, core_img, (float)(gx - 7), (float)(gy - 32),
+                            (double)g_angle, 7, 32, src);
+    } else if (draw_src_fn) {
+        draw_src_fn(g, core_img, ix2d, iy2d, src);
+    }
+
+    /* Pass 2: Compact neon glow (Additive blend) */
+    if (glow_img) {
+        set_gfx_draw_mode(g, 1);
+        if (is_3d && s_fn_draw_rot_pivot) {
+            s_fn_draw_rot_pivot(g, glow_img, (float)(gx - 7), (float)(gy - 32),
+                                (double)g_angle, 7, 32, src);
+        } else if (draw_src_fn) {
+            draw_src_fn(g, glow_img, ix2d, iy2d, src);
+        }
+    }
+
+    set_gfx_draw_mode(g, saved_mode);
+    set_gfx_colorize(g, saved_colorize);
+}
+
+/* ------------------------------ Hook Detours ------------------------------ */
+
+static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
+{
+    ensure_symbols_loaded();
+
+    ZbcBallDrawFn orig = (ZbcBallDrawFn)(uintptr_t)s_hk_ball_draw.trampoline;
+    if (orig) orig(ball, g);
+
+    if (!s_zbc_enabled || s_drawing_gun_ball > 0 || !s_img_symbol_core || !ball || !g) return;
+    if (*(const int *)((const uint8_t *)ball + 0x34) != 0) return; /* exploding */
+
+    int color      = *(const int *)((const uint8_t *)ball + 0x08);
+    float rot      = *(const float *)((const uint8_t *)ball + 0x10);
+    float bx       = *(const float *)((const uint8_t *)ball + 0x1C);
+    float by       = *(const float *)((const uint8_t *)ball + 0x20);
+    int is_powerup = (*(const int *)((const uint8_t *)ball + 0x60) != 4) ? 1 : 0;
+    draw_ball_symbol(g, color, bx, by, rot, is_powerup, query_is_3d_accelerated());
+}
+
+static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
+{
+    ensure_symbols_loaded();
+
+    /* Suppress hk_Ball_Draw only while Gun::Draw renders mCurBall underneath FrogBodyTop;
+     * BulletMgr::Draw -> Bullet::Draw -> Ball::Draw stays outside with s_drawing_gun_ball == 0
+     * so flying shot balls keep their blindcolor symbol in flight. */
+    s_drawing_gun_ball++;
+    ZbcGunDrawFn orig = (ZbcGunDrawFn)(uintptr_t)s_hk_gun_draw.trampoline;
+    if (orig) orig(gun, g);
+    s_drawing_gun_ball--;
+
+    if (!s_zbc_enabled || !gun || !g) return;
+
+    int is_3d = query_is_3d_accelerated();
+    float g_angle = *(const float *)((const uint8_t *)gun + 0x04);
+
+    /* 1. Next-ball indicator dot on frog's back (baDotz) */
+    void *next_ball = *(void * const *)((const uint8_t *)gun + 0x30);
+    if (*(const uint8_t *)((const uint8_t *)gun + 0x48) != 0 &&
+        next_ball != NULL &&
+        *(const int *)((const uint8_t *)gun + 0x34) != 2 &&
+        s_img_dot_core) {
+        int gx = *(const int *)((const uint8_t *)gun + 0x08);
+        int gy = *(const int *)((const uint8_t *)gun + 0x0C);
+        int ncolor = *(const int *)((const uint8_t *)next_ball + 0x08);
+        draw_dot_symbol(g, ncolor, gx, gy, g_angle, is_3d);
+    }
+
+    /* 2. Ball inside the frog's mouth (drawn after FrogBodyTop so snout never clips the symbol) */
+    void *cur_ball = *(void * const *)((const uint8_t *)gun + 0x2C);
+    if (cur_ball && !IsBadReadPtr(cur_ball, 0x64) &&
+        *(const int *)((const uint8_t *)cur_ball + 0x34) == 0 &&
+        s_img_symbol_core) {
+        int color      = *(const int *)((const uint8_t *)cur_ball + 0x08);
+        float bx       = *(const float *)((const uint8_t *)cur_ball + 0x1C);
+        float by       = *(const float *)((const uint8_t *)cur_ball + 0x20);
+        int is_powerup = (*(const int *)((const uint8_t *)cur_ball + 0x60) != 4) ? 1 : 0;
+        draw_ball_symbol(g, color, bx, by, g_angle, is_powerup, is_3d);
+    }
+}
+
+/* ------------------------------ Initialization ------------------------------ */
+
+static void init_hooks(void)
+{
+    load_initial_conf();
+
+    s_fn_draw_rot = (ZbcDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
+        "55 8B EC 56 8B F1 8B 4D 1C 85 C9 75 37",
+        "Graphics::DrawImageRotated", logf_);
+
+    s_fn_draw_rot_pivot = (ZbcDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
+        "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
+        "Graphics::DrawImageRotatedPivot", logf_);
+
+    s_fn_set_colorize = (ZbcSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
+        "55 8B EC 8A 45 08 88 41 48 5D C2 04 00",
+        "Graphics::SetColorizeImages", logf_);
+
+    void *p_ball_draw = zhu_find_unique_pattern(
+        "55 8B EC 56 8B 75 08 57 8B F9 8B 47 34 85 C0 56 74 07",
+        "Ball::Draw", logf_);
+    if (p_ball_draw) {
+        zhu_install_trampoline(&s_hk_ball_draw, p_ball_draw, 7,
+                               (void *)(uintptr_t)hk_Ball_Draw, "Ball::Draw", logf_);
+    }
+
+    uint8_t *p_gun_draw = (uint8_t *)zhu_find_unique_pattern(
+        "55 8B EC 83 EC 18 53 56 57 6A 00 8B F1 8B 46 04",
+        "Gun::Draw", logf_);
+    if (p_gun_draw) {
+        zhu_install_trampoline(&s_hk_gun_draw, p_gun_draw, 6,
+                               (void *)(uintptr_t)hk_Gun_Draw, "Gun::Draw", logf_);
+    }
+
+    zhu_get_graphics_fns(logf_);
+    logf_("zumablindcolor.dll ready (enabled=%d, high-contrast glowing emblems)", (int)s_zbc_enabled);
+}
+
+BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
+{
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(hinst);
+        init_hooks();
+    } else if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
+        zhu_uninstall_trampoline(&s_hk_gun_draw);
+        zhu_uninstall_trampoline(&s_hk_ball_draw);
+    }
+    return TRUE;
+}

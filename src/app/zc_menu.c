@@ -505,6 +505,7 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
 #ifndef ZC_BUILD_LITE
     if (!is_lite) {
         add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_GITHUB_CONNECT, "&Connect to GitHub...");
+        add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_GITLAB_CONNECT, "Connect to &GitLab...");
     }
 #endif
     add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_CHECK_UPDATES, "&Check for Updates...");
@@ -563,6 +564,17 @@ void zc_update_menu_checks(HWND hwnd) {
         } else {
             update_ownerdraw_menu_label(hmenu, ID_MENU_HELP_GITHUB_CONNECT, "&Connect to GitHub...");
             CheckMenuItem(hmenu, ID_MENU_HELP_GITHUB_CONNECT, MF_UNCHECKED);
+        }
+
+        char gl_user[64] = {0};
+        if (zc_config_get_gitlab_session(gl_user, sizeof(gl_user), NULL, 0) && gl_user[0]) {
+            char label[96];
+            snprintf(label, sizeof(label), "&GitLab Connected (@%s)...", gl_user);
+            update_ownerdraw_menu_label(hmenu, ID_MENU_HELP_GITLAB_CONNECT, label);
+            CheckMenuItem(hmenu, ID_MENU_HELP_GITLAB_CONNECT, MF_CHECKED);
+        } else {
+            update_ownerdraw_menu_label(hmenu, ID_MENU_HELP_GITLAB_CONNECT, "Connect to &GitLab...");
+            CheckMenuItem(hmenu, ID_MENU_HELP_GITLAB_CONNECT, MF_UNCHECKED);
         }
     }
 #endif

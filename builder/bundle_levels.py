@@ -15,31 +15,41 @@ DST_LEVELS_DIR = os.path.join(PROJECT_ROOT, "assets", "full-game", "levels")
 
 CUSTOM_LEVEL_NAMES = [
     "dummy",
-    "spiralc",
-    "clawc",
-    "riverbedc",
-    "targetglyphc",
-    "blackswirleyc",
-    "turnaroundc",
-    "longrangec",
+    "spiral",
+    "claw",
+    "riverbed",
+    "targetglyph",
+    "blackswirley",
+    "turnaround",
+    "longrange",
     "tzompantli",
-    "tiltspiralc",
-    "underoverc",
-    "warshakc"
+    "tiltspiral",
+    "underover",
+    "warshak",
+    "loopy",
+    "snakepit",
+    "groovefest",
+    "spaceinvaders",
+    "triangle",
 ]
 
 CUSTOM_THUMBNAILS = [
-    "spiralc.png",
-    "clawc.png",
-    "riverbedc.png",
-    "targetglyphc.png",
-    "blackswirleyc.png",
-    "turnaroundc.png",
-    "longrangec.png",
-    "tzompantli.png",
-    "tiltspiralc.png",
-    "underoverc.png",
-    "warshakc.png"
+    "blackswirley.jpg",
+    "claw.jpg",
+    "groovefest.jpg",
+    "longrange.jpg",
+    "loopy.jpg",
+    "riverbed.jpg",
+    "snakepit.jpg",
+    "spaceinvaders.jpg",
+    "spiral.jpg",
+    "targetglyph.jpg",
+    "tiltspiral.jpg",
+    "triangle.jpg",
+    "turnaround.jpg",
+    "tzompantli.jpg",
+    "underover.jpg",
+    "warshak.jpg",
 ]
 
 def main():
@@ -87,10 +97,10 @@ def main():
         else:
             print(f"[OK] Level {lvl}: Copied files")
 
-    # 3. Copy cached thumbnails
-    dst_thumb_dir = os.path.join(DST_LEVELS_DIR, "cached_thumbnails")
+    # 3. Copy perm thumbnails
+    dst_thumb_dir = os.path.join(DST_LEVELS_DIR, "perm_thumbnails")
     os.makedirs(dst_thumb_dir, exist_ok=True)
-    src_thumb_dir = os.path.join(SRC_LEVELS_DIR, "cached_thumbnails")
+    src_thumb_dir = os.path.join(SRC_LEVELS_DIR, "perm_thumbnails")
     for thumb in CUSTOM_THUMBNAILS:
         src_thumb = os.path.join(src_thumb_dir, thumb)
         if os.path.exists(src_thumb):

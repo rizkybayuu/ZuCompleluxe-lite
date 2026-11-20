@@ -97,9 +97,21 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
     )
     target_include_directories(zumapathattr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
+    zc_add_sidecar_dll(zumaextraoption "${ZC_MODULES_OUT}"
+        SOURCES src/zumaextraoption.c src/zumaextraoption.def
+    )
+    target_include_directories(zumaextraoption PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+    zc_add_sidecar_dll(zumablindcolor "${ZC_MODULES_OUT}"
+        SOURCES src/zumablindcolor.c src/zumablindcolor.def
+        LIBS m
+    )
+    target_include_directories(zumablindcolor PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
     list(APPEND ZC_CORE_SIDECAR_TARGETS
         zumadllchecker zumacustommap zumacplxcredit zumatestingkit
         zumadisplay zumareshandler zumapriority zumablends zumapathattr
+        zumaextraoption zumablindcolor
     )
 endif()
 
@@ -141,7 +153,7 @@ set(ZC_LITE_SPECIFIC_MODULES
     zumadllchecker zumacplxcredit zumatestingkit zumareshandler
 )
 set(ZC_LITE_SHARED_MODULES
-    zumacustommap zumadisplay zumapriority zumablends zumapathattr
+    zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumablindcolor
 )
 set(ZC_PACKED_ZDLL_OUTPUTS "")
 
