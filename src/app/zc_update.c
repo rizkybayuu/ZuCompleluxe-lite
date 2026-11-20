@@ -2177,7 +2177,7 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
         if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
             out_res->http_status = status_code;
 #ifndef ZC_BUILD_LITE
-            if (provider == ZC_PROVIDER_GITLAB && !is_lite && status_code == 401 && !gl_refreshed) {
+            if (provider == ZC_PROVIDER_GITLAB && !is_lite && status_code == 401 && !gl_refreshed && used_gl_token[0]) {
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
                 bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
@@ -2325,10 +2325,19 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         bool has_gl = zc_config_has_gitlab_session();
 
         if (!has_gh && !has_gl) {
-            chosen.provider = ZC_PROVIDER_GITLAB;
-            chosen.network_ok = true;
-            chosen.has_release = false;
-            chosen.http_status = 401;
+            ZCUpdateCheckResult gl_res, gh_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
+            if (!gl_res.has_release) {
+                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
+                pick_better_release_result(&gl_res, &gh_res, &chosen);
+            } else {
+                chosen = gl_res;
+            }
+            if (!chosen.has_release && chosen.network_ok &&
+                (chosen.http_status == 401 || chosen.http_status == 403 || chosen.http_status == 404)) {
+                chosen.provider = ZC_PROVIDER_GITLAB;
+                chosen.http_status = 401;
+            }
         } else if (has_gh && has_gl) {
             ZCUpdateCheckResult gh_res, gl_res;
             fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
@@ -2339,9 +2348,23 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
                 chosen = gh_res;
             }
         } else if (has_gh) {
-            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &chosen);
+            ZCUpdateCheckResult gh_res, gl_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
+            if (!gh_res.has_release) {
+                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
+                chosen = gl_res.has_release ? gl_res : gh_res;
+            } else {
+                chosen = gh_res;
+            }
         } else {
-            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &chosen);
+            ZCUpdateCheckResult gl_res, gh_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
+            if (!gl_res.has_release) {
+                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
+                chosen = gh_res.has_release ? gh_res : gl_res;
+            } else {
+                chosen = gl_res;
+            }
         }
 #else
         chosen.network_ok = true;

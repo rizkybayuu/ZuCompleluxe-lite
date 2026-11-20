@@ -20,11 +20,11 @@ extern "C" {
 #define ZC_GITHUB_API_FULL_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe/releases/latest"
 #define ZC_GITHUB_API_LITE_URL  "https://api.github.com/repos/rizkybayuu/ZuCompleluxe-lite/releases/latest"
 
-#define ZC_GITLAB_REPO_FULL_URL "https://gitlab.com/zucompleluxe-beta-tester/ZuCompleluxe"
+#define ZC_GITLAB_REPO_FULL_URL "https://gitlab.com/rizkybayuu/ZuCompleluxe"
 #define ZC_GITLAB_REPO_LITE_URL "https://gitlab.com/rizkybayuu/ZuCompleluxe-lite"
-#define ZC_GITLAB_API_FULL_URL  "https://gitlab.com/api/v4/projects/zucompleluxe-beta-tester%2FZuCompleluxe/releases?per_page=1"
+#define ZC_GITLAB_API_FULL_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe/releases?per_page=1"
 #define ZC_GITLAB_API_LITE_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe-lite/releases?per_page=1"
-#define ZC_GITLAB_PROJ_FULL_URL "https://gitlab.com/api/v4/projects/zucompleluxe-beta-tester%2FZuCompleluxe"
+#define ZC_GITLAB_PROJ_FULL_URL "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe"
 
 #define ZC_APP_VERSION_STR "v0.7.3"
 #define ZC_GITHUB_OAUTH_CLIENT_ID ""

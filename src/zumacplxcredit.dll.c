@@ -35,7 +35,7 @@
 #else
 #define ZCC_GITHUB_URL  "https://github.com/rizkybayuu/ZuCompleluxe"
 #define ZCC_GITHUB_DESC "ZuCompleluxe GitHub repository"
-#define ZCC_GITLAB_URL  "https://gitlab.com/zucompleluxe-beta-tester/ZuCompleluxe"
+#define ZCC_GITLAB_URL  "https://gitlab.com/rizkybayuu/ZuCompleluxe"
 #define ZCC_GITLAB_DESC "ZuCompleluxe GitLab repository"
 #endif
 
