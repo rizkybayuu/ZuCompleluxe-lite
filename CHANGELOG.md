@@ -16,10 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added on-demand UAC elevation in the GUI (`zc_run_elevated_worker()`, `zc_tail_log_file()`, `ShellExecuteExA("runas")`) paired with CLI helper flags (`--log-file`, `--comp-mask`, `--exe`): when running as a standard user against any write-protected directory, clicking **Patch** or **Restore** prints an `[ADMIN]` status message in the Diagnostic Console, prompts Windows UAC without closing the window, streams elevated progress live into the Diagnostic Console if approved, or logs a clear `Administrator privileges were not granted (UAC cancelled)` failure if declined.
   - Upgraded **Launch Game** (`zc_ui_trigger_launch()`) to report exact executable names and Win32 error codes on failure, automatically prompting UAC elevation when launching from protected folders or when `ERROR_ELEVATION_REQUIRED` (`740`) / `ERROR_ACCESS_DENIED` (`5`) occurs, and logging an explicit denial error if cancelled.
 
-### Changed
-- **Shared GitLab Repository Metadata Alignment (`src/app/zc_update.{h,c}`, `src/zumacplxcredit.dll.c`)**:
-  - Aligned shared Full Edition repository constants with primary namespace `rizkybayuu/ZuCompleluxe` and shared `UpdateCheckThreadProc()` private-to-public check logic.
-
 ### Fixed
 - **Protected-Folder `zucomplexconf.inf` Persistence (`src/zuma_conf_path.h`, `src/zumaextraoption.c`, `src/zumadllchecker.dll.c`, `src/zumablindcolor.c`, `src/app/zc_config.c`)**:
   - Fixed in-game `OptionsDialog` toggles (`Blindcolor Mode`, `Animated WebP` stored preference) and `zumadllchecker.dll` sidecar states reverting inside UAC-protected paths such as `C:\Program Files (x86)\...` (where Windows `luafv.sys` exempts `.inf` files from VirtualStore redirection and non-elevated `WritePrivateProfileStringA` fails with `ERROR_ACCESS_DENIED`).
