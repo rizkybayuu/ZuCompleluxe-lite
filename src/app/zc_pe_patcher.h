@@ -1,6 +1,10 @@
 #ifndef ZC_PE_PATCHER_H
 #define ZC_PE_PATCHER_H
 
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+
 #include <windows.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -44,6 +48,16 @@ bool zc_is_valid_zuma_dir(const char *dir_path, char *out_exe_name, size_t out_e
 
 /* Checks if Zuma Deluxe in target directory is already patched */
 bool zc_is_already_patched(const char *dir_path);
+
+/* Returns true if the current process is running with Administrator (elevated) privileges */
+bool zc_is_process_elevated(void);
+
+/* Returns true if dir_path resides inside a Windows-protected directory (Program Files, Windows) */
+bool zc_is_protected_system_path(const char *dir_path);
+
+/* Verifies write/create access to dir_path (and write access to exe_name if provided and present).
+   Returns true if writable; on failure stores Win32 error code in *out_win32_err if non-NULL. */
+bool zc_check_dir_writable(const char *dir_path, const char *exe_name, DWORD *out_win32_err);
 
 #ifdef __cplusplus
 }

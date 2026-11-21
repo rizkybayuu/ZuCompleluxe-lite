@@ -33,6 +33,110 @@ static bool ensure_directory_exists(const char *dir_path) {
     return (GetFileAttributesA(dir_path) != INVALID_FILE_ATTRIBUTES);
 }
 
+static bool path_matches_dir_prefix(const char *path, const char *prefix) {
+    if (!path || !prefix || !*prefix) return false;
+    size_t plen = strlen(prefix);
+    while (plen > 0 && (prefix[plen - 1] == '\\' || prefix[plen - 1] == '/')) {
+        plen--;
+    }
+    if (plen == 0) return false;
+    if (_strnicmp(path, prefix, plen) != 0) return false;
+    return (path[plen] == '\0' || path[plen] == '\\' || path[plen] == '/');
+}
+
+bool zc_is_process_elevated(void) {
+    HANDLE hToken = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hToken)) {
+        return false;
+    }
+    TOKEN_ELEVATION elev;
+    elev.TokenIsElevated = 0;
+    DWORD cb = 0;
+    BOOL ok = GetTokenInformation(hToken, TokenElevation, &elev, sizeof(elev), &cb);
+    CloseHandle(hToken);
+    return (ok && elev.TokenIsElevated != 0);
+}
+
+bool zc_is_protected_system_path(const char *dir_path) {
+    if (!dir_path || !*dir_path) return false;
+
+    char norm[MAX_PATH];
+    size_t n = 0;
+    for (size_t i = 0; dir_path[i] && n + 1 < sizeof(norm); ++i) {
+        char c = dir_path[i];
+        norm[n++] = (c == '/') ? '\\' : c;
+    }
+    norm[n] = '\0';
+    while (n > 3 && norm[n - 1] == '\\') {
+        norm[--n] = '\0';
+    }
+
+    static const char *const env_vars[] = {
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "SystemRoot"
+    };
+    for (size_t i = 0; i < sizeof(env_vars) / sizeof(env_vars[0]); ++i) {
+        char env_dir[MAX_PATH] = {0};
+        DWORD len = GetEnvironmentVariableA(env_vars[i], env_dir, sizeof(env_dir));
+        if (len > 0 && len < sizeof(env_dir)) {
+            if (path_matches_dir_prefix(norm, env_dir)) {
+                return true;
+            }
+        }
+    }
+
+    if (n >= 3 && norm[1] == ':') {
+        if (path_matches_dir_prefix(norm + 1, ":\\Program Files") ||
+            path_matches_dir_prefix(norm + 1, ":\\Program Files (x86)") ||
+            path_matches_dir_prefix(norm + 1, ":\\Windows")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool zc_check_dir_writable(const char *dir_path, const char *exe_name, DWORD *out_win32_err) {
+    if (out_win32_err) *out_win32_err = 0;
+    if (!dir_path || !*dir_path) {
+        if (out_win32_err) *out_win32_err = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+
+    char probe_path[MAX_PATH];
+    snprintf(probe_path, sizeof(probe_path), "%s\\.zc_write_probe_%lu.tmp",
+             dir_path, (unsigned long)GetCurrentProcessId());
+    HANDLE hProbe = CreateFileA(probe_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (hProbe == INVALID_HANDLE_VALUE) {
+        if (out_win32_err) *out_win32_err = GetLastError();
+        return false;
+    }
+    CloseHandle(hProbe);
+
+    if (exe_name && *exe_name) {
+        char exe_path[MAX_PATH];
+        snprintf(exe_path, sizeof(exe_path), "%s\\%s", dir_path, exe_name);
+        DWORD attr = GetFileAttributesA(exe_path);
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            HANDLE hExe = CreateFileA(exe_path, GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                      FILE_ATTRIBUTE_NORMAL, NULL);
+            if (hExe == INVALID_HANDLE_VALUE) {
+                DWORD err = GetLastError();
+                if (err == ERROR_ACCESS_DENIED) {
+                    if (out_win32_err) *out_win32_err = err;
+                    return false;
+                }
+            } else {
+                CloseHandle(hExe);
+            }
+        }
+    }
+    return true;
+}
+
 static bool is_valid_pe32_exe(const char *file_path) {
     FILE *f = fopen(file_path, "rb");
     if (!f) return false;
@@ -217,28 +321,73 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         return false;
     }
 
-    char bak_path[MAX_PATH];
-    snprintf(bak_path, sizeof(bak_path), "%s\\bak\\Zuma.exe", target_zuma_dir);
+    char exe_name[MAX_PATH] = "Zuma.exe";
+    zc_is_valid_zuma_dir(target_zuma_dir, exe_name, sizeof(exe_name));
 
-    if (GetFileAttributesA(bak_path) == INVALID_FILE_ATTRIBUTES) {
-        // Fallback checks
-        snprintf(bak_path, sizeof(bak_path), "%s\\modules\\bak\\Zuma.exe", target_zuma_dir);
-    }
-    if (GetFileAttributesA(bak_path) == INVALID_FILE_ATTRIBUTES) {
-        snprintf(bak_path, sizeof(bak_path), "%s\\Zuma.exe.bak", target_zuma_dir);
+    DWORD perm_err = 0;
+    if (!zc_check_dir_writable(target_zuma_dir, exe_name, &perm_err)) {
+        char err_line[600];
+        if (!zc_is_process_elevated() && (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(target_zuma_dir))) {
+            snprintf(err_line, sizeof(err_line),
+                     "[ERROR] Access denied writing to target folder (Win32 error %lu). "
+                     "If Zuma Deluxe is in C:\\Program Files or C:\\Program Files (x86), please run ZuCompleluxe as Administrator "
+                     "(right-click -> Run as administrator) or move the game folder outside Program Files.",
+                     (unsigned long)perm_err);
+        } else {
+            snprintf(err_line, sizeof(err_line),
+                     "[ERROR] Cannot write to target folder or %s (Win32 error %lu). "
+                     "Check folder permissions or read-only attributes.",
+                     exe_name, (unsigned long)perm_err);
+        }
+        logger(err_line);
+        return false;
     }
 
-    if (GetFileAttributesA(bak_path) == INVALID_FILE_ATTRIBUTES) {
-        logger("[ERROR] No vanilla backup found in bak\\Zuma.exe or modules\\bak\\Zuma.exe.");
+    const char *bak_candidates[] = {
+        "%s\\bak\\%s",
+        "%s\\bak\\Zuma.exe",
+        "%s\\modules\\bak\\%s",
+        "%s\\modules\\bak\\Zuma.exe",
+        "%s\\%s.bak",
+        "%s\\Zuma.exe.bak"
+    };
+    char bak_path[MAX_PATH] = {0};
+    for (size_t i = 0; i < sizeof(bak_candidates) / sizeof(bak_candidates[0]); ++i) {
+        char probe[MAX_PATH];
+        if (i == 0 || i == 2 || i == 4) {
+            snprintf(probe, sizeof(probe), bak_candidates[i], target_zuma_dir, exe_name);
+        } else {
+            snprintf(probe, sizeof(probe), bak_candidates[i], target_zuma_dir);
+        }
+        if (GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES) {
+            strncpy(bak_path, probe, sizeof(bak_path) - 1);
+            break;
+        }
+    }
+
+    if (!bak_path[0]) {
+        logger("[ERROR] No vanilla backup found in bak\\ or modules\\bak\\.");
         return false;
     }
 
     char zuma_dst[MAX_PATH];
-    snprintf(zuma_dst, sizeof(zuma_dst), "%s\\Zuma.exe", target_zuma_dir);
+    snprintf(zuma_dst, sizeof(zuma_dst), "%s\\%s", target_zuma_dir, exe_name);
 
-    logger("[RESTORE] Restoring original Zuma.exe from backup...");
+    char log_buf[360];
+    snprintf(log_buf, sizeof(log_buf), "[RESTORE] Restoring original %s from backup...", exe_name);
+    logger(log_buf);
     if (!CopyFileA(bak_path, zuma_dst, FALSE)) {
-        logger("[ERROR] Failed to restore Zuma.exe from backup.");
+        DWORD cp_err = GetLastError();
+        if (!zc_is_process_elevated() && cp_err == ERROR_ACCESS_DENIED) {
+            snprintf(log_buf, sizeof(log_buf),
+                     "[ERROR] Failed to restore %s from backup (Win32 error %lu: Access Denied). Run ZuCompleluxe as Administrator.",
+                     exe_name, (unsigned long)cp_err);
+        } else {
+            snprintf(log_buf, sizeof(log_buf),
+                     "[ERROR] Failed to restore %s from backup (Win32 error %lu).",
+                     exe_name, (unsigned long)cp_err);
+        }
+        logger(log_buf);
         return false;
     }
 
@@ -376,6 +525,28 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         return false;
     }
 
+    DWORD perm_err = 0;
+    if (!zc_check_dir_writable(opts->target_zuma_dir, exe_name, &perm_err)) {
+        char perm_msg[512];
+        if (!zc_is_process_elevated() && (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(opts->target_zuma_dir))) {
+            snprintf(perm_msg, sizeof(perm_msg),
+                     "Access denied writing to target folder (Win32 error %lu). "
+                     "If Zuma Deluxe is in C:\\Program Files or C:\\Program Files (x86), please run ZuCompleluxe as Administrator "
+                     "(right-click -> Run as administrator) or move the game folder outside Program Files.",
+                     (unsigned long)perm_err);
+        } else {
+            snprintf(perm_msg, sizeof(perm_msg),
+                     "Cannot write to target folder or %s (Win32 error %lu). "
+                     "Check folder permissions, read-only attributes, or antivirus exclusions.",
+                     exe_name, (unsigned long)perm_err);
+        }
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", perm_msg);
+        char err_line[600];
+        snprintf(err_line, sizeof(err_line), "[ERROR] %s", perm_msg);
+        logger(err_line);
+        return false;
+    }
+
     // Target resolution clamping (minimum 480x320, no upper ceiling)
     int target_w = opts->width >= 480 ? opts->width : 480;
     int target_h = opts->height >= 320 ? opts->height : 320;
@@ -413,9 +584,22 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
             logger("[BACKUP] Creating immutable original backup in bak\\Zuma.exe...");
             if (!CopyFileA(target_exe_path, bak_path, FALSE)) {
-                const char *err = "Failed to copy original executable to bak\\Zuma.exe.";
-                if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
-                logger("[ERROR] Backup creation failed.");
+                DWORD cp_err = GetLastError();
+                char err_msg[512];
+                if (!zc_is_process_elevated() && cp_err == ERROR_ACCESS_DENIED) {
+                    snprintf(err_msg, sizeof(err_msg),
+                             "Failed to copy original executable to bak\\Zuma.exe (Win32 error %lu: Access Denied). "
+                             "Please run ZuCompleluxe as Administrator or move the game folder outside Program Files.",
+                             (unsigned long)cp_err);
+                } else {
+                    snprintf(err_msg, sizeof(err_msg),
+                             "Failed to copy original executable to bak\\Zuma.exe (Win32 error %lu).",
+                             (unsigned long)cp_err);
+                }
+                if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err_msg);
+                char err_line[600];
+                snprintf(err_line, sizeof(err_line), "[ERROR] %s", err_msg);
+                logger(err_line);
                 return false;
             }
         }
@@ -484,7 +668,22 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
     FILE *f_out = fopen(tmp_dst, "wb");
     if (!f_out) {
-        logger("[ERROR] Failed to create temporary patched file on target disk.");
+        DWORD write_err = GetLastError();
+        char err_msg[512];
+        if (!zc_is_process_elevated() && (write_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(opts->target_zuma_dir))) {
+            snprintf(err_msg, sizeof(err_msg),
+                     "Failed to create temporary patched file on target disk (Win32 error %lu). "
+                     "Please run ZuCompleluxe as Administrator.",
+                     (unsigned long)write_err);
+        } else {
+            snprintf(err_msg, sizeof(err_msg),
+                     "Failed to create temporary patched file on target disk (Win32 error %lu).",
+                     (unsigned long)write_err);
+        }
+        if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err_msg);
+        char err_line[600];
+        snprintf(err_line, sizeof(err_line), "[ERROR] %s", err_msg);
+        logger(err_line);
         zc_pe_free(&pe);
         return false;
     }
@@ -495,7 +694,22 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         // Fallback: delete target then move
         DeleteFileA(target_exe_path);
         if (!MoveFileA(tmp_dst, target_exe_path)) {
-            logger("[ERROR] Failed to replace target executable with patched binary.");
+            DWORD move_err = GetLastError();
+            char err_msg[512];
+            if (!zc_is_process_elevated() && move_err == ERROR_ACCESS_DENIED) {
+                snprintf(err_msg, sizeof(err_msg),
+                         "Failed to replace %s with patched binary (Win32 error %lu: Access Denied). "
+                         "Please run ZuCompleluxe as Administrator.",
+                         exe_name, (unsigned long)move_err);
+            } else {
+                snprintf(err_msg, sizeof(err_msg),
+                         "Failed to replace %s with patched binary (Win32 error %lu).",
+                         exe_name, (unsigned long)move_err);
+            }
+            if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err_msg);
+            char err_line[600];
+            snprintf(err_line, sizeof(err_line), "[ERROR] %s", err_msg);
+            logger(err_line);
             DeleteFileA(tmp_dst);
             zc_pe_free(&pe);
             return false;

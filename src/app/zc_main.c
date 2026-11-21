@@ -7,6 +7,7 @@
 #include <commctrl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 #include "zc_clay_ui.h"
 #include "zc_pe_patcher.h"
@@ -417,7 +418,10 @@ static void parse_cli_args(
     bool *out_full_game,
     bool *out_full_game_set,
     bool *out_scroll_bottom,
-    int *out_scroll_y
+    int *out_scroll_y,
+    char *out_log_file,
+    char *out_comp_mask,
+    char *out_exe_name
 ) {
     *out_non_interactive = false;
     *out_restore = false;
@@ -433,6 +437,9 @@ static void parse_cli_args(
     *out_scroll_y = -1;
     out_dir[0] = '\0';
     out_screenshot[0] = '\0';
+    out_log_file[0] = '\0';
+    out_comp_mask[0] = '\0';
+    out_exe_name[0] = '\0';
 
     for (int i = 1; i < argc; ++i) {
         if (_stricmp(argv[i], "--non-interactive") == 0 ||
@@ -478,6 +485,18 @@ static void parse_cli_args(
             strncpy(out_dir, argv[i] + 6, MAX_PATH - 1);
         } else if ((_stricmp(argv[i], "-d") == 0 || _stricmp(argv[i], "--dir") == 0) && i + 1 < argc) {
             strncpy(out_dir, argv[++i], MAX_PATH - 1);
+        } else if (_strnicmp(argv[i], "--log-file=", 11) == 0) {
+            strncpy(out_log_file, argv[i] + 11, MAX_PATH - 1);
+        } else if (_stricmp(argv[i], "--log-file") == 0 && i + 1 < argc) {
+            strncpy(out_log_file, argv[++i], MAX_PATH - 1);
+        } else if (_strnicmp(argv[i], "--comp-mask=", 12) == 0) {
+            strncpy(out_comp_mask, argv[i] + 12, 63);
+        } else if (_stricmp(argv[i], "--comp-mask") == 0 && i + 1 < argc) {
+            strncpy(out_comp_mask, argv[++i], 63);
+        } else if (_strnicmp(argv[i], "--exe=", 6) == 0) {
+            strncpy(out_exe_name, argv[i] + 6, MAX_PATH - 1);
+        } else if (_stricmp(argv[i], "--exe") == 0 && i + 1 < argc) {
+            strncpy(out_exe_name, argv[++i], MAX_PATH - 1);
         } else if (_stricmp(argv[i], "--spheres=legacy") == 0) {
             *out_spheres_official = false;
         } else if (_stricmp(argv[i], "--spheres=official") == 0) {
@@ -498,10 +517,22 @@ static void parse_cli_args(
     }
 }
 
+static char s_cli_log_file[MAX_PATH] = {0};
+
 static void printf_logger(const char *msg) {
-    if (msg) {
-        printf("%s\n", msg);
-        fflush(stdout);
+    if (!msg) return;
+    printf("%s\n", msg);
+    fflush(stdout);
+    if (s_cli_log_file[0]) {
+        HANDLE hLog = CreateFileA(s_cli_log_file, FILE_APPEND_DATA,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hLog != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(hLog, msg, (DWORD)strlen(msg), &written, NULL);
+            WriteFile(hLog, "\n", 1, &written, NULL);
+            CloseHandle(hLog);
+        }
     }
 }
 
@@ -559,8 +590,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     bool full_game_set = false;
     bool scroll_bottom = false;
     int scroll_y = -1;
+    char log_file[MAX_PATH] = {0};
+    char comp_mask_hex[64] = {0};
+    char cli_exe_name[MAX_PATH] = {0};
 
-    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y);
+    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name);
 
     if (screenshot_path[0]) {
         zc_ui_init(NULL, g_is_lite_edition);
@@ -620,32 +654,42 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
 
     if (non_interactive) {
-        HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-        if (!hOut || hOut == INVALID_HANDLE_VALUE || GetFileType(hOut) == FILE_TYPE_UNKNOWN) {
-            if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-                freopen("CONOUT$", "w", stdout);
-                freopen("CONOUT$", "w", stderr);
+        if (log_file[0]) {
+            strncpy(s_cli_log_file, log_file, sizeof(s_cli_log_file) - 1);
+            s_cli_log_file[sizeof(s_cli_log_file) - 1] = '\0';
+        } else {
+            HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+            if (!hOut || hOut == INVALID_HANDLE_VALUE || GetFileType(hOut) == FILE_TYPE_UNKNOWN) {
+                if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+                    freopen("CONOUT$", "w", stdout);
+                    freopen("CONOUT$", "w", stderr);
+                }
             }
-        }
 
-        printf("=======================================================\n");
-        printf(" %s (CLI Mode)\n", g_app_title);
-        printf("=======================================================\n\n");
-        fflush(stdout);
+            printf("=======================================================\n");
+            printf(" %s (CLI Mode)\n", g_app_title);
+            printf("=======================================================\n\n");
+            fflush(stdout);
+        }
 
         if (!target_dir[0]) {
             GetCurrentDirectoryA(MAX_PATH, target_dir);
         }
 
         if (restore_mode) {
-            printf("[CLI] Restoring vanilla game state in: %s\n", target_dir);
-            bool ok = zc_restore_vanilla(target_dir, NULL);
+            char msg_buf[360];
+            snprintf(msg_buf, sizeof(msg_buf), "[RESTORE] Restoring vanilla game state in: %s", target_dir);
+            printf_logger(msg_buf);
+            bool ok = zc_restore_vanilla(target_dir, printf_logger);
             return ok ? 0 : 1;
         }
 
         zc_patch_options_t opts;
         memset(&opts, 0, sizeof(opts));
         strncpy(opts.target_zuma_dir, target_dir, sizeof(opts.target_zuma_dir) - 1);
+        if (cli_exe_name[0]) {
+            strncpy(opts.target_exe_name, cli_exe_name, sizeof(opts.target_exe_name) - 1);
+        }
         if (full_game_mode) {
             opts.width = 1200;
             opts.height = 675;
@@ -657,23 +701,38 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
         opts.is_lite = g_is_lite_edition;
         opts.full_game_mode = full_game_mode;
-        for (int i = 0; i < ZC_COMP_COUNT; ++i) {
-            if (g_is_lite_edition && g_comp_metas[i].omitted_in_lite) {
-                opts.comp_checked[i] = false;
-            } else {
-                opts.comp_checked[i] = true;
+        if (comp_mask_hex[0]) {
+            size_t mlen = strlen(comp_mask_hex);
+            for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+                int nibble = 0;
+                size_t d = (size_t)(i >> 2);
+                if (d < mlen) {
+                    char c = comp_mask_hex[d];
+                    if (c >= '0' && c <= '9') nibble = c - '0';
+                    else if (c >= 'A' && c <= 'F') nibble = 10 + (c - 'A');
+                    else if (c >= 'a' && c <= 'f') nibble = 10 + (c - 'a');
+                }
+                bool checked = ((nibble >> (i & 3)) & 1) != 0;
+                opts.comp_checked[i] = (g_is_lite_edition && g_comp_metas[i].omitted_in_lite) ? false : checked;
+            }
+        } else {
+            for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+                if (g_is_lite_edition && g_comp_metas[i].omitted_in_lite) {
+                    opts.comp_checked[i] = false;
+                } else {
+                    opts.comp_checked[i] = true;
+                }
             }
         }
-        static void (*s_cli_log_fn)(const char *) = NULL;
         opts.logger = printf_logger;
 
         zc_patch_result_t res;
         bool ok = zc_pe_patch_game(&opts, &res);
         if (ok) {
-            printf("\n[SUCCESS] %s\n", res.message);
+            if (!s_cli_log_file[0]) printf("\n[SUCCESS] %s\n", res.message);
             return 0;
         } else {
-            printf("\n[ERROR] Patching failed: %s\n", res.message);
+            if (!s_cli_log_file[0]) printf("\n[ERROR] Patching failed: %s\n", res.message);
             return 1;
         }
     }

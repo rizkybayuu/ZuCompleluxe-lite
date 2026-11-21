@@ -12,11 +12,16 @@
 #include "zc_update.h"
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shellapi.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef ERROR_ELEVATION_REQUIRED
+#define ERROR_ELEVATION_REQUIRED 740L
+#endif
 
 zc_ui_state_t g_ui_state;
 
@@ -798,6 +803,15 @@ static void zc_ui_log_folder_inspection(const char *source_tag) {
             zc_ui_log("  [OK] Clean vanilla executable detected (no prior patch sections).");
             zc_ui_log("[READY] Target folder is VALID and READY for patching.");
         }
+
+        DWORD perm_err = 0;
+        if (!zc_check_dir_writable(g_ui_state.zuma_dir, exe_name, &perm_err)) {
+            if (!zc_is_process_elevated() && (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(g_ui_state.zuma_dir))) {
+                zc_ui_log("  [WARN] Folder requires Administrator privileges to modify. Administrator permission (UAC) will be requested when patching or restoring.");
+            } else if (perm_err != ERROR_SHARING_VIOLATION) {
+                zc_ui_log("  [WARN] Target folder or executable is write-protected (check file permissions or read-only flags).");
+            }
+        }
     } else {
         if (!g_ui_state.zuma_dir[0] || !zc_dir_exists(g_ui_state.zuma_dir, "images")) {
             zc_ui_log("  [WARN] Missing required component: images\\ asset directory not found.");
@@ -1487,7 +1501,177 @@ void zc_ui_browse_folder(void) {
     }
 }
 
-/* Worker Threads */
+/* Worker Threads & On-Demand UAC Elevation Helpers */
+static void zc_strip_trailing_slashes(char *path) {
+    if (!path) return;
+    size_t len = strlen(path);
+    while (len > 3 && (path[len - 1] == '\\' || path[len - 1] == '/')) {
+        path[--len] = '\0';
+    }
+}
+
+static void zc_tail_log_file(const char *log_path, DWORD *io_offset, char *carry, size_t carry_sz) {
+    if (!log_path || !*log_path || !io_offset || !carry || carry_sz < 2) return;
+    HANDLE hFile = CreateFileA(log_path, GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE) return;
+
+    DWORD file_sz = GetFileSize(hFile, NULL);
+    if (file_sz != INVALID_FILE_SIZE && file_sz > *io_offset) {
+        SetFilePointer(hFile, (LONG)*io_offset, NULL, FILE_BEGIN);
+        char buf[4096];
+        DWORD nread = 0;
+        bool logged_any = false;
+        size_t clen = strlen(carry);
+
+        while (ReadFile(hFile, buf, sizeof(buf), &nread, NULL) && nread > 0) {
+            *io_offset += nread;
+            for (DWORD i = 0; i < nread; ++i) {
+                char c = buf[i];
+                if (c == '\r') continue;
+                if (c == '\n') {
+                    carry[clen] = '\0';
+                    if (clen > 0) {
+                        zc_ui_log(carry);
+                        logged_any = true;
+                    }
+                    clen = 0;
+                    carry[0] = '\0';
+                } else {
+                    if (clen + 1 < carry_sz) {
+                        carry[clen++] = c;
+                    } else {
+                        carry[clen] = '\0';
+                        zc_ui_log(carry);
+                        logged_any = true;
+                        clen = 0;
+                        carry[0] = c;
+                        clen = 1;
+                    }
+                }
+            }
+        }
+        carry[clen] = '\0';
+        if (logged_any && g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+            InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+        }
+    }
+    CloseHandle(hFile);
+}
+
+static bool zc_run_elevated_worker(const char *action_name, const char *cli_args) {
+    const char *act_title = (_stricmp(action_name, "restore") == 0) ? "Restore" : "Patch";
+    char log_line[512];
+
+    zc_ui_log("[ADMIN] Target folder requires Administrator privileges (Access Denied).");
+    snprintf(log_line, sizeof(log_line),
+             "[ADMIN] Requesting Windows Administrator permission (UAC) to %s...", action_name);
+    zc_ui_log(log_line);
+    if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+        InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+        Sleep(80);
+    }
+
+    char self_exe[MAX_PATH] = {0};
+    DWORD self_len = GetModuleFileNameA(NULL, self_exe, sizeof(self_exe));
+    if (self_len == 0 || self_len >= sizeof(self_exe)) {
+        zc_ui_log("[ERROR] Failed to resolve current executable path for elevated helper.");
+        return false;
+    }
+
+    char temp_dir[MAX_PATH] = {0};
+    DWORD tlen = GetTempPathA(sizeof(temp_dir), temp_dir);
+    if (tlen == 0 || tlen >= sizeof(temp_dir)) {
+        strcpy(temp_dir, ".");
+    }
+    char temp_log_path[MAX_PATH] = {0};
+    snprintf(temp_log_path, sizeof(temp_log_path), "%szc_elev_%lu_%lu.log",
+             temp_dir, (unsigned long)GetCurrentProcessId(), (unsigned long)GetTickCount());
+
+    HANDLE hInitLog = CreateFileA(temp_log_path, GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                  CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    if (hInitLog != INVALID_HANDLE_VALUE) {
+        CloseHandle(hInitLog);
+    }
+
+    char full_params[1536];
+    snprintf(full_params, sizeof(full_params), "%s --log-file \"%s\"", cli_args, temp_log_path);
+
+    HRESULT hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    SHELLEXECUTEINFOA sei;
+    memset(&sei, 0, sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.hwnd = g_ui_state.hwnd;
+    sei.lpVerb = "runas";
+    sei.lpFile = self_exe;
+    sei.lpParameters = full_params;
+    sei.nShow = SW_HIDE;
+
+    if (!ShellExecuteExA(&sei)) {
+        DWORD uac_err = GetLastError();
+        DeleteFileA(temp_log_path);
+        if (SUCCEEDED(hr_co)) CoUninitialize();
+        if (uac_err == ERROR_CANCELLED) {
+            snprintf(log_line, sizeof(log_line),
+                     "[ERROR] Administrator privileges were not granted (UAC cancelled). %s failed.",
+                     act_title);
+        } else {
+            snprintf(log_line, sizeof(log_line),
+                     "[ERROR] Failed to obtain Administrator privileges (Win32 error %lu). %s failed.",
+                     (unsigned long)uac_err, act_title);
+        }
+        zc_ui_log(log_line);
+        zc_ui_log("[HINT] Accept the Administrator prompt when retrying, run ZuCompleluxe as Administrator manually, or move the game folder to a writable location.");
+        return false;
+    }
+
+    if (!sei.hProcess) {
+        DeleteFileA(temp_log_path);
+        if (SUCCEEDED(hr_co)) CoUninitialize();
+        snprintf(log_line, sizeof(log_line),
+                 "[ERROR] Elevated worker process handle unavailable. %s failed.", act_title);
+        zc_ui_log(log_line);
+        return false;
+    }
+
+    snprintf(log_line, sizeof(log_line),
+             "[ADMIN] Administrator permission granted. Running elevated %s...", action_name);
+    zc_ui_log(log_line);
+    if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+        InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+    }
+
+    DWORD log_offset = 0;
+    char carry[512] = {0};
+    while (WaitForSingleObject(sei.hProcess, 80) == WAIT_TIMEOUT) {
+        zc_tail_log_file(temp_log_path, &log_offset, carry, sizeof(carry));
+        if (g_ui_state.patch_progress < 0.90f) {
+            float next_p = g_ui_state.patch_progress + 0.01f;
+            g_ui_state.patch_progress = (next_p > 0.90f) ? 0.90f : next_p;
+            if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+                InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            }
+        }
+    }
+
+    zc_tail_log_file(temp_log_path, &log_offset, carry, sizeof(carry));
+    if (carry[0]) {
+        zc_ui_log(carry);
+        carry[0] = '\0';
+    }
+
+    DWORD exit_code = 1;
+    GetExitCodeProcess(sei.hProcess, &exit_code);
+    CloseHandle(sei.hProcess);
+    DeleteFileA(temp_log_path);
+    if (SUCCEEDED(hr_co)) CoUninitialize();
+    return (exit_code == 0);
+}
+
 static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
     (void)lpParam;
     g_ui_state.is_patching = true;
@@ -1514,8 +1698,43 @@ static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
     }
     opts.logger = zc_ui_log;
 
-    zc_patch_result_t res;
-    bool ok = zc_pe_patch_game(&opts, &res);
+    bool ok = false;
+    DWORD perm_err = 0;
+    bool writable = zc_check_dir_writable(opts.target_zuma_dir, opts.target_exe_name, &perm_err);
+    if (!writable && !zc_is_process_elevated() &&
+        (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(opts.target_zuma_dir))) {
+        char comp_mask_hex[64];
+        int hex_digits = (ZC_COMP_COUNT + 3) / 4;
+        for (int d = 0; d < hex_digits; ++d) {
+            int nibble = 0;
+            for (int b = 0; b < 4; ++b) {
+                int idx = d * 4 + b;
+                if (idx < ZC_COMP_COUNT && opts.comp_checked[idx]) {
+                    nibble |= (1 << b);
+                }
+            }
+            comp_mask_hex[d] = "0123456789ABCDEF"[nibble];
+        }
+        comp_mask_hex[hex_digits] = '\0';
+
+        char clean_dir[MAX_PATH];
+        strncpy(clean_dir, opts.target_zuma_dir, sizeof(clean_dir) - 1);
+        clean_dir[sizeof(clean_dir) - 1] = '\0';
+        zc_strip_trailing_slashes(clean_dir);
+
+        const char *exe_arg = opts.target_exe_name[0] ? opts.target_exe_name : "Zuma.exe";
+        char cli_args[1024];
+        snprintf(cli_args, sizeof(cli_args),
+                 "--cli --dir \"%s\" --exe \"%s\" --width %d --height %d %s %s --comp-mask %s",
+                 clean_dir, exe_arg, opts.width, opts.height,
+                 opts.full_game_mode ? "--full-game" : "--patch-only",
+                 opts.official_spheres ? "--spheres=official" : "--spheres=legacy",
+                 comp_mask_hex);
+        ok = zc_run_elevated_worker("patch", cli_args);
+    } else {
+        zc_patch_result_t res;
+        ok = zc_pe_patch_game(&opts, &res);
+    }
 
     g_ui_state.is_patching = false;
     g_ui_state.patch_success = ok;
@@ -1530,9 +1749,30 @@ static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
 static DWORD WINAPI RestoreWorkerThread(LPVOID lpParam) {
     (void)lpParam;
     g_ui_state.is_patching = true;
-    bool ok = zc_restore_vanilla(g_ui_state.zuma_dir, zc_ui_log);
+    g_ui_state.patch_progress = 0.1f;
+
+    bool ok = false;
+    const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
+    DWORD perm_err = 0;
+    bool writable = zc_check_dir_writable(g_ui_state.zuma_dir, exe_name, &perm_err);
+    if (!writable && !zc_is_process_elevated() &&
+        (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(g_ui_state.zuma_dir))) {
+        char clean_dir[MAX_PATH];
+        strncpy(clean_dir, g_ui_state.zuma_dir, sizeof(clean_dir) - 1);
+        clean_dir[sizeof(clean_dir) - 1] = '\0';
+        zc_strip_trailing_slashes(clean_dir);
+
+        char cli_args[768];
+        snprintf(cli_args, sizeof(cli_args), "--restore --dir \"%s\" --exe \"%s\"",
+                 clean_dir, exe_name);
+        ok = zc_run_elevated_worker("restore", cli_args);
+    } else {
+        ok = zc_restore_vanilla(g_ui_state.zuma_dir, zc_ui_log);
+    }
+
     g_ui_state.is_patching = false;
     g_ui_state.patch_success = false;
+    g_ui_state.patch_progress = 0.0f;
     refresh_zuma_status();
     zc_safeguard_beep(ok ? MB_OK : MB_ICONWARNING);
     if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
@@ -1570,6 +1810,9 @@ void zc_ui_trigger_patch(void) {
         zc_ui_log("[PATCH] Terminating active Zuma.exe process before patching...");
         if (!zc_terminate_running_zuma_processes()) {
             zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
+            if (!zc_is_process_elevated()) {
+                zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+            }
             return;
         }
         zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing patch...");
@@ -1691,6 +1934,9 @@ void zc_ui_trigger_restore(void) {
         zc_ui_log("[RESTORE] Terminating active Zuma.exe process before restoring...");
         if (!zc_terminate_running_zuma_processes()) {
             zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
+            if (!zc_is_process_elevated()) {
+                zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+            }
             return;
         }
         zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing restore...");
@@ -1708,12 +1954,19 @@ void zc_ui_trigger_restore(void) {
 void zc_ui_trigger_launch(void) {
     if (!g_ui_state.is_valid_dir) return;
     zc_ui_poll_game_status();
+    const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
     if (g_ui_state.is_game_running) {
-        zc_ui_log("[GAME] Stopping active Zuma.exe process...");
+        char log_line[320];
+        snprintf(log_line, sizeof(log_line), "[GAME] Stopping active %s process...", exe_name);
+        zc_ui_log(log_line);
         if (zc_terminate_running_zuma_processes()) {
             zc_ui_log("[SUCCESS] Zuma Deluxe process terminated.");
         } else {
-            zc_ui_log("[ERROR] Failed to terminate active Zuma.exe process.");
+            snprintf(log_line, sizeof(log_line), "[ERROR] Failed to terminate active %s process.", exe_name);
+            zc_ui_log(log_line);
+            if (!zc_is_process_elevated()) {
+                zc_ui_log("[HINT] The game may be running as Administrator. Close it manually or run ZuCompleluxe as Administrator.");
+            }
         }
         if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
             InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
@@ -1722,7 +1975,7 @@ void zc_ui_trigger_launch(void) {
     }
 
     char exe_path[MAX_PATH];
-    snprintf(exe_path, sizeof(exe_path), "%s\\%s", g_ui_state.zuma_dir, g_ui_state.zuma_exe_name);
+    snprintf(exe_path, sizeof(exe_path), "%s\\%s", g_ui_state.zuma_dir, exe_name);
 
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -1730,7 +1983,9 @@ void zc_ui_trigger_launch(void) {
     memset(&pi, 0, sizeof(pi));
     si.cb = sizeof(si);
 
-    zc_ui_log("[LAUNCH] Launching game executable: Zuma.exe");
+    char log_line[600];
+    snprintf(log_line, sizeof(log_line), "[LAUNCH] Launching game executable: %s", exe_name);
+    zc_ui_log(log_line);
     if (CreateProcessA(exe_path, NULL, NULL, NULL, FALSE, 0, NULL, g_ui_state.zuma_dir, &si, &pi)) {
         g_ui_state.is_game_running = true;
         g_ui_state.game_pid = pi.dwProcessId;
@@ -1744,7 +1999,69 @@ void zc_ui_trigger_launch(void) {
             ShowWindow(g_ui_state.hwnd, SW_MINIMIZE);
         }
     } else {
-        zc_ui_log("[ERROR] Failed to launch game executable.");
+        DWORD launch_err = GetLastError();
+        snprintf(log_line, sizeof(log_line), "[ERROR] Failed to launch %s (Win32 error %lu).",
+                 exe_name, (unsigned long)launch_err);
+        zc_ui_log(log_line);
+
+        bool needs_admin = !zc_is_process_elevated() &&
+                           (launch_err == ERROR_ELEVATION_REQUIRED ||
+                            launch_err == ERROR_ACCESS_DENIED ||
+                            zc_is_protected_system_path(g_ui_state.zuma_dir));
+        if (needs_admin) {
+            snprintf(log_line, sizeof(log_line),
+                     "[ADMIN] Launching %s requires Administrator privileges (Win32 error %lu).",
+                     exe_name, (unsigned long)launch_err);
+            zc_ui_log(log_line);
+            zc_ui_log("[ADMIN] Requesting Windows Administrator permission (UAC) to launch game...");
+            if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+                InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+                UpdateWindow(g_ui_state.hwnd);
+            }
+
+            HINSTANCE hExec = ShellExecuteA(g_ui_state.hwnd, "runas", exe_path, NULL, g_ui_state.zuma_dir, SW_SHOWNORMAL);
+            if ((INT_PTR)hExec > 32) {
+                snprintf(log_line, sizeof(log_line), "[SUCCESS] Launched %s with Administrator privileges!", exe_name);
+                zc_ui_log(log_line);
+                zc_ui_poll_game_status();
+                if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+                    InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+                    if (g_zc_pref_minimize_on_launch) {
+                        ShowWindow(g_ui_state.hwnd, SW_MINIMIZE);
+                    }
+                }
+            } else {
+                snprintf(log_line, sizeof(log_line),
+                         "[ERROR] Administrator privileges were not granted (UAC cancelled). Failed to launch %s.",
+                         exe_name);
+                zc_ui_log(log_line);
+                if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+                    char body[640];
+                    snprintf(body, sizeof(body),
+                             "Could not launch %s (Win32 error %lu).\n\n"
+                             "Administrator permission was not granted at the Windows prompt. Please accept the UAC prompt to launch the game from this protected folder, or run ZuCompleluxe as Administrator manually.",
+                             exe_name, (unsigned long)launch_err);
+                    zc_show_themed_notice_dialog_ex(g_ui_state.hwnd, "Launch Failed - Administrator Denied",
+                                                    "Administrator Privileges Not Granted", body, 540, false);
+                }
+            }
+        } else if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
+            char body[768];
+            if (zc_is_protected_system_path(g_ui_state.zuma_dir)) {
+                snprintf(body, sizeof(body),
+                         "Could not launch:\n%s\n\nWin32 error %lu.\n\n"
+                         "Note: If your Zuma Deluxe installation is inside C:\\Program Files or C:\\Program Files (x86), "
+                         "try running ZuCompleluxe as Administrator or check that the executable is not blocked by antivirus software.",
+                         exe_path, (unsigned long)launch_err);
+            } else {
+                snprintf(body, sizeof(body),
+                         "Could not launch:\n%s\n\nWin32 error %lu.\n\n"
+                         "Please verify the executable still exists, is not corrupted, and is not blocked by antivirus software.",
+                         exe_path, (unsigned long)launch_err);
+            }
+            zc_show_themed_notice_dialog_ex(g_ui_state.hwnd, "Launch Failed",
+                                            "Unable to Launch Game Executable", body, 540, false);
+        }
     }
 }
 
