@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.4] - Unreleased
+
+### Added
+- **On-Demand UAC Administrator Elevation & Protected-Folder Permission Handling (`res/app_lite.manifest`, `src/app/zc_pe_patcher.{h,c}`, `src/app/zc_clay_ui.c`, `src/app/zc_main.c`)**:
+  - Added `<trustInfo>` (`requestedExecutionLevel level="asInvoker"`) to `res/app_lite.manifest` so `ZuCompleluxe-lite.exe` launches normally without triggering UAC at startup while disabling silent Windows UAC VirtualStore redirection on protected paths such as `C:\Program Files` and `C:\Program Files (x86)`.
+  - Added `zc_is_process_elevated()`, `zc_is_protected_system_path()`, and `zc_check_dir_writable()` to verify write access to any target game folder and executable prior to patching or restoring, with clear Win32 error codes and Administrator guidance on permission errors.
+  - Added on-demand UAC elevation in the GUI (`zc_run_elevated_worker()`, `zc_tail_log_file()`, `ShellExecuteExA("runas")`) paired with CLI helper flags (`--log-file`, `--comp-mask`, `--exe`): when running as a standard user against any write-protected directory, clicking **Patch** or **Restore** prints an `[ADMIN]` status message in the Diagnostic Console, prompts Windows UAC without closing the window, streams elevated progress live into the Diagnostic Console if approved, or logs a clear `Administrator privileges were not granted (UAC cancelled)` failure if declined.
+  - Upgraded **Launch Game** (`zc_ui_trigger_launch()`) to report exact executable names and Win32 error codes on failure, automatically prompting UAC elevation when launching from protected folders or when `ERROR_ELEVATION_REQUIRED` (`740`) / `ERROR_ACCESS_DENIED` (`5`) occurs, and logging an explicit denial error if cancelled.
+
+### Changed
+- **Shared GitLab Repository Metadata Alignment (`src/app/zc_update.{h,c}`, `src/zumacplxcredit.dll.c`)**:
+  - Aligned shared Full Edition repository constants with primary namespace `rizkybayuu/ZuCompleluxe` and shared `UpdateCheckThreadProc()` private-to-public check logic.
+
+### Fixed
+- **Custom Executable Name Restoration (`src/app/zc_pe_patcher.c`)**:
+  - Updated `zc_restore_vanilla()` to resolve the actual detected game executable name (e.g., `zuma deluxe v1.0.exe`) via `zc_is_valid_zuma_dir()` instead of hardcoding `Zuma.exe` when restoring backups.
+
+---
+
 ## [0.7.3] - 2026-11-20
 
 ### Added
