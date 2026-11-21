@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "zuma_conf_path.h"
 
 #define CLAY_IMPLEMENTATION
 #if defined(__GNUC__)
@@ -364,22 +365,11 @@ static void LoadZumaMetadata(void) {
 /* Shared 3-way configuration path: <ZumaDir>\properties\zucomplexconf.inf */
 static void GetZumaConfInfPath(char *out_path, size_t cap, bool ensure_dir) {
     if (!out_path || cap < 8) return;
-    char dir[MAX_PATH];
-    DWORD len = GetModuleFileNameA(NULL, dir, sizeof(dir));
-    if (len > 0 && len < sizeof(dir)) {
-        char *sl = strrchr(dir, '\\');
-        if (sl) *sl = '\0';
-        char prop[MAX_PATH];
-        snprintf(prop, sizeof(prop), "%s\\properties", dir);
-        prop[sizeof(prop) - 1] = '\0';
-        if (ensure_dir) CreateDirectoryA(prop, NULL);
-        snprintf(out_path, cap, "%s\\zucomplexconf.inf", prop);
-        out_path[cap - 1] = '\0';
-        return;
+    if (ensure_dir) {
+        zuma_conf_resolve_write(out_path, cap);
+    } else {
+        zuma_conf_resolve_read(out_path, cap);
     }
-    if (ensure_dir) CreateDirectoryA("properties", NULL);
-    snprintf(out_path, cap, "properties\\zucomplexconf.inf");
-    out_path[cap - 1] = '\0';
 }
 
 /* Mapping from g_modules[] index (0..16) to CompMask index in ZuCompleluxe.exe (0..138) */
@@ -466,6 +456,7 @@ static void SaveCheckerConfigToInf(void) {
 
     SyncCompMaskSectionKey(inf_path, "Zuma");
     SyncCompMaskSectionKey(inf_path, "PatchOnly");
+    WritePrivateProfileStringA(NULL, NULL, NULL, inf_path);
 }
 
 /* Check existence of all sidecar DLLs in modules/ and restore [Sidecars] states */

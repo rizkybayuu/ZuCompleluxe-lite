@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Aligned shared Full Edition repository constants with primary namespace `rizkybayuu/ZuCompleluxe` and shared `UpdateCheckThreadProc()` private-to-public check logic.
 
 ### Fixed
+- **Protected-Folder `zucomplexconf.inf` Persistence (`src/zuma_conf_path.h`, `src/zumaextraoption.c`, `src/zumadllchecker.dll.c`, `src/zumablindcolor.c`, `src/app/zc_config.c`)**:
+  - Fixed in-game `OptionsDialog` toggles (`Blindcolor Mode`, `Animated WebP` stored preference) and `zumadllchecker.dll` sidecar states reverting inside UAC-protected paths such as `C:\Program Files (x86)\...` (where Windows `luafv.sys` exempts `.inf` files from VirtualStore redirection and non-elevated `WritePrivateProfileStringA` fails with `ERROR_ACCESS_DENIED`).
+  - Added shared pure-`kernel32` path resolver `src/zuma_conf_path.h` with automatic write fallback to `%LOCALAPPDATA%\ZuCompleluxe\installs\<hash16>\zucomplexconf.inf`, newest-mtime (`FILETIME`) read selection across all sidecars and the patcher, and automatic fallback-to-primary merge + cleanup when writable.
+  - Added `zc_grant_users_write_acl()` during elevated patching/config writes to grant `BUILTIN\Users` Read+Write permission on `<ZumaDir>\properties\zucomplexconf.inf`, and added `test_file_writable()` in `zc_config_get_file_path()` before choosing `<exe_dir>\properties\zucomplexconf.inf`.
+- **UAC Elevation & Modal Dialog Window Z-Order + Elevated Game Termination (`src/app/zc_clay_ui.{h,c}`, `src/app/zc_main.c`, `src/app/zc_update.c`, `src/app/zc_config.c`)**:
+  - Fixed `ZuCompleluxe-lite` dropping backward in window Z-order after UAC prompts and modal dialogs: dispatched `ShellExecuteExA("runas")` cleanly on the main UI thread (`WM_APP_ELEVATE_EXEC`), passed `--parent-pid` / `--parent-hwnd` so the elevated helper calls `AllowSetForegroundWindow` and `PostMessageA(WM_APP_RESTORE_FOREGROUND)` with `ZC_TIMER_RESTORE_FG` + `zc_ui_restore_foreground()`, and added `zc_modal_close_and_restore_owner()` across all modal dialogs to re-enable and activate the owner before `DestroyWindow`.
+  - Added `--kill-game` and `--kill-first` CLI termination support so **Quit Game**, **Patch**, and **Restore** cleanly terminate an Administrator-elevated `Zuma.exe` via UAC instead of failing with `ERROR_ACCESS_DENIED`.
 - **Custom Executable Name Restoration (`src/app/zc_pe_patcher.c`)**:
   - Updated `zc_restore_vanilla()` to resolve the actual detected game executable name (e.g., `zuma deluxe v1.0.exe`) via `zc_is_valid_zuma_dir()` instead of hardcoding `Zuma.exe` when restoring backups.
 

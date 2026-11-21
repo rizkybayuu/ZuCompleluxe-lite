@@ -719,7 +719,8 @@ void zc_ui_poll_game_status(void) {
     }
 }
 
-static bool zc_terminate_running_zuma_processes(void) {
+static bool zc_terminate_running_zuma_processes(bool *out_access_denied) {
+    bool denied = false;
     HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (hSnap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32 pe;
@@ -730,9 +731,14 @@ static bool zc_terminate_running_zuma_processes(void) {
                 if (zc_match_running_exe_entry(&pe)) {
                     HANDLE hProc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
                     if (hProc) {
-                        TerminateProcess(hProc, 0);
-                        WaitForSingleObject(hProc, 3000);
+                        if (!TerminateProcess(hProc, 0)) {
+                            if (GetLastError() == ERROR_ACCESS_DENIED) denied = true;
+                        } else {
+                            WaitForSingleObject(hProc, 3000);
+                        }
                         CloseHandle(hProc);
+                    } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+                        denied = true;
                     }
                 }
             } while (Process32Next(hSnap, &pe));
@@ -741,6 +747,7 @@ static bool zc_terminate_running_zuma_processes(void) {
     }
     Sleep(150);
     zc_ui_poll_game_status();
+    if (out_access_denied) *out_access_denied = denied;
     return !g_ui_state.is_game_running;
 }
 
@@ -1560,17 +1567,84 @@ static void zc_tail_log_file(const char *log_path, DWORD *io_offset, char *carry
     CloseHandle(hFile);
 }
 
+void zc_ui_restore_foreground(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd) || IsIconic(hwnd) || !IsWindowVisible(hwnd)) return;
+    if (GetForegroundWindow() != hwnd) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    } else {
+        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+}
+
+void zc_ui_handle_elevate_exec(HWND hwnd, zc_elevate_exec_req_t *req) {
+    if (!req) return;
+    req->ok = FALSE;
+    req->last_err = ERROR_INVALID_PARAMETER;
+    req->hProcess = NULL;
+
+    HRESULT hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+
+    SHELLEXECUTEINFOA sei;
+    memset(&sei, 0, sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    sei.hwnd = hwnd;
+    sei.lpVerb = "runas";
+    sei.lpFile = req->exe_path;
+    sei.lpParameters = req->params;
+    sei.lpDirectory = req->work_dir;
+    sei.nShow = req->show_cmd;
+
+    req->ok = ShellExecuteExA(&sei);
+    req->last_err = req->ok ? ERROR_SUCCESS : GetLastError();
+    req->hProcess = sei.hProcess;
+
+    if (SUCCEEDED(hr_co)) CoUninitialize();
+
+    if (hwnd && IsWindow(hwnd) && (req->show_cmd == SW_HIDE || !req->ok)) {
+        zc_ui_restore_foreground(hwnd);
+        SetTimer(hwnd, ZC_TIMER_RESTORE_FG, 150, NULL);
+    }
+}
+
+static void zc_dispatch_elevate_exec(zc_elevate_exec_req_t *req) {
+    if (!req) return;
+    HWND hOwner = (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) ? g_ui_state.hwnd : NULL;
+    if (hOwner) {
+        if (GetCurrentThreadId() == GetWindowThreadProcessId(hOwner, NULL)) {
+            zc_ui_handle_elevate_exec(hOwner, req);
+        } else {
+            SendMessageA(hOwner, WM_APP_ELEVATE_EXEC, 0, (LPARAM)req);
+        }
+    } else {
+        zc_ui_handle_elevate_exec(NULL, req);
+    }
+}
+
 static bool zc_run_elevated_worker(const char *action_name, const char *cli_args) {
-    const char *act_title = (_stricmp(action_name, "restore") == 0) ? "Restore" : "Patch";
+    const char *act_title = "Patch";
+    if (_stricmp(action_name, "restore") == 0) act_title = "Restore";
+    else if (_stricmp(action_name, "stop game") == 0) act_title = "Stop Game";
     char log_line[512];
 
-    zc_ui_log("[ADMIN] Target folder requires Administrator privileges (Access Denied).");
+    if (_stricmp(action_name, "stop game") == 0) {
+        zc_ui_log("[ADMIN] Stopping an Administrator game process requires Administrator privileges.");
+    } else {
+        zc_ui_log("[ADMIN] Target folder requires Administrator privileges (Access Denied).");
+    }
     snprintf(log_line, sizeof(log_line),
              "[ADMIN] Requesting Windows Administrator permission (UAC) to %s...", action_name);
     zc_ui_log(log_line);
     if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
         InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
-        Sleep(80);
+        if (GetCurrentThreadId() == GetWindowThreadProcessId(g_ui_state.hwnd, NULL)) {
+            UpdateWindow(g_ui_state.hwnd);
+        } else {
+            Sleep(80);
+        }
     }
 
     char self_exe[MAX_PATH] = {0};
@@ -1596,25 +1670,25 @@ static bool zc_run_elevated_worker(const char *action_name, const char *cli_args
         CloseHandle(hInitLog);
     }
 
-    char full_params[1536];
-    snprintf(full_params, sizeof(full_params), "%s --log-file \"%s\"", cli_args, temp_log_path);
+    HWND hOwner = (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) ? g_ui_state.hwnd : NULL;
+    char full_params[2048];
+    snprintf(full_params, sizeof(full_params),
+             "%s --log-file \"%s\" --parent-pid %lu --parent-hwnd 0x%llX",
+             cli_args, temp_log_path,
+             (unsigned long)GetCurrentProcessId(),
+             (unsigned long long)(uintptr_t)hOwner);
 
-    HRESULT hr_co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    zc_elevate_exec_req_t req;
+    memset(&req, 0, sizeof(req));
+    req.exe_path = self_exe;
+    req.params = full_params;
+    req.work_dir = NULL;
+    req.show_cmd = SW_HIDE;
+    zc_dispatch_elevate_exec(&req);
 
-    SHELLEXECUTEINFOA sei;
-    memset(&sei, 0, sizeof(sei));
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    sei.hwnd = g_ui_state.hwnd;
-    sei.lpVerb = "runas";
-    sei.lpFile = self_exe;
-    sei.lpParameters = full_params;
-    sei.nShow = SW_HIDE;
-
-    if (!ShellExecuteExA(&sei)) {
-        DWORD uac_err = GetLastError();
+    if (!req.ok) {
+        DWORD uac_err = req.last_err;
         DeleteFileA(temp_log_path);
-        if (SUCCEEDED(hr_co)) CoUninitialize();
         if (uac_err == ERROR_CANCELLED) {
             snprintf(log_line, sizeof(log_line),
                      "[ERROR] Administrator privileges were not granted (UAC cancelled). %s failed.",
@@ -1629,9 +1703,8 @@ static bool zc_run_elevated_worker(const char *action_name, const char *cli_args
         return false;
     }
 
-    if (!sei.hProcess) {
+    if (!req.hProcess) {
         DeleteFileA(temp_log_path);
-        if (SUCCEEDED(hr_co)) CoUninitialize();
         snprintf(log_line, sizeof(log_line),
                  "[ERROR] Elevated worker process handle unavailable. %s failed.", act_title);
         zc_ui_log(log_line);
@@ -1647,7 +1720,7 @@ static bool zc_run_elevated_worker(const char *action_name, const char *cli_args
 
     DWORD log_offset = 0;
     char carry[512] = {0};
-    while (WaitForSingleObject(sei.hProcess, 80) == WAIT_TIMEOUT) {
+    while (WaitForSingleObject(req.hProcess, 80) == WAIT_TIMEOUT) {
         zc_tail_log_file(temp_log_path, &log_offset, carry, sizeof(carry));
         if (g_ui_state.patch_progress < 0.90f) {
             float next_p = g_ui_state.patch_progress + 0.01f;
@@ -1665,15 +1738,14 @@ static bool zc_run_elevated_worker(const char *action_name, const char *cli_args
     }
 
     DWORD exit_code = 1;
-    GetExitCodeProcess(sei.hProcess, &exit_code);
-    CloseHandle(sei.hProcess);
+    GetExitCodeProcess(req.hProcess, &exit_code);
+    CloseHandle(req.hProcess);
     DeleteFileA(temp_log_path);
-    if (SUCCEEDED(hr_co)) CoUninitialize();
     return (exit_code == 0);
 }
 
 static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
-    (void)lpParam;
+    bool kill_first = (lpParam != NULL);
     g_ui_state.is_patching = true;
     g_ui_state.patch_progress = 0.1f;
 
@@ -1701,8 +1773,9 @@ static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
     bool ok = false;
     DWORD perm_err = 0;
     bool writable = zc_check_dir_writable(opts.target_zuma_dir, opts.target_exe_name, &perm_err);
-    if (!writable && !zc_is_process_elevated() &&
-        (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(opts.target_zuma_dir))) {
+    if ((kill_first && !zc_is_process_elevated()) ||
+        (!writable && !zc_is_process_elevated() &&
+         (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(opts.target_zuma_dir)))) {
         char comp_mask_hex[64];
         int hex_digits = (ZC_COMP_COUNT + 3) / 4;
         for (int d = 0; d < hex_digits; ++d) {
@@ -1723,13 +1796,14 @@ static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
         zc_strip_trailing_slashes(clean_dir);
 
         const char *exe_arg = opts.target_exe_name[0] ? opts.target_exe_name : "Zuma.exe";
-        char cli_args[1024];
+        char cli_args[1088];
         snprintf(cli_args, sizeof(cli_args),
-                 "--cli --dir \"%s\" --exe \"%s\" --width %d --height %d %s %s --comp-mask %s",
+                 "--cli --dir \"%s\" --exe \"%s\" --width %d --height %d %s %s --comp-mask %s%s",
                  clean_dir, exe_arg, opts.width, opts.height,
                  opts.full_game_mode ? "--full-game" : "--patch-only",
                  opts.official_spheres ? "--spheres=official" : "--spheres=legacy",
-                 comp_mask_hex);
+                 comp_mask_hex,
+                 kill_first ? " --kill-first" : "");
         ok = zc_run_elevated_worker("patch", cli_args);
     } else {
         zc_patch_result_t res;
@@ -1747,7 +1821,7 @@ static DWORD WINAPI PatchWorkerThread(LPVOID lpParam) {
 }
 
 static DWORD WINAPI RestoreWorkerThread(LPVOID lpParam) {
-    (void)lpParam;
+    bool kill_first = (lpParam != NULL);
     g_ui_state.is_patching = true;
     g_ui_state.patch_progress = 0.1f;
 
@@ -1755,16 +1829,17 @@ static DWORD WINAPI RestoreWorkerThread(LPVOID lpParam) {
     const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
     DWORD perm_err = 0;
     bool writable = zc_check_dir_writable(g_ui_state.zuma_dir, exe_name, &perm_err);
-    if (!writable && !zc_is_process_elevated() &&
-        (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(g_ui_state.zuma_dir))) {
+    if ((kill_first && !zc_is_process_elevated()) ||
+        (!writable && !zc_is_process_elevated() &&
+         (perm_err == ERROR_ACCESS_DENIED || zc_is_protected_system_path(g_ui_state.zuma_dir)))) {
         char clean_dir[MAX_PATH];
         strncpy(clean_dir, g_ui_state.zuma_dir, sizeof(clean_dir) - 1);
         clean_dir[sizeof(clean_dir) - 1] = '\0';
         zc_strip_trailing_slashes(clean_dir);
 
-        char cli_args[768];
-        snprintf(cli_args, sizeof(cli_args), "--restore --dir \"%s\" --exe \"%s\"",
-                 clean_dir, exe_name);
+        char cli_args[800];
+        snprintf(cli_args, sizeof(cli_args), "--restore --dir \"%s\" --exe \"%s\"%s",
+                 clean_dir, exe_name, kill_first ? " --kill-first" : "");
         ok = zc_run_elevated_worker("restore", cli_args);
     } else {
         ok = zc_restore_vanilla(g_ui_state.zuma_dir, zc_ui_log);
@@ -1787,6 +1862,7 @@ void zc_ui_trigger_patch(void) {
     }
 
     zc_ui_poll_game_status();
+    bool need_elevated_kill = false;
     if (g_ui_state.is_game_running) {
         if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
             const char *exe_name = g_ui_state.zuma_exe_name[0] ? g_ui_state.zuma_exe_name : "Zuma.exe";
@@ -1808,14 +1884,21 @@ void zc_ui_trigger_patch(void) {
             }
         }
         zc_ui_log("[PATCH] Terminating active Zuma.exe process before patching...");
-        if (!zc_terminate_running_zuma_processes()) {
-            zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
-            if (!zc_is_process_elevated()) {
-                zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+        bool access_denied = false;
+        if (!zc_terminate_running_zuma_processes(&access_denied)) {
+            if (access_denied && !zc_is_process_elevated()) {
+                zc_ui_log("[ADMIN] Active Zuma.exe is running as Administrator; will terminate via elevated worker.");
+                need_elevated_kill = true;
+            } else {
+                zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
+                if (!zc_is_process_elevated()) {
+                    zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+                }
+                return;
             }
-            return;
+        } else {
+            zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing patch...");
         }
-        zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing patch...");
     }
 
     if (!g_ui_state.full_game_mode) {
@@ -1891,7 +1974,7 @@ void zc_ui_trigger_patch(void) {
         }
     }
 
-    CreateThread(NULL, 0, PatchWorkerThread, NULL, 0, NULL);
+    CreateThread(NULL, 0, PatchWorkerThread, (LPVOID)(INT_PTR)(need_elevated_kill ? 1 : 0), 0, NULL);
 }
 
 void zc_ui_trigger_restore(void) {
@@ -1902,6 +1985,7 @@ void zc_ui_trigger_restore(void) {
     }
 
     zc_ui_poll_game_status();
+    bool need_elevated_kill = false;
     if (g_ui_state.is_game_running) {
         if (zc_safeguard_is_muted(ZC_SAFE_ACTIVE_GAME)) {
             if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
@@ -1932,14 +2016,21 @@ void zc_ui_trigger_restore(void) {
             }
         }
         zc_ui_log("[RESTORE] Terminating active Zuma.exe process before restoring...");
-        if (!zc_terminate_running_zuma_processes()) {
-            zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
-            if (!zc_is_process_elevated()) {
-                zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+        bool access_denied = false;
+        if (!zc_terminate_running_zuma_processes(&access_denied)) {
+            if (access_denied && !zc_is_process_elevated()) {
+                zc_ui_log("[ADMIN] Active Zuma.exe is running as Administrator; will terminate via elevated worker.");
+                need_elevated_kill = true;
+            } else {
+                zc_ui_log("[ERROR] Could not terminate Zuma.exe. Please close the game manually.");
+                if (!zc_is_process_elevated()) {
+                    zc_ui_log("[HINT] If Zuma.exe is running as Administrator, close it manually or run ZuCompleluxe as Administrator.");
+                }
+                return;
             }
-            return;
+        } else {
+            zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing restore...");
         }
-        zc_ui_log("[SUCCESS] Active Zuma.exe process terminated. Continuing restore...");
     } else if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
         if (!zc_show_safeguard_confirm_dialog(g_ui_state.hwnd, ZC_SAFE_RESTORE_ORIG,
                                               "Restore Original Files",
@@ -1948,7 +2039,7 @@ void zc_ui_trigger_restore(void) {
             return;
         }
     }
-    CreateThread(NULL, 0, RestoreWorkerThread, NULL, 0, NULL);
+    CreateThread(NULL, 0, RestoreWorkerThread, (LPVOID)(INT_PTR)(need_elevated_kill ? 1 : 0), 0, NULL);
 }
 
 void zc_ui_trigger_launch(void) {
@@ -1959,8 +2050,25 @@ void zc_ui_trigger_launch(void) {
         char log_line[320];
         snprintf(log_line, sizeof(log_line), "[GAME] Stopping active %s process...", exe_name);
         zc_ui_log(log_line);
-        if (zc_terminate_running_zuma_processes()) {
+        bool access_denied = false;
+        if (zc_terminate_running_zuma_processes(&access_denied)) {
             zc_ui_log("[SUCCESS] Zuma Deluxe process terminated.");
+        } else if (access_denied && !zc_is_process_elevated()) {
+            char clean_dir[MAX_PATH];
+            strncpy(clean_dir, g_ui_state.zuma_dir, sizeof(clean_dir) - 1);
+            clean_dir[sizeof(clean_dir) - 1] = '\0';
+            zc_strip_trailing_slashes(clean_dir);
+            char cli_args[768];
+            snprintf(cli_args, sizeof(cli_args), "--kill-game --dir \"%s\" --exe \"%s\"",
+                     clean_dir, exe_name);
+            if (zc_run_elevated_worker("stop game", cli_args)) {
+                Sleep(100);
+                zc_ui_poll_game_status();
+                zc_ui_log("[SUCCESS] Zuma Deluxe process terminated with Administrator privileges.");
+            } else {
+                snprintf(log_line, sizeof(log_line), "[ERROR] Failed to terminate active %s process.", exe_name);
+                zc_ui_log(log_line);
+            }
         } else {
             snprintf(log_line, sizeof(log_line), "[ERROR] Failed to terminate active %s process.", exe_name);
             zc_ui_log(log_line);
@@ -2019,8 +2127,19 @@ void zc_ui_trigger_launch(void) {
                 UpdateWindow(g_ui_state.hwnd);
             }
 
-            HINSTANCE hExec = ShellExecuteA(g_ui_state.hwnd, "runas", exe_path, NULL, g_ui_state.zuma_dir, SW_SHOWNORMAL);
-            if ((INT_PTR)hExec > 32) {
+            zc_elevate_exec_req_t req;
+            memset(&req, 0, sizeof(req));
+            req.exe_path = exe_path;
+            req.params = NULL;
+            req.work_dir = g_ui_state.zuma_dir;
+            req.show_cmd = SW_SHOWNORMAL;
+            zc_dispatch_elevate_exec(&req);
+            if (req.ok) {
+                if (req.hProcess) {
+                    g_ui_state.is_game_running = true;
+                    g_ui_state.game_pid = GetProcessId(req.hProcess);
+                    CloseHandle(req.hProcess);
+                }
                 snprintf(log_line, sizeof(log_line), "[SUCCESS] Launched %s with Administrator privileges!", exe_name);
                 zc_ui_log(log_line);
                 zc_ui_poll_game_status();

@@ -33,6 +33,7 @@
 #include <string.h>
 #include "zumaextraoption.h"
 #include "zuma_hook_util.h"
+#include "zuma_conf_path.h"
 
 #define ZEO_CB_ID_WEBP     9
 #define ZEO_CB_ID_BLIND   10
@@ -106,22 +107,11 @@ static int s_pending_blind = 0;
 static void get_conf_inf_path(char *out, size_t cap, int ensure_dir)
 {
     if (!out || cap < 8) return;
-    char dir[MAX_PATH];
-    DWORD len = GetModuleFileNameA(NULL, dir, sizeof(dir));
-    if (len > 0 && len < sizeof(dir)) {
-        char *sl = strrchr(dir, '\\');
-        if (sl) *sl = '\0';
-        char prop[MAX_PATH];
-        snprintf(prop, sizeof(prop), "%s\\properties", dir);
-        prop[sizeof(prop) - 1] = '\0';
-        if (ensure_dir) CreateDirectoryA(prop, NULL);
-        snprintf(out, cap, "%s\\zucomplexconf.inf", prop);
-        out[cap - 1] = '\0';
-        return;
+    if (ensure_dir) {
+        zuma_conf_resolve_write(out, cap);
+    } else {
+        zuma_conf_resolve_read(out, cap);
     }
-    if (ensure_dir) CreateDirectoryA("properties", NULL);
-    snprintf(out, cap, "properties\\zucomplexconf.inf");
-    out[cap - 1] = '\0';
 }
 
 static int query_backing_module_available(const char *dll_name)
@@ -172,7 +162,9 @@ static void save_extra_option_key(const char *key, int val)
 {
     char inf_path[MAX_PATH];
     get_conf_inf_path(inf_path, sizeof(inf_path), 1);
-    WritePrivateProfileStringA("ExtraOptions", key, val ? "1" : "0", inf_path);
+    BOOL ok = WritePrivateProfileStringA("ExtraOptions", key, val ? "1" : "0", inf_path);
+    WritePrivateProfileStringA(NULL, NULL, NULL, inf_path);
+    logf_("[ExtraOpt] Saved %s=%d to %s (ok=%d)", key, val ? 1 : 0, inf_path, ok ? 1 : 0);
 }
 
 int ZEO_API __cdecl ZEO_IsActive(void)

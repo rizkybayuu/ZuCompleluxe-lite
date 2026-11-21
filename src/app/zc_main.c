@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <tlhelp32.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +170,16 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             return 0;
         }
 
+        case WM_APP_ELEVATE_EXEC: {
+            zc_ui_handle_elevate_exec(hwnd, (zc_elevate_exec_req_t *)lParam);
+            return 0;
+        }
+
+        case WM_APP_RESTORE_FOREGROUND: {
+            zc_ui_restore_foreground(hwnd);
+            return 0;
+        }
+
         case WM_UAHDRAWMENU: {
             UAHMENU *pUDMenu = (UAHMENU *)lParam;
             RECT rcWindow;
@@ -277,6 +289,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_TIMER:
+            if (wParam == ZC_TIMER_RESTORE_FG) {
+                KillTimer(hwnd, ZC_TIMER_RESTORE_FG);
+                zc_ui_restore_foreground(hwnd);
+                return 0;
+            }
             zc_ui_poll_game_status();
             if (g_ui_state.editing_custom_w || g_ui_state.editing_custom_h) {
                 InvalidateRect(hwnd, NULL, FALSE);
@@ -421,7 +438,11 @@ static void parse_cli_args(
     int *out_scroll_y,
     char *out_log_file,
     char *out_comp_mask,
-    char *out_exe_name
+    char *out_exe_name,
+    DWORD *out_parent_pid,
+    uintptr_t *out_parent_hwnd,
+    bool *out_kill_game,
+    bool *out_kill_first
 ) {
     *out_non_interactive = false;
     *out_restore = false;
@@ -440,6 +461,10 @@ static void parse_cli_args(
     out_log_file[0] = '\0';
     out_comp_mask[0] = '\0';
     out_exe_name[0] = '\0';
+    *out_parent_pid = 0;
+    *out_parent_hwnd = 0;
+    *out_kill_game = false;
+    *out_kill_first = false;
 
     for (int i = 1; i < argc; ++i) {
         if (_stricmp(argv[i], "--non-interactive") == 0 ||
@@ -501,6 +526,19 @@ static void parse_cli_args(
             *out_spheres_official = false;
         } else if (_stricmp(argv[i], "--spheres=official") == 0) {
             *out_spheres_official = true;
+        } else if (_strnicmp(argv[i], "--parent-pid=", 13) == 0) {
+            *out_parent_pid = (DWORD)strtoul(argv[i] + 13, NULL, 10);
+        } else if (_stricmp(argv[i], "--parent-pid") == 0 && i + 1 < argc) {
+            *out_parent_pid = (DWORD)strtoul(argv[++i], NULL, 10);
+        } else if (_strnicmp(argv[i], "--parent-hwnd=", 14) == 0) {
+            *out_parent_hwnd = (uintptr_t)strtoull(argv[i] + 14, NULL, 0);
+        } else if (_stricmp(argv[i], "--parent-hwnd") == 0 && i + 1 < argc) {
+            *out_parent_hwnd = (uintptr_t)strtoull(argv[++i], NULL, 0);
+        } else if (_stricmp(argv[i], "--kill-game") == 0) {
+            *out_kill_game = true;
+            *out_non_interactive = true;
+        } else if (_stricmp(argv[i], "--kill-first") == 0) {
+            *out_kill_first = true;
         } else if (out_dir[0] == '\0' && argv[i][0] != '-') {
             strncpy(out_dir, argv[i], MAX_PATH - 1);
         }
@@ -534,6 +572,78 @@ static void printf_logger(const char *msg) {
             CloseHandle(hLog);
         }
     }
+}
+
+static bool cli_terminate_zuma_in_dir(const char *zuma_dir, const char *exe_name) {
+    if (!zuma_dir || !zuma_dir[0]) return true;
+    const char *target_exe = (exe_name && exe_name[0]) ? exe_name : "Zuma.exe";
+
+    char norm_dir[MAX_PATH] = {0};
+    size_t n = 0;
+    for (size_t i = 0; zuma_dir[i] && n + 1 < sizeof(norm_dir); ++i) {
+        norm_dir[n++] = (zuma_dir[i] == '/') ? '\\' : zuma_dir[i];
+    }
+    norm_dir[n] = '\0';
+    while (n > 0 && norm_dir[n - 1] == '\\') {
+        norm_dir[--n] = '\0';
+    }
+    if (n == 0) return true;
+
+    typedef BOOL (WINAPI *PFN_QueryFullProcessImageNameA)(HANDLE, DWORD, LPSTR, PDWORD);
+    PFN_QueryFullProcessImageNameA pfnQueryFull = NULL;
+    HMODULE hK32 = GetModuleHandleA("kernel32.dll");
+    if (hK32) {
+        pfnQueryFull = (PFN_QueryFullProcessImageNameA)(uintptr_t)GetProcAddress(hK32, "QueryFullProcessImageNameA");
+    }
+
+    HANDLE hSnap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (hSnap == INVALID_HANDLE_VALUE) return false;
+
+    PROCESSENTRY32 pe;
+    memset(&pe, 0, sizeof(pe));
+    pe.dwSize = sizeof(pe);
+
+    bool all_ok = true;
+    bool killed_any = false;
+    if (Process32First(hSnap, &pe)) {
+        do {
+            if (_stricmp(pe.szExeFile, target_exe) != 0 && _stricmp(pe.szExeFile, "Zuma.exe") != 0) {
+                continue;
+            }
+            bool matched = true;
+            if (pfnQueryFull) {
+                HANDLE hQ = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                if (hQ) {
+                    char full_path[MAX_PATH] = {0};
+                    DWORD plen = MAX_PATH;
+                    if (pfnQueryFull(hQ, 0, full_path, &plen) && plen > 0) {
+                        matched = (_strnicmp(full_path, norm_dir, n) == 0 &&
+                                   (full_path[n] == '\\' || full_path[n] == '/'));
+                    }
+                    CloseHandle(hQ);
+                }
+            }
+            if (!matched) continue;
+
+            HANDLE hProc = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+            if (!hProc) {
+                all_ok = false;
+                continue;
+            }
+            if (!TerminateProcess(hProc, 0)) {
+                all_ok = false;
+            } else {
+                WaitForSingleObject(hProc, 3000);
+                killed_any = true;
+            }
+            CloseHandle(hProc);
+        } while (Process32Next(hSnap, &pe));
+    }
+    CloseHandle(hSnap);
+    if (killed_any) {
+        Sleep(120);
+    }
+    return all_ok;
 }
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
@@ -593,8 +703,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     char log_file[MAX_PATH] = {0};
     char comp_mask_hex[64] = {0};
     char cli_exe_name[MAX_PATH] = {0};
+    DWORD parent_pid = 0;
+    uintptr_t parent_hwnd_val = 0;
+    bool kill_game_only = false;
+    bool kill_first = false;
 
-    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name);
+    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name, &parent_pid, &parent_hwnd_val, &kill_game_only, &kill_first);
 
     if (screenshot_path[0]) {
         zc_ui_init(NULL, g_is_lite_edition);
@@ -654,6 +768,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
 
     if (non_interactive) {
+        if (parent_pid != 0) {
+            AllowSetForegroundWindow(parent_pid);
+        }
+        if (parent_hwnd_val != 0) {
+            HWND hParent = (HWND)parent_hwnd_val;
+            if (IsWindow(hParent)) {
+                PostMessageA(hParent, WM_APP_RESTORE_FOREGROUND, 0, 0);
+            }
+        }
+
         if (log_file[0]) {
             strncpy(s_cli_log_file, log_file, sizeof(s_cli_log_file) - 1);
             s_cli_log_file[sizeof(s_cli_log_file) - 1] = '\0';
@@ -676,11 +800,36 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             GetCurrentDirectoryA(MAX_PATH, target_dir);
         }
 
+        if (kill_game_only) {
+            const char *target_exe = cli_exe_name[0] ? cli_exe_name : "Zuma.exe";
+            bool ok = cli_terminate_zuma_in_dir(target_dir, target_exe);
+            if (!ok) {
+                char msg_buf[360];
+                snprintf(msg_buf, sizeof(msg_buf), "[ERROR] Could not terminate active %s in: %s", target_exe, target_dir);
+                printf_logger(msg_buf);
+            }
+            if (parent_pid != 0) AllowSetForegroundWindow(parent_pid);
+            return ok ? 0 : 1;
+        }
+
+        if (kill_first) {
+            const char *target_exe = cli_exe_name[0] ? cli_exe_name : "Zuma.exe";
+            if (!cli_terminate_zuma_in_dir(target_dir, target_exe)) {
+                char msg_buf[360];
+                snprintf(msg_buf, sizeof(msg_buf), "[ERROR] Could not terminate active %s before proceeding.", target_exe);
+                printf_logger(msg_buf);
+                if (parent_pid != 0) AllowSetForegroundWindow(parent_pid);
+                return 1;
+            }
+            printf_logger("[SUCCESS] Active Zuma.exe process terminated with Administrator privileges.");
+        }
+
         if (restore_mode) {
             char msg_buf[360];
             snprintf(msg_buf, sizeof(msg_buf), "[RESTORE] Restoring vanilla game state in: %s", target_dir);
             printf_logger(msg_buf);
             bool ok = zc_restore_vanilla(target_dir, printf_logger);
+            if (parent_pid != 0) AllowSetForegroundWindow(parent_pid);
             return ok ? 0 : 1;
         }
 
@@ -728,6 +877,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
         zc_patch_result_t res;
         bool ok = zc_pe_patch_game(&opts, &res);
+        if (parent_pid != 0) AllowSetForegroundWindow(parent_pid);
         if (ok) {
             if (!s_cli_log_file[0]) printf("\n[SUCCESS] %s\n", res.message);
             return 0;

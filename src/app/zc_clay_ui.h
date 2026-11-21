@@ -186,6 +186,23 @@ bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size
 void zc_ui_set_zuma_dir(const char *new_dir);
 bool zc_ui_save_screenshot(const char *bmp_path);
 
+#define WM_APP_ELEVATE_EXEC       (WM_APP + 110)
+#define WM_APP_RESTORE_FOREGROUND (WM_APP + 111)
+#define ZC_TIMER_RESTORE_FG       2
+
+typedef struct {
+    const char *exe_path;
+    const char *params;
+    const char *work_dir;
+    int show_cmd;
+    BOOL ok;
+    DWORD last_err;
+    HANDLE hProcess;
+} zc_elevate_exec_req_t;
+
+void zc_ui_restore_foreground(HWND hwnd);
+void zc_ui_handle_elevate_exec(HWND hwnd, zc_elevate_exec_req_t *req);
+
 /* Declarative Clay Modal Layouts (100% Parity with ZuPather) */
 typedef struct {
     RECT rc_badge;

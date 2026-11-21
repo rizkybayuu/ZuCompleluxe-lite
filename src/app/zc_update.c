@@ -893,15 +893,31 @@ static void update_status_modal_set_progress(int progress) {
     }
 }
 
-static void update_status_modal_close(HWND parent_hwnd) {
-    if (s_hwnd_status_modal && IsWindow(s_hwnd_status_modal)) {
-        DestroyWindow(s_hwnd_status_modal);
-        s_hwnd_status_modal = NULL;
+static void zc_modal_close_and_restore_owner(HWND hwnd_dlg) {
+    HWND owner = (hwnd_dlg && IsWindow(hwnd_dlg)) ? GetWindow(hwnd_dlg, GW_OWNER) : NULL;
+    if (owner && IsWindow(owner)) {
+        if (!IsWindowEnabled(owner)) {
+            EnableWindow(owner, TRUE);
+        }
+        SetForegroundWindow(owner);
+        SetActiveWindow(owner);
     }
+    if (hwnd_dlg && IsWindow(hwnd_dlg)) {
+        DestroyWindow(hwnd_dlg);
+    }
+}
+
+static void update_status_modal_close(HWND parent_hwnd) {
+    HWND modal = s_hwnd_status_modal;
+    s_hwnd_status_modal = NULL;
     HWND p = (parent_hwnd && IsWindow(parent_hwnd)) ? parent_hwnd : g_ui_state.hwnd;
     if (p && IsWindow(p)) {
         EnableWindow(p, TRUE);
         SetForegroundWindow(p);
+        SetActiveWindow(p);
+    }
+    if (modal && IsWindow(modal)) {
+        DestroyWindow(modal);
     }
 }
 
@@ -1194,7 +1210,7 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
         case WM_KEYDOWN: {
             if (wParam == VK_ESCAPE) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -1207,14 +1223,14 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
                     data->result = true;
                     data->is_done = true;
                 }
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             } else if (cmd == ID_NOTICE_BTN_CANCEL || cmd == IDCANCEL) {
                 if (data) {
                     data->result = false;
                     data->is_done = true;
                 }
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -1225,7 +1241,7 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 data->result = false;
                 data->is_done = true;
             }
-            DestroyWindow(hwnd);
+            zc_modal_close_and_restore_owner(hwnd);
             return 0;
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
@@ -1353,12 +1369,12 @@ static bool zc_show_themed_notice_dialog_internal(
             if (msg.wParam == VK_RETURN) {
                 data.result = true;
                 data.is_done = true;
-                DestroyWindow(hwnd_dlg);
+                zc_modal_close_and_restore_owner(hwnd_dlg);
                 break;
             } else if (msg.wParam == VK_ESCAPE) {
                 data.result = false;
                 data.is_done = true;
-                DestroyWindow(hwnd_dlg);
+                zc_modal_close_and_restore_owner(hwnd_dlg);
                 break;
             }
         }
@@ -1367,7 +1383,7 @@ static bool zc_show_themed_notice_dialog_internal(
     }
 
     if (hwnd_owner && IsWindow(hwnd_owner)) {
-        if (parent_was_enabled) EnableWindow(hwnd_owner, TRUE);
+        if (parent_was_enabled && !IsWindowEnabled(hwnd_owner)) EnableWindow(hwnd_owner, TRUE);
         SetForegroundWindow(hwnd_owner);
         SetFocus(hwnd_owner);
     }
@@ -1962,7 +1978,7 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
         case WM_KEYDOWN: {
             if (wParam == VK_ESCAPE) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -1980,7 +1996,7 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                     snprintf(html, sizeof(html), "%s", data->res.html_url);
                     HWND p = data->res.parent_hwnd;
                     data->is_done = true;
-                    DestroyWindow(hwnd);
+                    zc_modal_close_and_restore_owner(hwnd);
                     download_and_apply_update(p, prov, url, api_url, asset, html, g_ui_state.is_lite);
                 }
                 return 0;
@@ -1991,12 +2007,12 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                         : zc_get_github_repo_url(g_ui_state.is_lite);
                     ShellExecuteA(hwnd, "open", (data->res.html_url[0]) ? data->res.html_url : repo_url, NULL, NULL, SW_SHOWNORMAL);
                     data->is_done = true;
-                    DestroyWindow(hwnd);
+                    zc_modal_close_and_restore_owner(hwnd);
                 }
                 return 0;
             } else if (cmd == ID_UPDATE_BTN_LATER || cmd == IDCANCEL) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -2004,7 +2020,7 @@ static LRESULT CALLBACK UpdateModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 
         case WM_CLOSE: {
             if (data) data->is_done = true;
-            DestroyWindow(hwnd);
+            zc_modal_close_and_restore_owner(hwnd);
             return 0;
         }
     }
@@ -2067,7 +2083,7 @@ static void show_update_available_dialog(HWND parent_hwnd, const ZCUpdateCheckRe
     }
 
     if (parent_hwnd && IsWindow(parent_hwnd)) {
-        EnableWindow(parent_hwnd, TRUE);
+        if (!IsWindowEnabled(parent_hwnd)) EnableWindow(parent_hwnd, TRUE);
         SetForegroundWindow(parent_hwnd);
     }
 }
@@ -2754,7 +2770,7 @@ static LRESULT CALLBACK ShortcutsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam
         case WM_KEYDOWN: {
             if (wParam == VK_ESCAPE || (wParam == 'H' && (GetKeyState(VK_CONTROL) & 0x8000))) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -2764,7 +2780,7 @@ static LRESULT CALLBACK ShortcutsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam
             int cmd = LOWORD(wParam);
             if (cmd == IDOK || cmd == IDCANCEL) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -2772,7 +2788,7 @@ static LRESULT CALLBACK ShortcutsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam
 
         case WM_CLOSE: {
             if (data) data->is_done = true;
-            DestroyWindow(hwnd);
+            zc_modal_close_and_restore_owner(hwnd);
             return 0;
         }
     }
@@ -2838,7 +2854,7 @@ void zc_show_keyboard_shortcuts_dialog(HWND parent_hwnd) {
         if (msg.message == WM_KEYDOWN) {
             if (msg.wParam == VK_ESCAPE || (msg.wParam == 'H' && (GetKeyState(VK_CONTROL) & 0x8000))) {
                 data.is_done = true;
-                DestroyWindow(hdlg);
+                zc_modal_close_and_restore_owner(hdlg);
                 break;
             }
         }
@@ -2847,7 +2863,7 @@ void zc_show_keyboard_shortcuts_dialog(HWND parent_hwnd) {
     }
 
     if (hwnd_owner && IsWindow(hwnd_owner)) {
-        if (parent_was_enabled) EnableWindow(hwnd_owner, TRUE);
+        if (parent_was_enabled && !IsWindowEnabled(hwnd_owner)) EnableWindow(hwnd_owner, TRUE);
         SetForegroundWindow(hwnd_owner);
         SetFocus(hwnd_owner);
     }
@@ -3149,7 +3165,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_KEYDOWN: {
             if (wParam == VK_ESCAPE) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -3178,7 +3194,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 return 0;
             } else if (cmd == ID_ABOUT_BTN_CLOSE || cmd == IDCANCEL || cmd == IDOK) {
                 if (data) data->is_done = true;
-                DestroyWindow(hwnd);
+                zc_modal_close_and_restore_owner(hwnd);
                 return 0;
             }
             break;
@@ -3186,7 +3202,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
         case WM_CLOSE: {
             if (data) data->is_done = true;
-            DestroyWindow(hwnd);
+            zc_modal_close_and_restore_owner(hwnd);
             return 0;
         }
 
@@ -3264,7 +3280,7 @@ void zc_show_about_dialog(HWND parent_hwnd, bool is_lite) {
     }
 
     if (hwnd_owner && IsWindow(hwnd_owner)) {
-        if (parent_was_enabled) EnableWindow(hwnd_owner, TRUE);
+        if (parent_was_enabled && !IsWindowEnabled(hwnd_owner)) EnableWindow(hwnd_owner, TRUE);
         SetForegroundWindow(hwnd_owner);
         SetFocus(hwnd_owner);
     }
@@ -4213,7 +4229,7 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
 
 static void gh_trigger_close(ZCGHAuthState *st, HWND hwnd) {
     if (!st) {
-        DestroyWindow(hwnd);
+        zc_modal_close_and_restore_owner(hwnd);
         return;
     }
     EnterCriticalSection(&st->lock);
@@ -4239,7 +4255,7 @@ static void gh_trigger_close(ZCGHAuthState *st, HWND hwnd) {
     }
     LeaveCriticalSection(&st->lock);
     st->is_done = true;
-    DestroyWindow(hwnd);
+    zc_modal_close_and_restore_owner(hwnd);
 }
 
 static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -4689,7 +4705,7 @@ static LRESULT CALLBACK GitHubConnectModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 InterlockedIncrement(&st->worker_id);
                 st->is_done = true;
             }
-            DestroyWindow(hwnd);
+            zc_modal_close_and_restore_owner(hwnd);
             return 0;
 
         case WM_DESTROY:
@@ -4798,7 +4814,7 @@ static bool show_repo_connect_dialog(HWND parent_hwnd, zc_update_provider_t prov
     }
 
     if (hwnd_owner && IsWindow(hwnd_owner)) {
-        if (parent_was_enabled) EnableWindow(hwnd_owner, TRUE);
+        if (parent_was_enabled && !IsWindowEnabled(hwnd_owner)) EnableWindow(hwnd_owner, TRUE);
         SetForegroundWindow(hwnd_owner);
         SetFocus(hwnd_owner);
     }

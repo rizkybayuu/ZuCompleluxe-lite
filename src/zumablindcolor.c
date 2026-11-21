@@ -37,6 +37,7 @@
 #include <math.h>
 #include "zumablindcolor.h"
 #include "zuma_hook_util.h"
+#include "zuma_conf_path.h"
 
 /* ------------------------------ Typedefs ------------------------------ */
 
@@ -99,14 +100,7 @@ static int get_zuma_dir(char *out, size_t cap)
 
 static void get_conf_inf_path(char *out, size_t cap)
 {
-    char dir[MAX_PATH];
-    if (get_zuma_dir(dir, sizeof(dir))) {
-        snprintf(out, cap, "%s\\properties\\zucomplexconf.inf", dir);
-        out[cap - 1] = '\0';
-    } else {
-        snprintf(out, cap, "properties\\zucomplexconf.inf");
-        out[cap - 1] = '\0';
-    }
+    zuma_conf_resolve_read(out, cap);
 }
 
 static int is_extraoption_active(const char *inf_path)
