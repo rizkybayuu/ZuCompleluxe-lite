@@ -181,6 +181,13 @@ static volatile int s_drawing_gun_ball = 0;
 
 static int query_is_3d_accelerated(void)
 {
+    typedef int (__cdecl *ZeoIsVisual3DFn)(void);
+    HMODULE hZeo = GetModuleHandleA("zumaextraoption.dll");
+    if (hZeo) {
+        ZeoIsVisual3DFn fn = (ZeoIsVisual3DFn)(uintptr_t)GetProcAddress(hZeo, "ZEO_IsVisual3DEnabled");
+        if (fn) return fn() ? 1 : 0;
+    }
+
     void **p_app = zhu_get_app_ptr(logf_);
     if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app) return 0;
     const uint8_t *app = (const uint8_t *)(*p_app);

@@ -45,6 +45,7 @@ set(ZC_SIDECAR_SHARED_HEADERS
     src/outscreen_data.h
     src/zrh_layout.h
     src/zuma_hook_util.h
+    src/zuma_rotator.h
     src/zumablends.h
     src/zumacolorblind.h
     src/zumaextraoption.h

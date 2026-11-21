@@ -347,7 +347,7 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "transitions.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, true, 133,
       "Child of zumatransition.dll - Configures animated WebP camera transition routes and time-warp curves." },
     { "zumaextraoption.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Extended Options Sidecar - Adds Animated WebP & Colorblind Mode checkboxes directly inside in-game OptionsDialog." },
+      "Extended Options & Adaptive 3-D Visual Engine - Upgrades '3-D Hardware Acceleration' to '3-D Visual Acceleration' (CPUID SSE2 + scalar bilinear rotator keeping DirectDraw in fast RAM canvas) and adds Animated WebP & Colorblind Mode checkboxes in OptionsDialog." },
     { "zumacolorblind.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Colorblind Symbol Overlay Engine - Renders high-contrast glowing symbols on full-color balls, bullets, frog mouth, and back indicator." },
     { "_baSymbol.jpg", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 136,

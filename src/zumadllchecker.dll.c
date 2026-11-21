@@ -63,7 +63,7 @@ static ModuleDep g_modules[] = {
     { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
     { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
     { "zumapathattr.dll",    "zumapathattr.dll",    "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
-    { "zumaextraoption.dll", "zumaextraoption.dll", "Extended Options (WebP & Colorblind)",  false, false, false, true,  {0}, {0}, false },
+    { "zumaextraoption.dll", "zumaextraoption.dll", "Adaptive 3-D Visual & Extended Options",false, false, false, true,  {0}, {0}, false },
     { "zumacolorblind.dll",  "zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
     /* Category 3: Resolution & Display Driver Modules (15..16) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },

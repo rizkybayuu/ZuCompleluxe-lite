@@ -1,20 +1,32 @@
-/* zumaextraoption.c - Extended In-Game Options Dialog Sidecar for Zuma Deluxe
+/* zumaextraoption.c - Extended In-Game Options & Adaptive 3-D Visual Acceleration Sidecar
  *
  * Part of ZuCompleluxe / ZuCompleluxe-lite (Full & Lite Edition compatible)
  *
  * Architecture:
  *   - 100% AOB dynamic resolution (zero hardcoded virtual addresses)
- *   - Extends OptionsDialog directly below "3-D Hardware Acceleration" with a
+ *   - Upgrades PopCap's legacy "3-D Hardware Acceleration" checkbox (ID 4) to adaptive
+ *     "3-D Visual Acceleration" ([ExtraOptions] Visual3D=1):
+ *       * Forces DirectDraw to stay stably in 32-bit/16-bit system RAM canvas
+ *         (dd_iface->mIs3D = 0), eliminating D3D7 Test3D >4 GB VRAM rejections,
+ *         single-pixel alpha errors, registry HKLM failures, and WDDM lock stalls.
+ *       * Replaces DDImage::BltRotated & MemoryImage::BltRotated with a CPUID-dispatched
+ *         (SSE2 + pre-SSE2 scalar fixed-point) 2x2 bilinear software renderer supporting
+ *         colorize tinting and DRAWMODE_ADDITIVE alongside srcRect frame clamping.
+ *       * Selectively unlocks rolling balls, ball shadows, bomb float coords, powerup
+ *         rotation+glow, exploding ball rotation, coin shadows, skull rotation, floating
+ *         text filtering, spinning menu sunbursts, and shadow+rotated+scaled frog zoom
+ *         without letting SexyApp engine calls dereference NULL mD3DInterface.
+ *   - Extends OptionsDialog directly below "3-D Visual Acceleration" with a
  *     side-by-side aligned row ("Animated WebP" left ID 9, "Colorblind Mode"
  *     right ID 10) at equal PopCap vertical row spacing in a 432px centered frame.
- *   - Reads & persists [ExtraOptions] (AnimatedWebP, ColorblindMode) in
+ *   - Reads & persists [ExtraOptions] (Visual3D, AnimatedWebP, ColorblindMode) in
  *     <ZumaDir>\properties\zucomplexconf.inf shared with zumadllchecker.dll & ZuCompleluxe.exe.
  *   - Checkbox toggles are staged inside OptionsDialog and only committed/persisted when
- *     ZumaApp::FinishOptionsDialog(saveSettings != 0) runs (Done / Back to Game),
- *     matching vanilla Fullscreen / Custom Cursors / 3-D Hardware Acceleration.
+ *     ZumaApp::FinishOptionsDialog(saveSettings != 0) runs (Done / Back to Game).
  *   - Backing Module Lock Policy:
  *       * Only zumawebpplayer.dll (Animated WebP) and zumacolorblind.dll (Colorblind Mode)
- *         govern these checkboxes.
+ *         govern those checkboxes; "3-D Visual Acceleration" is always powered locally
+ *         by zumaextraoption.dll itself.
  *       * When a backing DLL is omitted (e.g. Lite Edition or missing) or unchecked in
  *         zumadllchecker.dll, its Options checkbox is locked non-clickable while STRICTLY
  *         PRESERVING its stored true/false value in zucomplexconf.inf and visually displaying
@@ -31,9 +43,11 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <math.h>
 #include "zumaextraoption.h"
 #include "zuma_hook_util.h"
 #include "zuma_conf_path.h"
+#include "zuma_rotator.h"
 
 #define ZEO_CB_ID_WEBP        9
 #define ZEO_CB_ID_COLORBLIND 10
@@ -65,6 +79,15 @@ typedef void  (__attribute__((thiscall)) *ZeoScalarDtorFn)(void *self, int flags
 typedef int   (__cdecl *ZdcIsModuleEnabledFn)(const char *dll_name);
 typedef void  (__cdecl *ZwpSetGlobalEnabledFn)(int enabled);
 typedef void  (__cdecl *ZcbSetEnabledFn)(int enabled);
+
+typedef uint8_t (__attribute__((thiscall)) *ZeoIs3DAccelFn)(void *app);
+typedef int     (__attribute__((thiscall)) *ZeoDDInitFn)(void *dd_iface, HWND hwnd, int *param2);
+typedef void    (__attribute__((thiscall)) *ZeoSet3DAccelFn)(void *app, char enable, char reinit);
+typedef void    (__attribute__((thiscall)) *ZeoBltRotatedFn)(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, int rot_cx, int rot_cy);
+typedef void    (__attribute__((thiscall)) *ZeoGunDrawScaledFn)(void *gun, void *g, float scale);
 
 /* ------------------------------ Logging ------------------------------ */
 
@@ -99,8 +122,10 @@ static void logf_(const char *fmt, ...)
 
 static int s_webp_avail          = 0;
 static int s_colorblind_avail    = 0;
+static int s_visual3d_enabled    = 1;
 static int s_webp_checked        = 1;
 static int s_colorblind_checked  = 0;
+static int s_pending_visual3d    = 1;
 static int s_pending_webp        = 1;
 static int s_pending_colorblind  = 0;
 
@@ -136,12 +161,14 @@ static void refresh_config_and_push_targets(int push_to_modules)
     s_colorblind_avail = query_backing_module_available("zumacolorblind.dll");
 
     /* Read saved [ExtraOptions] values WITHOUT resetting them when backing modules are locked. */
+    s_visual3d_enabled = (GetPrivateProfileIntA("ExtraOptions", "Visual3D", 1, inf_path) != 0) ? 1 : 0;
     s_webp_checked = (GetPrivateProfileIntA("ExtraOptions", "AnimatedWebP", 1, inf_path) != 0) ? 1 : 0;
     int cb_ini = (int)GetPrivateProfileIntA("ExtraOptions", "ColorblindMode", -1, inf_path);
     if (cb_ini == -1) {
         cb_ini = (int)GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", 0, inf_path);
     }
     s_colorblind_checked = (cb_ini != 0) ? 1 : 0;
+    s_pending_visual3d   = s_visual3d_enabled;
     s_pending_webp       = s_webp_checked;
     s_pending_colorblind = s_colorblind_checked;
 
@@ -158,8 +185,8 @@ static void refresh_config_and_push_targets(int push_to_modules)
         }
     }
 
-    logf_("RefreshConfig(push=%d): webp_avail=%d webp_val=%d, colorblind_avail=%d colorblind_val=%d",
-          push_to_modules, s_webp_avail, s_webp_checked, s_colorblind_avail, s_colorblind_checked);
+    logf_("RefreshConfig(push=%d): visual3d=%d, webp_avail=%d webp_val=%d, colorblind_avail=%d colorblind_val=%d",
+          push_to_modules, s_visual3d_enabled, s_webp_avail, s_webp_checked, s_colorblind_avail, s_colorblind_checked);
 }
 
 static void save_extra_option_key(const char *key, int val)
@@ -177,6 +204,11 @@ static void save_extra_option_key(const char *key, int val)
 int ZEO_API __cdecl ZEO_IsActive(void)
 {
     return 1;
+}
+
+int ZEO_API __cdecl ZEO_IsVisual3DEnabled(void)
+{
+    return s_visual3d_enabled ? 1 : 0;
 }
 
 /* ------------------------------ Resolved Zuma Functions & Hooks ------------------------------ */
@@ -200,6 +232,17 @@ static ZHU_Hook s_hk_opt_resize;
 static ZHU_Hook s_hk_opt_draw;
 static ZHU_Hook s_hk_opt_cb_checked;
 static ZHU_Hook s_hk_finish_opt;
+static ZHU_Hook s_hk_draw_cb_text;
+static ZHU_Hook s_hk_is3d;
+static ZHU_Hook s_hk_dd_init;
+static ZHU_Hook s_hk_set3d;
+static ZHU_Hook s_hk_dd_bltrot;
+static ZHU_Hook s_hk_mem_bltrot;
+static ZHU_Hook s_hk_gun_scaled;
+
+static uintptr_t s_game_visual_lo = 0;
+static uintptr_t s_game_visual_hi = 0;
+static uintptr_t s_gun_scaled_lo  = 0;
 
 /* Active OptionsDialog state (only one OptionsDialog is open at a time) */
 static void *s_cur_dlg   = NULL;
@@ -383,6 +426,9 @@ static void * __attribute__((thiscall)) hk_OptionsDialog_Ctor(void *dlg, char in
 
     /* Expand OptionsDialog mExtraHeight (+0x144) so GetPreferredHeight makes room for 1 side-by-side row */
     void *cb_3d = *(void **)((uint8_t *)dlg + 0x12C);
+    if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + 0x60, 1)) {
+        *((uint8_t *)cb_3d + 0x60) = s_visual3d_enabled ? 1 : 0;
+    }
     int cb_h = (cb_3d && !IsBadReadPtr(cb_3d, 0x20)) ? *(const int *)((const uint8_t *)cb_3d + 0x14) : 46;
     if (cb_h <= 0) cb_h = 46;
     *(int *)((uint8_t *)dlg + 0x144) += cb_h;
@@ -523,6 +569,23 @@ static void draw_extra_checkbox_label(void *dlg, void *g, void *cb, const char *
     *py -= yo;
 }
 
+static void __cdecl hk_DrawCheckboxText(void *g, void *msvc_str, void *cb)
+{
+    ZeoDrawCbTextFn orig = (ZeoDrawCbTextFn)(uintptr_t)s_hk_draw_cb_text.trampoline;
+    if (!orig) return;
+
+    void *use_str = msvc_str;
+    ZHU_MsvcString ms_v3d;
+    if (s_cur_dlg && !IsBadReadPtr((const uint8_t *)s_cur_dlg + 0x12C, sizeof(void *))) {
+        void *cb_3d = *(void * const *)((const uint8_t *)s_cur_dlg + 0x12C);
+        if (cb && cb == cb_3d) {
+            zhu_init_temp_msvc_string(&ms_v3d, "    3-D Visual Acceleration            ");
+            use_str = &ms_v3d;
+        }
+    }
+    orig(g, use_str, cb);
+}
+
 static void __attribute__((thiscall)) hk_OptionsDialog_Draw(void *dlg, void *g)
 {
     ZeoOptDrawFn orig = (ZeoOptDrawFn)(uintptr_t)s_hk_opt_draw.trampoline;
@@ -535,6 +598,12 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Draw(void *dlg, void *g)
 
 static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *listener_this, int id, char checked)
 {
+    if (id == 4) {
+        s_pending_visual3d = (checked != 0) ? 1 : 0;
+        logf_("Staged Visual3D -> %d (pending apply, D3D7 Test3D bypassed)", s_pending_visual3d);
+        return;
+    }
+
     if (id == ZEO_CB_ID_WEBP) {
         if (!s_webp_avail) {
             if (s_cb_webp) *((uint8_t *)s_cb_webp + 0x60) = s_webp_checked ? 1 : 0;
@@ -562,11 +631,21 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
 static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char save_settings)
 {
     int commit = (save_settings != 0 && s_cur_dlg != NULL);
+    int apply_visual3d   = s_visual3d_enabled;
     int apply_webp       = s_webp_checked;
     int apply_colorblind = s_colorblind_checked;
 
     /* Capture staged checkbox state BEFORE orig(app, save_settings) destroys OptionsDialog */
     if (commit) {
+        void *cb_3d = !IsBadReadPtr((const uint8_t *)s_cur_dlg + 0x12C, sizeof(void *))
+                    ? *(void * const *)((const uint8_t *)s_cur_dlg + 0x12C) : NULL;
+        if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + 0x60, 1)) {
+            apply_visual3d = (*((const uint8_t *)cb_3d + 0x60) != 0) ? 1 : 0;
+            /* Always force underlying DirectDraw mIs3D = 0 inside vanilla commit */
+            *((uint8_t *)cb_3d + 0x60) = 0;
+        } else {
+            apply_visual3d = s_pending_visual3d;
+        }
         if (s_webp_avail) {
             apply_webp = (s_cb_webp && !IsBadReadPtr((const uint8_t *)s_cb_webp + 0x60, 1))
                        ? (*((const uint8_t *)s_cb_webp + 0x60) != 0 ? 1 : 0)
@@ -583,6 +662,12 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
     if (orig) orig(app, save_settings);
 
     if (commit) {
+        if (apply_visual3d != s_visual3d_enabled) {
+            s_visual3d_enabled = apply_visual3d;
+            s_pending_visual3d = apply_visual3d;
+            save_extra_option_key("Visual3D", s_visual3d_enabled);
+            logf_("Applied Visual3D -> %d", s_visual3d_enabled);
+        }
         if (s_webp_avail) {
             int changed = (apply_webp != s_webp_checked);
             s_webp_checked = apply_webp;
@@ -607,6 +692,127 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
                 logf_("Applied ColorblindMode -> %d", s_colorblind_checked);
             }
         }
+    }
+}
+
+/* ------------------------------ Adaptive 3-D Visual Acceleration Hooks ------------------------------ */
+
+static int __attribute__((thiscall)) hk_DDInterface_Init(void *dd_iface, HWND hwnd, int *param2)
+{
+    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
+        *((uint8_t *)dd_iface + 0x10) = 0; /* Always keep DirectDraw surface in fast 2D RAM mode */
+    }
+    ZeoDDInitFn orig = (ZeoDDInitFn)(uintptr_t)s_hk_dd_init.trampoline;
+    int rc = orig ? orig(dd_iface, hwnd, param2) : 0;
+    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
+        *((uint8_t *)dd_iface + 0x10) = 0;
+    }
+    return rc;
+}
+
+static void __attribute__((thiscall)) hk_Set3DAccelerated(void *app, char enable, char reinit)
+{
+    (void)enable;
+    ZeoSet3DAccelFn orig = (ZeoSet3DAccelFn)(uintptr_t)s_hk_set3d.trampoline;
+    if (orig) orig(app, 0, reinit);
+    if (app && !IsBadReadPtr((const uint8_t *)app + 0x31C, sizeof(void *))) {
+        void *dd_iface = *(void * const *)((const uint8_t *)app + 0x31C);
+        if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
+            *((uint8_t *)dd_iface + 0x10) = 0;
+        }
+    }
+}
+
+static uint8_t __attribute__((thiscall)) hk_Is3DAccelerated(void *app)
+{
+    uintptr_t ret = (uintptr_t)__builtin_return_address(0);
+    if (s_visual3d_enabled && s_game_visual_hi && ret >= s_game_visual_lo && ret < s_game_visual_hi) {
+        /* Guard vanilla Gun::DrawScaled from calling D3DInterface::BltTransformed with NULL mD3DInterface */
+        if (s_gun_scaled_lo && ret >= s_gun_scaled_lo && ret < s_gun_scaled_lo + 0x180) {
+            return 0;
+        }
+        return 1;
+    }
+    ZeoIs3DAccelFn orig = (ZeoIs3DAccelFn)(uintptr_t)s_hk_is3d.trampoline;
+    return orig ? orig(app) : 0;
+}
+
+static void __attribute__((thiscall)) hk_DDImage_BltRotated(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, int rot_cx, int rot_cy)
+{
+    if (!dst || !src) return;
+    if (zr_blt_rotated_scaled_to_dd(dst, src, dst_x, dst_y, src_rect, clip_rect,
+                                    color, draw_mode, angle, rot_cx, rot_cy, 1.0f)) {
+        return;
+    }
+    ZeoBltRotatedFn orig = (ZeoBltRotatedFn)(uintptr_t)s_hk_dd_bltrot.trampoline;
+    if (orig) orig(dst, src, dst_x, dst_y, src_rect, clip_rect, color, draw_mode, angle, rot_cx, rot_cy);
+}
+
+static void __attribute__((thiscall)) hk_MemoryImage_BltRotated(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, int rot_cx, int rot_cy)
+{
+    if (!dst || !src) return;
+    zr_blt_rotated_scaled_to_mem(dst, src, dst_x, dst_y, src_rect, clip_rect,
+                                 color, draw_mode, angle, rot_cx, rot_cy, 1.0f);
+}
+
+static void __attribute__((thiscall)) hk_Gun_DrawScaled(void *gun, void *g, float scale)
+{
+    ZeoGunDrawScaledFn orig = (ZeoGunDrawScaledFn)(uintptr_t)s_hk_gun_scaled.trampoline;
+    if (!gun || !g || scale <= 0.001f || IsBadReadPtr(gun, 0x58) || IsBadReadPtr(g, 0x20)) {
+        if (orig) orig(gun, g, scale);
+        return;
+    }
+
+    void *baked_img = *(void * const *)((const uint8_t *)gun + 0x4C);
+    void *dst_img   = *(void * const *)((const uint8_t *)g + 0x04);
+    float cur_angle   = *(const float *)((const uint8_t *)gun + 0x04);
+    float baked_angle = *(const float *)((const uint8_t *)gun + 0x50);
+    int need_rot = (fabsf(cur_angle - baked_angle) > 0.005f) ? 1 : 0;
+
+    if (!baked_img || !dst_img || (!s_visual3d_enabled && !need_rot)) {
+        if (orig) orig(gun, g, scale);
+        return;
+    }
+
+    int sw = *(const int *)((const uint8_t *)baked_img + 4);
+    int sh = *(const int *)((const uint8_t *)baked_img + 8);
+    if (sw <= 0 || sh <= 0) return;
+
+    int src_rect[4] = { 0, 0, sw, sh };
+    int cx = sw / 2;
+    int cy = sh / 2;
+    const int *clip_rect = (const int *)((const uint8_t *)g + 0x10);
+    float px = (float)(*(const int *)((const uint8_t *)g + 0x08) + *(const int *)((const uint8_t *)gun + 0x08) - cx);
+    float py = (float)(*(const int *)((const uint8_t *)g + 0x0C) + *(const int *)((const uint8_t *)gun + 0x0C) - cy);
+    double rot = (double)(cur_angle - baked_angle);
+    int is_dd = zhu_is_ddimage(dst_img, logf_);
+
+    if (s_visual3d_enabled) {
+        static const int shadow_color[4] = { 0, 0, 0, 0x60 };
+        float sh_x = px - (scale - 1.0f) * 50.0f;
+        float sh_y = py + (scale - 1.0f) * 100.0f;
+        if (is_dd) {
+            zr_blt_rotated_scaled_to_dd(dst_img, baked_img, sh_x, sh_y, src_rect, clip_rect,
+                                        shadow_color, 0, rot, cx, cy, scale);
+        } else {
+            zr_blt_rotated_scaled_to_mem(dst_img, baked_img, sh_x, sh_y, src_rect, clip_rect,
+                                         shadow_color, 0, rot, cx, cy, scale);
+        }
+    }
+
+    static const int white_color[4] = { 255, 255, 255, 255 };
+    if (is_dd) {
+        zr_blt_rotated_scaled_to_dd(dst_img, baked_img, px, py, src_rect, clip_rect,
+                                    white_color, 0, rot, cx, cy, scale);
+    } else {
+        zr_blt_rotated_scaled_to_mem(dst_img, baked_img, px, py, src_rect, clip_rect,
+                                     white_color, 0, rot, cx, cy, scale);
     }
 }
 
@@ -697,8 +903,66 @@ static void init_hooks(void)
                                (void *)(uintptr_t)hk_FinishOptionsDialog, "ZumaApp::FinishOptionsDialog", logf_);
     }
 
+    if (s_fn_draw_cb_text) {
+        zhu_install_trampoline(&s_hk_draw_cb_text, (void *)(uintptr_t)s_fn_draw_cb_text, 6,
+                               (void *)(uintptr_t)hk_DrawCheckboxText, "DrawCheckboxText", logf_);
+    }
+
+    void *p_rot_pivot = zhu_find_unique_pattern(
+        "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
+        "Graphics::DrawImageRotatedPivot", logf_);
+    void *p_gun_scaled = zhu_find_unique_pattern(
+        "55 8B EC 83 EC 50 53 56 8B F1 8B 5E 4C 8B 4B 04 8B C1 99 2B C2 57 8B F8",
+        "Gun::DrawScaled", logf_);
+    void *p_dd_init = zhu_find_unique_pattern(
+        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 14 01 00 00 53 56",
+        "DDInterface::Init", logf_);
+    void *p_set3d = zhu_find_unique_pattern(
+        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 70 53 8A 5D 08 56",
+        "SexyAppBase::Set3DAccelerated", logf_);
+    void *p_is3d = zhu_find_unique_pattern(
+        "8B 81 1C 03 00 00 8A 40 10 C3",
+        "SexyAppBase::Is3DAccelerated", logf_);
+    void *p_dd_bltrot = zhu_find_unique_pattern(
+        "55 8B EC 81 EC A4 00 00 00 53 56 8B F1 8A 46 4C 84 C0 57 89 75 DC 0F 85 FA 14 00 00",
+        "DDImage::BltRotated", logf_);
+    void *p_mem_bltrot = zhu_find_unique_pattern(
+        "55 8B EC 81 EC 80 00 00 00 8B 45 30 53 8B 5D 14 56 8B 75 08 57 50 8B 45 28 8B F9 8B 4D 2C",
+        "MemoryImage::BltRotated", logf_);
+
+    s_game_visual_lo = (uintptr_t)GetModuleHandleA(NULL) + 0x1000u;
+    s_game_visual_hi = p_rot_pivot ? (uintptr_t)p_rot_pivot : 0u;
+    s_gun_scaled_lo  = (uintptr_t)p_gun_scaled;
+
+    /* Install hooks safely: keep DirectDraw mIs3D = 0 before enabling Visual3D & blitter hooks */
+    if (p_dd_init) {
+        zhu_install_trampoline(&s_hk_dd_init, p_dd_init, 5,
+                               (void *)(uintptr_t)hk_DDInterface_Init, "DDInterface::Init", logf_);
+    }
+    if (p_set3d) {
+        zhu_install_trampoline(&s_hk_set3d, p_set3d, 5,
+                               (void *)(uintptr_t)hk_Set3DAccelerated, "SexyAppBase::Set3DAccelerated", logf_);
+    }
+    if (p_dd_bltrot) {
+        zhu_install_trampoline(&s_hk_dd_bltrot, p_dd_bltrot, 9,
+                               (void *)(uintptr_t)hk_DDImage_BltRotated, "DDImage::BltRotated", logf_);
+    }
+    if (p_mem_bltrot) {
+        zhu_install_trampoline(&s_hk_mem_bltrot, p_mem_bltrot, 9,
+                               (void *)(uintptr_t)hk_MemoryImage_BltRotated, "MemoryImage::BltRotated", logf_);
+    }
+    if (p_gun_scaled) {
+        zhu_install_trampoline(&s_hk_gun_scaled, p_gun_scaled, 6,
+                               (void *)(uintptr_t)hk_Gun_DrawScaled, "Gun::DrawScaled", logf_);
+    }
+    if (p_is3d && p_rot_pivot) {
+        zhu_install_trampoline(&s_hk_is3d, p_is3d, 6,
+                               (void *)(uintptr_t)hk_Is3DAccelerated, "SexyAppBase::Is3DAccelerated", logf_);
+    }
+
     refresh_config_and_push_targets(1);
-    logf_("zumaextraoption.dll active");
+    logf_("zumaextraoption.dll active (Visual3D=%d, SIMD=%s)",
+          s_visual3d_enabled, zr_has_sse2() ? "SSE2" : "ScalarFixedPoint");
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
@@ -707,6 +971,13 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(hinst);
         init_hooks();
     } else if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
+        zhu_uninstall_trampoline(&s_hk_is3d);
+        zhu_uninstall_trampoline(&s_hk_gun_scaled);
+        zhu_uninstall_trampoline(&s_hk_mem_bltrot);
+        zhu_uninstall_trampoline(&s_hk_dd_bltrot);
+        zhu_uninstall_trampoline(&s_hk_set3d);
+        zhu_uninstall_trampoline(&s_hk_dd_init);
+        zhu_uninstall_trampoline(&s_hk_draw_cb_text);
         zhu_uninstall_trampoline(&s_hk_finish_opt);
         zhu_uninstall_trampoline(&s_hk_opt_cb_checked);
         zhu_uninstall_trampoline(&s_hk_opt_draw);
