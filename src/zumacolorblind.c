@@ -1,4 +1,4 @@
-/* zumablindcolor.c - High-Contrast Glowing Colorblind Symbol Overlay Sidecar
+/* zumacolorblind.c - High-Contrast Glowing Colorblind Symbol Overlay Sidecar
  *
  * Part of ZuCompleluxe / ZuCompleluxe-lite (Full & Lite Edition compatible)
  *
@@ -24,7 +24,7 @@
  *       * 3D Hardware Acceleration OFF: upright 2D symbols with PopCap-matched
  *         baDotz orbit kinematics
  */
-#define ZBC_BUILD
+#define ZCB_BUILD
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0501
 #endif
@@ -35,20 +35,20 @@
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
-#include "zumablindcolor.h"
+#include "zumacolorblind.h"
 #include "zuma_hook_util.h"
 #include "zuma_conf_path.h"
 
 /* ------------------------------ Typedefs ------------------------------ */
 
-typedef void  (__attribute__((thiscall)) *ZbcBallDrawFn)(void *ball, void *g);
-typedef void  (__attribute__((thiscall)) *ZbcGunDrawFn)(void *gun, void *g);
-typedef void *(__attribute__((thiscall)) *ZbcSexyGetImgFn)(void *app, void *msvc_str);
-typedef void  (__attribute__((thiscall)) *ZbcDrawImgSrcFn)(void *g, void *img, int x, int y, const int src[4]);
-typedef void  (__attribute__((thiscall)) *ZbcDrawImgRotFn)(void *g, void *img, float x, float y, double angle, const int src[4]);
-typedef void  (__attribute__((thiscall)) *ZbcDrawImgRotPivotFn)(void *g, void *img, float x, float y, double angle, int rcx, int rcy, const int src[4]);
-typedef void  (__attribute__((thiscall)) *ZbcSetColorizeFn)(void *g, uint8_t colorize);
-typedef void  (__attribute__((thiscall)) *ZbcSetDrawModeFn)(void *g, int mode);
+typedef void  (__attribute__((thiscall)) *ZcbBallDrawFn)(void *ball, void *g);
+typedef void  (__attribute__((thiscall)) *ZcbGunDrawFn)(void *gun, void *g);
+typedef void *(__attribute__((thiscall)) *ZcbSexyGetImgFn)(void *app, void *msvc_str);
+typedef void  (__attribute__((thiscall)) *ZcbDrawImgSrcFn)(void *g, void *img, int x, int y, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZcbDrawImgRotFn)(void *g, void *img, float x, float y, double angle, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZcbDrawImgRotPivotFn)(void *g, void *img, float x, float y, double angle, int rcx, int rcy, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZcbSetColorizeFn)(void *g, uint8_t colorize);
+typedef void  (__attribute__((thiscall)) *ZcbSetDrawModeFn)(void *g, int mode);
 typedef int   (__cdecl *ZdcIsModuleEnabledFn)(const char *dll_name);
 
 /* ------------------------------ Logging ------------------------------ */
@@ -73,7 +73,7 @@ static void logf_(const char *fmt, ...)
     }
     if (!f) return;
     s_log_count++;
-    fprintf(f, "[%8lu][BlindColor] ", (unsigned long)GetTickCount());
+    fprintf(f, "[%8lu][Colorblind] ", (unsigned long)GetTickCount());
     va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
     fputc('\n', f);
     fflush(f);
@@ -82,7 +82,7 @@ static void logf_(const char *fmt, ...)
 
 /* ------------------------------ Config & State ------------------------------ */
 
-static volatile LONG s_zbc_enabled = 0;
+static volatile LONG s_zcb_enabled = 0;
 static int s_conf_loaded = 0;
 
 static int get_zuma_dir(char *out, size_t cap)
@@ -140,33 +140,37 @@ static void load_initial_conf(void)
     /* Default OFF when zumaextraoption.dll provides the user toggle in OptionsDialog;
      * default ON when running standalone without zumaextraoption.dll. */
     int def_val = is_extraoption_active(inf_path) ? 0 : 1;
-    int enabled = (GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", def_val, inf_path) != 0) ? 1 : 0;
-    InterlockedExchange(&s_zbc_enabled, enabled);
-    logf_("Init conf BlindcolorMode=%d (def=%d)", enabled, def_val);
+    int enabled_val = (int)GetPrivateProfileIntA("ExtraOptions", "ColorblindMode", -1, inf_path);
+    if (enabled_val == -1) {
+        enabled_val = (int)GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", def_val, inf_path);
+    }
+    int enabled = (enabled_val != 0) ? 1 : 0;
+    InterlockedExchange(&s_zcb_enabled, enabled);
+    logf_("Init conf ColorblindMode=%d (def=%d)", enabled, def_val);
 }
 
-int ZBC_API __cdecl ZBC_IsActive(void)
+int ZCB_API __cdecl ZCB_IsActive(void)
 {
     return 1;
 }
 
-void ZBC_API __cdecl ZBC_SetEnabled(int enabled)
+void ZCB_API __cdecl ZCB_SetEnabled(int enabled)
 {
     s_conf_loaded = 1;
-    InterlockedExchange(&s_zbc_enabled, enabled ? 1 : 0);
+    InterlockedExchange(&s_zcb_enabled, enabled ? 1 : 0);
 }
 
-int ZBC_API __cdecl ZBC_IsEnabled(void)
+int ZCB_API __cdecl ZCB_IsEnabled(void)
 {
     load_initial_conf();
-    return (int)s_zbc_enabled;
+    return (int)s_zcb_enabled;
 }
 
 /* ------------------------------ Resolved Engine Symbols ------------------------------ */
 
-static ZbcDrawImgRotFn      s_fn_draw_rot       = NULL;
-static ZbcDrawImgRotPivotFn s_fn_draw_rot_pivot = NULL;
-static ZbcSetColorizeFn     s_fn_set_colorize   = NULL;
+static ZcbDrawImgRotFn      s_fn_draw_rot       = NULL;
+static ZcbDrawImgRotPivotFn s_fn_draw_rot_pivot = NULL;
+static ZcbSetColorizeFn     s_fn_set_colorize   = NULL;
 
 static ZHU_Hook s_hk_ball_draw;
 static ZHU_Hook s_hk_gun_draw;
@@ -196,7 +200,7 @@ static void *s_img_dot_core            = NULL; /* 180x15, 15x15 cells, Normal bl
 static void *s_img_dot_glow            = NULL; /* 180x15, 15x15 cells, Additive neon bloom */
 static int   s_symbols_probed          = 0;
 
-typedef struct ZbcEmblemStyle {
+typedef struct ZcbEmblemStyle {
     float   outline_a;  /* pure black (0,0,0) outline opacity */
     uint8_t sh_r, sh_g, sh_b;
     float   sh_a;       /* color-matched soft outer shadow opacity (Normal pass) */
@@ -204,12 +208,12 @@ typedef struct ZbcEmblemStyle {
     uint8_t glow_r, glow_g, glow_b;
     float   glow_gain;  /* color-matched additive neon glow intensity */
     float   rim_trough; /* glow retention over black outline (keeps outline crisp) */
-} ZbcEmblemStyle;
+} ZcbEmblemStyle;
 
 /* Engine index order 0..11:
  *   0:Blue, 1:Yellow, 2:Red, 3:Green, 4:Purple, 5:White,
  *   6:Orange, 7:Navy, 8:Cyan, 9:Black, 10:Cream, 11:Brown */
-static const ZbcEmblemStyle k_emblem_palette[12] = {
+static const ZcbEmblemStyle k_emblem_palette[12] = {
     { 0.94f,   0,  36, 120, 0.50f, 232, 248, 255,  60, 195, 255, 1.00f, 0.22f }, /*  0 Blue   */
     { 0.96f, 138,  86,   0, 0.72f, 255, 254, 226, 255, 222,  50, 0.78f, 0.14f }, /*  1 Yellow */
     { 0.94f, 130,  10,  14, 0.50f, 255, 234, 234, 255, 105,  95, 1.05f, 0.22f }, /*  2 Red    */
@@ -394,7 +398,7 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
     float r_out = small_cell ? 7.3f : 15.6f;
 
     for (int c = 0; c < num_cells; c++) {
-        const ZbcEmblemStyle *st = &k_emblem_palette[c];
+        const ZcbEmblemStyle *st = &k_emblem_palette[c];
         extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
         compute_cell_rim(mask_m, cw, ch, rim_m);
         if (!small_cell) {
@@ -474,7 +478,7 @@ static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
     float r_out = small_cell ? 7.3f : 15.6f;
 
     for (int c = 0; c < num_cells; c++) {
-        const ZbcEmblemStyle *st = &k_emblem_palette[c];
+        const ZcbEmblemStyle *st = &k_emblem_palette[c];
         extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
         compute_cell_rim(mask_m, cw, ch, rim_m);
 
@@ -527,7 +531,7 @@ static void *load_game_image(const char *path)
     if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app || !fn) return NULL;
     ZHU_MsvcString ms;
     zhu_init_temp_msvc_string(&ms, path);
-    return ((ZbcSexyGetImgFn)(uintptr_t)fn)(*p_app, &ms);
+    return ((ZcbSexyGetImgFn)(uintptr_t)fn)(*p_app, &ms);
 }
 
 static void *load_symbol_sheet_copy(const char *base_path, const char *alpha_path, int cw, int ch)
@@ -617,7 +621,7 @@ static void set_gfx_draw_mode(void *g, int mode)
 {
     const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
     if (gf && gf->set_draw_mode) {
-        ((ZbcSetDrawModeFn)(uintptr_t)gf->set_draw_mode)(g, mode);
+        ((ZcbSetDrawModeFn)(uintptr_t)gf->set_draw_mode)(g, mode);
     } else {
         *(int *)((uint8_t *)g + 0x44) = mode;
     }
@@ -663,7 +667,7 @@ static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle
     float dx = cx - 16.0f;
     float dy = cy - 16.0f;
     const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
-    ZbcDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZbcDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
+    ZcbDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZcbDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
 
     /* Pass 1: Dark contrast rim + bolded luminous core (Normal blend) */
     set_gfx_draw_mode(g, 0);
@@ -706,7 +710,7 @@ static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, i
     set_gfx_colorize(g, 0);
 
     const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(logf_);
-    ZbcDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZbcDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
+    ZcbDrawImgSrcFn draw_src_fn = (gf && gf->draw_src) ? (ZcbDrawImgSrcFn)(uintptr_t)gf->draw_src : NULL;
 
     int ix2d = 0, iy2d = 0;
     if (!(is_3d && s_fn_draw_rot_pivot)) {
@@ -749,10 +753,10 @@ static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
 {
     ensure_symbols_loaded();
 
-    ZbcBallDrawFn orig = (ZbcBallDrawFn)(uintptr_t)s_hk_ball_draw.trampoline;
+    ZcbBallDrawFn orig = (ZcbBallDrawFn)(uintptr_t)s_hk_ball_draw.trampoline;
     if (orig) orig(ball, g);
 
-    if (!s_zbc_enabled || s_drawing_gun_ball > 0 || !s_img_symbol_core || !ball || !g) return;
+    if (!s_zcb_enabled || s_drawing_gun_ball > 0 || !s_img_symbol_core || !ball || !g) return;
     if (*(const int *)((const uint8_t *)ball + 0x34) != 0) return; /* exploding */
 
     int color      = *(const int *)((const uint8_t *)ball + 0x08);
@@ -769,13 +773,13 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
 
     /* Suppress hk_Ball_Draw only while Gun::Draw renders mCurBall underneath FrogBodyTop;
      * BulletMgr::Draw -> Bullet::Draw -> Ball::Draw stays outside with s_drawing_gun_ball == 0
-     * so flying shot balls keep their blindcolor symbol in flight. */
+     * so flying shot balls keep their colorblind symbol in flight. */
     s_drawing_gun_ball++;
-    ZbcGunDrawFn orig = (ZbcGunDrawFn)(uintptr_t)s_hk_gun_draw.trampoline;
+    ZcbGunDrawFn orig = (ZcbGunDrawFn)(uintptr_t)s_hk_gun_draw.trampoline;
     if (orig) orig(gun, g);
     s_drawing_gun_ball--;
 
-    if (!s_zbc_enabled || !gun || !g) return;
+    if (!s_zcb_enabled || !gun || !g) return;
 
     int is_3d = query_is_3d_accelerated();
     float g_angle = *(const float *)((const uint8_t *)gun + 0x04);
@@ -811,15 +815,15 @@ static void init_hooks(void)
 {
     load_initial_conf();
 
-    s_fn_draw_rot = (ZbcDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
+    s_fn_draw_rot = (ZcbDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
         "55 8B EC 56 8B F1 8B 4D 1C 85 C9 75 37",
         "Graphics::DrawImageRotated", logf_);
 
-    s_fn_draw_rot_pivot = (ZbcDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
+    s_fn_draw_rot_pivot = (ZcbDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
         "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
         "Graphics::DrawImageRotatedPivot", logf_);
 
-    s_fn_set_colorize = (ZbcSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
+    s_fn_set_colorize = (ZcbSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
         "55 8B EC 8A 45 08 88 41 48 5D C2 04 00",
         "Graphics::SetColorizeImages", logf_);
 
@@ -840,7 +844,7 @@ static void init_hooks(void)
     }
 
     zhu_get_graphics_fns(logf_);
-    logf_("zumablindcolor.dll ready (enabled=%d, high-contrast glowing emblems)", (int)s_zbc_enabled);
+    logf_("zumacolorblind.dll ready (enabled=%d, high-contrast glowing emblems)", (int)s_zcb_enabled);
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)

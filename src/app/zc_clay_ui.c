@@ -347,13 +347,13 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "transitions.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, true, 133,
       "Child of zumatransition.dll - Configures animated WebP camera transition routes and time-warp curves." },
     { "zumaextraoption.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Extended Options Sidecar - Adds Animated WebP & Blindcolor Mode checkboxes directly inside in-game OptionsDialog." },
-    { "zumablindcolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Extended Options Sidecar - Adds Animated WebP & Colorblind Mode checkboxes directly inside in-game OptionsDialog." },
+    { "zumacolorblind.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Colorblind Symbol Overlay Engine - Renders high-contrast glowing symbols on full-color balls, bullets, frog mouth, and back indicator." },
     { "_baSymbol.jpg", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 136,
-      "Child of zumablindcolor.dll - 12-color 32x32 colorblind ball & frog mouth symbol alpha overlay sheet." },
+      "Child of zumacolorblind.dll - 12-color 32x32 colorblind ball & frog mouth symbol alpha overlay sheet." },
     { "_baDotSymbol.jpg", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 136,
-      "Child of zumablindcolor.dll - 12-color 15x15 colorblind frog next-ball indicator symbol alpha sheet." },
+      "Child of zumacolorblind.dll - 12-color 15x15 colorblind frog next-ball indicator symbol alpha sheet." },
     { "zumacompleluxelogo.png", "images/", 2, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 5,
       "Child of zumacplxcredit.dll - Zuma Compleluxe logo banner rendered on the Credits screen." },
 };
@@ -385,7 +385,7 @@ static int zc_collect_cat_indices(int cat_id, int out_idxs[ZC_COMP_COUNT]) {
             for (int c = 0; c < 5; ++c) out_idxs[n++] = base + c;
             out_idxs[n++] = 125 + row;
         }
-        /* Remaining gameplay/dev/temple5/blindcolor/credits images (45..53, 137..139) */
+        /* Remaining gameplay/dev/temple5/colorblind/credits images (45..53, 137..139) */
         for (int i = 45; i <= 53; ++i) out_idxs[n++] = i;
         out_idxs[n++] = 137;
         out_idxs[n++] = 138;

@@ -1,7 +1,7 @@
 /* zumaextraoption.h - Extended In-Game Options Dialog Sidecar for Zuma Deluxe
  *
  * Part of ZuCompleluxe / ZuCompleluxe-lite
- * Adds "Animated WebP" (zumawebpplayer.dll) and "Blindcolor Mode" (zumablindcolor.dll)
+ * Adds "Animated WebP" (zumawebpplayer.dll) and "Colorblind Mode" (zumacolorblind.dll)
  * checkboxes directly below "3-D Hardware Acceleration" in OptionsDialog, persists
  * values in properties/zucomplexconf.inf ([ExtraOptions]), and dynamically locks and
  * grayscale-transforms any checkbox whose backing module is disabled or omitted.

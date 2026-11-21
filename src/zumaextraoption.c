@@ -5,15 +5,15 @@
  * Architecture:
  *   - 100% AOB dynamic resolution (zero hardcoded virtual addresses)
  *   - Extends OptionsDialog directly below "3-D Hardware Acceleration" with a
- *     side-by-side aligned row ("Animated WebP" left ID 9, "Blindcolor Mode"
+ *     side-by-side aligned row ("Animated WebP" left ID 9, "Colorblind Mode"
  *     right ID 10) at equal PopCap vertical row spacing in a 432px centered frame.
- *   - Reads & persists [ExtraOptions] (AnimatedWebP, BlindcolorMode) in
+ *   - Reads & persists [ExtraOptions] (AnimatedWebP, ColorblindMode) in
  *     <ZumaDir>\properties\zucomplexconf.inf shared with zumadllchecker.dll & ZuCompleluxe.exe.
  *   - Checkbox toggles are staged inside OptionsDialog and only committed/persisted when
  *     ZumaApp::FinishOptionsDialog(saveSettings != 0) runs (Done / Back to Game),
  *     matching vanilla Fullscreen / Custom Cursors / 3-D Hardware Acceleration.
  *   - Backing Module Lock Policy:
- *       * Only zumawebpplayer.dll (Animated WebP) and zumablindcolor.dll (Blindcolor Mode)
+ *       * Only zumawebpplayer.dll (Animated WebP) and zumacolorblind.dll (Colorblind Mode)
  *         govern these checkboxes.
  *       * When a backing DLL is omitted (e.g. Lite Edition or missing) or unchecked in
  *         zumadllchecker.dll, its Options checkbox is locked non-clickable while STRICTLY
@@ -35,8 +35,8 @@
 #include "zuma_hook_util.h"
 #include "zuma_conf_path.h"
 
-#define ZEO_CB_ID_WEBP     9
-#define ZEO_CB_ID_BLIND   10
+#define ZEO_CB_ID_WEBP        9
+#define ZEO_CB_ID_COLORBLIND 10
 #define ZEO_LAY_TOP_PAD    0
 #define ZEO_RIGHT_COL_PAD 120
 #define ZEO_OPT_MIN_WIDTH 432
@@ -64,7 +64,7 @@ typedef void  (__attribute__((thiscall)) *ZeoScalarDtorFn)(void *self, int flags
 
 typedef int   (__cdecl *ZdcIsModuleEnabledFn)(const char *dll_name);
 typedef void  (__cdecl *ZwpSetGlobalEnabledFn)(int enabled);
-typedef void  (__cdecl *ZbcSetEnabledFn)(int enabled);
+typedef void  (__cdecl *ZcbSetEnabledFn)(int enabled);
 
 /* ------------------------------ Logging ------------------------------ */
 
@@ -97,12 +97,12 @@ static void logf_(const char *fmt, ...)
 
 /* ------------------------------ Config & Backing Module Sync ------------------------------ */
 
-static int s_webp_avail    = 0;
-static int s_blind_avail   = 0;
-static int s_webp_checked  = 1;
-static int s_blind_checked = 0;
-static int s_pending_webp  = 1;
-static int s_pending_blind = 0;
+static int s_webp_avail          = 0;
+static int s_colorblind_avail    = 0;
+static int s_webp_checked        = 1;
+static int s_colorblind_checked  = 0;
+static int s_pending_webp        = 1;
+static int s_pending_colorblind  = 0;
 
 static void get_conf_inf_path(char *out, size_t cap, int ensure_dir)
 {
@@ -132,14 +132,18 @@ static void refresh_config_and_push_targets(int push_to_modules)
     char inf_path[MAX_PATH];
     get_conf_inf_path(inf_path, sizeof(inf_path), 0);
 
-    s_webp_avail  = query_backing_module_available("zumawebpplayer.dll");
-    s_blind_avail = query_backing_module_available("zumablindcolor.dll");
+    s_webp_avail       = query_backing_module_available("zumawebpplayer.dll");
+    s_colorblind_avail = query_backing_module_available("zumacolorblind.dll");
 
     /* Read saved [ExtraOptions] values WITHOUT resetting them when backing modules are locked. */
-    s_webp_checked  = (GetPrivateProfileIntA("ExtraOptions", "AnimatedWebP",   1, inf_path) != 0) ? 1 : 0;
-    s_blind_checked = (GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", 0, inf_path) != 0) ? 1 : 0;
-    s_pending_webp  = s_webp_checked;
-    s_pending_blind = s_blind_checked;
+    s_webp_checked = (GetPrivateProfileIntA("ExtraOptions", "AnimatedWebP", 1, inf_path) != 0) ? 1 : 0;
+    int cb_ini = (int)GetPrivateProfileIntA("ExtraOptions", "ColorblindMode", -1, inf_path);
+    if (cb_ini == -1) {
+        cb_ini = (int)GetPrivateProfileIntA("ExtraOptions", "BlindcolorMode", 0, inf_path);
+    }
+    s_colorblind_checked = (cb_ini != 0) ? 1 : 0;
+    s_pending_webp       = s_webp_checked;
+    s_pending_colorblind = s_colorblind_checked;
 
     if (push_to_modules) {
         if (s_webp_avail) {
@@ -147,15 +151,15 @@ static void refresh_config_and_push_targets(int push_to_modules)
             ZwpSetGlobalEnabledFn fn = hZwp ? (ZwpSetGlobalEnabledFn)(uintptr_t)GetProcAddress(hZwp, "ZWP_SetGlobalEnabled") : NULL;
             if (fn) fn(s_webp_checked);
         }
-        if (s_blind_avail) {
-            HMODULE hZbc = GetModuleHandleA("zumablindcolor.dll");
-            ZbcSetEnabledFn fn = hZbc ? (ZbcSetEnabledFn)(uintptr_t)GetProcAddress(hZbc, "ZBC_SetEnabled") : NULL;
-            if (fn) fn(s_blind_checked);
+        if (s_colorblind_avail) {
+            HMODULE hZcb = GetModuleHandleA("zumacolorblind.dll");
+            ZcbSetEnabledFn fn = hZcb ? (ZcbSetEnabledFn)(uintptr_t)GetProcAddress(hZcb, "ZCB_SetEnabled") : NULL;
+            if (fn) fn(s_colorblind_checked);
         }
     }
 
-    logf_("RefreshConfig(push=%d): webp_avail=%d webp_val=%d, blind_avail=%d blind_val=%d",
-          push_to_modules, s_webp_avail, s_webp_checked, s_blind_avail, s_blind_checked);
+    logf_("RefreshConfig(push=%d): webp_avail=%d webp_val=%d, colorblind_avail=%d colorblind_val=%d",
+          push_to_modules, s_webp_avail, s_webp_checked, s_colorblind_avail, s_colorblind_checked);
 }
 
 static void save_extra_option_key(const char *key, int val)
@@ -163,6 +167,9 @@ static void save_extra_option_key(const char *key, int val)
     char inf_path[MAX_PATH];
     get_conf_inf_path(inf_path, sizeof(inf_path), 1);
     BOOL ok = WritePrivateProfileStringA("ExtraOptions", key, val ? "1" : "0", inf_path);
+    if (strcmp(key, "ColorblindMode") == 0) {
+        WritePrivateProfileStringA("ExtraOptions", "BlindcolorMode", NULL, inf_path);
+    }
     WritePrivateProfileStringA(NULL, NULL, NULL, inf_path);
     logf_("[ExtraOpt] Saved %s=%d to %s (ok=%d)", key, val ? 1 : 0, inf_path, ok ? 1 : 0);
 }
@@ -197,7 +204,7 @@ static ZHU_Hook s_hk_finish_opt;
 /* Active OptionsDialog state (only one OptionsDialog is open at a time) */
 static void *s_cur_dlg   = NULL;
 static void *s_cb_webp   = NULL;
-static void *s_cb_blind  = NULL;
+static void *s_cb_colorblind  = NULL;
 
 /* ------------------------------ Dynamic Locked Checkbox Color Transformer ------------------------------ */
 /* Generates an in-memory grayed+translucent stone clone matching DialogButtonLocked.jpg
@@ -342,9 +349,9 @@ static void destroy_extra_checkboxes(void)
             }
         }
     }
-    if (s_cb_blind) {
-        void *cb = s_cb_blind;
-        s_cb_blind = NULL;
+    if (s_cb_colorblind) {
+        void *cb = s_cb_colorblind;
+        s_cb_colorblind = NULL;
         if (!IsBadReadPtr(cb, sizeof(void *))) {
             void **vt = *(void ***)cb;
             if (vt && !IsBadReadPtr(vt, sizeof(void *))) {
@@ -368,11 +375,11 @@ static void * __attribute__((thiscall)) hk_OptionsDialog_Ctor(void *dlg, char in
     s_cur_dlg = dlg;
     int listener_ptr = (int)((uintptr_t)dlg + 0x118);
 
-    s_cb_webp  = s_fn_make_cb(ZEO_CB_ID_WEBP,  listener_ptr);
-    s_cb_blind = s_fn_make_cb(ZEO_CB_ID_BLIND, listener_ptr);
+    s_cb_webp       = s_fn_make_cb(ZEO_CB_ID_WEBP,       listener_ptr);
+    s_cb_colorblind = s_fn_make_cb(ZEO_CB_ID_COLORBLIND, listener_ptr);
 
-    apply_checkbox_lock_style(s_cb_webp,  s_webp_avail,  s_pending_webp);
-    apply_checkbox_lock_style(s_cb_blind, s_blind_avail, s_pending_blind);
+    apply_checkbox_lock_style(s_cb_webp,       s_webp_avail,       s_pending_webp);
+    apply_checkbox_lock_style(s_cb_colorblind, s_colorblind_avail, s_pending_colorblind);
 
     /* Expand OptionsDialog mExtraHeight (+0x144) so GetPreferredHeight makes room for 1 side-by-side row */
     void *cb_3d = *(void **)((uint8_t *)dlg + 0x12C);
@@ -398,7 +405,7 @@ static void __attribute__((thiscall)) hk_OptionsDialog_AddedToManager(void *dlg,
     if (orig) orig(dlg, mgr);
     if (dlg == s_cur_dlg && s_fn_mgr_add && mgr) {
         if (s_cb_webp)  s_fn_mgr_add(mgr, s_cb_webp);
-        if (s_cb_blind) s_fn_mgr_add(mgr, s_cb_blind);
+        if (s_cb_colorblind) s_fn_mgr_add(mgr, s_cb_colorblind);
     }
 }
 
@@ -408,7 +415,7 @@ static void __attribute__((thiscall)) hk_OptionsDialog_RemovedFromManager(void *
     if (orig) orig(dlg, mgr);
     if (dlg == s_cur_dlg && s_fn_mgr_rem && mgr) {
         if (s_cb_webp)  s_fn_mgr_rem(mgr, s_cb_webp);
-        if (s_cb_blind) s_fn_mgr_rem(mgr, s_cb_blind);
+        if (s_cb_colorblind) s_fn_mgr_rem(mgr, s_cb_colorblind);
     }
 }
 
@@ -435,20 +442,20 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Resize(void *dlg, int x, 
     ZeoOptResizeFn orig = (ZeoOptResizeFn)(uintptr_t)s_hk_opt_resize.trampoline;
     if (orig) orig(dlg, x, y, w, h);
 
-    if (dlg != s_cur_dlg || !s_fn_widget_layout || !s_cb_webp || !s_cb_blind) return;
+    if (dlg != s_cur_dlg || !s_fn_widget_layout || !s_cb_webp || !s_cb_colorblind) return;
     void *cb_fs     = *(void **)((uint8_t *)dlg + 0x124);
     void *cb_cursor = *(void **)((uint8_t *)dlg + 0x128);
     void *cb_3d     = *(void **)((uint8_t *)dlg + 0x12C);
     if (!cb_3d || IsBadReadPtr(cb_3d, 0x20)) return;
 
-    /* Align Custom Cursors on Row 1 right column so it matches Blindcolor Mode below */
+    /* Align Custom Cursors on Row 1 right column so it matches Colorblind Mode below */
     if (cb_fs && cb_cursor && !IsBadReadPtr(cb_fs, 0x20) && !IsBadReadPtr(cb_cursor, 0x20)) {
         s_fn_widget_layout(cb_cursor, 0x4400, cb_fs, ZEO_RIGHT_COL_PAD, 0, 0, 0);
     }
 
-    /* Place Animated WebP + Blindcolor Mode side by side with equal 46px vertical spacing (tpad = 0) */
-    s_fn_widget_layout(s_cb_webp,  0x1200, cb_3d,     0,                 ZEO_LAY_TOP_PAD, 0, 0);
-    s_fn_widget_layout(s_cb_blind, 0x4400, s_cb_webp, ZEO_RIGHT_COL_PAD, 0,               0, 0);
+    /* Place Animated WebP + Colorblind Mode side by side with equal 46px vertical spacing (tpad = 0) */
+    s_fn_widget_layout(s_cb_webp,       0x1200, cb_3d,     0,                 ZEO_LAY_TOP_PAD, 0, 0);
+    s_fn_widget_layout(s_cb_colorblind, 0x4400, s_cb_webp, ZEO_RIGHT_COL_PAD, 0,               0, 0);
 
     int old_bottom = *(const int *)((const uint8_t *)cb_3d + 0x0C) + *(const int *)((const uint8_t *)cb_3d + 0x14);
     int new_bottom = *(const int *)((const uint8_t *)s_cb_webp + 0x0C) + *(const int *)((const uint8_t *)s_cb_webp + 0x14);
@@ -522,8 +529,8 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Draw(void *dlg, void *g)
     if (orig) orig(dlg, g);
 
     if (dlg != s_cur_dlg) return;
-    draw_extra_checkbox_label(dlg, g, s_cb_webp,  "Animated WebP",   s_webp_avail);
-    draw_extra_checkbox_label(dlg, g, s_cb_blind, "Blindcolor Mode", s_blind_avail);
+    draw_extra_checkbox_label(dlg, g, s_cb_webp,       "Animated WebP",   s_webp_avail);
+    draw_extra_checkbox_label(dlg, g, s_cb_colorblind, "Colorblind Mode", s_colorblind_avail);
 }
 
 static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *listener_this, int id, char checked)
@@ -538,13 +545,13 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
         return;
     }
 
-    if (id == ZEO_CB_ID_BLIND) {
-        if (!s_blind_avail) {
-            if (s_cb_blind) *((uint8_t *)s_cb_blind + 0x60) = s_blind_checked ? 1 : 0;
+    if (id == ZEO_CB_ID_COLORBLIND) {
+        if (!s_colorblind_avail) {
+            if (s_cb_colorblind) *((uint8_t *)s_cb_colorblind + 0x60) = s_colorblind_checked ? 1 : 0;
             return;
         }
-        s_pending_blind = (checked != 0) ? 1 : 0;
-        logf_("Staged BlindcolorMode -> %d (pending apply)", s_pending_blind);
+        s_pending_colorblind = (checked != 0) ? 1 : 0;
+        logf_("Staged ColorblindMode -> %d (pending apply)", s_pending_colorblind);
         return;
     }
 
@@ -555,8 +562,8 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
 static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char save_settings)
 {
     int commit = (save_settings != 0 && s_cur_dlg != NULL);
-    int apply_webp  = s_webp_checked;
-    int apply_blind = s_blind_checked;
+    int apply_webp       = s_webp_checked;
+    int apply_colorblind = s_colorblind_checked;
 
     /* Capture staged checkbox state BEFORE orig(app, save_settings) destroys OptionsDialog */
     if (commit) {
@@ -565,10 +572,10 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
                        ? (*((const uint8_t *)s_cb_webp + 0x60) != 0 ? 1 : 0)
                        : s_pending_webp;
         }
-        if (s_blind_avail) {
-            apply_blind = (s_cb_blind && !IsBadReadPtr((const uint8_t *)s_cb_blind + 0x60, 1))
-                        ? (*((const uint8_t *)s_cb_blind + 0x60) != 0 ? 1 : 0)
-                        : s_pending_blind;
+        if (s_colorblind_avail) {
+            apply_colorblind = (s_cb_colorblind && !IsBadReadPtr((const uint8_t *)s_cb_colorblind + 0x60, 1))
+                             ? (*((const uint8_t *)s_cb_colorblind + 0x60) != 0 ? 1 : 0)
+                             : s_pending_colorblind;
         }
     }
 
@@ -588,16 +595,16 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
                 logf_("Applied AnimatedWebP -> %d", s_webp_checked);
             }
         }
-        if (s_blind_avail) {
-            int changed = (apply_blind != s_blind_checked);
-            s_blind_checked = apply_blind;
-            s_pending_blind = apply_blind;
+        if (s_colorblind_avail) {
+            int changed = (apply_colorblind != s_colorblind_checked);
+            s_colorblind_checked = apply_colorblind;
+            s_pending_colorblind = apply_colorblind;
             if (changed) {
-                HMODULE hZbc = GetModuleHandleA("zumablindcolor.dll");
-                ZbcSetEnabledFn fn = hZbc ? (ZbcSetEnabledFn)(uintptr_t)GetProcAddress(hZbc, "ZBC_SetEnabled") : NULL;
-                if (fn) fn(s_blind_checked);
-                save_extra_option_key("BlindcolorMode", s_blind_checked);
-                logf_("Applied BlindcolorMode -> %d", s_blind_checked);
+                HMODULE hZcb = GetModuleHandleA("zumacolorblind.dll");
+                ZcbSetEnabledFn fn = hZcb ? (ZcbSetEnabledFn)(uintptr_t)GetProcAddress(hZcb, "ZCB_SetEnabled") : NULL;
+                if (fn) fn(s_colorblind_checked);
+                save_extra_option_key("ColorblindMode", s_colorblind_checked);
+                logf_("Applied ColorblindMode -> %d", s_colorblind_checked);
             }
         }
     }

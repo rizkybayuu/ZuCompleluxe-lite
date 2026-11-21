@@ -1,5 +1,0 @@
-LIBRARY zumablindcolor
-EXPORTS
-    ZBC_IsActive
-    ZBC_SetEnabled
-    ZBC_IsEnabled

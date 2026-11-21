@@ -63,8 +63,8 @@ static ModuleDep g_modules[] = {
     { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
     { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
     { "zumapathattr.dll",    "zumapathattr.dll",    "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
-    { "zumaextraoption.dll", "zumaextraoption.dll", "Extended Options (WebP & Blindcolor)",  false, false, false, true,  {0}, {0}, false },
-    { "zumablindcolor.dll",  "zumablindcolor.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
+    { "zumaextraoption.dll", "zumaextraoption.dll", "Extended Options (WebP & Colorblind)",  false, false, false, true,  {0}, {0}, false },
+    { "zumacolorblind.dll",  "zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
     /* Category 3: Resolution & Display Driver Modules (15..16) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
@@ -388,7 +388,7 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     131, /* 11: zumablends.dll     */
       9, /* 12: zumapathattr.dll   */
     135, /* 13: zumaextraoption.dll*/
-    136, /* 14: zumablindcolor.dll */
+    136, /* 14: zumacolorblind.dll */
       7, /* 15: zumadisplay.dll    */
       8  /* 16: zumareshandler.dll */
 };
@@ -408,6 +408,9 @@ static void LoadCheckerConfigFromInf(void) {
         if (g_modules[i].is_lite_excluded) continue;
 #endif
         int val = (int)GetPrivateProfileIntA("Sidecars", g_modules[i].filename, -1, inf_path);
+        if (val == -1 && strcmp(g_modules[i].filename, "zumacolorblind.dll") == 0) {
+            val = (int)GetPrivateProfileIntA("Sidecars", "zumablindcolor.dll", -1, inf_path);
+        }
         if (val == 0 || val == 1) {
             g_modules[i].enabled = (val != 0);
         } else {
@@ -453,6 +456,7 @@ static void SaveCheckerConfigToInf(void) {
 #endif
         WritePrivateProfileStringA("Sidecars", g_modules[i].filename, g_modules[i].enabled ? "1" : "0", inf_path);
     }
+    WritePrivateProfileStringA("Sidecars", "zumablindcolor.dll", NULL, inf_path);
 
     SyncCompMaskSectionKey(inf_path, "Zuma");
     SyncCompMaskSectionKey(inf_path, "PatchOnly");

@@ -108,7 +108,7 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_BLENDS,      "zumablends.dll",      false, 131 },
         { IDR_DLL_PATHATTR,    "zumapathattr.dll",    false, 9   },
         { IDR_DLL_EXTRAOPTION, "zumaextraoption.dll", false, 135 },
-        { IDR_DLL_BLINDCOLOR,  "zumablindcolor.dll",  false, 136 },
+        { IDR_DLL_COLORBLIND,  "zumacolorblind.dll",  false, 136 },
         { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
@@ -119,7 +119,7 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
 
     /* Also clean legacy split/merged DLL names if upgrading an older patch directory */
     static const char *legacy_dlls[] = {
-        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll"
+        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll", "zumablindcolor.dll"
     };
     for (size_t i = 0; i < sizeof(legacy_dlls) / sizeof(legacy_dlls[0]); ++i) {
         char old_path[MAX_PATH];

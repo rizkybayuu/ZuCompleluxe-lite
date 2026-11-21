@@ -118,9 +118,9 @@ if errorlevel 1 (
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumablindcolor.dll" "src\zumablindcolor.c" "src\zumablindcolor.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumacolorblind.dll" "src\zumacolorblind.c" "src\zumacolorblind.def" -static -lm -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
-    echo [ERROR] Shared sidecar build failed: zumablindcolor.dll
+    echo [ERROR] Shared sidecar build failed: zumacolorblind.dll
     if "%~1"=="" pause
     exit /b 1
 )
@@ -142,7 +142,7 @@ for %%M in (zumadllchecker zumacplxcredit zumatestingkit zumareshandler) do (
         exit /b 1
     )
 )
-for %%M in (zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumablindcolor) do (
+for %%M in (zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind) do (
     .build\zc_zdll_pack.exe pack "bin\modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
     if errorlevel 1 (
         echo [ERROR] Failed to pack shared module: %%M.dll

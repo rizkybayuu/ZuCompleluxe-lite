@@ -19,7 +19,7 @@
 2012 RCDATA ".build/packed_lite_modules/zumapathattr.zdll"
 2014 RCDATA ".build/packed_lite_modules/zumablends.zdll"
 2016 RCDATA ".build/packed_lite_modules/zumaextraoption.zdll"
-2017 RCDATA ".build/packed_lite_modules/zumablindcolor.zdll"
+2017 RCDATA ".build/packed_lite_modules/zumacolorblind.zdll"
 
 2100 RCDATA "assets/patch-only/properties/layout.xml"
 

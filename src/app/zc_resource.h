@@ -35,7 +35,7 @@ extern "C" {
 #define IDR_DLL_BLENDS      2014
 #define IDR_DLL_TRANSITION  2015
 #define IDR_DLL_EXTRAOPTION 2016
-#define IDR_DLL_BLINDCOLOR  2017
+#define IDR_DLL_COLORBLIND  2017
 
 /* Configuration XMLs */
 #define IDR_XML_LAYOUT      2100

@@ -336,7 +336,7 @@ static const struct {
     { "zumablends.dll",      131 },
     { "zumapathattr.dll",    9 },
     { "zumaextraoption.dll", 135 },
-    { "zumablindcolor.dll",  136 },
+    { "zumacolorblind.dll",  136 },
     { "zumadisplay.dll",     7 },
     { "zumareshandler.dll",  8 }
 };
@@ -408,6 +408,9 @@ static void read_sidecars_section(const char *inf_path, bool comp[ZC_COMP_COUNT]
         if (ci < 0 || ci >= ZC_COMP_COUNT) continue;
         if (g_ui_state.is_lite && g_comp_metas[ci].omitted_in_lite) continue;
         int val = (int)GetPrivateProfileIntA("Sidecars", k_zc_sidecar_inf_map[i].dll_name, -1, inf_path);
+        if (val == -1 && ci == 136) {
+            val = (int)GetPrivateProfileIntA("Sidecars", "zumablindcolor.dll", -1, inf_path);
+        }
         if (val == 0 || val == 1) {
             comp[ci] = (val != 0);
         }
@@ -424,6 +427,8 @@ static void write_sidecars_section(const char *inf_path, const bool comp[ZC_COMP
             : (comp[ci] ? "1" : "0");
         WritePrivateProfileStringA("Sidecars", k_zc_sidecar_inf_map[i].dll_name, val_str, inf_path);
     }
+    /* Migrate away from legacy typo key when saving */
+    WritePrivateProfileStringA("Sidecars", "zumablindcolor.dll", NULL, inf_path);
 }
 
 void zc_config_pull_sidecars_from_dir(const char *zuma_dir) {
