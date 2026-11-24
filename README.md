@@ -140,6 +140,7 @@ ZuCompleluxe-lite/
 │   ├── gen_color_tables_h.py    # Header generator from color_tables.json
 │   ├── bundle_levels.py         # Full-Game custom levels & thumbnails bundler
 │   ├── color_tables.json        # Exact RGB palette lookup tables
+│   ├── patch_anim_hook.py       # ImageLib .png -> .jpg -> .gif resolution order hook (.anim)
 │   ├── patch_assets.py          # Asset patcher (Temple 5 & Dev Help media, --lite mode)
 │   ├── patch_custommap.py       # Gauntlet Custom Map hooks (.zcm RX section)
 │   ├── patch_customres.py        # .zres RX section injection, .zdata ZTable setup & resolution AOB patching
@@ -169,9 +170,10 @@ ZuCompleluxe-lite/
 │   │       └── layout.xml       # Universal XML layout specification for all aspect ratios
 │   └── full-game/               # Adaptive Turnkey Full-Game content (auto-scanned by domain)
 │       ├── imagescustomres/     # loadingscreen.png, mmscreen.png (PNG fallbacks), mmbutton.png, mmbutton_trigger.jpg, mmmoregamesbutton.png, mmquitbutton.png, loaderbar.jpg, _loaderbar.jpg
-│       ├── levels/              # 18 reconstructed levels + tzompantli + dummy, thumbnails & levels.xml
+│       ├── levels/              # 18 reconstructed levels + tzompantli + dummy, 19 perm_thumbnails & levels.xml
 │       └── properties/          # Full-Game layout.xml overrides (visible="false" for 2D elements & <CompositeButton>)
 ├── docs/                        # Reverse engineering audits, memory maps, and struct notes
+│   ├── achievement_system_roadmap.md # Achievement, reward & story integration roadmap (zumaachievement.dll)
 │   ├── blend_modes_specification.md # Complete mathematical & technical specification for 33 Affinity blend modes
 │   ├── cached_thumbnail_and_skull_rotation.md
 │   ├── credits_system.md
@@ -197,6 +199,7 @@ ZuCompleluxe-lite/
 ├── res/                         # Lite icon, manifest, embedded fonts & zucompleluxe_lite.rc
 ├── src/                         # C source files for the 11 Lite sidecar DLLs & standalone GUI app
 │   ├── app/                     # Standalone C99 Win32 / Clay UI patcher frontend sources
+│   ├── zuma_conf_path.h         # Shared protected-folder zucomplexconf.inf resolver (%LOCALAPPDATA% fallback)
 │   ├── zuma_hook_util.h         # Shared AOB scanner, on-disk baseline fallback & trampoline utilities
 │   ├── zuma_rotator.h           # CPUID-dispatched SSE2 + fixed-point 2x2 bilinear rotated+scaled blitter
 │   ├── zumadllchecker.dll.c     # Mandatory pre-launch gatekeeper, PE metadata reader & dependency UI
@@ -210,7 +213,7 @@ ZuCompleluxe-lite/
 │   ├── zumatestingkit.dll.c     # Virtual DevTester profile, Temple 5, MMB cheat & DevTester Guide
 │   ├── zumadisplay.dll.c        # Display & window driver, F11 borderless fullscreen, GPU hardware cursor
 │   ├── zumareshandler.dll.c     # Resolution & viewport handler, screen repositioning, asset redirection
-│   ├── zumapathattr.dll.c / .def # Curve Version 1 float32, ZPV1 trailer & explicit portal teleport driver
+│   ├── zumapathattr.dll.c / .def # Curve Version 1 float32, ZPV1 trailer, portal teleport & clump-aware rolling driver
 │   └── outscreen_data.h         # Embedded 160x160 brick texture for pillarbox/letterbox fill
 ├── build_app_lite.bat           # Standalone Native GUI App Builder (ZuCompleluxe-lite.exe)
 ├── build_lite.bat               # [DEPRECATED] Legacy CLI/Batch Patcher & Builder (Lite Edition)
