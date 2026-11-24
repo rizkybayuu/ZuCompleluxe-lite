@@ -54,9 +54,9 @@ All core Adventure maps recurring across Stages 1–12 (`assets/full-game/levels
 | Slot | Level ID | Compleluxe / Target Name | Vanilla Counterpart | Curves | Appears In | Package Status |
 | :---: | :--- | :--- | :--- | :---: | :--- | :--- |
 | **C-1** | `triangle` | **Landing Sanctuary** | `triangle` (*Landing Pad*) | 1 Path | `3-1`, `6-1`, `9-1`, `12-1` | Implemented |
-| **C-2** | `coaster` | *Altar of Tlaloc* *(Compleluxe reconstruction)* | `coaster` (*Altar of Tlaloc*) | 1 Path | `3-2`, `6-2`, `9-2`, `12-2` | Planned Reconstruction |
-| **C-3** | `squaresville` | *Codex of Mixtec* *(Compleluxe reconstruction)* | `squaresville` (*Codex of Mixtec*) | 1 Path | `3-3`, `6-3`, `9-3`, `12-3` | Planned Reconstruction |
-| **C-4** | `tunnellevel` | *Shrine of Quetzalcoatl* *(Compleluxe reconstruction)* | `tunnellevel` (*Shrine of Quetzalcoatl*) | 1 Path | `3-4`, `6-4`, `9-4`, `12-4` | Planned Reconstruction |
+| **C-2** | `coaster` | **Cascade of Tlaloc** | `coaster` (*Altar of Tlaloc*) | 1 Path | `3-2`, `6-2`, `9-2`, `12-2` | Implemented |
+| **C-3** | `squaresville` | **Crypt of Mixtec** | `squaresville` (*Codex of Mixtec*) | 1 Path | `3-3`, `6-3`, `9-3`, `12-3` | Implemented |
+| **C-4** | `tunnellevel` | **Citadel of Quetzalcoatl** | `tunnellevel` (*Shrine of Quetzalcoatl*) | 1 Path | `3-4`, `6-4`, `9-4`, `12-4` | Implemented |
 | **C-5** | `serpents` | *Mirror Serpent* *(Compleluxe reconstruction)* | `serpents` (*Mirror Serpent*) | 2 Paths | `3-5`, `6-5`, `9-5`, `12-5` | Planned Reconstruction |
 | **C-6** | `overunder` | *Sun Stone* *(Compleluxe reconstruction)* | `overunder` (*Sun Stone*) | 1 Path | `6-6`, `9-6`, `12-6` | Planned Reconstruction |
 | **C-7** | `inversespiral` | *Zumaic Exodus* *(Compleluxe reconstruction)* | `inversespiral` (*Zumaic Exodus*) | 1 Path | `9-7`, `12-7` | Planned Reconstruction |
@@ -114,7 +114,7 @@ Stage 13 expands vanilla's single `space` stage into an **8-level Solar System p
 ## 6. Current Package Status vs Full Compleluxe Target (`Stage 1`–`Stage 13`)
 
 Currently bundled inside `assets/full-game/levels/`:
-- **Implemented Main Compleluxe Levels (15)**: `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround`, `longrange` (all 7 Group A), `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest`, `spaceinvaders` (all 7 Group B), `triangle` (Group C-1)
+- **Implemented Main Compleluxe Levels (18)**: `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround`, `longrange` (all 7 Group A), `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest`, `spaceinvaders` (all 7 Group B), `triangle`, `coaster`, `squaresville`, `tunnellevel` (Group C-1..C-4)
 - **Implemented Stage-Exclusive Unique Level (1)**: `tzompantli` *(Stage 1-6)*
 - **Placeholder (1)**: `dummy` *(Stage 13 temporary slot until `13-1`..`13-8` are authored)*
 
@@ -124,14 +124,14 @@ Currently bundled inside `assets/full-game/levels/`:
 | :---: | :--- | :--- |
 | **Stage 1** *(1-1..1-6)* | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `tzompantli` | **Complete**: `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley` + `tzompantli` *(3P)* |
 | **Stage 2** *(2-1..2-6)* | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit` | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit` + `xiuhcoatl` *(3P)* |
-| **Stage 3** *(3-1..3-6)* | `triangle` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents` + `cipactli` *(3P)* |
+| **Stage 3** *(3-1..3-6)* | `triangle`, `coaster`, `squaresville`, `tunnellevel` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents` + `cipactli` *(3P)* |
 | **Stage 4** *(4-1..4-7)* | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround` | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround` + `nahuiollin` *(4P)* |
 | **Stage 5** *(5-1..5-7)* | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest` | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest` + `naucampa` *(4P)* |
-| **Stage 6** *(6-1..6-7)* | `triangle` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents`, `overunder` + `tezcatla` *(4P)* |
+| **Stage 6** *(6-1..6-7)* | `triangle`, `coaster`, `squaresville`, `tunnellevel` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents`, `overunder` + `tezcatla` *(4P)* |
 | **Stage 7** *(7-1..7-8)* | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround`, `longrange` | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround`, `longrange` + `cuauhxicalli` *(5P)* |
 | **Stage 8** *(8-1..8-8)* | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest`, `spaceinvaders` | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest`, `spaceinvaders` + `chicomoztoc` *(5P)* |
-| **Stage 9** *(9-1..9-8)* | `triangle` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents`, `overunder`, `inversespiral` + `coatlicue` *(5P)* |
+| **Stage 9** *(9-1..9-8)* | `triangle`, `coaster`, `squaresville`, `tunnellevel` | `triangle`, `coaster`, `squaresville`, `tunnellevel`, `serpents`, `overunder`, `inversespiral` + `coatlicue` *(5P)* |
 | **Stage 10** *(10-1..10-9)* | `spiral`, `claw`, `riverbed`, `targetglyph`, `blackswirley`, `turnaround`, `longrange` | `spiral`..`longrange` *(10-1..10-7)* + `mictlantec` *(6P, 10-8)* + `apochcalocan` *(7P, 10-9)* |
 | **Stage 11** *(11-1..11-9)* | `tiltspiral`, `underover`, `warshak`, `loopy`, `snakepit`, `groovefest`, `spaceinvaders` | `tiltspiral`..`spaceinvaders` *(11-1..11-7)* + `tlaltecuhtli` *(6P, 11-8)* + `xiuhmolpilli` *(7P, 11-9)* |
-| **Stage 12** *(12-1..12-9)* | `triangle` | `triangle`..`inversespiral` *(12-1..12-7)* + `huitzilocore` *(6P, 12-8)* + `tianquiztli` *(7P, 12-9)* |
+| **Stage 12** *(12-1..12-9)* | `triangle`, `coaster`, `squaresville`, `tunnellevel` | `triangle`..`inversespiral` *(12-1..12-7)* + `huitzilocore` *(6P, 12-8)* + `tianquiztli` *(7P, 12-9)* |
 | **Stage 13** *(13-1..13-8)* | `dummy` *(placeholder)* | `mercury` *(1P)*, `venus` *(2P)*, `earth` *(3P)*, `mars` *(4P)*, `jupiter` *(5P)*, `saturn` *(6P)*, `uranus` *(7P)*, `neptune` *(8P)* |

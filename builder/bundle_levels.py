@@ -31,11 +31,15 @@ CUSTOM_LEVEL_NAMES = [
     "groovefest",
     "spaceinvaders",
     "triangle",
+    "coaster",
+    "squaresville",
+    "tunnellevel",
 ]
 
 CUSTOM_THUMBNAILS = [
     "blackswirley.jpg",
     "claw.jpg",
+    "coaster.jpg",
     "groovefest.jpg",
     "longrange.jpg",
     "loopy.jpg",
@@ -43,9 +47,11 @@ CUSTOM_THUMBNAILS = [
     "snakepit.jpg",
     "spaceinvaders.jpg",
     "spiral.jpg",
+    "squaresville.jpg",
     "targetglyph.jpg",
     "tiltspiral.jpg",
     "triangle.jpg",
+    "tunnellevel.jpg",
     "turnaround.jpg",
     "tzompantli.jpg",
     "underover.jpg",

@@ -3063,7 +3063,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "Engine Expansion:",  (data && data->is_lite)
                     ? "9 Active DLLs: zumadllchecker, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr.\n(Omitted in Lite: zumaextracolor, zumaextrapath, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
                     : "15 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition" },
-                { "Software License:",  "MIT License (Free & Open Source Software)" },
+                { "Software License:",  "GPLv3 License (Copyleft Open Source)" },
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
 

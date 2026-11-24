@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zucompleluxe-lite"
-version = "0.7.3"
+version = "0.7.4"
 description = "PE patching, asset preparation, and compiler orchestration toolkit for ZuCompleluxe Lite"
 readme = "README.md"
 license = { file = "LICENSE.md" }

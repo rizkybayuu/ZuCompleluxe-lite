@@ -13,10 +13,16 @@
  *   3. CurvePostCopy Hook
  *      Transfers explicit teleport flags from CurveData (offset 10) to
  *      WayPointMgr's 36-byte WayPoint struct (offset 34 / 0x22) and pre-computes
- *      portal-safe perpendiculars & smoothed rotations.
+ *      portal-safe perpendiculars, smoothed rotations, and physical arc-length
+ *      tables (`arc_dist`) per curve.
  *   4. Explicit Teleport Snap Hook
  *      Snaps ball position across portal jump points instantly in 1 frame,
- *      guided purely by explicit flag (cmp byte ptr [edi+34], 0).
+ *      guided purely by explicit flag (cmp byte ptr [edi+34], 0), and records
+ *      clump-compensated cumulative physical arc distance per ball.
+ *   5. Clump-Aware Physical Rolling Hook (Ball::DrawNormal)
+ *      Replaces raw waypoint index rolling with physical cumulative arc-length
+ *      (`1.0 cel / px`) so tight clumps do not overspin and loose clumps do
+ *      not under-roll (matching Zuma.exe 1:1 on normal 32px spacing).
  *
  * Note: Curve/Ball/Shadow/Sparkle Priority 0..20 is handled independently
  *       by zumapriority.dll.
@@ -81,18 +87,235 @@ static unsigned char *s_pTypo     = NULL;
 static unsigned char *s_pLoadEnd  = NULL;
 static unsigned char *s_pPostCopy = NULL;
 static unsigned char *s_pSetWp    = NULL;
+static unsigned char *s_pBallRoll = NULL;
+static void          *s_ball_roll_ret = NULL;
 
 static unsigned char s_orig_typo[7];
 static unsigned char s_orig_snap[42];
 static unsigned char s_orig_loadend[5];
 static unsigned char s_orig_postcopy[5];
+static unsigned char s_orig_ball_roll[8];
 static bool s_hooks_installed = false;
 
 static const float kHalf = 0.5f;
 
-/* Hook 4: WayPointMgr::SetWayPoint Teleport Snap Hook */
+#pragma pack(push, 1)
+typedef struct {
+    float   x;
+    float   y;
+    uint8_t have_perpendicular;
+    uint8_t have_avg_rotation;
+    uint8_t _pad_a[2];
+    float   perp_x;
+    float   perp_y;
+    float   perp_z;
+    float   rotation;
+    float   avg_rotation;
+    uint8_t in_tunnel;
+    uint8_t priority;
+    uint8_t is_teleport;
+    uint8_t _pad_b;
+} ZumaWayPoint;
+#pragma pack(pop)
+
+typedef char ZumaWayPoint_SizeAssert[(sizeof(ZumaWayPoint) == 36) ? 1 : -1];
+
+/* Per-curve physical arc-length table & 4-way set-associative Ball -> arc cache */
+#define MAX_TRACKED_CURVES 32
+#define BALL_ARC_SETS      512  /* power of 2 */
+#define BALL_ARC_WAYS      4
+
+typedef struct {
+    const void         *pCurve;
+    const ZumaWayPoint *wp_start;
+    size_t              count;
+    float              *arc_dist;
+} CurveArcSlot;
+
+typedef struct {
+    const void *ball;
+    float       wp_pos;
+    float       arc_dist;
+} BallArcEntry;
+
+static CurveArcSlot s_curve_arcs[MAX_TRACKED_CURVES];
+static uint32_t     s_curve_arc_next = 0;
+static BallArcEntry s_ball_arc_cache[BALL_ARC_SETS][BALL_ARC_WAYS];
+static uint8_t      s_ball_arc_rr[BALL_ARC_SETS];
+
+static inline uint32_t HashBallPtr(const void *ball) {
+    uintptr_t v = (uintptr_t)ball;
+    v ^= v >> 13;
+    v *= 0x9E3779B1u;
+    return (uint32_t)((v >> 4) & (BALL_ARC_SETS - 1u));
+}
+
+static void BuildCurveArcDistTable(const void *pCurve, const ZumaWayPoint *wp, size_t wp_count) {
+    if (!pCurve) return;
+    int slot_idx = -1;
+    for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+        if (s_curve_arcs[i].pCurve == pCurve) {
+            slot_idx = i;
+            break;
+        }
+    }
+    if (slot_idx < 0) {
+        for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+            if (s_curve_arcs[i].pCurve == NULL) {
+                slot_idx = i;
+                break;
+            }
+        }
+    }
+    if (slot_idx < 0) {
+        slot_idx = (int)(s_curve_arc_next++ % MAX_TRACKED_CURVES);
+    }
+
+    CurveArcSlot *slot = &s_curve_arcs[slot_idx];
+    if (slot->arc_dist) {
+        free(slot->arc_dist);
+        slot->arc_dist = NULL;
+    }
+    slot->pCurve = NULL;
+    slot->wp_start = NULL;
+    slot->count = 0;
+
+    if (!wp || wp_count == 0u) return;
+    float *arr = (float *)malloc(wp_count * sizeof(float));
+    if (!arr) return;
+
+    arr[0] = 0.0f;
+    for (size_t i = 1u; i < wp_count; i++) {
+        if (wp[i - 1u].is_teleport != 0) {
+            /* Portal jump produces zero physical rolling travel */
+            arr[i] = arr[i - 1u];
+        } else {
+            float dx = wp[i].x - wp[i - 1u].x;
+            float dy = wp[i].y - wp[i - 1u].y;
+            arr[i] = arr[i - 1u] + sqrtf(dx * dx + dy * dy);
+        }
+    }
+
+    slot->pCurve = pCurve;
+    slot->wp_start = wp;
+    slot->count = wp_count;
+    slot->arc_dist = arr;
+
+    /* Reset ball cache whenever a curve initializes so recycled Ball* pointers never reuse old level state */
+    memset(s_ball_arc_cache, 0, sizeof(s_ball_arc_cache));
+    memset(s_ball_arc_rr, 0, sizeof(s_ball_arc_rr));
+}
+
+static void FreeAllCurveArcTables(void) {
+    for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+        if (s_curve_arcs[i].arc_dist) {
+            free(s_curve_arcs[i].arc_dist);
+            s_curve_arcs[i].arc_dist = NULL;
+        }
+        s_curve_arcs[i].pCurve = NULL;
+        s_curve_arcs[i].wp_start = NULL;
+        s_curve_arcs[i].count = 0;
+    }
+    memset(s_ball_arc_cache, 0, sizeof(s_ball_arc_cache));
+    memset(s_ball_arc_rr, 0, sizeof(s_ball_arc_rr));
+}
+
+static void __cdecl RecordBallArcDist(
+    const void *pCurve,
+    const void *ball,
+    float wp_pos,
+    const ZumaWayPoint *wp0,
+    const ZumaWayPoint *wp1,
+    float frac
+) {
+    if (!ball || !wp0) return;
+
+    const CurveArcSlot *slot = NULL;
+    if (pCurve) {
+        for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+            const CurveArcSlot *s = &s_curve_arcs[i];
+            if (s->pCurve == pCurve && s->arc_dist && s->wp_start &&
+                wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
+                slot = s;
+                break;
+            }
+        }
+    }
+    if (!slot) {
+        for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+            const CurveArcSlot *s = &s_curve_arcs[i];
+            if (s->arc_dist && s->wp_start &&
+                wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
+                slot = s;
+                break;
+            }
+        }
+    }
+    if (!slot) return;
+
+    size_t i0 = (size_t)(wp0 - slot->wp_start);
+    size_t i1 = (wp1 && wp1 >= slot->wp_start && (size_t)(wp1 - slot->wp_start) < slot->count)
+              ? (size_t)(wp1 - slot->wp_start)
+              : i0;
+
+    float arc;
+    if (wp_pos < 0.0f) {
+        arc = wp_pos;
+    } else if (i0 + 1u >= slot->count) {
+        arc = slot->arc_dist[slot->count - 1u] + (wp_pos - (float)(slot->count - 1u));
+    } else if (wp0->is_teleport != 0) {
+        arc = (frac <= 0.5f) ? slot->arc_dist[i0] : slot->arc_dist[i1];
+    } else {
+        float f = frac;
+        if (f < 0.0f) f = 0.0f;
+        if (f > 1.0f) f = 1.0f;
+        arc = slot->arc_dist[i0] + (slot->arc_dist[i1] - slot->arc_dist[i0]) * f;
+    }
+
+    uint32_t set = HashBallPtr(ball);
+    int empty_way = -1;
+    for (int w = 0; w < BALL_ARC_WAYS; w++) {
+        if (s_ball_arc_cache[set][w].ball == ball) {
+            s_ball_arc_cache[set][w].wp_pos = wp_pos;
+            s_ball_arc_cache[set][w].arc_dist = arc;
+            return;
+        }
+        if (s_ball_arc_cache[set][w].ball == NULL && empty_way < 0) {
+            empty_way = w;
+        }
+    }
+
+    int way = (empty_way >= 0) ? empty_way : (int)(s_ball_arc_rr[set]++ & (BALL_ARC_WAYS - 1u));
+    s_ball_arc_cache[set][way].ball = ball;
+    s_ball_arc_cache[set][way].wp_pos = wp_pos;
+    s_ball_arc_cache[set][way].arc_dist = arc;
+}
+
+static int __cdecl ComputeBallRollIndex(const void *ball) {
+    if (!ball) return 0;
+    float cur_wp = *(const float *)((const uint8_t *)ball + 0x0C);
+    uint32_t set = HashBallPtr(ball);
+    for (int w = 0; w < BALL_ARC_WAYS; w++) {
+        const BallArcEntry *e = &s_ball_arc_cache[set][w];
+        if (e->ball == ball && e->wp_pos == cur_wp) {
+            return (int)e->arc_dist;
+        }
+    }
+    return (int)cur_wp;
+}
+
+/* Hook 4: WayPointMgr::SetWayPoint Teleport Snap + Arc-Dist Recorder */
 __attribute__((naked)) static void Hook_TeleportSnap(void) {
     __asm__ __volatile__(
+        "pushl -4(%%ebp)\n\t"
+        "pushl -8(%%ebp)\n\t"
+        "pushl %%edi\n\t"
+        "pushl 12(%%ebp)\n\t"
+        "pushl 8(%%ebp)\n\t"
+        "pushl %%esi\n\t"
+        "movl %[fn_arc], %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $24, %%esp\n\t"
         "movl -8(%%ebp), %%eax\n\t"
         "subl $8, %%esp\n\t"
         "cmpb $0, 34(%%edi)\n\t"
@@ -134,8 +357,28 @@ __attribute__((naked)) static void Hook_TeleportSnap(void) {
         "jmp *%[fn_ret]\n\t"
         :
         : [half] "m" (kHalf),
+          [fn_arc] "i" (RecordBallArcDist),
           [fn_setpos] "m" (s_orig_setpos),
           [fn_ret] "m" (s_snap_ret)
+        : "memory"
+    );
+}
+
+/* Hook 5: Ball::DrawNormal Physical Arc-Length Rolling Hook (0x00403E6A) */
+__attribute__((naked)) static void Hook_BallDrawNormalRoll(void) {
+    __asm__ __volatile__(
+        "pushl %%ecx\n\t"
+        "pushl %%edx\n\t"
+        "pushl %%esi\n\t"
+        "movl %[fn], %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $4, %%esp\n\t"
+        "popl %%edx\n\t"
+        "popl %%ecx\n\t"
+        "jmp *%[fn_ret]\n\t"
+        :
+        : [fn] "i" (ComputeBallRollIndex),
+          [fn_ret] "m" (s_ball_roll_ret)
         : "memory"
     );
 }
@@ -249,27 +492,6 @@ __attribute__((naked)) static void Hook_CurveLoadEnd(void) {
 }
 
 /* Hook 3: CurvePostCopy Hook */
-#pragma pack(push, 1)
-typedef struct {
-    float   x;
-    float   y;
-    uint8_t have_perpendicular;
-    uint8_t have_avg_rotation;
-    uint8_t _pad_a[2];
-    float   perp_x;
-    float   perp_y;
-    float   perp_z;
-    float   rotation;
-    float   avg_rotation;
-    uint8_t in_tunnel;
-    uint8_t priority;
-    uint8_t is_teleport;
-    uint8_t _pad_b;
-} ZumaWayPoint;
-#pragma pack(pop)
-
-typedef char ZumaWayPoint_SizeAssert[(sizeof(ZumaWayPoint) == 36) ? 1 : -1];
-
 static void ComputeWayPointPerp(ZumaWayPoint *wp, size_t wp_count, size_t k) {
     if (k >= wp_count || wp[k].have_perpendicular) return;
 
@@ -346,29 +568,32 @@ static void __cdecl CopyTeleportFlags(void *pCurveData, void *pCurve) {
     size_t wp_count = (size_t)(wp_end - wp_start) / sizeof(ZumaWayPoint);
     for (size_t i = 0; i < wp_count; i++) wp[i].is_teleport = 0;
 
-    if (!cd_start || !cd_end || cd_end <= cd_start) return;
-    size_t cd_count = (size_t)(cd_end - cd_start) / 12u;
-    size_t n = (cd_count < wp_count) ? cd_count : wp_count;
+    if (cd_start && cd_end && cd_end > cd_start) {
+        size_t cd_count = (size_t)(cd_end - cd_start) / 12u;
+        size_t n = (cd_count < wp_count) ? cd_count : wp_count;
 
-    bool any_teleport = false;
-    for (size_t i = 0; i < n; i++) {
-        uint16_t magic = *(const uint16_t *)(cd_start + i * 12u + 10u);
-        if (magic == ZTP_MAGIC_PAD) {
-            wp[i].is_teleport = 1;
-            any_teleport = true;
-        }
-    }
-
-    if (any_teleport && wp_count >= 2u) {
+        bool any_teleport = false;
         for (size_t i = 0; i < n; i++) {
-            if (!wp[i].is_teleport) continue;
-            size_t start_k = (i >= 10u) ? (i - 10u) : 0u;
-            size_t end_k   = (i + 11u < wp_count) ? (i + 11u) : (wp_count - 1u);
-            for (size_t k = start_k; k <= end_k; k++) {
-                ComputePortalSafeAvgRotation(wp, wp_count, k);
+            uint16_t magic = *(const uint16_t *)(cd_start + i * 12u + 10u);
+            if (magic == ZTP_MAGIC_PAD) {
+                wp[i].is_teleport = 1;
+                any_teleport = true;
+            }
+        }
+
+        if (any_teleport && wp_count >= 2u) {
+            for (size_t i = 0; i < n; i++) {
+                if (!wp[i].is_teleport) continue;
+                size_t start_k = (i >= 10u) ? (i - 10u) : 0u;
+                size_t end_k   = (i + 11u < wp_count) ? (i + 11u) : (wp_count - 1u);
+                for (size_t k = start_k; k <= end_k; k++) {
+                    ComputePortalSafeAvgRotation(wp, wp_count, k);
+                }
             }
         }
     }
+
+    BuildCurveArcDistTable(pCurve, wp, wp_count);
 }
 
 __attribute__((naked)) static void Hook_CurvePostCopy(void) {
@@ -465,6 +690,24 @@ static void InstallPathAttrHooks(void) {
         s_pSetWp = pSetWp;
     }
 
+    void *pMatch5 = zhu_find_unique_pattern("D9 46 0C E8 ?? ?? ?? ?? 03 46 4C 99 F7 7F 0C", "BallDrawNormalRoll", LogF);
+    if (pMatch5) {
+        unsigned char *pBallRoll = (unsigned char *)pMatch5;
+        s_ball_roll_ret = (void *)(pBallRoll + 8);
+        if (VirtualProtect(pBallRoll, 8, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(s_orig_ball_roll, pBallRoll, 8);
+            unsigned char hook_roll[8];
+            memset(hook_roll, 0x90, sizeof(hook_roll));
+            hook_roll[0] = 0xE9;
+            DWORD rel = (DWORD)Hook_BallDrawNormalRoll - ((DWORD)pBallRoll + 5);
+            memcpy(&hook_roll[1], &rel, 4);
+            memcpy(pBallRoll, hook_roll, sizeof(hook_roll));
+            VirtualProtect(pBallRoll, 8, old, &old);
+            s_pBallRoll = pBallRoll;
+            LogF("[zumapathattr] Clump-aware physical rolling hook installed @ 0x%p", pBallRoll);
+        }
+    }
+
     s_hooks_installed = true;
     LogF("[zumapathattr] Core curve & teleport subsystem initialized.");
 }
@@ -488,6 +731,11 @@ static void UninstallPathAttrHooks(void) {
         memcpy(s_pSetWp, s_orig_snap, 42);
         VirtualProtect(s_pSetWp, 42, old, &old);
     }
+    if (s_pBallRoll && VirtualProtect(s_pBallRoll, 8, PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(s_pBallRoll, s_orig_ball_roll, 8);
+        VirtualProtect(s_pBallRoll, 8, old, &old);
+    }
+    FreeAllCurveArcTables();
     s_hooks_installed = false;
 }
 

@@ -20,7 +20,7 @@
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.7.3"
+#define ZUCOMPLELUXE_VERSION "v0.7.4"
 #endif
 
 #ifndef TARGET_W
@@ -1122,7 +1122,7 @@ static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
                 }) {
                     ZDC_DeclareKVRow("Patch:",       s_patchBuf,     false, colTextSec, colTextPri, colLink);
                     ZDC_DeclareKVRow("Developer:",   "Rizky Bayuu",  true,  colTextSec, colTextPri, colLink);
-                    ZDC_DeclareKVRow("License:",     "MIT License",  false, colTextSec, colTextPri, colLink);
+                    ZDC_DeclareKVRow("License:",     "GPLv3 License",false, colTextSec, colTextPri, colLink);
                     ZDC_DeclareKVRow("Target File:", g_meta.fileName,false, colTextSec, colTextPri, colLink);
                 }
             }

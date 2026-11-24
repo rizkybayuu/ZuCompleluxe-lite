@@ -8,7 +8,7 @@ This document provides a comprehensive technical reference for the cached map th
 
 In Zuma Deluxe, levels display a 320×240 preview thumbnail in the Gauntlet level selection menu. Vanilla `LevelMgr::GetLevelThumbnail` (`0x00439810`) checks `levels/cached_thumbnails/<id>` first and falls back to `levels/perm_thumbnails/<id>`.
 
-In **ZuCompleluxe**, `zumareshandler.dll` hooks `LevelMgr::GetLevelThumbnail` (`0x00439810`) via dynamic AOB scanning (`pThumbOrd - 0x20` -> `hk_GetLevelThumbnail`) to enforce the 3-tier lookup priority: **`levels/perm_thumbnails/` -> `levels/zupather_thumbnails/` -> `levels/cached_thumbnails/`** (before falling back to dynamic generation). Full-Game Edition ships all 16 pre-rendered `320x240` `.jpg` level thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg`, backed up per-file non-destructively in `bak/levels/perm_thumbnails/`.
+In **ZuCompleluxe**, `zumareshandler.dll` hooks `LevelMgr::GetLevelThumbnail` (`0x00439810`) via dynamic AOB scanning (`pThumbOrd - 0x20` -> `hk_GetLevelThumbnail`) to enforce the 3-tier lookup priority: **`levels/perm_thumbnails/` -> `levels/zupather_thumbnails/` -> `levels/cached_thumbnails/`** (before falling back to dynamic generation). Full-Game Edition ships all 19 pre-rendered `320x240` `.jpg` level thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg`, backed up per-file non-destructively in `bak/levels/perm_thumbnails/`.
 
 If a thumbnail does not exist when a level is registered or previewed, the engine dynamically invokes `Board::CreateCachedThumbnail` (`0x00418C40`), which calls `CreateCachedThumbnail` (`0x0040CBB0`).
 
@@ -144,7 +144,7 @@ To solve this completely across both thumbnails and gameplay, `zumareshandler.dl
   2. `levels/zupather_thumbnails/<id>` (ZuPather-exported custom map `320x240` `.jpg` thumbnails)
   3. `levels/cached_thumbnails/<id>` (runtime-cached fallback PNGs)
   If none exists, returns `NULL` so the engine falls back to `Board::CreateCachedThumbnail`.
-- **Full-Game Backup & Restore (`zc_resource.c`)**: Pre-rendered thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg` are backed up per-file before deployment into `bak/levels/perm_thumbnails/` (preserving untouched vanilla files like `coaster.jpg` and `serpents.jpg`), and restored cleanly on `--restore`.
+- **Full-Game Backup & Restore (`zc_resource.c`)**: Pre-rendered thumbnails in `assets/full-game/levels/perm_thumbnails/*.jpg` are backed up per-file before deployment into `bak/levels/perm_thumbnails/` (preserving untouched vanilla files like `overunder.jpg` and `serpents.jpg`), and restored cleanly on `--restore`.
 
 ---
 

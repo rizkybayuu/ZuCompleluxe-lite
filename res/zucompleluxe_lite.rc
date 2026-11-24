@@ -61,8 +61,8 @@
 2281 RCDATA "assets/patch-only/media/_menubar_tile_bottom_r.png"
 
 1 VERSIONINFO
-FILEVERSION 0,7,3,0
-PRODUCTVERSION 0,7,3,0
+FILEVERSION 0,7,4,0
+PRODUCTVERSION 0,7,4,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -75,12 +75,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Rizky Bayuu"
             VALUE "FileDescription", "ZuCompleluxe Lite"
-            VALUE "FileVersion", "0.7.3.0"
+            VALUE "FileVersion", "0.7.4.0"
             VALUE "InternalName", "ZuCompleluxe Lite"
-            VALUE "LegalCopyright", "Copyright (C) 2026 Rizky Bayuu. MIT License."
+            VALUE "LegalCopyright", "Copyright (C) 2026 Rizky Bayuu. GPLv3 License."
             VALUE "OriginalFilename", "ZuCompleluxe-lite.exe"
             VALUE "ProductName", "ZuCompleluxe Lite"
-            VALUE "ProductVersion", "0.7.3.0"
+            VALUE "ProductVersion", "0.7.4.0"
         END
     END
     BLOCK "VarFileInfo"
