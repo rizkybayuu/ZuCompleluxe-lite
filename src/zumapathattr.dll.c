@@ -139,6 +139,7 @@ typedef struct {
 } BallArcEntry;
 
 static CurveArcSlot s_curve_arcs[MAX_TRACKED_CURVES];
+static const CurveArcSlot *s_last_arc_slot = NULL;
 static uint32_t     s_curve_arc_next = 0;
 static BallArcEntry s_ball_arc_cache[BALL_ARC_SETS][BALL_ARC_WAYS];
 static uint8_t      s_ball_arc_rr[BALL_ARC_SETS];
@@ -202,11 +203,13 @@ static void BuildCurveArcDistTable(const void *pCurve, const ZumaWayPoint *wp, s
     slot->arc_dist = arr;
 
     /* Reset ball cache whenever a curve initializes so recycled Ball* pointers never reuse old level state */
+    s_last_arc_slot = NULL;
     memset(s_ball_arc_cache, 0, sizeof(s_ball_arc_cache));
     memset(s_ball_arc_rr, 0, sizeof(s_ball_arc_rr));
 }
 
 static void FreeAllCurveArcTables(void) {
+    s_last_arc_slot = NULL;
     for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
         if (s_curve_arcs[i].arc_dist) {
             free(s_curve_arcs[i].arc_dist);
@@ -230,28 +233,34 @@ static void __cdecl RecordBallArcDist(
 ) {
     if (!ball || !wp0) return;
 
-    const CurveArcSlot *slot = NULL;
-    if (pCurve) {
-        for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
-            const CurveArcSlot *s = &s_curve_arcs[i];
-            if (s->pCurve == pCurve && s->arc_dist && s->wp_start &&
-                wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
-                slot = s;
-                break;
+    const CurveArcSlot *slot = s_last_arc_slot;
+    if (!(slot && slot->arc_dist && slot->wp_start &&
+          (!pCurve || slot->pCurve == pCurve) &&
+          wp0 >= slot->wp_start && (size_t)(wp0 - slot->wp_start) < slot->count)) {
+        slot = NULL;
+        if (pCurve) {
+            for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+                const CurveArcSlot *s = &s_curve_arcs[i];
+                if (s->pCurve == pCurve && s->arc_dist && s->wp_start &&
+                    wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
+                    slot = s;
+                    break;
+                }
             }
         }
-    }
-    if (!slot) {
-        for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
-            const CurveArcSlot *s = &s_curve_arcs[i];
-            if (s->arc_dist && s->wp_start &&
-                wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
-                slot = s;
-                break;
+        if (!slot) {
+            for (int i = 0; i < MAX_TRACKED_CURVES; i++) {
+                const CurveArcSlot *s = &s_curve_arcs[i];
+                if (s->arc_dist && s->wp_start &&
+                    wp0 >= s->wp_start && (size_t)(wp0 - s->wp_start) < s->count) {
+                    slot = s;
+                    break;
+                }
             }
         }
+        if (!slot) return;
+        s_last_arc_slot = slot;
     }
-    if (!slot) return;
 
     size_t i0 = (size_t)(wp0 - slot->wp_start);
     size_t i1 = (wp1 && wp1 >= slot->wp_start && (size_t)(wp1 - slot->wp_start) < slot->count)

@@ -384,19 +384,12 @@ static void zr_scanline_interior_scalar(
     const uint32_t *bits32 = sv->bits32;
     const uint32_t *pal = sv->palette;
     const uint8_t  *ind = sv->indices;
+    const int fast_white_normal_32 = (cp->is_white && !cp->additive && dv->bpp == 32 && !dv->is_bgr32);
+    uint32_t *dp32 = (uint32_t *)dst_row + x_s;
 
-    for (int x = x_s; x < x_e; x++) {
+    for (int x = x_s; x < x_e; x++, dp32++) {
         int ix = (int)((uint32_t)u_fp >> 16);
         int iy = (int)((uint32_t)v_fp >> 16);
-        int fx = (u_fp >> 8) & 0xFF;
-        int fy = (v_fp >> 8) & 0xFF;
-        int ifx = 256 - fx;
-        int ify = 256 - fy;
-        int bw0 = (ifx * ify) >> 8;
-        int bw1 = ( fx * ify) >> 8;
-        int bw2 = (ifx *  fy) >> 8;
-        int bw3 = 256 - (bw0 + bw1 + bw2);
-
         int idx = (sy0 + iy) * fw + (sx0 + ix);
         uint32_t p00, p10, p01, p11;
         if (bits32) {
@@ -410,6 +403,37 @@ static void zr_scanline_interior_scalar(
             p01 = pal[ind[idx + fw]];
             p11 = pal[ind[idx + fw + 1]];
         }
+
+        if (((p00 | p10 | p01 | p11) & 0xFF000000u) == 0u) {
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
+        }
+
+        int fx = (u_fp >> 8) & 0xFF;
+        int fy = (v_fp >> 8) & 0xFF;
+        int ifx = 256 - fx;
+        int ify = 256 - fy;
+        int bw0 = (ifx * ify) >> 8;
+        int bw1 = ( fx * ify) >> 8;
+        int bw2 = (ifx *  fy) >> 8;
+        int bw3 = 256 - (bw0 + bw1 + bw2);
+
+        if (fast_white_normal_32 && ((p00 & p10 & p01 & p11) >= 0xFF000000u)) {
+            uint32_t rb = ((((p00 & 0x00FF00FFu) * (uint32_t)bw0) +
+                            ((p10 & 0x00FF00FFu) * (uint32_t)bw1) +
+                            ((p01 & 0x00FF00FFu) * (uint32_t)bw2) +
+                            ((p11 & 0x00FF00FFu) * (uint32_t)bw3)) >> 8) & 0x00FF00FFu;
+            uint32_t g  = ((((p00 & 0x0000FF00u) * (uint32_t)bw0) +
+                            ((p10 & 0x0000FF00u) * (uint32_t)bw1) +
+                            ((p01 & 0x0000FF00u) * (uint32_t)bw2) +
+                            ((p11 & 0x0000FF00u) * (uint32_t)bw3)) >> 8) & 0x0000FF00u;
+            *dp32 = 0xFF000000u | rb | g;
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
+        }
+
         zr_blend_sample_scalar(dv, dst_row, x, p00, p10, p01, p11, bw0, bw1, bw2, bw3, cp);
         u_fp += du;
         v_fp += dv_step;
@@ -429,6 +453,7 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
     const uint32_t *pal = sv->palette;
     const uint8_t  *ind = sv->indices;
     uint32_t *dp = (uint32_t *)dst_row + x_s;
+    const int fast_white_normal = (cp->is_white && !cp->additive);
 
     const __m128i zero = _mm_setzero_si128();
     const __m128i tint_vec = _mm_set_epi16(0, 0, 0, 0,
@@ -438,15 +463,6 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
     for (int x = x_s; x < x_e; x++, dp++) {
         int ix = (int)((uint32_t)u_fp >> 16);
         int iy = (int)((uint32_t)v_fp >> 16);
-        int fx = (u_fp >> 8) & 0xFF;
-        int fy = (v_fp >> 8) & 0xFF;
-        int ifx = 256 - fx;
-        int ify = 256 - fy;
-        int bw0 = (ifx * ify) >> 8;
-        int bw1 = ( fx * ify) >> 8;
-        int bw2 = (ifx *  fy) >> 8;
-        int bw3 = 256 - (bw0 + bw1 + bw2);
-
         int idx = (sy0 + iy) * fw + (sx0 + ix);
         uint32_t p00, p10, p01, p11;
         if (bits32) {
@@ -459,6 +475,39 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
             p10 = pal[ind[idx + 1]];
             p01 = pal[ind[idx + fw]];
             p11 = pal[ind[idx + fw + 1]];
+        }
+
+        if (((p00 | p10 | p01 | p11) & 0xFF000000u) == 0u) {
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
+        }
+
+        int fx = (u_fp >> 8) & 0xFF;
+        int fy = (v_fp >> 8) & 0xFF;
+        int ifx = 256 - fx;
+        int ify = 256 - fy;
+        int bw0 = (ifx * ify) >> 8;
+        int bw1 = ( fx * ify) >> 8;
+        int bw2 = (ifx *  fy) >> 8;
+        int bw3 = 256 - (bw0 + bw1 + bw2);
+
+        if (fast_white_normal && ((p00 & p10 & p01 & p11) >= 0xFF000000u)) {
+            __m128i s0 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p00), zero);
+            __m128i s1 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p10), zero);
+            __m128i s2 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p01), zero);
+            __m128i s3 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p11), zero);
+
+            __m128i acc = _mm_mullo_epi16(s0, _mm_set1_epi16((short)bw0));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s1, _mm_set1_epi16((short)bw1)));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s2, _mm_set1_epi16((short)bw2)));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s3, _mm_set1_epi16((short)bw3)));
+            __m128i src16 = _mm_srli_epi16(acc, 8);
+            __m128i spk = _mm_or_si128(_mm_packus_epi16(src16, zero), alpha_opaque);
+            *dp = (uint32_t)_mm_cvtsi128_si32(spk);
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
         }
 
         int a00 = (int)(p00 >> 24);
@@ -557,6 +606,7 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
     const uint32_t *pal = sv->palette;
     const uint8_t  *ind = sv->indices;
     uint16_t *dp = (uint16_t *)dst_row + x_s;
+    const int fast_white_normal = (cp->is_white && !cp->additive);
 
     const __m128i zero = _mm_setzero_si128();
     const __m128i tint_vec = _mm_set_epi16(0, 0, 0, 0,
@@ -565,15 +615,6 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
     for (int x = x_s; x < x_e; x++, dp++) {
         int ix = (int)((uint32_t)u_fp >> 16);
         int iy = (int)((uint32_t)v_fp >> 16);
-        int fx = (u_fp >> 8) & 0xFF;
-        int fy = (v_fp >> 8) & 0xFF;
-        int ifx = 256 - fx;
-        int ify = 256 - fy;
-        int bw0 = (ifx * ify) >> 8;
-        int bw1 = ( fx * ify) >> 8;
-        int bw2 = (ifx *  fy) >> 8;
-        int bw3 = 256 - (bw0 + bw1 + bw2);
-
         int idx = (sy0 + iy) * fw + (sx0 + ix);
         uint32_t p00, p10, p01, p11;
         if (bits32) {
@@ -586,6 +627,42 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_
             p10 = pal[ind[idx + 1]];
             p01 = pal[ind[idx + fw]];
             p11 = pal[ind[idx + fw + 1]];
+        }
+
+        if (((p00 | p10 | p01 | p11) & 0xFF000000u) == 0u) {
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
+        }
+
+        int fx = (u_fp >> 8) & 0xFF;
+        int fy = (v_fp >> 8) & 0xFF;
+        int ifx = 256 - fx;
+        int ify = 256 - fy;
+        int bw0 = (ifx * ify) >> 8;
+        int bw1 = ( fx * ify) >> 8;
+        int bw2 = (ifx *  fy) >> 8;
+        int bw3 = 256 - (bw0 + bw1 + bw2);
+
+        if (fast_white_normal && ((p00 & p10 & p01 & p11) >= 0xFF000000u)) {
+            __m128i s0 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p00), zero);
+            __m128i s1 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p10), zero);
+            __m128i s2 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p01), zero);
+            __m128i s3 = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p11), zero);
+
+            __m128i acc = _mm_mullo_epi16(s0, _mm_set1_epi16((short)bw0));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s1, _mm_set1_epi16((short)bw1)));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s2, _mm_set1_epi16((short)bw2)));
+            acc = _mm_add_epi16(acc, _mm_mullo_epi16(s3, _mm_set1_epi16((short)bw3)));
+            __m128i src16 = _mm_srli_epi16(acc, 8);
+            uint32_t s_packed = (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(src16, zero));
+            int sr = (int)((s_packed >> 16) & 0xFF);
+            int sg = (int)((s_packed >>  8) & 0xFF);
+            int sb = (int)( s_packed        & 0xFF);
+            *dp = zr_pack_rgb_to_16(sr, sg, sb, is_565);
+            u_fp += du;
+            v_fp += dv_step;
+            continue;
         }
 
         int a00 = (int)(p00 >> 24);
@@ -730,6 +807,8 @@ static void zr_blt_rotated_scaled_raw(
 
     int32_t du_dx = (int32_t)floor(du_dx_f * 65536.0 + 0.5);
     int32_t dv_dx = (int32_t)floor(dv_dx_f * 65536.0 + 0.5);
+    int32_t du_dy = (int32_t)floor(du_dy_f * 65536.0 + 0.5);
+    int32_t dv_dy = (int32_t)floor(dv_dy_f * 65536.0 + 0.5);
 
     int32_t out_u_min = -65535;
     int32_t out_u_max = sv->rect_w * 65536 - 1;
@@ -743,11 +822,12 @@ static void zr_blt_rotated_scaled_raw(
     int use_sse2 = zr_has_sse2() && (!dv->is_bgr32);
     int span_w = dx1_box - dx0_box;
 
-    for (int y = dy0; y < dy1; y++) {
-        double rx = (double)dx0_box - pivot_x;
-        double ry = (double)y       - pivot_y;
-        int32_t u_row = (int32_t)floor(((double)rot_cx + du_dx_f * rx + du_dy_f * ry) * 65536.0 + 0.5);
-        int32_t v_row = (int32_t)floor(((double)rot_cy + dv_dx_f * rx + dv_dy_f * ry) * 65536.0 + 0.5);
+    double rx0 = (double)dx0_box - pivot_x;
+    double ry0 = (double)dy0     - pivot_y;
+    int32_t u_row = (int32_t)floor(((double)rot_cx + du_dx_f * rx0 + du_dy_f * ry0) * 65536.0 + 0.5);
+    int32_t v_row = (int32_t)floor(((double)rot_cy + dv_dx_f * rx0 + dv_dy_f * ry0) * 65536.0 + 0.5);
+
+    for (int y = dy0; y < dy1; y++, u_row += du_dy, v_row += dv_dy) {
 
         int xs = 0, xe = span_w;
         zr_clip_fp_axis(u_row, du_dx, out_u_min, out_u_max, &xs, &xe);
@@ -797,16 +877,30 @@ static void zr_blt_rotated_scaled_raw(
 static inline int zr_prepare_src_view(void *src_img, const int *src_rect, int *io_cx, int *io_cy,
                                       ZR_SrcView *out_sv)
 {
-    if (!src_img || IsBadReadPtr(src_img, 0x30) || !out_sv) return 0;
+    if ((uintptr_t)src_img < 0x10000u || !out_sv) return 0;
     int full_w = *(const int *)((const uint8_t *)src_img + 4);
     int full_h = *(const int *)((const uint8_t *)src_img + 8);
     if (full_w <= 0 || full_h <= 0 || full_w > 8192 || full_h > 8192) return 0;
 
     void **svt = *(void ***)src_img;
-    if (svt && !IsBadReadPtr(svt, 0x60)) {
-        ZR_VoidThisFn fn_commit = (ZR_VoidThisFn)(uintptr_t)svt[17]; /* +0x44 */
-        if (fn_commit && !IsBadCodePtr((FARPROC)(uintptr_t)fn_commit)) {
-            fn_commit(src_img);
+    if ((uintptr_t)svt >= 0x10000u) {
+        static void **s_last_src_vt = NULL;
+        static ZR_VoidThisFn s_last_src_commit = NULL;
+        static int s_last_src_commit_checked = 0;
+        if (svt == s_last_src_vt && s_last_src_commit_checked) {
+            if (s_last_src_commit) s_last_src_commit(src_img);
+        } else if (!IsBadReadPtr(svt, 0x60)) {
+            ZR_VoidThisFn fn_commit = (ZR_VoidThisFn)(uintptr_t)svt[17]; /* +0x44 */
+            if (fn_commit && !IsBadCodePtr((FARPROC)(uintptr_t)fn_commit)) {
+                s_last_src_vt = svt;
+                s_last_src_commit = fn_commit;
+                s_last_src_commit_checked = 1;
+                fn_commit(src_img);
+            } else {
+                s_last_src_vt = svt;
+                s_last_src_commit = NULL;
+                s_last_src_commit_checked = 1;
+            }
         }
     }
 
@@ -857,7 +951,7 @@ static inline void zr_blt_rotated_scaled_to_mem(
     const int src_rect[4], const int clip_rect[4], const int color[4], int draw_mode,
     double angle, int rot_cx, int rot_cy, float scale)
 {
-    if (!dst_mem || IsBadReadPtr(dst_mem, 0x30)) return;
+    if ((uintptr_t)dst_mem < 0x10000u) return;
     int dw = *(const int *)((const uint8_t *)dst_mem + 4);
     int dh = *(const int *)((const uint8_t *)dst_mem + 8);
     if (dw <= 0 || dh <= 0) return;
@@ -889,19 +983,34 @@ static inline int zr_blt_rotated_scaled_to_dd(
     const int src_rect[4], const int clip_rect[4], const int color[4], int draw_mode,
     double angle, int rot_cx, int rot_cy, float scale)
 {
-    if (!dst_dd || IsBadReadPtr(dst_dd, 0xD0)) return 0;
+    if ((uintptr_t)dst_dd < 0x10000u) return 0;
     if (*((const uint8_t *)dst_dd + 0x4C) != 0) return 1; /* video-memory-only / no lock */
 
     void *dd_iface = *(void * const *)((const uint8_t *)dst_dd + 0x44);
-    if (!dd_iface || IsBadReadPtr(dd_iface, 0x18)) return 0;
+    if ((uintptr_t)dd_iface < 0x10000u) return 0;
     if (*((const uint8_t *)dd_iface + 0x10) != 0) return 0; /* let HW D3D handle if ever active */
 
     void **dd_vt = *(void ***)dst_dd;
-    if (!dd_vt || IsBadReadPtr(dd_vt, 0x90)) return 0;
+    if ((uintptr_t)dd_vt < 0x10000u) return 0;
 
-    ZR_VoidThisFn fn_commit = (ZR_VoidThisFn)(uintptr_t)dd_vt[17]; /* +0x44 */
-    if (fn_commit && !IsBadCodePtr((FARPROC)(uintptr_t)fn_commit)) {
-        fn_commit(dst_dd);
+    static void **s_last_dd_vt = NULL;
+    static ZR_VoidThisFn s_last_dd_commit = NULL;
+    static int s_last_dd_checked = 0;
+    if (dd_vt == s_last_dd_vt && s_last_dd_checked) {
+        if (s_last_dd_commit) s_last_dd_commit(dst_dd);
+    } else {
+        if (IsBadReadPtr(dd_vt, 0x90)) return 0;
+        ZR_VoidThisFn fn_commit = (ZR_VoidThisFn)(uintptr_t)dd_vt[17]; /* +0x44 */
+        if (fn_commit && !IsBadCodePtr((FARPROC)(uintptr_t)fn_commit)) {
+            s_last_dd_vt = dd_vt;
+            s_last_dd_commit = fn_commit;
+            s_last_dd_checked = 1;
+            fn_commit(dst_dd);
+        } else {
+            s_last_dd_vt = dd_vt;
+            s_last_dd_commit = NULL;
+            s_last_dd_checked = 1;
+        }
     }
 
     uint8_t has_alpha = *((const uint8_t *)dst_dd + 0x2E);
@@ -916,11 +1025,17 @@ static inline int zr_blt_rotated_scaled_to_dd(
     ZR_SrcView sv;
     if (!zr_prepare_src_view(src_img, src_rect, &rot_cx, &rot_cy, &sv)) return 1;
 
-    ZR_DDLockFn   fn_lock   = (ZR_DDLockFn)(uintptr_t)dd_vt[34];
-    ZR_DDUnlockFn fn_unlock = (ZR_DDUnlockFn)(uintptr_t)dd_vt[35];
-    if (!fn_lock || !fn_unlock || !fn_lock(dst_dd)) return 0;
-
+    int32_t lock_cnt = *(const int32_t *)((const uint8_t *)dst_dd + 0x50);
     const ZR_DDSURFACEDESC2 *desc = (const ZR_DDSURFACEDESC2 *)((const uint8_t *)dst_dd + 0x54);
+    int did_lock = 0;
+    ZR_DDUnlockFn fn_unlock = NULL;
+    if (!(lock_cnt > 0 && desc->lpSurface != NULL)) {
+        ZR_DDLockFn fn_lock = (ZR_DDLockFn)(uintptr_t)dd_vt[34];
+        fn_unlock = (ZR_DDUnlockFn)(uintptr_t)dd_vt[35];
+        if (!fn_lock || !fn_unlock || !fn_lock(dst_dd)) return 0;
+        did_lock = 1;
+    }
+
     int bpp = (int)desc->ddpfPixelFormat.dwRGBBitCount;
     if (desc->lpSurface && (bpp == 32 || bpp == 16)) {
         ZR_DstView dv;
@@ -937,7 +1052,7 @@ static inline int zr_blt_rotated_scaled_to_dd(
                                   angle, rot_cx, rot_cy, scale);
     }
 
-    fn_unlock(dst_dd);
+    if (did_lock) fn_unlock(dst_dd);
     return 1;
 }
 

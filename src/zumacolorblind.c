@@ -554,23 +554,33 @@ static void *load_symbol_sheet_copy(const char *base_path, const char *alpha_pat
 
 static void ensure_symbols_loaded(void)
 {
-    if (s_img_symbol_core         && IsBadReadPtr(s_img_symbol_core, 0x20))         s_img_symbol_core = NULL;
-    if (s_img_symbol_powerup      && IsBadReadPtr(s_img_symbol_powerup, 0x20))      s_img_symbol_powerup = NULL;
-    if (s_img_symbol_glow         && IsBadReadPtr(s_img_symbol_glow, 0x20))         s_img_symbol_glow = NULL;
-    if (s_img_symbol_powerup_glow && IsBadReadPtr(s_img_symbol_powerup_glow, 0x20)) s_img_symbol_powerup_glow = NULL;
-    if (s_img_dot_core            && IsBadReadPtr(s_img_dot_core, 0x20))            s_img_dot_core = NULL;
-    if (s_img_dot_glow            && IsBadReadPtr(s_img_dot_glow, 0x20))            s_img_dot_glow = NULL;
+    static DWORD s_last_validate = 0;
+    static DWORD s_last_probe    = 0;
 
     if (s_img_symbol_core && s_img_symbol_powerup && s_img_symbol_glow &&
         s_img_symbol_powerup_glow && s_img_dot_core && s_img_dot_glow) {
-        return;
+        DWORD now = GetTickCount();
+        if ((now - s_last_validate) < 2000u) return;
+        s_last_validate = now;
+
+        if (IsBadReadPtr(s_img_symbol_core, 0x20))         s_img_symbol_core = NULL;
+        if (IsBadReadPtr(s_img_symbol_powerup, 0x20))      s_img_symbol_powerup = NULL;
+        if (IsBadReadPtr(s_img_symbol_glow, 0x20))         s_img_symbol_glow = NULL;
+        if (IsBadReadPtr(s_img_symbol_powerup_glow, 0x20)) s_img_symbol_powerup_glow = NULL;
+        if (IsBadReadPtr(s_img_dot_core, 0x20))            s_img_dot_core = NULL;
+        if (IsBadReadPtr(s_img_dot_glow, 0x20))            s_img_dot_glow = NULL;
+
+        if (s_img_symbol_core && s_img_symbol_powerup && s_img_symbol_glow &&
+            s_img_symbol_powerup_glow && s_img_dot_core && s_img_dot_glow) {
+            return;
+        }
     }
 
     DWORD now = GetTickCount();
-    static DWORD s_last_probe = 0;
     if (s_symbols_probed && (now - s_last_probe) < 1000u) return;
     s_symbols_probed = 1;
     s_last_probe = now;
+    s_last_validate = now;
 
     if (!s_img_symbol_core) {
         void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
@@ -756,14 +766,30 @@ static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, i
 
 /* ------------------------------ Hook Detours ------------------------------ */
 
+static int s_cached_is_3d_init = 0;
+static int s_cached_is_3d_val  = 0;
+static DWORD s_last_3d_check   = 0;
+
+static inline int get_is_3d_cached(void)
+{
+    if (!s_cached_is_3d_init) {
+        s_cached_is_3d_val = query_is_3d_accelerated();
+        s_cached_is_3d_init = 1;
+        s_last_3d_check = GetTickCount();
+    }
+    return s_cached_is_3d_val;
+}
+
 static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
 {
-    ensure_symbols_loaded();
-
     ZcbBallDrawFn orig = (ZcbBallDrawFn)(uintptr_t)s_hk_ball_draw.trampoline;
     if (orig) orig(ball, g);
 
-    if (!s_zcb_enabled || s_drawing_gun_ball > 0 || !s_img_symbol_core || !ball || !g) return;
+    if (!s_zcb_enabled || s_drawing_gun_ball > 0 || !ball || !g) return;
+    if (!s_img_symbol_core) {
+        ensure_symbols_loaded();
+        if (!s_img_symbol_core) return;
+    }
     if (*(const int *)((const uint8_t *)ball + 0x34) != 0) return; /* exploding */
 
     int color      = *(const int *)((const uint8_t *)ball + 0x08);
@@ -771,12 +797,20 @@ static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
     float bx       = *(const float *)((const uint8_t *)ball + 0x1C);
     float by       = *(const float *)((const uint8_t *)ball + 0x20);
     int is_powerup = (*(const int *)((const uint8_t *)ball + 0x60) != 4) ? 1 : 0;
-    draw_ball_symbol(g, color, bx, by, rot, is_powerup, query_is_3d_accelerated());
+    draw_ball_symbol(g, color, bx, by, rot, is_powerup, get_is_3d_cached());
 }
 
 static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
 {
-    ensure_symbols_loaded();
+    if (s_zcb_enabled) {
+        ensure_symbols_loaded();
+        DWORD now = GetTickCount();
+        if (!s_cached_is_3d_init || (now - s_last_3d_check) >= 250u) {
+            s_cached_is_3d_val = query_is_3d_accelerated();
+            s_cached_is_3d_init = 1;
+            s_last_3d_check = now;
+        }
+    }
 
     /* Suppress hk_Ball_Draw only while Gun::Draw renders mCurBall underneath FrogBodyTop;
      * BulletMgr::Draw -> Bullet::Draw -> Ball::Draw stays outside with s_drawing_gun_ball == 0
@@ -788,7 +822,7 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
 
     if (!s_zcb_enabled || !gun || !g) return;
 
-    int is_3d = query_is_3d_accelerated();
+    int is_3d = get_is_3d_cached();
     float g_angle = *(const float *)((const uint8_t *)gun + 0x04);
 
     /* 1. Next-ball indicator dot on frog's back (baDotz) */

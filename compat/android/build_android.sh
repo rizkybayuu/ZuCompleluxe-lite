@@ -64,7 +64,7 @@ if [ ! -f "$ANDROID_JAR" ]; then
 fi
 
 BUILD_BASE="$SCRIPT_DIR/build"
-APP_VERSION="${APP_VERSION:-v0.8}"
+APP_VERSION="${APP_VERSION:-v0.8.0.1}"
 TOOLS_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/zc_tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$HOME/.zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"

@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0.1] - 2026-11-28
+
+### Added
+- **Android On-Screen Soft Keyboard (IME) Support (`compat/android/runner/`, `compat/native_runtime/zc_win32_native.{h,c}`, `zc_native_runner.{h,c}`)**:
+  - Added `GameSurfaceView` with `BaseInputConnection` (`commitText`, `deleteSurroundingText`, `sendKeyEvent`, `performEditorAction`) wired to native `WM_CHAR` / virtual-key events (`zc_win32_native_push_char`, `nativeCharEvent`) for profile creation, user rename, and high-score text entry.
+  - Added automatic IME popup on `IDC_IBEAM` caret cursor outside gameplay, a non-gameplay floating `KB` toggle pill button, and Back-button keyboard dismissal before opening pause/exit dialogs.
+- **Android On-Demand Background AOT Bundle Preparation (`compat/android/runner/`, `compat/android/patcher/`)**:
+  - Added silent background AOT bundle verification/preparation (`nativeEnsureAotBundleSilent`) prior to runner launch so pre-existing or re-launched installs avoid interpreter-only fallbacks.
+- **Android W^X Sidecar DLL AOT Caching (`compat/native_runtime/zc_aot_loader.{h,c}`, `zc_native_runner.c`, `compat/android/build_android_pc.sh`)**:
+  - Enabled AOT ELF64 compilation & caching (`dll_<abi>_<sha16>.zcaot`) for loaded sidecar DLLs in `on_dll_loaded_pre_init` with isolated emitters (`zc_arm64_emit.c`, `zc_x86_64_emit.c`, `zc_aot_compiler.c`), eliminating interpreter overhead inside per-frame sidecar hooks.
+
+### Changed
+- **PC & Cross-Platform Per-Ball Rendering & Curve Hot-Path Performance (`src/zuma_rotator.h`, `src/zumacolorblind.c`, `src/zumapriority.c`, `src/zumapathattr.dll.c`)**:
+  - Eliminated per-ball `IsBadReadPtr` / `IsBadCodePtr` SEH probes across `zumacolorblind.dll`, `zumapriority.dll`, and `zuma_rotator.h` (`zumaextraoption.dll`) via pointer validation caching and per-frame `Is3DAccelerated` refresh.
+  - Replaced per-scanline `floor()` calls in `zr_blt_rotated_scaled_raw` with 16.16 fixed-point row stepping, skipped redundant `Lock`/`Unlock` virtual calls when surfaces are already locked, and added transparent-quad early-skip plus zero-dest-read opaque-interior SSE2 and scalar SWAR fast paths in `zuma_rotator.h`.
+  - Added O(1) most-recently-used curve slot caching in `zumapathattr.dll` (`RecordBallArcDist`).
+- **Android & Linux Native Blitter Performance (`compat/native_runtime/zc_native_blitter_inject.c`)**:
+  - Added an ARM64 NEON 8-pixel interior fast path with transparent early-skip for `angle == 0` subpixel blits (`Ball::DrawShadow` / `Ball::DrawPowerup`), hoisted an untinted opaque-interior SWAR fast path in `blt_rotated_scaled_exec`, and replaced `/ 255` integer divisions with shift-add approximations in `NormalBlt` and `MemoryImage::Blt`.
+- **Android Exit Toast Localization (`compat/android/runner/java/com/rizkybayuu/zumadeluxe/ZumaRunnerActivity.java`)**:
+  - Updated the double-Back exit prompt text to English (`"Press Back again to exit"`).
+
+### Fixed
+- **GameHouse / MSVC 2005+ Retail Executable Compatibility (`compat/native_runtime/zc_win32_native.{h,c}`)**:
+  - Implemented 30+ missing MSVC CRT Win32 APIs (`EncodePointer`/`DecodePointer`, `Fls*`, `InitializeSListHead`, `Interlocked*`, `Heap*Information`, `GetModuleHandleExA/W`, `GetCommandLineW`, `GetStartupInfoW`, `GetVersionExW`, `GetTickCount64`, Console/ActCtx/FilePointerEx/VerifyVersionInfo) and returned `NULL` (`ERROR_PROC_NOT_FOUND`) on unregistered virtual DLL `GetProcAddress` probes so MSVC 2005+ `Zuma.exe` builds boot cleanly on Linux and Android.
+- **Unblocked Stuck `"Opening Browser"` Modal Dialog (`compat/native_runtime/zc_win32_native.c`)**:
+  - Enqueued `WM_ACTIVATEAPP(0)` -> `WM_ACTIVATEAPP(1)` lifecycle notifications inside `ShellExecuteA`/`ShellExecuteW` so external browser launches return control cleanly to the game window.
+- **DirectDraw Surface Colorfill Flag (`compat/native_runtime/zc_win32_native.c`)**:
+  - Fixed `DDBLT_COLORFILL` bitmask (`0x04000000` -> `0x00000400`) in native DirectDraw surface `Blt`.
+- **Linux CI Signing Resilience (`compat/linux/sign_linux_artifacts.sh`)**:
+  - Added a secret-key availability guard (`gpg --list-secret-keys`) before attempting detached GPG signing on CI runner hosts.
+
+---
+
 ## [0.8] - 2026-11-27
 
 ### Added

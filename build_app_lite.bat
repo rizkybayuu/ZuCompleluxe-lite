@@ -6,7 +6,7 @@ REM Close previous running instances if any
 taskkill /f /im ZuCompleluxe-lite.exe >nul 2>&1
 
 echo =======================================================
-echo    ZuCompleluxe v0.8 Lite - Native Standalone App Builder
+echo    ZuCompleluxe v0.8.0.1 Lite - Native Standalone App Builder
 echo    Zero Python Runtime - Self-Contained Binary
 echo =======================================================
 echo.
@@ -69,7 +69,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.0.1\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumadllchecker.dll
     if "%~1"=="" pause
@@ -99,7 +99,7 @@ if errorlevel 1 (
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8\"" -o ".build\lite_modules\zumaerrorreport.dll" "src\zumaerrorreport.c" "src\zumaerrorreport.def" .build\zumaerrorreport_res.o -static -luser32 -lgdi32 -lshell32 -ladvapi32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.0.1\"" -o ".build\lite_modules\zumaerrorreport.dll" "src\zumaerrorreport.c" "src\zumaerrorreport.def" .build\zumaerrorreport_res.o -static -luser32 -lgdi32 -lshell32 -ladvapi32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumaerrorreport.dll
     if "%~1"=="" pause

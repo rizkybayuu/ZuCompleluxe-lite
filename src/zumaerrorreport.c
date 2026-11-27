@@ -21,7 +21,7 @@
 #include "zumaerrorreport.h"
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8"
+#define ZUCOMPLELUXE_VERSION "v0.8.0.1"
 #endif
 
 #if defined(__GNUC__) && defined(__i386__)

@@ -416,16 +416,25 @@ static void __cdecl AddExtShadow(void *ball, int prio, void *vanilla_drawer) {
 }
 
 static inline void DrawSingleBall(void *ball, void *g) {
-    if (!ball || !g || IsBadReadPtr(ball, sizeof(void *))) return;
+    if ((uintptr_t)ball < 0x10000u || !g) return;
     void **vtable = *(void ***)ball;
-    if (!vtable || IsBadReadPtr(vtable, 8)) return;
+    if ((uintptr_t)vtable < 0x10000u) return;
+    static void **s_cached_ball_vt = NULL;
+    static BallDrawFn s_cached_ball_draw_fn = NULL;
+    if (vtable == s_cached_ball_vt && s_cached_ball_draw_fn) {
+        s_cached_ball_draw_fn(ball, g);
+        return;
+    }
+    if (IsBadReadPtr(vtable, 8)) return;
     void *fn = vtable[1];
     if (!fn || IsBadCodePtr((FARPROC)fn)) return;
+    s_cached_ball_vt = vtable;
+    s_cached_ball_draw_fn = (BallDrawFn)fn;
     ((BallDrawFn)fn)(ball, g);
 }
 
 static inline void DrawSingleShadow(void *ball, void *g) {
-    if (!ball || !g || !s_fnDrawShadow || IsBadReadPtr(ball, sizeof(void *))) return;
+    if ((uintptr_t)ball < 0x10000u || !g || !s_fnDrawShadow) return;
     s_fnDrawShadow(ball, g);
 }
 

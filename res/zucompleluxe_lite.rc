@@ -8,7 +8,7 @@
 105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
 106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"
 
-/* 14 Lite Sidecar DLL Modules (zlib packed) */
+/* 13 Lite Sidecar DLL Modules (zlib packed) */
 2001 RCDATA ".build/packed_lite_modules/zumadllchecker.zdll"
 2004 RCDATA ".build/packed_lite_modules/zumaextrapath.zdll"
 2005 RCDATA ".build/packed_lite_modules/zumaextracolor.zdll"
@@ -70,8 +70,8 @@
 2281 RCDATA "assets/patch-only/images/_menubar_tile_bottom_r.png"
 
 1 VERSIONINFO
-FILEVERSION 0,8,0,0
-PRODUCTVERSION 0,8,0,0
+FILEVERSION 0,8,0,1
+PRODUCTVERSION 0,8,0,1
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -84,12 +84,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Rizky Bayuu"
             VALUE "FileDescription", "ZuCompleluxe Lite"
-            VALUE "FileVersion", "0.8.0.0"
+            VALUE "FileVersion", "0.8.0.1"
             VALUE "InternalName", "ZuCompleluxe Lite"
             VALUE "LegalCopyright", "Copyright (C) 2026 Rizky Bayuu. GPLv3 License."
             VALUE "OriginalFilename", "ZuCompleluxe-lite.exe"
             VALUE "ProductName", "ZuCompleluxe Lite"
-            VALUE "ProductVersion", "0.8.0.0"
+            VALUE "ProductVersion", "0.8.0.1"
         END
     END
     BLOCK "VarFileInfo"
