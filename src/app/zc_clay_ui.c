@@ -13,7 +13,6 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
-#include <dwmapi.h>
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,9 +77,9 @@ static const zc_theme_colors_t *get_theme(void) {
 const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumadllchecker.dll", "modules/", 0, ZC_COMP_TYPE_CORE, false, -1,
       "Core DLL Checker - Validates integrity and prerequisites for all loaded sidecars." },
-    { "zumaextracolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+    { "zumaextracolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "12-Ball Color Expansion Module - Enables 6 extra ball colors and corresponding powerups." },
-    { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
+    { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Extra Path Track Engine - Unlocks multi-track and custom path curve loading." },
     { "zumapriority.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Priority Layer Engine (0..20) - Renders sprites, cutouts, curves, balls & sparkles across priorities 0..20 with Earthquake Bake." },
@@ -104,67 +103,67 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumareshandler.dll - Core UI Layout coordinates for custom resolution & stage select." },
     { "resources_extra.xml", "properties/", 1, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll & zumatestingkit.dll - Defines XML resources for extra balls, powerups, locked buttons, and stages." },
-    { "baBallBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Black expansion ball sphere 30-frame animation." },
-    { "baBallCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Cream expansion ball sphere 30-frame animation." },
-    { "baBallCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Cyan expansion ball sphere 30-frame animation." },
-    { "baBallNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Navy expansion ball sphere 30-frame animation." },
-    { "baBallOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Orange expansion ball sphere 30-frame animation." },
-    { "baDotz_extra.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baDotz_extra.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Frog shooter 12-ball indicator back dots strip." },
-    { "baAccuracyBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Black balls." },
-    { "baAccuracyCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Cream balls." },
-    { "baAccuracyCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Cyan balls." },
-    { "baAccuracyNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Navy balls." },
-    { "baAccuracyOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Orange balls." },
-    { "baBackwardsBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Black balls." },
-    { "baBackwardsCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Cream balls." },
-    { "baBackwardsCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Cyan balls." },
-    { "baBackwardsNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Navy balls." },
-    { "baBackwardsOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Orange balls." },
-    { "baBombBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Black balls." },
-    { "baBombCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Cream balls." },
-    { "baBombCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Cyan balls." },
-    { "baBombNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Navy balls." },
-    { "baBombOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Orange balls." },
-    { "baLightBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Black balls." },
-    { "baLightCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Cream balls." },
-    { "baLightCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Cyan balls." },
-    { "baLightNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Navy balls." },
-    { "baLightOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Orange balls." },
-    { "baSlowBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Black balls." },
-    { "baSlowCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Cream balls." },
-    { "baSlowCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowCyan.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Cyan balls." },
-    { "baSlowNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowNavy.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Navy balls." },
-    { "baSlowOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowOrange.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Orange balls." },
     { "advdoor5.jpg & _advdoor5.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 6,
       "Child of zumatestingkit.dll - Temple 5 Stage door frame and mask." },
@@ -324,17 +323,17 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumareshandler.dll - More Games Modal Screen & Alpha Mask." },
     { "nebula1.jpg", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Space / Cosmos Secret Backdrop Graphic." },
-    { "baBallBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBallBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Brown expansion ball sphere 30-frame animation." },
-    { "baAccuracyBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baAccuracyBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Accuracy powerup for Brown balls." },
-    { "baBackwardsBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBackwardsBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Backwards powerup for Brown balls." },
-    { "baBombBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baBombBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Bomb explosion powerup for Brown balls." },
-    { "baLightBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baLightBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Lighting / Precision powerup for Brown balls." },
-    { "baSlowBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, true, 1,
+    { "baSlowBrown.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Slow-down powerup for Brown balls." },
     { "zumaoverlay.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, true, -1,
       "Stacked Overlay Engine - Loads companion <image>_overlay / _overlay1..N layers over matching images." },
@@ -356,6 +355,8 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumacolorblind.dll - 12-color 15x15 colorblind frog next-ball indicator symbol alpha sheet." },
     { "zumacompleluxelogo.png", "images/", 2, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 5,
       "Child of zumacplxcredit.dll - Zuma Compleluxe logo banner rendered on the Credits screen." },
+    { "zumaerrorreport.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Modern Clay Error & Crash Reporter - Replaces legacy Win32 crash dialogs with an adaptive Light/Dark UI, generates crash.txt, and provides Copy & GitHub/GitLab issue reporting." },
 };
 
 #define ZC_COMP_CAT_COUNT 4
@@ -476,6 +477,10 @@ static RECT s_rc_btn_patch;
 static RECT s_rc_btn_restore;
 static RECT s_rc_btn_launch;
 static RECT s_rc_log_card;
+static RECT s_rc_btn_log_copy;
+static RECT s_rc_btn_log_clear;
+static DWORD s_log_copy_feedback_until = 0;
+static bool  s_log_copy_feedback_active = false;
 static RECT s_rc_scroll_track;
 static RECT s_rc_scroll_thumb;
 static RECT s_rc_hscroll_track;
@@ -838,12 +843,17 @@ static void zc_ui_log_folder_inspection(const char *source_tag) {
 }
 
 static void refresh_zuma_status(void) {
+    static char s_last_pulled_dir[MAX_PATH] = {0};
     char exe[MAX_PATH] = "Zuma.exe";
     g_ui_state.is_valid_dir = zc_is_valid_zuma_dir(g_ui_state.zuma_dir, exe, sizeof(exe));
     if (g_ui_state.is_valid_dir) {
         strncpy(g_ui_state.zuma_exe_name, exe, sizeof(g_ui_state.zuma_exe_name) - 1);
         g_ui_state.is_patched = zc_is_already_patched(g_ui_state.zuma_dir);
-        zc_config_pull_sidecars_from_dir(g_ui_state.zuma_dir);
+        if (_stricmp(s_last_pulled_dir, g_ui_state.zuma_dir) != 0) {
+            strncpy(s_last_pulled_dir, g_ui_state.zuma_dir, sizeof(s_last_pulled_dir) - 1);
+            s_last_pulled_dir[sizeof(s_last_pulled_dir) - 1] = '\0';
+            zc_config_pull_sidecars_from_dir(g_ui_state.zuma_dir);
+        }
     } else {
         g_ui_state.is_patched = false;
     }
@@ -949,7 +959,7 @@ bool zc_ui_init(HWND hwnd, bool is_lite) {
     g_ui_state.hwnd = hwnd;
     g_ui_state.is_lite = is_lite;
 
-    /* Default configuration prior to loading properties/zucomplexconf.inf */
+    /* Default configuration prior to loading properties/zucomplexconf.ini */
     g_ui_state.official_spheres = true;
     g_ui_state.full_game_mode = false;
     g_ui_state.res_preset = ZC_RES_PRESET_640x480;
@@ -1107,9 +1117,12 @@ void zc_ui_set_mouse(int x, int y, bool is_down) {
 
     if (s_is_dragging_comp_scroll) {
         int track_h = s_rc_comp_scroll_track.bottom - s_rc_comp_scroll_track.top;
-        if (track_h > 20) {
+        int thumb_h = s_rc_comp_scroll_thumb.bottom - s_rc_comp_scroll_thumb.top;
+        int travel_h = track_h - thumb_h;
+        if (travel_h < 10) travel_h = track_h;
+        if (travel_h > 10) {
             int dy = y - s_drag_comp_start_y;
-            float scroll_ratio = (float)dy / (float)track_h;
+            float scroll_ratio = (float)dy / (float)travel_h;
             int max_comp_scroll = zc_comp_get_max_scroll();
             int new_scroll = s_drag_comp_start_scroll + (int)(scroll_ratio * max_comp_scroll);
             if (new_scroll < 0) new_scroll = 0;
@@ -1209,7 +1222,7 @@ void zc_ui_handle_mouse_wheel(int delta, bool is_shift_down, bool is_ctrl_down) 
     }
 
     // 4. Mouse wheel over Spheres Combobox: toggle spheres option
-    if (!g_ui_state.is_lite && pt_in_rc(&s_rc_combo_spheres, g_ui_state.mouse_x, g_ui_state.mouse_y)) {
+    if (pt_in_rc(&s_rc_combo_spheres, g_ui_state.mouse_x, g_ui_state.mouse_y)) {
         g_ui_state.official_spheres = !g_ui_state.official_spheres;
         if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
         return;
@@ -1420,7 +1433,40 @@ bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size
     static const GUID s_IID_IFileOpenDialog  = { 0xd57c7288, 0xd4ad, 0x4768, { 0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60 } };
     static const GUID s_IID_IShellItem       = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
 
-    IFileOpenDialog *pfd = NULL;
+    enum {
+        ZC_FOS_PICKFOLDERS    = 0x20,
+        ZC_FOS_FORCEFILESYSTEM = 0x40,
+        ZC_FOS_PATHMUSTEXIST  = 0x800
+    };
+    typedef struct ZC_IFileOpenDialog ZC_IFileOpenDialog;
+    typedef struct ZC_IFileOpenDialogVtbl {
+        HRESULT (STDMETHODCALLTYPE *QueryInterface)(ZC_IFileOpenDialog *This, REFIID riid, void **ppvObject);
+        ULONG   (STDMETHODCALLTYPE *AddRef)(ZC_IFileOpenDialog *This);
+        ULONG   (STDMETHODCALLTYPE *Release)(ZC_IFileOpenDialog *This);
+        HRESULT (STDMETHODCALLTYPE *Show)(ZC_IFileOpenDialog *This, HWND hwndOwner);
+        void   *SetFileTypes;
+        void   *SetFileTypeIndex;
+        void   *GetFileTypeIndex;
+        void   *Advise;
+        void   *Unadvise;
+        HRESULT (STDMETHODCALLTYPE *SetOptions)(ZC_IFileOpenDialog *This, DWORD fos);
+        HRESULT (STDMETHODCALLTYPE *GetOptions)(ZC_IFileOpenDialog *This, DWORD *pfos);
+        void   *SetDefaultFolder;
+        HRESULT (STDMETHODCALLTYPE *SetFolder)(ZC_IFileOpenDialog *This, IShellItem *psi);
+        void   *GetFolder;
+        void   *GetCurrentSelection;
+        void   *SetFileName;
+        void   *GetFileName;
+        HRESULT (STDMETHODCALLTYPE *SetTitle)(ZC_IFileOpenDialog *This, LPCWSTR pszTitle);
+        HRESULT (STDMETHODCALLTYPE *SetOkButtonLabel)(ZC_IFileOpenDialog *This, LPCWSTR pszText);
+        void   *SetFileNameLabel;
+        HRESULT (STDMETHODCALLTYPE *GetResult)(ZC_IFileOpenDialog *This, IShellItem **ppsi);
+    } ZC_IFileOpenDialogVtbl;
+    struct ZC_IFileOpenDialog {
+        const ZC_IFileOpenDialogVtbl *lpVtbl;
+    };
+
+    ZC_IFileOpenDialog *pfd = NULL;
     HRESULT hr = CoCreateInstance(&s_CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &s_IID_IFileOpenDialog, (void **)&pfd);
     bool picked = false;
 
@@ -1429,7 +1475,7 @@ bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size
     if (SUCCEEDED(hr) && pfd) {
         DWORD dwFlags = 0;
         pfd->lpVtbl->GetOptions(pfd, &dwFlags);
-        pfd->lpVtbl->SetOptions(pfd, dwFlags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        pfd->lpVtbl->SetOptions(pfd, dwFlags | ZC_FOS_PICKFOLDERS | ZC_FOS_FORCEFILESYSTEM | ZC_FOS_PATHMUSTEXIST);
         pfd->lpVtbl->SetTitle(pfd, L"Select Zuma Deluxe Installation Directory");
         pfd->lpVtbl->SetOkButtonLabel(pfd, L"Select Folder");
 
@@ -2136,8 +2182,10 @@ void zc_ui_trigger_launch(void) {
             zc_dispatch_elevate_exec(&req);
             if (req.ok) {
                 if (req.hProcess) {
+                    typedef DWORD (WINAPI *pfnGetProcessId)(HANDLE);
+                    pfnGetProcessId pGetProcessId = (pfnGetProcessId)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetProcessId");
                     g_ui_state.is_game_running = true;
-                    g_ui_state.game_pid = GetProcessId(req.hProcess);
+                    g_ui_state.game_pid = pGetProcessId ? pGetProcessId(req.hProcess) : 0;
                     CloseHandle(req.hProcess);
                 }
                 snprintf(log_line, sizeof(log_line), "[SUCCESS] Launched %s with Administrator privileges!", exe_name);
@@ -2184,6 +2232,71 @@ void zc_ui_trigger_launch(void) {
     }
 }
 
+/* Diagnostic Console Copy & Clear Actions */
+void zc_ui_tick_feedback(void) {
+    if (s_log_copy_feedback_active && (int32_t)(GetTickCount() - s_log_copy_feedback_until) >= 0) {
+        s_log_copy_feedback_active = false;
+        if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+    }
+}
+
+static void zc_ui_copy_log_to_clipboard(void) {
+    if (g_ui_state.log_count <= 0) return;
+
+    size_t total_len = 0;
+    for (int i = 0; i < g_ui_state.log_count; ++i) {
+        total_len += strlen(g_ui_state.log_lines[i]);
+        if (i + 1 < g_ui_state.log_count) total_len += 2; /* \r\n */
+    }
+    if (total_len == 0) return;
+
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, total_len + 1);
+    if (!hMem) return;
+    char *dst = (char *)GlobalLock(hMem);
+    if (!dst) {
+        GlobalFree(hMem);
+        return;
+    }
+
+    size_t pos = 0;
+    for (int i = 0; i < g_ui_state.log_count; ++i) {
+        size_t len = strlen(g_ui_state.log_lines[i]);
+        if (len > 0) {
+            memcpy(dst + pos, g_ui_state.log_lines[i], len);
+            pos += len;
+        }
+        if (i + 1 < g_ui_state.log_count) {
+            dst[pos++] = '\r';
+            dst[pos++] = '\n';
+        }
+    }
+    dst[pos] = '\0';
+    GlobalUnlock(hMem);
+
+    if (OpenClipboard(g_ui_state.hwnd)) {
+        EmptyClipboard();
+        if (!SetClipboardData(CF_TEXT, hMem)) {
+            GlobalFree(hMem);
+        }
+        CloseClipboard();
+        s_log_copy_feedback_until = GetTickCount() + 1400u;
+        s_log_copy_feedback_active = true;
+        if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+    } else {
+        GlobalFree(hMem);
+    }
+}
+
+static void zc_ui_clear_console_log(void) {
+    if (g_ui_state.log_count <= 0) return;
+    g_ui_state.log_count = 0;
+    g_ui_state.log_scroll = 0;
+    g_ui_state.log_scroll_x = 0;
+    g_ui_state.log_max_scroll_x = 0;
+    s_log_copy_feedback_active = false;
+    if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+}
+
 /* User Input & Click Dispatcher */
 void zc_ui_handle_click(int x, int y) {
     // 1. If Resolution Dropdown is open
@@ -2225,19 +2338,17 @@ void zc_ui_handle_click(int x, int y) {
 
     // 2. If Spheres Dropdown is open
     if (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES) {
-        if (!g_ui_state.is_lite) {
-            if (pt_in_rc(&s_rc_menu_sph_items[0], x, y)) {
-                g_ui_state.official_spheres = true;
-                g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
-                if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
-                return;
-            }
-            if (pt_in_rc(&s_rc_menu_sph_items[1], x, y)) {
-                g_ui_state.official_spheres = false;
-                g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
-                if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
-                return;
-            }
+        if (pt_in_rc(&s_rc_menu_sph_items[0], x, y)) {
+            g_ui_state.official_spheres = true;
+            g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
+            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            return;
+        }
+        if (pt_in_rc(&s_rc_menu_sph_items[1], x, y)) {
+            g_ui_state.official_spheres = false;
+            g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
+            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            return;
         }
         g_ui_state.open_dropdown = ZC_DROPDOWN_NONE;
         if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
@@ -2325,10 +2436,8 @@ void zc_ui_handle_click(int x, int y) {
     }
 
     if (pt_in_rc(&s_rc_combo_spheres, x, y)) {
-        if (!g_ui_state.is_lite) {
-            g_ui_state.open_dropdown = (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES) ? ZC_DROPDOWN_NONE : ZC_DROPDOWN_SPHERES;
-            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
-        }
+        g_ui_state.open_dropdown = (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES) ? ZC_DROPDOWN_NONE : ZC_DROPDOWN_SPHERES;
+        if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
         return;
     }
 
@@ -2436,6 +2545,16 @@ void zc_ui_handle_click(int x, int y) {
 
     if (pt_in_rc(&s_rc_btn_launch, x, y)) {
         zc_ui_trigger_launch();
+        return;
+    }
+
+    if (pt_in_rc(&s_rc_btn_log_copy, x, y)) {
+        zc_ui_copy_log_to_clipboard();
+        return;
+    }
+
+    if (pt_in_rc(&s_rc_btn_log_clear, x, y)) {
+        zc_ui_clear_console_log();
         return;
     }
 
@@ -2598,14 +2717,17 @@ static void draw_zupather_num_input(HDC hdc, RECT rc, int val, bool is_editing, 
     SelectObject(hdc, g_ui_state.font_mono_regular);
     DrawTextA(hdc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    if (is_editing && !is_locked) {
-        SIZE sz;
-        GetTextExtentPoint32A(hdc, txt, (int)strlen(txt), &sz);
-        int cx = (rc.left + rc.right) / 2 + sz.cx / 2 + 2;
+    if (is_editing && !is_locked && ((GetTickCount() / 500u) % 2u) == 0u) {
+        SIZE sz = { 0, 0 };
+        int tlen = (int)strlen(txt);
+        if (tlen > 0) {
+            GetTextExtentPoint32A(hdc, txt, tlen, &sz);
+        }
+        int cx = (tlen > 0) ? ((rc.left + rc.right) / 2 + sz.cx / 2 + 1) : ((rc.left + rc.right) / 2);
         if (cx > rc.right - 4) cx = rc.right - 4;
         int cy1 = rc.top + 4;
         int cy2 = rc.bottom - 4;
-        HPEN caret_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+        HPEN caret_pen = CreatePen(PS_SOLID, 2, th->text_accent_blue);
         HPEN old_cp = (HPEN)SelectObject(hdc, caret_pen);
         MoveToEx(hdc, cx, cy1, NULL);
         LineTo(hdc, cx, cy2);
@@ -2739,7 +2861,11 @@ static void draw_zupather_combobox(HDC hdc, RECT rc, const char *text, bool is_d
 static void draw_zupather_dropdown_popup(HDC hdc, RECT combo_rc, const char **items, int item_count, int sel_idx, int mouse_x, int mouse_y, bool is_dark, RECT *out_item_rects) {
     int item_h = 22;
     int total_h = item_count * item_h + 2;
-    RECT pop_rc = { combo_rc.left, combo_rc.bottom + 1, combo_rc.right, combo_rc.bottom + 1 + total_h };
+    int pop_top = combo_rc.bottom + 1;
+    if (g_ui_state.window_h > 0 && pop_top + total_h > g_ui_state.window_h - 6 && combo_rc.top - 1 - total_h >= 40) {
+        pop_top = combo_rc.top - 1 - total_h;
+    }
+    RECT pop_rc = { combo_rc.left, pop_top, combo_rc.right, pop_top + total_h };
 
     COLORREF pop_bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
     COLORREF pop_border = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
@@ -2835,6 +2961,16 @@ void zc_ui_render(HDC hdc) {
     // 2. Declarative Layout via Nic Barker's Clay Engine (Entire Window)
     // =========================================================================
     Clay_SetLayoutDimensions((Clay_Dimensions){ (float)w, (float)h });
+    // Main Content Area (18px side padding, 14px vertical padding, 10px childGap)
+    bool is_wide_layout = (w >= 1040);
+    int avail_h = h - 40 - 28 - 38 - 28 - 20;
+    int cfg_h = (avail_h * 65) / 100;
+    if (cfg_h < 280) cfg_h = 280;
+    if (avail_h - 10 - cfg_h < 120) {
+        cfg_h = avail_h - 10 - 120;
+        if (cfg_h < 250) cfg_h = 250;
+    }
+
     Clay_BeginLayout();
     CLAY(CLAY_ID("ZCRoot"), {
         .layout = {
@@ -2899,11 +3035,22 @@ void zc_ui_render(HDC hdc) {
                 }) {}
             }
 
-        // Card 1: Configuration Card (PATCH CONFIGURATION - 372px)
+        // Responsive Cards Container (Stacked vertically <1040px, Side-by-Side >=1040px)
+        CLAY(CLAY_ID("ZCCardsWrap"), {
+            .layout = {
+                .layoutDirection = is_wide_layout ? CLAY_LEFT_TO_RIGHT : CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                .childGap = is_wide_layout ? 12 : 10
+            }
+        }) {
+        // Card 1: Configuration Card (PATCH CONFIGURATION)
         CLAY(CLAY_ID("ZCCardConfig"), {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(372) },
+                .sizing = {
+                    is_wide_layout ? CLAY_SIZING_PERCENT(0.56f) : CLAY_SIZING_GROW(),
+                    is_wide_layout ? CLAY_SIZING_GROW() : CLAY_SIZING_FIXED((float)cfg_h)
+                },
                 .padding = { 14, 14, 34, 10 },
                 .childGap = 6
             }
@@ -2961,16 +3108,16 @@ void zc_ui_render(HDC hdc) {
                     .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                 }
             }) {
-                CLAY(CLAY_ID("ZCLblComp"), { .layout = { .sizing = { CLAY_SIZING_FIXED(120), CLAY_SIZING_FIXED(22) } } }) {}
+                CLAY(CLAY_ID("ZCLblComp"), { .layout = { .sizing = { CLAY_SIZING_FIXED(118), CLAY_SIZING_FIXED(22) } } }) {}
                 CLAY(CLAY_ID("ZCLegendArea"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } } }) {}
                 CLAY(CLAY_ID("ZCBtnCompCheckAll"), { .layout = { .sizing = { CLAY_SIZING_FIXED(74), CLAY_SIZING_FIXED(20) } } }) {}
                 CLAY(CLAY_ID("ZCBtnCompDeselAll"), { .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(20) } } }) {}
             }
 
-            // Row 5: Checklist Box (s_rc_comp_box) (184px = 2px + 9*20px + 2px exact)
+            // Row 5: Checklist Box (s_rc_comp_box) - Grows dynamically with ZCCardConfig
             CLAY(CLAY_ID("ZCCompBox"), {
                 .layout = {
-                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(184) }
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() }
                 }
             }) {}
 
@@ -2994,6 +3141,7 @@ void zc_ui_render(HDC hdc) {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
             }) {}
         }
+        } // end ZCCardsWrap
 
         // Footer Action Row
         CLAY(CLAY_ID("ZCFooter"), {
@@ -3111,7 +3259,7 @@ void zc_ui_render(HDC hdc) {
         SelectObject(mem, g_ui_state.font_primary_regular);
         SetTextColor(mem, th->text_dim);
         const char *tb_hint_txt = g_ui_state.full_game_mode
-            ? "Full-Game: Standard 1200x675 experience with bundled custom levels (1-1 to 2-3)"
+            ? "Full-Game: Standard 1200x675 experience with bundled Compleluxe assets"
             : "Patch-Only: Freely customize resolutions, ball spheres, and select individual patch components";
         DrawTextA(mem, tb_hint_txt, -1, &rc_tb_hint, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
@@ -3232,20 +3380,13 @@ void zc_ui_render(HDC hdc) {
     SetTextColor(mem, th->text_secondary);
     DrawTextA(mem, "Ball Spheres:", -1, &rc_lbl_spheres, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    const char *sph_display_str = "Not Applicable (Lite Edition - 6 Vanilla Spheres)";
-    bool is_single_choice_sph = g_ui_state.is_lite;
-    if (is_locked_mode) {
-        if (!g_ui_state.is_lite) {
-            sph_display_str = "Zuma Compleluxe Standard Assets [Locked]";
-        }
-        is_single_choice_sph = true;
-    } else {
-        if (!g_ui_state.is_lite) {
-            sph_display_str = g_ui_state.official_spheres ?
-                "1. Official Handcrafted Extra Spheres (High Quality GIF) [Default]" :
-                "2. Legacy Algorithmic Color Transformation (Palette LUT GIF)";
-            is_single_choice_sph = false;
-        }
+    const char *sph_display_str = "Zuma Compleluxe Standard Assets [Locked]";
+    bool is_single_choice_sph = true;
+    if (!is_locked_mode) {
+        sph_display_str = g_ui_state.official_spheres ?
+            "1. Official Handcrafted Extra Spheres (High Quality GIF) [Default]" :
+            "2. Legacy Algorithmic Color Transformation (Palette LUT GIF)";
+        is_single_choice_sph = false;
     }
     bool is_hov_sph = pt_in_rc(&s_rc_combo_spheres, g_ui_state.mouse_x, g_ui_state.mouse_y) && !is_single_choice_sph;
     draw_zupather_combobox(mem, s_rc_combo_spheres, sph_display_str, is_dark, (!is_single_choice_sph && g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES), is_hov_sph, is_single_choice_sph);
@@ -3255,36 +3396,40 @@ void zc_ui_render(HDC hdc) {
     SetTextColor(mem, th->text_secondary);
     DrawTextA(mem, "Patch Components:", -1, &rc_lbl_comp, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    // Legend Badges
+    // Legend Badges (clipped cleanly so they never overlap Check All / Deselect All)
     int leg_x = rc_legend_area.left;
     int leg_y = rc_legend_area.top + (rc_legend_area.bottom - rc_legend_area.top) / 2 - 4;
+    int leg_clip_dc = SaveDC(mem);
+    IntersectClipRect(mem, rc_legend_area.left, rc_legend_area.top, rc_legend_area.right - 2, rc_legend_area.bottom);
     SelectObject(mem, g_ui_state.font_mono_regular);
 
     #define DRAW_LEGEND_ITEM(col, txt, is_dash) do { \
-        if (is_dash) { \
-            HPEN pen_d = CreatePen(PS_SOLID, 2, col); \
-            HPEN old_pd = (HPEN)SelectObject(mem, pen_d); \
-            MoveToEx(mem, leg_x, leg_y + 4, NULL); \
-            LineTo(mem, leg_x + 8, leg_y + 4); \
-            SelectObject(mem, old_pd); \
-            DeleteObject(pen_d); \
-        } else { \
-            HBRUSH br_l = CreateSolidBrush(col); \
-            HPEN pen_l = CreatePen(PS_SOLID, 1, col); \
-            HBRUSH ob_l = (HBRUSH)SelectObject(mem, br_l); \
-            HPEN op_l = (HPEN)SelectObject(mem, pen_l); \
-            RoundRect(mem, leg_x, leg_y, leg_x + 8, leg_y + 8, 2, 2); \
-            SelectObject(mem, ob_l); \
-            SelectObject(mem, op_l); \
-            DeleteObject(br_l); \
-            DeleteObject(pen_l); \
-        } \
-        RECT rc_lt = { leg_x + 11, rc_legend_area.top, leg_x + 120, rc_legend_area.bottom }; \
-        SetTextColor(mem, th->text_dim); \
-        DrawTextA(mem, txt, -1, &rc_lt, DT_LEFT | DT_VCENTER | DT_SINGLELINE); \
-        SIZE sz; \
+        SIZE sz = {0}; \
         GetTextExtentPoint32A(mem, txt, (int)strlen(txt), &sz); \
-        leg_x += sz.cx + 15; \
+        if (leg_x + 11 + sz.cx <= rc_legend_area.right + 12) { \
+            if (is_dash) { \
+                HPEN pen_d = CreatePen(PS_SOLID, 2, col); \
+                HPEN old_pd = (HPEN)SelectObject(mem, pen_d); \
+                MoveToEx(mem, leg_x, leg_y + 4, NULL); \
+                LineTo(mem, leg_x + 8, leg_y + 4); \
+                SelectObject(mem, old_pd); \
+                DeleteObject(pen_d); \
+            } else { \
+                HBRUSH br_l = CreateSolidBrush(col); \
+                HPEN pen_l = CreatePen(PS_SOLID, 1, col); \
+                HBRUSH ob_l = (HBRUSH)SelectObject(mem, br_l); \
+                HPEN op_l = (HPEN)SelectObject(mem, pen_l); \
+                RoundRect(mem, leg_x, leg_y, leg_x + 8, leg_y + 8, 2, 2); \
+                SelectObject(mem, ob_l); \
+                SelectObject(mem, op_l); \
+                DeleteObject(br_l); \
+                DeleteObject(pen_l); \
+            } \
+            RECT rc_lt = { leg_x + 11, rc_legend_area.top, rc_legend_area.right, rc_legend_area.bottom }; \
+            SetTextColor(mem, th->text_dim); \
+            DrawTextA(mem, txt, -1, &rc_lt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX); \
+            leg_x += sz.cx + 15; \
+        } \
     } while(0)
 
     DRAW_LEGEND_ITEM(zc_get_comp_color(ZC_COMP_TYPE_CORE, false, is_dark), "Core", false);
@@ -3295,6 +3440,7 @@ void zc_ui_render(HDC hdc) {
         DRAW_LEGEND_ITEM(zc_get_comp_color(ZC_COMP_TYPE_OPTIONAL, true, is_dark), "Omitted", true);
     }
     #undef DRAW_LEGEND_ITEM
+    RestoreDC(mem, leg_clip_dc);
 
     draw_zupather_button(mem, &s_rc_btn_comp_check_all, "Check All", false,
                          pt_in_rc(&s_rc_btn_comp_check_all, g_ui_state.mouse_x, g_ui_state.mouse_y) && g_ui_state.mouse_down,
@@ -3362,7 +3508,7 @@ void zc_ui_render(HDC hdc) {
             RECT rc_txt = { r_cat.left + 8, r_cat.top, s_rc_comp_cat_all[c].left - 4, r_cat.bottom };
             SelectObject(mem, g_ui_state.font_primary_bold);
             SetTextColor(mem, (is_locked_mode || is_cat3_omitted) ? th->text_dim : th->text_accent_blue);
-            DrawTextA(mem, cat_title, -1, &rc_txt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            DrawTextA(mem, cat_title, -1, &rc_txt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             bool cat_btn_locked = is_locked_mode || is_cat3_omitted;
             bool all_hov = pt_in_rc(&s_rc_comp_cat_all[c], g_ui_state.mouse_x, g_ui_state.mouse_y) && pt_in_rc(&s_rc_comp_box, g_ui_state.mouse_x, g_ui_state.mouse_y);
@@ -3451,7 +3597,7 @@ void zc_ui_render(HDC hdc) {
             SelectObject(mem, g_ui_state.font_primary_regular);
             COLORREF txt_col = (is_omitted || is_locked) ? th->text_dim : th->text_primary;
             SetTextColor(mem, txt_col);
-            DrawTextA(mem, g_comp_metas[i].name, -1, &rc_lbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            DrawTextA(mem, g_comp_metas[i].name, -1, &rc_lbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             // Badge / Target Dir on Right
             RECT rc_tag = { r_item.right - 140, r_item.top, r_item.right - 6, r_item.bottom };
@@ -3525,7 +3671,7 @@ void zc_ui_render(HDC hdc) {
 
     if (g_ui_state.full_game_mode) {
         dot_col = th->text_accent_blue;
-        tt_text = "Full-Game Mode Active: Standard Compleluxe configuration with bundled levels (1-1 to 2-3) is locked.";
+        tt_text = "Full-Game Mode Active: Standard Compleluxe configuration with bundled assets is locked.";
     } else if (g_ui_state.comp_hovered_idx >= 0 && g_ui_state.comp_hovered_idx < ZC_COMP_COUNT) {
         int idx = g_ui_state.comp_hovered_idx;
         bool is_omitted = zc_ui_is_comp_omitted(idx);
@@ -3553,7 +3699,7 @@ void zc_ui_render(HDC hdc) {
     RECT rc_tt_text = { dot_x + 12, s_rc_comp_tooltip.top, s_rc_comp_tooltip.right - 8, s_rc_comp_tooltip.bottom };
     SelectObject(mem, g_ui_state.font_primary_regular);
     SetTextColor(mem, (g_ui_state.full_game_mode ? th->text_accent_blue : (g_ui_state.comp_hovered_idx >= 0 ? th->text_primary : th->text_dim)));
-    DrawTextA(mem, tt_text, -1, &rc_tt_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextA(mem, tt_text, -1, &rc_tt_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     // =========================================================================
     // 6. Render Card 2: DIAGNOSTIC CONSOLE
@@ -3562,6 +3708,26 @@ void zc_ui_render(HDC hdc) {
                        s_rc_log_card.right - s_rc_log_card.left,
                        s_rc_log_card.bottom - s_rc_log_card.top,
                        "DIAGNOSTIC CONSOLE", th, is_dark);
+
+    // Diagnostic Console Header Action Buttons (Copy & Clear)
+    {
+        if (s_log_copy_feedback_active && (int32_t)(GetTickCount() - s_log_copy_feedback_until) >= 0) {
+            s_log_copy_feedback_active = false;
+        }
+        int btn_top = s_rc_log_card.top + 5;
+        int btn_bot = s_rc_log_card.top + 24;
+        int clear_w = 50;
+        int copy_w  = s_log_copy_feedback_active ? 60 : 50;
+        s_rc_btn_log_clear = (RECT){ s_rc_log_card.right - 12 - clear_w, btn_top, s_rc_log_card.right - 12, btn_bot };
+        s_rc_btn_log_copy  = (RECT){ s_rc_btn_log_clear.left - 6 - copy_w, btn_top, s_rc_btn_log_clear.left - 6, btn_bot };
+        bool log_empty = (g_ui_state.log_count <= 0);
+        bool hov_copy  = pt_in_rc(&s_rc_btn_log_copy, g_ui_state.mouse_x, g_ui_state.mouse_y) && !log_empty;
+        bool hov_clear = pt_in_rc(&s_rc_btn_log_clear, g_ui_state.mouse_x, g_ui_state.mouse_y) && !log_empty;
+        draw_zupather_button(mem, &s_rc_btn_log_copy, s_log_copy_feedback_active ? "Copied!" : "Copy", false,
+                             hov_copy && g_ui_state.mouse_down, hov_copy, log_empty, th, g_ui_state.font_primary_regular);
+        draw_zupather_button(mem, &s_rc_btn_log_clear, "Clear", false,
+                             hov_clear && g_ui_state.mouse_down, hov_clear, log_empty, th, g_ui_state.font_primary_regular);
+    }
 
     // Inset Terminal Box
     HBRUSH br_cbox = CreateSolidBrush(is_dark ? RGB(18, 20, 25) : RGB(244, 246, 250));
@@ -3757,7 +3923,7 @@ void zc_ui_render(HDC hdc) {
     RECT rc_status_text = { led_x + 13, rc_status_area.top, rc_status_area.right, rc_status_area.bottom };
     SelectObject(mem, g_ui_state.font_primary_regular);
     SetTextColor(mem, led_color);
-    DrawTextA(mem, line_str, -1, &rc_status_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextA(mem, line_str, -1, &rc_status_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     bool is_running = g_ui_state.is_game_running;
 
@@ -3824,7 +3990,7 @@ void zc_ui_render(HDC hdc) {
         else if (g_ui_state.res_preset == ZC_RES_PRESET_CUSTOM) sel_idx = 2;
 
         draw_zupather_dropdown_popup(mem, s_rc_combo_res, s_res_items, 3, sel_idx, g_ui_state.mouse_x, g_ui_state.mouse_y, is_dark, s_rc_menu_res_items);
-    } else if (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES && !g_ui_state.is_lite) {
+    } else if (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES) {
         static const char *s_sph_items[2] = {
             "1. Official Handcrafted Extra Spheres (High Quality GIF) [Default]",
             "2. Legacy Algorithmic Color Transformation (Palette LUT GIF)"
@@ -4122,7 +4288,7 @@ bool zc_clay_layout_about(
 ) {
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
-    if (width <= 0) width = 580;
+    if (width <= 0) width = 520;
 
     if (!s_clay_init_done) {
         init_embedded_fonts();
@@ -4697,6 +4863,7 @@ bool zc_clay_layout_presets(
     ZCClayPresetsLayout *out_layout
 ) {
     if (!out_layout) return false;
+    (void)is_lite;
     memset(out_layout, 0, sizeof(*out_layout));
     if (width <= 0) width = 628;
 
@@ -4837,15 +5004,11 @@ bool zc_clay_layout_presets(
                         .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) }, .childGap = 8 }
                     }) {
                         CLAY(CLAY_ID("PresetsLblSph"), { .layout = { .sizing = { CLAY_SIZING_FIXED(88), CLAY_SIZING_FIXED(24) } } }) {}
-                        if (is_lite) {
-                            CLAY(CLAY_ID("PresetsSphLite"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
-                        } else {
-                            CLAY(CLAY_ID("PresetsSphGroup"), {
-                                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) }, .childGap = 6 }
-                            }) {
-                                CLAY(CLAY_ID("PresetsSph0"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
-                                CLAY(CLAY_ID("PresetsSph1"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
-                            }
+                        CLAY(CLAY_ID("PresetsSphGroup"), {
+                            .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) }, .childGap = 6 }
+                        }) {
+                            CLAY(CLAY_ID("PresetsSph0"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+                            CLAY(CLAY_ID("PresetsSph1"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
                         }
                     }
                     /* Row 6: Components */
@@ -4919,12 +5082,8 @@ bool zc_clay_layout_presets(
     out_layout->rc_edit_h = zc_get_clay_rect(CLAY_ID("PresetsEditH"));
     out_layout->rc_lbl_unit = zc_get_clay_rect(CLAY_ID("PresetsLblUnit"));
     out_layout->rc_lbl_sph = zc_get_clay_rect(CLAY_ID("PresetsLblSph"));
-    if (is_lite) {
-        out_layout->rc_sph_lite = zc_get_clay_rect(CLAY_ID("PresetsSphLite"));
-    } else {
-        out_layout->rc_sph[0] = zc_get_clay_rect(CLAY_ID("PresetsSph0"));
-        out_layout->rc_sph[1] = zc_get_clay_rect(CLAY_ID("PresetsSph1"));
-    }
+    out_layout->rc_sph[0] = zc_get_clay_rect(CLAY_ID("PresetsSph0"));
+    out_layout->rc_sph[1] = zc_get_clay_rect(CLAY_ID("PresetsSph1"));
     out_layout->rc_lbl_comp = zc_get_clay_rect(CLAY_ID("PresetsLblComp"));
     out_layout->rc_val_comp = zc_get_clay_rect(CLAY_ID("PresetsValComp"));
     out_layout->rc_btn_sync_main = zc_get_clay_rect(CLAY_ID("PresetsBtnSync"));

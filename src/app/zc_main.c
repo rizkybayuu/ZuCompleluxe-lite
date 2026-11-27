@@ -28,16 +28,16 @@ static const char *g_app_title = "ZuCompleluxe";
 
 static int s_target_win_w = 0;
 static int s_target_win_h = 0;
+static int s_min_win_w = 0;
+static int s_min_win_h = 0;
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
-            if (s_target_win_w > 0 && s_target_win_h > 0) {
+            if (s_min_win_w > 0 && s_min_win_h > 0) {
                 LPMINMAXINFO mmi = (LPMINMAXINFO)lParam;
-                mmi->ptMinTrackSize.x = s_target_win_w;
-                mmi->ptMinTrackSize.y = s_target_win_h;
-                mmi->ptMaxTrackSize.x = s_target_win_w;
-                mmi->ptMaxTrackSize.y = s_target_win_h;
+                mmi->ptMinTrackSize.x = s_min_win_w;
+                mmi->ptMinTrackSize.y = s_min_win_h;
                 return 0;
             }
             break;
@@ -181,6 +181,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_UAHDRAWMENU: {
+            if (!zc_is_win10_dark_mode_supported()) break;
             UAHMENU *pUDMenu = (UAHMENU *)lParam;
             RECT rcWindow;
             GetWindowRect(hwnd, &rcWindow);
@@ -199,6 +200,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_UAHDRAWMENUITEM: {
+            if (!zc_is_win10_dark_mode_supported()) break;
             UAHDRAWMENUITEM *pUDMI = (UAHDRAWMENUITEM *)lParam;
             if (pUDMI) {
                 char text[128] = {0};
@@ -248,6 +250,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
 
         case WM_UAHMEASUREMENUITEM: {
+            if (!zc_is_win10_dark_mode_supported()) break;
             UAHMEASUREMENUITEM *pMmi = (UAHMEASUREMENUITEM *)lParam;
             LRESULT lr = DefWindowProcA(hwnd, msg, wParam, lParam);
             if (pMmi) {
@@ -260,7 +263,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_NCACTIVATE: {
             LRESULT lr = DefWindowProcA(hwnd, msg, wParam, lParam);
             const zc_theme_colors_t *th = zc_get_theme();
-            zc_draw_menu_nc_bottom_line(hwnd, th->bar_bg);
+            if (zc_is_win10_dark_mode_supported()) {
+                zc_draw_menu_nc_bottom_line(hwnd, th->bar_bg);
+            } else {
+                zc_draw_menu_bar_nc_fill(hwnd, th->bar_bg);
+            }
             return lr;
         }
 
@@ -295,14 +302,17 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
                 return 0;
             }
             zc_ui_poll_game_status();
+            zc_ui_tick_feedback();
             if (g_ui_state.editing_custom_w || g_ui_state.editing_custom_h) {
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
 
         case WM_SIZE: {
+            if (wParam == SIZE_MINIMIZED) return 0;
             int w = LOWORD(lParam);
             int h = HIWORD(lParam);
+            if (w <= 0 || h <= 0) return 0;
             zc_ui_set_dimensions(w, h);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
@@ -410,6 +420,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_DESTROY:
             KillTimer(hwnd, 1);
             zc_uninstall_menu_cbt_hook();
+            zc_cleanup_menu_resources();
             save_zc_config(g_is_lite_edition);
             zc_ui_cleanup();
             PostQuitMessage(0);
@@ -429,6 +440,8 @@ static void parse_cli_args(
     bool *out_spheres_official,
     bool *out_restore,
     char *out_screenshot,
+    int *out_screenshot_w,
+    int *out_screenshot_h,
     bool *out_screenshot_light,
     bool *out_open_res_menu,
     bool *out_open_spheres_menu,
@@ -449,6 +462,8 @@ static void parse_cli_args(
     *out_w = 640;
     *out_h = 480;
     *out_spheres_official = true;
+    *out_screenshot_w = 780;
+    *out_screenshot_h = 730;
     *out_screenshot_light = false;
     *out_open_res_menu = false;
     *out_open_spheres_menu = false;
@@ -490,6 +505,10 @@ static void parse_cli_args(
         } else if (_stricmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             *out_non_interactive = true;
             strncpy(out_screenshot, argv[++i], MAX_PATH - 1);
+        } else if (_stricmp(argv[i], "--screenshot-width") == 0 && i + 1 < argc) {
+            *out_screenshot_w = atoi(argv[++i]);
+        } else if (_stricmp(argv[i], "--screenshot-height") == 0 && i + 1 < argc) {
+            *out_screenshot_h = atoi(argv[++i]);
         } else if (_stricmp(argv[i], "--theme-light") == 0) {
             *out_screenshot_light = true;
         } else if (_stricmp(argv[i], "--open-res-menu") == 0) {
@@ -693,6 +712,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     int custom_h = 480;
     bool official_spheres = true;
     char screenshot_path[MAX_PATH] = {0};
+    int screenshot_w = 780;
+    int screenshot_h = 730;
     bool screenshot_light = false;
     bool open_res_menu = false;
     bool open_spheres_menu = false;
@@ -708,7 +729,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     bool kill_game_only = false;
     bool kill_first = false;
 
-    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name, &parent_pid, &parent_hwnd_val, &kill_game_only, &kill_first);
+    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_w, &screenshot_h, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name, &parent_pid, &parent_hwnd_val, &kill_game_only, &kill_first);
 
     if (screenshot_path[0]) {
         zc_ui_init(NULL, g_is_lite_edition);
@@ -760,7 +781,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         } else if (scroll_y >= 0) {
             g_ui_state.comp_scroll_y = scroll_y;
         }
-        zc_ui_set_dimensions(780, 730);
+        if (screenshot_w < 640) screenshot_w = 640;
+        if (screenshot_h < 560) screenshot_h = 560;
+        zc_ui_set_dimensions(screenshot_w, screenshot_h);
         zc_ui_render(NULL);
         bool ok = zc_ui_save_screenshot(screenshot_path);
         zc_ui_cleanup();
@@ -910,6 +933,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (!RegisterClassExA(&wc)) {
         return 1;
     }
+
+    RECT rc_min = { 0, 0, 640, 560 };
+    AdjustWindowRect(&rc_min, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, TRUE);
+    s_min_win_w = rc_min.right - rc_min.left;
+    s_min_win_h = rc_min.bottom - rc_min.top;
 
     RECT rc_win = { 0, 0, 780, 732 };
     AdjustWindowRect(&rc_win, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, TRUE);

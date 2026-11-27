@@ -9,7 +9,7 @@
  *   menu sunburst rotation, and scaled+rotated frog zoom across ancient and modern GPUs.
  * - Adds "Animated WebP" (zumawebpplayer.dll) and "Colorblind Mode" (zumacolorblind.dll)
  *   checkboxes directly below "3-D Visual Acceleration" in OptionsDialog, persists
- *   values in properties/zucomplexconf.inf ([ExtraOptions]), and dynamically locks and
+ *   values in properties/zucomplexconf.ini ([ExtraOptions]), and dynamically locks and
  *   grayscale-transforms any checkbox whose backing module is disabled or omitted.
  */
 #ifndef ZUMAEXTRAOPTION_H

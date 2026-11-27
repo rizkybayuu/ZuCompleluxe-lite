@@ -3,11 +3,54 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "zuma_conf_path.h"
+#include "zuma_portable_reg.h"
+#include "../compat/common/zc_brand_icons.h"
+
+static void zdc_log_f(const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    buf[sizeof(buf) - 1] = '\0';
+    va_end(ap);
+    OutputDebugStringA(buf);
+
+    char logpath[MAX_PATH] = {0};
+    DWORD n = GetModuleFileNameA(NULL, logpath, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        char *slash = strrchr(logpath, '\\');
+        if (slash) *(slash + 1) = '\0';
+        else logpath[0] = '\0';
+    } else {
+        logpath[0] = '\0';
+    }
+    if (strlen(logpath) + sizeof("zumatest.log") <= MAX_PATH) {
+        strcat(logpath, "zumatest.log");
+    } else {
+        snprintf(logpath, sizeof(logpath), "zumatest.log");
+    }
+
+    if (GetFileAttributesA(logpath) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA("zumatest.log") == INVALID_FILE_ATTRIBUTES) return;
+
+    FILE *f = fopen(logpath, "a");
+    if (!f) f = fopen("zumatest.log", "a");
+    if (f) {
+        if (buf[0] == '[')
+            fprintf(f, "[%8lu]%s\n", (unsigned long)GetTickCount(), buf);
+        else
+            fprintf(f, "[%8lu][ZDC] %s\n", (unsigned long)GetTickCount(), buf);
+        fflush(f);
+        fclose(f);
+    }
+}
 
 #define CLAY_IMPLEMENTATION
 #if defined(__GNUC__)
@@ -20,7 +63,7 @@
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.7.4"
+#define ZUCOMPLELUXE_VERSION "v0.8"
 #endif
 
 #ifndef TARGET_W
@@ -58,21 +101,22 @@ static ModuleDep g_modules[] = {
     { "zumawebpplayer.dll",  "zumawebpplayer.dll",  "Universal Animated WebP Engine",        false, false, true,  true,  {0}, {0}, false },
     { "zumaoverlay.dll",     "zumaoverlay.dll",     "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true,  {0}, {0}, false },
     { "zumatransition.dll",  "zumatransition.dll",  "Hybrid WebP Screen Transition Engine",  false, false, true,  true,  {0}, {0}, false },
-    { "zumaextrapath.dll",   "zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",        false, false, true,  true,  {0}, {0}, false },
-    { "zumaextracolor.dll",  "zumaextracolor.dll",  "12-Ball Color Pipeline Engine",         false, false, true,  true,  {0}, {0}, false },
+    { "zumaextrapath.dll",   "zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",        false, false, false, true,  {0}, {0}, false },
+    { "zumaextracolor.dll",  "zumaextracolor.dll",  "12-Ball Color Pipeline Engine",         false, false, false, true,  {0}, {0}, false },
     { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
     { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
     { "zumapathattr.dll",    "zumapathattr.dll",    "Curve Engine & Teleport Driver",        false, false, false, true,  {0}, {0}, false },
     { "zumaextraoption.dll", "zumaextraoption.dll", "Adaptive 3-D Visual & Extended Options",false, false, false, true,  {0}, {0}, false },
     { "zumacolorblind.dll",  "zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (15..16) */
+    { "zumaerrorreport.dll", "zumaerrorreport.dll", "Modern Clay Error & Crash Reporter",      false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (16..17) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  15
-#define RES_MODULE_START       15
+#define GAMEPLAY_MODULE_COUNT  16
+#define RES_MODULE_START       16
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -99,11 +143,21 @@ static HWND g_hBtnRun = NULL;
 static HWND g_hBtnQuit = NULL;
 static bool g_btnRunHover = false;
 static bool g_btnQuitHover = false;
-static RECT g_rcLink = { 0, 0, 0, 0 };
-static bool g_linkHover = false;
+static RECT g_rcDevGithub = { 0, 0, 0, 0 };
+static RECT g_rcDevGitlab = { 0, 0, 0, 0 };
+static bool g_devGithubHover = false;
+static bool g_devGitlabHover = false;
 static HCURSOR g_hCurArrow = NULL;
 static HCURSOR g_hCurHand = NULL;
 static HBRUSH g_hBrDlgBg = NULL;
+static int  g_scrollY = 0;
+static int  g_maxScrollY = 0;
+static RECT g_rcBodyView = { 0, 0, 0, 0 };
+static RECT g_rcVSBTrack = { 0, 0, 0, 0 };
+static RECT g_rcVSBThumb = { 0, 0, 0, 0 };
+static bool g_dragVSB = false;
+static int  g_dragStartY = 0;
+static int  g_dragStartScroll = 0;
 
 enum {
     ZDC_FONT_NORMAL = 0,
@@ -362,7 +416,7 @@ static void LoadZumaMetadata(void) {
     }
 }
 
-/* Shared 3-way configuration path: <ZumaDir>\properties\zucomplexconf.inf */
+/* Shared 3-way configuration path: <ZumaDir>\properties\zucomplexconf.ini */
 static void GetZumaConfInfPath(char *out_path, size_t cap, bool ensure_dir) {
     if (!out_path || cap < 8) return;
     if (ensure_dir) {
@@ -389,8 +443,9 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
       9, /* 12: zumapathattr.dll   */
     135, /* 13: zumaextraoption.dll*/
     136, /* 14: zumacolorblind.dll */
-      7, /* 15: zumadisplay.dll    */
-      8  /* 16: zumareshandler.dll */
+    140, /* 15: zumaerrorreport.dll*/
+      7, /* 16: zumadisplay.dll    */
+      8  /* 17: zumareshandler.dll */
 };
 
 static void LoadCheckerConfigFromInf(void) {
@@ -428,7 +483,7 @@ static void SyncCompMaskSectionKey(const char *inf_path, const char *section) {
     GetPrivateProfileStringA(section, "CompMask", "", comp_mask, sizeof(comp_mask), inf_path);
     size_t len = strlen(comp_mask);
     if (len < 124) return;
-    while (len < 140 && len < sizeof(comp_mask) - 1) {
+    while (len < 141 && len < sizeof(comp_mask) - 1) {
         comp_mask[len++] = '1';
     }
     comp_mask[len] = '\0';
@@ -822,17 +877,26 @@ static void ZDC_DeclareKVRow(const char *label, const char *value, bool isLink, 
             }));
         }
         if (isLink) {
-            CLAY(CLAY_ID("ZDC_DeveloperLink"), {
+            CLAY_AUTO_ID({
                 .layout = {
-                    .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0) }
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                    .childGap = 6,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                 }
             }) {
                 CLAY_TEXT(ZDC_ClayStr(value), CLAY_TEXT_CONFIG({
-                    .fontId = ZDC_FONT_LINK,
+                    .fontId = ZDC_FONT_NORMAL,
                     .fontSize = 15,
-                    .textColor = ZDC_ClayColor(colLink, 255),
+                    .textColor = ZDC_ClayColor(colVal, 255),
                     .wrapMode = CLAY_TEXT_WRAP_NONE
                 }));
+                CLAY(CLAY_ID("ZDC_DevGithubBtn"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("ZDC_DevGitlabBtn"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(20) } }
+                }) {}
             }
         } else {
             CLAY_AUTO_ID({
@@ -1041,8 +1105,7 @@ static void ZDC_DeclareModuleRow(
     }
 }
 
-static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
-    (void)clientH;
+static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH, bool probeMode) {
     ZDC_InitClay();
     ZDC_EnsureFonts();
 
@@ -1066,23 +1129,50 @@ static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
     COLORREF colBadgeBg     = g_isDarkMode ? RGB(12, 45, 72)   : RGB(224, 242, 254);
     COLORREF colBadgeBorder = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
     COLORREF colBadgeText   = g_isDarkMode ? RGB(56, 189, 248) : RGB(2, 132, 199);
-    COLORREF colLink = g_isDarkMode
-        ? (g_linkHover ? RGB(121, 192, 255) : RGB(88, 166, 255))
-        : (g_linkHover ? RGB(5, 80, 174)    : RGB(9, 105, 218));
+    COLORREF colLink = colTextPri;
 
     bool isCustomAssets = (g_res.has_zres && (g_res.w != 640 || g_res.h != 480));
+    bool stackInfoCols = (clientW < 580);
+    Clay_SizingAxis rootH = probeMode ? CLAY_SIZING_FIT(0) : CLAY_SIZING_FIXED((float)clientH);
+    Clay_SizingAxis bodyH = probeMode ? CLAY_SIZING_FIT(0) : CLAY_SIZING_GROW(0);
 
-    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)clientW, (float)(clientH > 800 ? clientH : 800) });
+    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)clientW, (float)(probeMode ? 1200 : clientH) });
     Clay_BeginLayout();
 
     CLAY(CLAY_ID("ZDC_Root"), {
         .layout = {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .sizing = { CLAY_SIZING_FIXED((float)clientW), CLAY_SIZING_FIT(0) },
-            .padding = { .left = 16, .right = 16, .top = 12, .bottom = 14 },
-            .childGap = 12
+            .sizing = { CLAY_SIZING_FIXED((float)clientW), rootH },
+            .padding = { .left = 16, .right = 16, .top = 8, .bottom = 12 },
+            .childGap = 8
         }
     }) {
+        /* Scrollable middle viewport + optional vertical scrollbar gutter */
+        CLAY(CLAY_ID("ZDC_BodyRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(0), bodyH },
+                .childGap = 6
+            }
+        }) {
+            CLAY(CLAY_ID("ZDC_BodyViewport"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(0), bodyH }
+                },
+                .clip = {
+                    .vertical = !probeMode,
+                    .childOffset = { 0.0f, probeMode ? 0.0f : -(float)g_scrollY }
+                }
+            }) {
+                CLAY(CLAY_ID("ZDC_BodyContent"), {
+                    .layout = {
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                        .padding = { .top = 8, .bottom = 4 },
+                        .childGap = 12
+                    }
+                }) {
         /* --- 1. Game & Patch Information GroupBox Container --- */
         CLAY(CLAY_ID("ZDC_GroupInfo"), {
             .layout = {
@@ -1093,16 +1183,16 @@ static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
         }) {
             CLAY_AUTO_ID({
                 .layout = {
-                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .layoutDirection = stackInfoCols ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT,
                     .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
-                    .childGap = 20
+                    .childGap = stackInfoCols ? 5 : 20
                 }
             }) {
                 /* Left column */
                 CLAY_AUTO_ID({
                     .layout = {
                         .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                        .sizing = { CLAY_SIZING_PERCENT(0.55f), CLAY_SIZING_FIT(0) },
+                        .sizing = { stackInfoCols ? CLAY_SIZING_GROW(0) : CLAY_SIZING_PERCENT(0.55f), CLAY_SIZING_FIT(0) },
                         .childGap = 5
                     }
                 }) {
@@ -1300,6 +1390,14 @@ static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
                 }
             }
         }
+                } /* end ZDC_BodyContent */
+            } /* end ZDC_BodyViewport */
+            if (!probeMode && g_maxScrollY > 0) {
+                CLAY(CLAY_ID("ZDC_VSBGutter"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(10), CLAY_SIZING_GROW(0) } }
+                }) {}
+            }
+        } /* end ZDC_BodyRow */
 
         /* --- 4. Footer Row: Wrapped Tip + Quit/Run Button Slots --- */
         CLAY(CLAY_ID("ZDC_Footer"), {
@@ -1319,7 +1417,7 @@ static Clay_RenderCommandArray ZDC_BuildClayLayout(int clientW, int clientH) {
                 }
             }) {
 #ifdef ZUCOMPLELUXE_LITE
-                CLAY_TEXT(CLAY_STRING("Lite: WebP, Overlay, Multi-Path & 12-Colors omitted. F11 for fullscreen."), CLAY_TEXT_CONFIG({
+                CLAY_TEXT(CLAY_STRING("Lite: WebP, Overlay & Transition modules omitted. F11 for fullscreen."), CLAY_TEXT_CONFIG({
                     .fontId = ZDC_FONT_NOTE, .fontSize = 13,
                     .textColor = ZDC_ClayColor(colTextSec, 255), .wrapMode = CLAY_TEXT_WRAP_WORDS
                 }));
@@ -1516,6 +1614,20 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         break;
     }
 
+    case WM_GETMINMAXINFO: {
+        MINMAXINFO *mmi = (MINMAXINFO *)lParam;
+        mmi->ptMinTrackSize.x = 540;
+        mmi->ptMinTrackSize.y = 420;
+        return 0;
+    }
+
+    case WM_ERASEBKGND:
+        return 1;
+
+    case WM_SIZE:
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdcWindow = BeginPaint(hwnd, &ps);
@@ -1524,6 +1636,10 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         GetClientRect(hwnd, &clientRc);
         int w = clientRc.right - clientRc.left;
         int h = clientRc.bottom - clientRc.top;
+        if (w <= 0 || h <= 0) {
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
 
         HDC hdc = CreateCompatibleDC(hdcWindow);
         HBITMAP hbm = CreateCompatibleBitmap(hdcWindow, w, h);
@@ -1537,10 +1653,27 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         FillRect(hdc, &clientRc, hBrBg);
         DeleteObject(hBrBg);
 
-        Clay_RenderCommandArray cmds = ZDC_BuildClayLayout(w, h);
+        Clay_RenderCommandArray cmds = ZDC_BuildClayLayout(w, h, false);
+        RECT rcVP = ZDC_GetClayRect(CLAY_ID("ZDC_BodyViewport"), 16, 8, w - 32, h - 60);
+        RECT rcBC = ZDC_GetClayRect(CLAY_ID("ZDC_BodyContent"), rcVP.left, rcVP.top, rcVP.right - rcVP.left, rcVP.bottom - rcVP.top);
+        int viewH = rcVP.bottom - rcVP.top;
+        int contentH = rcBC.bottom - rcBC.top;
+        int newMax = (contentH > viewH && viewH > 0) ? (contentH - viewH) : 0;
+        if (newMax != g_maxScrollY || g_scrollY > newMax || g_scrollY < 0) {
+            g_maxScrollY = newMax;
+            if (g_scrollY > g_maxScrollY) g_scrollY = g_maxScrollY;
+            if (g_scrollY < 0) g_scrollY = 0;
+            cmds = ZDC_BuildClayLayout(w, h, false);
+            rcVP = ZDC_GetClayRect(CLAY_ID("ZDC_BodyViewport"), 16, 8, w - 32, h - 60);
+        }
+        g_rcBodyView = rcVP;
+        g_rcVSBTrack = (g_maxScrollY > 0)
+            ? ZDC_GetClayRect(CLAY_ID("ZDC_VSBGutter"), w - 26, rcVP.top, 10, viewH)
+            : (RECT){ 0, 0, 0, 0 };
 
         /* Sync dynamic interactive hit rects from Clay */
-        g_rcLink = ZDC_GetClayRect(CLAY_ID("ZDC_DeveloperLink"), 432, 48, 80, 16);
+        g_rcDevGithub = ZDC_GetClayRect(CLAY_ID("ZDC_DevGithubBtn"), 500, 46, 20, 20);
+        g_rcDevGitlab = ZDC_GetClayRect(CLAY_ID("ZDC_DevGitlabBtn"), 526, 46, 20, 20);
         for (int i = 0; i < MODULE_COUNT; i++) {
             g_modules[i].rc_row = ZDC_GetClayRect(CLAY_IDI("ZDC_ModRow", i), 28, 160 + i * 20, 592, 20);
             g_modules[i].rc_checkbox = ZDC_GetClayRect(CLAY_IDI("ZDC_ModChk", i), 32, 160 + i * 20, 52, 18);
@@ -1555,6 +1688,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&curQ, 2);
             if (!EqualRect(&curQ, &rcQuit)) {
                 MoveWindow(g_hBtnQuit, rcQuit.left, rcQuit.top, rcQuit.right - rcQuit.left, rcQuit.bottom - rcQuit.top, FALSE);
+                InvalidateRect(g_hBtnQuit, NULL, FALSE);
             }
         }
         if (g_hBtnRun) {
@@ -1563,14 +1697,17 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&curR, 2);
             if (!EqualRect(&curR, &rcRun)) {
                 MoveWindow(g_hBtnRun, rcRun.left, rcRun.top, rcRun.right - rcRun.left, rcRun.bottom - rcRun.top, FALSE);
+                InvalidateRect(g_hBtnRun, NULL, FALSE);
             }
         }
 
-        /* Draw classic groupboxes around Clay containers */
+        /* Draw classic groupboxes clipped inside scroll viewport */
         RECT rcGroup1 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupInfo"),    16, 12,  w - 32, 102);
         RECT rcGroup2 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupModules"), 16, 126, w - 32, 300);
         RECT rcGroup3 = ZDC_GetClayRect(CLAY_ID("ZDC_GroupRes"),     16, 438, w - 32, 130);
 
+        int dcClip = SaveDC(hdc);
+        IntersectClipRect(hdc, g_rcBodyView.left, g_rcBodyView.top, g_rcBodyView.right, g_rcBodyView.bottom);
         DrawClassicGroupBox(hdc, &rcGroup1, " Game & Patch Information ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
 #ifdef ZUCOMPLELUXE_LITE
         DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) [Lite Edition] ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
@@ -1579,9 +1716,60 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         DrawClassicGroupBox(hdc, &rcGroup2, " Sidecar Module Dependencies (modules\\) ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
         DrawClassicGroupBox(hdc, &rcGroup3, " Display & Custom Resolution System (.zres) ", colBorder, colBg, colTextPri, g_zdcFonts[ZDC_FONT_SEMIBOLD]);
 #endif
+        RestoreDC(hdc, dcClip);
 
         /* Draw Clay layout (separators, hover tints, badges, texts) */
         ZDC_RenderClayCommandsGdi(hdc, cmds);
+
+        dcClip = SaveDC(hdc);
+        IntersectClipRect(hdc, g_rcBodyView.left, g_rcBodyView.top, g_rcBodyView.right, g_rcBodyView.bottom);
+
+        /* Draw crisp SSAA GitHub & GitLab clickable vector icons next to Developer: Rizky Bayuu */
+        for (int b = 0; b < 2; ++b) {
+            const RECT *brc = (b == 0) ? &g_rcDevGithub : &g_rcDevGitlab;
+            bool bhover = (b == 0) ? g_devGithubHover : g_devGitlabHover;
+            int bw = brc->right - brc->left;
+            int bh = brc->bottom - brc->top;
+            if (bw <= 0 || bh <= 0) continue;
+
+            COLORREF pill_col = bhover
+                ? (g_isDarkMode ? RGB(54, 60, 74) : RGB(214, 224, 238))
+                : colBg;
+            if (bhover) {
+                HBRUSH hbr = CreateSolidBrush(pill_col);
+                HPEN hp = CreatePen(PS_SOLID, 1, g_isDarkMode ? RGB(92, 110, 140) : RGB(150, 175, 205));
+                HBRUSH obr = (HBRUSH)SelectObject(hdc, hbr);
+                HPEN op = (HPEN)SelectObject(hdc, hp);
+                RoundRect(hdc, brc->left, brc->top, brc->right, brc->bottom, 5, 5);
+                SelectObject(hdc, obr);
+                SelectObject(hdc, op);
+                DeleteObject(hbr);
+                DeleteObject(hp);
+            }
+
+            enum { ICON_SZ = 16 };
+            uint8_t rgba[ICON_SZ * ICON_SZ * 4];
+            uint32_t bgra[ICON_SZ * ICON_SZ];
+            if (b == 0) {
+                if (g_isDarkMode) zc_brand_render_github_rgba(rgba, ICON_SZ, 240, 244, 250);
+                else              zc_brand_render_github_rgba(rgba, ICON_SZ, 36, 41, 47);
+            } else {
+                zc_brand_render_gitlab_rgba(rgba, ICON_SZ);
+            }
+            zc_brand_blend_over_bgra(bgra, rgba, ICON_SZ, ICON_SZ, (uint32_t)pill_col);
+
+            BITMAPINFO bmi;
+            memset(&bmi, 0, sizeof(bmi));
+            bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            bmi.bmiHeader.biWidth = ICON_SZ;
+            bmi.bmiHeader.biHeight = -ICON_SZ;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            int ix = brc->left + (bw - ICON_SZ) / 2;
+            int iy = brc->top  + (bh - ICON_SZ) / 2;
+            SetDIBitsToDevice(hdc, ix, iy, ICON_SZ, ICON_SZ, 0, 0, 0, ICON_SZ, bgra, &bmi, DIB_RGB_COLORS);
+        }
 
         /* Draw custom vector checkboxes over Clay checkbox slots */
         for (int i = 0; i < MODULE_COUNT; i++) {
@@ -1600,6 +1788,39 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
                                g_isDarkMode,
                                colBg);
         }
+        RestoreDC(hdc, dcClip);
+
+        /* Slim 6px vertical scrollbar when window is resized smaller than content */
+        if (g_maxScrollY > 0 && (g_rcVSBTrack.bottom - g_rcVSBTrack.top) > 16) {
+            int tx = g_rcVSBTrack.left + 2;
+            int tw = 6;
+            int ty = g_rcVSBTrack.top;
+            int th = g_rcVSBTrack.bottom - g_rcVSBTrack.top;
+            int totalH = viewH + g_maxScrollY;
+            int thumbH = (totalH > 0) ? (th * viewH) / totalH : th;
+            if (thumbH < 24) thumbH = 24;
+            if (thumbH > th) thumbH = th;
+            int thumbY = ty + (int)((float)g_scrollY / (float)g_maxScrollY * (float)(th - thumbH));
+            g_rcVSBThumb = (RECT){ tx - 2, thumbY, tx + tw + 2, thumbY + thumbH };
+
+            COLORREF trackCol = g_isDarkMode ? RGB(26, 28, 34) : RGB(222, 224, 230);
+            COLORREF thumbCol = g_dragVSB
+                ? (g_isDarkMode ? RGB(130, 145, 170) : RGB(120, 128, 142))
+                : (g_isDarkMode ? RGB(85, 92, 108) : RGB(165, 170, 182));
+            HBRUSH hTrack = CreateSolidBrush(trackCol);
+            HBRUSH hThumb = CreateSolidBrush(thumbCol);
+            HPEN oldP = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
+            HBRUSH oldB = (HBRUSH)SelectObject(hdc, hTrack);
+            RoundRect(hdc, tx, ty, tx + tw + 1, ty + th + 1, 4, 4);
+            SelectObject(hdc, hThumb);
+            RoundRect(hdc, tx, thumbY, tx + tw + 1, thumbY + thumbH + 1, 4, 4);
+            SelectObject(hdc, oldB);
+            SelectObject(hdc, oldP);
+            DeleteObject(hTrack);
+            DeleteObject(hThumb);
+        } else {
+            g_rcVSBThumb = (RECT){ 0, 0, 0, 0 };
+        }
 
         BitBlt(hdcWindow, 0, 0, w, h, hdc, 0, 0, SRCCOPY);
 
@@ -1611,17 +1832,66 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         return 0;
     }
 
+    case WM_MOUSEWHEEL: {
+        if (g_maxScrollY > 0) {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            g_scrollY -= (delta * 40) / WHEEL_DELTA;
+            if (g_scrollY < 0) g_scrollY = 0;
+            if (g_scrollY > g_maxScrollY) g_scrollY = g_maxScrollY;
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+        return 0;
+    }
+
+    case WM_LBUTTONDOWN: {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        if (g_maxScrollY > 0 && PtInRect(&g_rcVSBThumb, pt)) {
+            g_dragVSB = true;
+            g_dragStartY = pt.y;
+            g_dragStartScroll = g_scrollY;
+            SetCapture(hwnd);
+            return 0;
+        } else if (g_maxScrollY > 0 && PtInRect(&g_rcVSBTrack, pt)) {
+            int th = g_rcVSBTrack.bottom - g_rcVSBTrack.top;
+            int thumbH = g_rcVSBThumb.bottom - g_rcVSBThumb.top;
+            int span = th - thumbH;
+            if (span > 0) {
+                int targetThumb = pt.y - g_rcVSBTrack.top - thumbH / 2;
+                if (targetThumb < 0) targetThumb = 0;
+                if (targetThumb > span) targetThumb = span;
+                g_scrollY = (targetThumb * g_maxScrollY) / span;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+        break;
+    }
+
     case WM_MOUSEMOVE: {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        if (g_dragVSB && g_maxScrollY > 0) {
+            int th = g_rcVSBTrack.bottom - g_rcVSBTrack.top;
+            int thumbH = g_rcVSBThumb.bottom - g_rcVSBThumb.top;
+            int span = th - thumbH;
+            if (span > 0) {
+                g_scrollY = g_dragStartScroll + ((pt.y - g_dragStartY) * g_maxScrollY) / span;
+                if (g_scrollY < 0) g_scrollY = 0;
+                if (g_scrollY > g_maxScrollY) g_scrollY = g_maxScrollY;
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
         RECT rcRun, rcQuit;
         GetWindowRect(g_hBtnRun, &rcRun);
         GetWindowRect(g_hBtnQuit, &rcQuit);
         MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&rcRun, 2);
         MapWindowPoints(HWND_DESKTOP, hwnd, (LPPOINT)&rcQuit, 2);
 
+        bool inVP = PtInRect(&g_rcBodyView, pt);
         bool newRunHover = PtInRect(&rcRun, pt);
         bool newQuitHover = PtInRect(&rcQuit, pt);
-        bool newLinkHover = PtInRect(&g_rcLink, pt);
+        bool newGhHover = inVP && PtInRect(&g_rcDevGithub, pt);
+        bool newGlHover = inVP && PtInRect(&g_rcDevGitlab, pt);
 
         if (newRunHover != g_btnRunHover || newQuitHover != g_btnQuitHover) {
             g_btnRunHover = newRunHover;
@@ -1630,12 +1900,16 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             InvalidateRect(g_hBtnQuit, NULL, TRUE);
         }
 
-        if (newLinkHover != g_linkHover) {
-            g_linkHover = newLinkHover;
-            InvalidateRect(hwnd, &g_rcLink, TRUE);
+        if (newGhHover != g_devGithubHover) {
+            g_devGithubHover = newGhHover;
+            InvalidateRect(hwnd, &g_rcDevGithub, FALSE);
+        }
+        if (newGlHover != g_devGitlabHover) {
+            g_devGitlabHover = newGlHover;
+            InvalidateRect(hwnd, &g_rcDevGitlab, FALSE);
         }
 
-        bool overClickable = newLinkHover;
+        bool overClickable = newGhHover || newGlHover;
         for (int i = 0; i < MODULE_COUNT; i++) {
 #ifdef ZUCOMPLELUXE_LITE
             bool isExcluded = g_modules[i].is_lite_excluded;
@@ -1643,7 +1917,7 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             bool isExcluded = false;
 #endif
             bool canToggle = !g_modules[i].is_mandatory && g_modules[i].exists && !isExcluded;
-            bool isOverRow = PtInRect(&g_modules[i].rc_row, pt);
+            bool isOverRow = inVP && PtInRect(&g_modules[i].rc_row, pt);
             if (canToggle) {
                 if (isOverRow != g_modules[i].hover) {
                     g_modules[i].hover = isOverRow;
@@ -1671,9 +1945,13 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             InvalidateRect(g_hBtnRun, NULL, TRUE);
             InvalidateRect(g_hBtnQuit, NULL, TRUE);
         }
-        if (g_linkHover) {
-            g_linkHover = false;
-            InvalidateRect(hwnd, &g_rcLink, TRUE);
+        if (g_devGithubHover) {
+            g_devGithubHover = false;
+            InvalidateRect(hwnd, &g_rcDevGithub, FALSE);
+        }
+        if (g_devGitlabHover) {
+            g_devGitlabHover = false;
+            InvalidateRect(hwnd, &g_rcDevGitlab, FALSE);
         }
         for (int i = 0; i < MODULE_COUNT; i++) {
             if (g_modules[i].hover) {
@@ -1690,8 +1968,9 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
             POINT pt;
             GetCursorPos(&pt);
             ScreenToClient(hwnd, &pt);
-            bool overClickable = PtInRect(&g_rcLink, pt);
-            if (!overClickable) {
+            bool inVP = PtInRect(&g_rcBodyView, pt);
+            bool overClickable = inVP && (PtInRect(&g_rcDevGithub, pt) || PtInRect(&g_rcDevGitlab, pt));
+            if (!overClickable && inVP) {
                 for (int i = 0; i < MODULE_COUNT; i++) {
 #ifdef ZUCOMPLELUXE_LITE
                     bool isExcluded = g_modules[i].is_lite_excluded;
@@ -1712,24 +1991,37 @@ static LRESULT CALLBACK CheckerWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
     }
 
     case WM_LBUTTONUP: {
+        if (g_dragVSB) {
+            g_dragVSB = false;
+            if (GetCapture() == hwnd) ReleaseCapture();
+            InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-        if (PtInRect(&g_rcLink, pt)) {
+        bool inVP = PtInRect(&g_rcBodyView, pt);
+        if (inVP && PtInRect(&g_rcDevGithub, pt)) {
             ShellExecuteA(hwnd, "open", "https://github.com/rizkybayuu", NULL, NULL, SW_SHOWNORMAL);
+            return 0;
+        }
+        if (inVP && PtInRect(&g_rcDevGitlab, pt)) {
+            ShellExecuteA(hwnd, "open", "https://gitlab.com/rizkybayuu", NULL, NULL, SW_SHOWNORMAL);
             return 0;
         }
 
         /* Check module row click / checkbox toggle */
-        for (int i = 0; i < MODULE_COUNT; i++) {
+        if (inVP) {
+            for (int i = 0; i < MODULE_COUNT; i++) {
 #ifdef ZUCOMPLELUXE_LITE
-            bool isExcluded = g_modules[i].is_lite_excluded;
+                bool isExcluded = g_modules[i].is_lite_excluded;
 #else
-            bool isExcluded = false;
+                bool isExcluded = false;
 #endif
-            bool canToggle = !g_modules[i].is_mandatory && g_modules[i].exists && !isExcluded;
-            if (canToggle && PtInRect(&g_modules[i].rc_row, pt)) {
-                g_modules[i].enabled = !g_modules[i].enabled;
-                InvalidateRect(hwnd, NULL, FALSE);
-                return 0;
+                bool canToggle = !g_modules[i].is_mandatory && g_modules[i].exists && !isExcluded;
+                if (canToggle && PtInRect(&g_modules[i].rc_row, pt)) {
+                    g_modules[i].enabled = !g_modules[i].enabled;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
             }
         }
         break;
@@ -1804,8 +2096,15 @@ __declspec(dllexport) int __cdecl ZDC_IsModuleEnabled(const char *dll_name) {
     return 0;
 }
 
+/* Query live portable registry IAT hook status from zumareshandler.dll */
+__declspec(dllexport) int __cdecl ZDC_IsPortableRegInstalled(void) {
+    return zuma_portable_reg_is_installed();
+}
+
 /* Exported main entry point called by Zuma's module loader (.zldr) */
 __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
+    zuma_install_portable_registry_hook("ZDC", zdc_log_f);
+
     if (getenv("ZUMA_NO_CHECKER") || strstr(GetCommandLineA(), "--no-checker") || strstr(GetCommandLineA(), "-fast")) {
         CheckModules();
         ApplyModuleStates();
@@ -1835,19 +2134,20 @@ __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
 
     /* Compute adaptive window dimensions from Clay layout */
     const int clientW = 656;
-    ZDC_BuildClayLayout(clientW, 800);
+    ZDC_BuildClayLayout(clientW, 1200, true);
     RECT rcRoot = ZDC_GetClayRect(CLAY_ID("ZDC_Root"), 0, 0, clientW, 616);
     int clientH = rcRoot.bottom - rcRoot.top;
     if (clientH < 520) clientH = 616;
+    int screenW = GetSystemMetrics(SM_CXSCREEN);
+    int screenH = GetSystemMetrics(SM_CYSCREEN);
+    if (screenH > 200 && clientH > screenH - 96) clientH = screenH - 96;
 
     RECT rc = { 0, 0, clientW, clientH };
-    DWORD dwStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    DWORD dwExStyle = WS_EX_DLGMODALFRAME;
+    DWORD dwStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    DWORD dwExStyle = 0;
     AdjustWindowRectEx(&rc, dwStyle, FALSE, dwExStyle);
     int winW = rc.right - rc.left;
     int winH = rc.bottom - rc.top;
-    int screenW = GetSystemMetrics(SM_CXSCREEN);
-    int screenH = GetSystemMetrics(SM_CYSCREEN);
     int posX = (screenW - winW) / 2;
     int posY = (screenH - winH) / 2;
 

@@ -2,14 +2,15 @@
  *
  * Part of ZuCompleluxe / ZuCompleluxe-lite (Full & Lite Edition compatible)
  *
- * Resolves <ZumaDir>\properties\zucomplexconf.inf across the patcher executable
- * and all game-loaded sidecar DLLs using pure kernel32 APIs (zero extra DLL imports).
+ * Resolves <ZumaDir>\properties\zucomplexconf.ini across the patcher executable
+ * and all game-loaded sidecar DLLs using pure kernel32 APIs (zero extra DLL imports),
+ * transparently migrating any legacy zucomplexconf.inf -> zucomplexconf.ini.
  *
  * When a Zuma Deluxe installation resides in a protected directory without Users
  * write permissions (e.g. C:\Program Files (x86)\...) where Windows UAC File
  * Virtualization (luafv.sys) exempts .inf files from VirtualStore redirection,
  * writes transparently fall back to:
- *     %LOCALAPPDATA%\ZuCompleluxe\installs\<fnv1a64_dir>\zucomplexconf.inf
+ *     %LOCALAPPDATA%\ZuCompleluxe\installs\<fnv1a64_dir>\zucomplexconf.ini
  * Reads select whichever copy exists and has the newer last-write timestamp, and
  * writable writes automatically merge newer fallback settings back into primary.
  */
@@ -107,7 +108,7 @@ static inline void zuma_conf_make_primary_path(const char *zuma_dir, int ensure_
         if (ensure_dir) {
             CreateDirectoryA(prop, NULL);
         }
-        snprintf(out, cap, "%s\\zucomplexconf.inf", prop);
+        snprintf(out, cap, "%s\\zucomplexconf.ini", prop);
         out[cap - 1] = '\0';
         return;
     }
@@ -115,7 +116,7 @@ static inline void zuma_conf_make_primary_path(const char *zuma_dir, int ensure_
     if (ensure_dir) {
         CreateDirectoryA("properties", NULL);
     }
-    snprintf(out, cap, "properties\\zucomplexconf.inf");
+    snprintf(out, cap, "properties\\zucomplexconf.ini");
     out[cap - 1] = '\0';
 }
 
@@ -183,7 +184,7 @@ static inline int zuma_conf_make_fallback_path(const char *zuma_dir, int ensure_
         CreateDirectoryA(d_item, NULL);
     }
 
-    snprintf(out, cap, "%s\\zucomplexconf.inf", d_item);
+    snprintf(out, cap, "%s\\zucomplexconf.ini", d_item);
     out[cap - 1] = '\0';
     return 1;
 }
@@ -202,6 +203,39 @@ static inline int zuma_conf_file_exists_and_mtime(const char *path, FILETIME *ou
         *out_ft = fad.ftLastWriteTime;
     }
     return 1;
+}
+
+static inline int zuma_conf_make_legacy_inf_sibling(const char *ini_path, char *out_inf, size_t cap)
+{
+    if (!ini_path || !out_inf || cap == 0) return 0;
+    out_inf[0] = '\0';
+    size_t len = strlen(ini_path);
+    if (len < 5 || len + 1 > cap) return 0;
+    const char *ext = ini_path + len - 4;
+    if (ext[0] != '.' ||
+        (ext[1] != 'i' && ext[1] != 'I') ||
+        (ext[2] != 'n' && ext[2] != 'N') ||
+        (ext[3] != 'i' && ext[3] != 'I')) {
+        return 0;
+    }
+    memcpy(out_inf, ini_path, len);
+    out_inf[len - 1] = 'f';
+    out_inf[len] = '\0';
+    return 1;
+}
+
+static inline void zuma_conf_migrate_legacy_inf(const char *ini_path)
+{
+    if (!ini_path || !ini_path[0]) return;
+    if (zuma_conf_file_exists_and_mtime(ini_path, NULL)) return;
+    char legacy[MAX_PATH * 2];
+    if (!zuma_conf_make_legacy_inf_sibling(ini_path, legacy, sizeof(legacy))) return;
+    if (!zuma_conf_file_exists_and_mtime(legacy, NULL)) return;
+    if (CopyFileA(legacy, ini_path, FALSE)) {
+        SetFileAttributesA(ini_path, FILE_ATTRIBUTE_NORMAL);
+        WritePrivateProfileStringA(NULL, NULL, NULL, ini_path);
+        DeleteFileA(legacy);
+    }
 }
 
 static inline int zuma_conf_is_primary_writable(const char *primary_inf, const char *prop_dir)
@@ -258,10 +292,26 @@ static inline void zuma_conf_resolve_read_for_dir(const char *zuma_dir, char *ou
     zuma_conf_make_prop_dir(zuma_dir, prop_dir, sizeof(prop_dir));
     int has_fb_path = zuma_conf_make_fallback_path(zuma_dir, 0, fallback, sizeof(fallback));
 
+    zuma_conf_migrate_legacy_inf(primary);
+    if (has_fb_path) zuma_conf_migrate_legacy_inf(fallback);
+
     FILETIME ft_pri = {0, 0};
     FILETIME ft_fb = {0, 0};
     int has_pri = zuma_conf_file_exists_and_mtime(primary, &ft_pri);
     int has_fb = has_fb_path ? zuma_conf_file_exists_and_mtime(fallback, &ft_fb) : 0;
+
+    char eff_pri[MAX_PATH];
+    snprintf(eff_pri, sizeof(eff_pri), "%s", primary);
+    eff_pri[sizeof(eff_pri) - 1] = '\0';
+    if (!has_pri) {
+        char legacy_pri[MAX_PATH];
+        if (zuma_conf_make_legacy_inf_sibling(primary, legacy_pri, sizeof(legacy_pri)) &&
+            zuma_conf_file_exists_and_mtime(legacy_pri, &ft_pri)) {
+            has_pri = 1;
+            snprintf(eff_pri, sizeof(eff_pri), "%s", legacy_pri);
+            eff_pri[sizeof(eff_pri) - 1] = '\0';
+        }
+    }
 
     if (has_fb) {
         LONG cmp = has_pri ? CompareFileTime(&ft_fb, &ft_pri) : 1;
@@ -272,7 +322,7 @@ static inline void zuma_conf_resolve_read_for_dir(const char *zuma_dir, char *ou
         }
     }
 
-    snprintf(out, cap, "%s", primary);
+    snprintf(out, cap, "%s", eff_pri);
     out[cap - 1] = '\0';
 }
 
@@ -290,6 +340,13 @@ static inline void zuma_conf_resolve_write_for_dir(const char *zuma_dir, char *o
     zuma_conf_make_primary_path(zuma_dir, 1, primary, sizeof(primary));
     zuma_conf_make_prop_dir(zuma_dir, prop_dir, sizeof(prop_dir));
     int has_fb_path = zuma_conf_make_fallback_path(zuma_dir, 0, fallback, sizeof(fallback));
+
+    if (zuma_conf_is_primary_writable(primary, prop_dir)) {
+        zuma_conf_migrate_legacy_inf(primary);
+    }
+    if (has_fb_path) {
+        zuma_conf_migrate_legacy_inf(fallback);
+    }
 
     FILETIME ft_pri = {0, 0};
     FILETIME ft_fb = {0, 0};
@@ -312,7 +369,17 @@ static inline void zuma_conf_resolve_write_for_dir(const char *zuma_dir, char *o
     }
 
     if (zuma_conf_make_fallback_path(zuma_dir, 1, fallback, sizeof(fallback))) {
-        if (has_pri && (!has_fb || CompareFileTime(&ft_pri, &ft_fb) > 0)) {
+        if (!has_pri) {
+            char legacy_pri[MAX_PATH];
+            if (zuma_conf_make_legacy_inf_sibling(primary, legacy_pri, sizeof(legacy_pri)) &&
+                zuma_conf_file_exists_and_mtime(legacy_pri, &ft_pri) &&
+                (!has_fb || CompareFileTime(&ft_pri, &ft_fb) > 0)) {
+                if (CopyFileA(legacy_pri, fallback, FALSE)) {
+                    SetFileAttributesA(fallback, FILE_ATTRIBUTE_NORMAL);
+                    WritePrivateProfileStringA(NULL, NULL, NULL, fallback);
+                }
+            }
+        } else if (!has_fb || CompareFileTime(&ft_pri, &ft_fb) > 0) {
             if (CopyFileA(primary, fallback, FALSE)) {
                 SetFileAttributesA(fallback, FILE_ATTRIBUTE_NORMAL);
                 WritePrivateProfileStringA(NULL, NULL, NULL, fallback);

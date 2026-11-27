@@ -111,10 +111,8 @@ bool zc_asset_patch_xml_and_media(
     /* 2. Procedurally generate derived visual assets via pure mathematical calculation */
     zc_generate_dialog_button_locked(target_zuma_dir, logger);
     zc_generate_advtemple5_tut(target_zuma_dir, logger);
-    if (!is_lite) {
-        zc_generate_badotz_extra(target_zuma_dir, logger);
-        zc_generate_powerups(target_zuma_dir, comp_checked, logger);
-    }
+    zc_generate_badotz_extra(target_zuma_dir, logger);
+    zc_generate_powerups(target_zuma_dir, comp_checked, logger);
 
     /* If resources_extra is not checked, skip generating it */
     if (comp_checked && !comp_checked[13 /* ZC_COMP_PROP_EXTRA_RES */]) {
@@ -194,8 +192,8 @@ bool zc_asset_patch_xml_and_media(
         if (next) { free(cur_xml); cur_xml = next; }
     }
 
-    /* 5. Full Edition Specific: Dynamic 12 balls, 12 dots, and 30 powerup tags */
-    if (!is_lite) {
+    /* 5. Dynamic 12 balls, 12 dots, and 30 powerup tags */
+    {
         /* Inject 12-ball definitions dynamically replacing vanilla WHITE_BALL */
         char *p_white = strstr(cur_xml, "<Image id=\"WHITE_BALL\"");
         if (p_white) {
@@ -356,7 +354,7 @@ bool zc_asset_patch_xml_and_media(
         if (logger) {
             char log_buf[256];
             snprintf(log_buf, sizeof(log_buf), "  [OK] Generated properties\\resources_extra.xml (%s)",
-                     is_lite ? "Lite Edition: 6-color" : "Full Edition: 12-color & 30 powerups");
+                     is_lite ? "Lite Edition: 12-color & 30 powerups" : "Full Edition: 12-color & 30 powerups");
             logger(log_buf);
         }
     }

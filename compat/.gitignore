@@ -1,0 +1,15 @@
+# Build outputs and local signing artifacts inside compat/
+*/build/
+build/
+*.apk
+*.aab
+*.idsig
+*.dex
+*.class
+*.zip
+*.jar
+*.keystore
+*.o
+*.so
+*.dylib
+*.a

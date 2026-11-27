@@ -20,7 +20,7 @@
  *     side-by-side aligned row ("Animated WebP" left ID 9, "Colorblind Mode"
  *     right ID 10) at equal PopCap vertical row spacing in a 432px centered frame.
  *   - Reads & persists [ExtraOptions] (Visual3D, AnimatedWebP, ColorblindMode) in
- *     <ZumaDir>\properties\zucomplexconf.inf shared with zumadllchecker.dll & ZuCompleluxe.exe.
+ *     <ZumaDir>\properties\zucomplexconf.ini shared with zumadllchecker.dll & ZuCompleluxe.exe.
  *   - Checkbox toggles are staged inside OptionsDialog and only committed/persisted when
  *     ZumaApp::FinishOptionsDialog(saveSettings != 0) runs (Done / Back to Game).
  *   - Backing Module Lock Policy:
@@ -29,7 +29,7 @@
  *         by zumaextraoption.dll itself.
  *       * When a backing DLL is omitted (e.g. Lite Edition or missing) or unchecked in
  *         zumadllchecker.dll, its Options checkbox is locked non-clickable while STRICTLY
- *         PRESERVING its stored true/false value in zucomplexconf.inf and visually displaying
+ *         PRESERVING its stored true/false value in zucomplexconf.ini and visually displaying
  *         that preserved state in a dynamically color-transformed locked stone-gray graphic
  *         (matching DialogButtonLocked.jpg, zero baked assets required).
  */

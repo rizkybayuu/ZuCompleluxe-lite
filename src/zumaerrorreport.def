@@ -1,0 +1,4 @@
+LIBRARY zumaerrorreport
+EXPORTS
+    ZER_IsActive
+    ZER_ShowReportA

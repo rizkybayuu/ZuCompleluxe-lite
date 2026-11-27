@@ -90,7 +90,10 @@ typedef struct tagUAHMEASUREMENUITEM {
 
 void zc_create_main_menu(HWND hwnd, bool is_lite);
 void zc_update_menu_checks(HWND hwnd);
+void zc_apply_menu_bar_theme(HWND hwnd);
 void zc_draw_menu_nc_bottom_line(HWND hWnd, COLORREF bg_color);
+void zc_draw_menu_bar_nc_fill(HWND hWnd, COLORREF bg_color);
+void zc_cleanup_menu_resources(void);
 void zc_apply_menu_dark_mode_to_hwnd(HWND hwnd);
 void zc_measure_custom_menu_item(LPMEASUREITEMSTRUCT mis, HWND hwnd);
 void zc_draw_custom_menu_item(LPDRAWITEMSTRUCT dis);

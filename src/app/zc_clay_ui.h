@@ -32,7 +32,7 @@ typedef enum {
     ZC_DROPDOWN_SPHERES = 2
 } zc_dropdown_t;
 
-#define ZC_COMP_COUNT 140
+#define ZC_COMP_COUNT 141
 
 typedef enum {
     ZC_COMP_TYPE_CORE = 0,               /* Blue: Core / Required */
@@ -181,6 +181,7 @@ void zc_ui_trigger_patch(void);
 void zc_ui_trigger_restore(void);
 void zc_ui_trigger_launch(void);
 void zc_ui_poll_game_status(void);
+void zc_ui_tick_feedback(void);
 void zc_ui_browse_folder(void);
 bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size_t out_sz);
 void zc_ui_set_zuma_dir(const char *new_dir);

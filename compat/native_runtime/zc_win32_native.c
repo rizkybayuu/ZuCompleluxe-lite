@@ -1,0 +1,6199 @@
+#include "zc_win32_native.h"
+#include "zc_aot_loader.h"
+#include "zc_arm64_jit.h"
+#include "zc_x86_patch_exec.h"
+#include "../common/zc_platform.h"
+#include "../common/zc_vfs.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+#define TAG "ZC_WIN32_NAT"
+
+/* =========================================================================
+ * Direct Arena Memory Helpers (Unaligned ARM64-Safe)
+ * ========================================================================= */
+
+static inline uint8_t *arena_ptr(const ZcWin32Native *s, uint32_t va) {
+    return s->arena.base + va;
+}
+
+static inline int va_ok(const ZcWin32Native *s, uint32_t va, uint32_t sz) {
+    if (va < 0x1000u || (uint64_t)va + sz > ZC_ARENA_SIZE) return 0;
+    return zc_arena_is_va_committed(&s->arena, va);
+}
+
+static inline uint32_t n_rd32(const ZcWin32Native *s, uint32_t va) {
+    if (!va_ok(s, va, 4)) return 0;
+    return zc_rd32(s->arena.base, va);
+}
+
+static inline void n_wr32(ZcWin32Native *s, uint32_t va, uint32_t val) {
+    if (!va_ok(s, va, 4)) return;
+    zc_wr32(s->arena.base, va, val);
+}
+
+static inline uint16_t n_rd16(const ZcWin32Native *s, uint32_t va) {
+    if (!va_ok(s, va, 2)) return 0;
+    return zc_rd16(s->arena.base, va);
+}
+
+static inline void n_wr16(ZcWin32Native *s, uint32_t va, uint16_t val) {
+    if (!va_ok(s, va, 2)) return;
+    zc_wr16(s->arena.base, va, val);
+}
+
+static void n_rd_bytes(const ZcWin32Native *s, uint32_t va, void *dst, size_t len) {
+    if (!dst || len == 0) return;
+    if (!va_ok(s, va, (uint32_t)len)) {
+        memset(dst, 0, len);
+        return;
+    }
+    memcpy(dst, arena_ptr(s, va), len);
+}
+
+static void n_wr_bytes(ZcWin32Native *s, uint32_t va, const void *src, size_t len) {
+    if (!src || len == 0 || !va_ok(s, va, (uint32_t)len)) return;
+    memcpy(arena_ptr(s, va), src, len);
+}
+
+static void n_rd_cstr(const ZcWin32Native *s, uint32_t va, char *buf, size_t cap) {
+    if (!buf || cap == 0) return;
+    buf[0] = '\0';
+    if (!va_ok(s, va, 1)) return;
+    const char *p = (const char *)arena_ptr(s, va);
+    size_t i = 0;
+    for (; i + 1 < cap && va_ok(s, va + (uint32_t)i, 1); ++i) {
+        char c = p[i];
+        buf[i] = c;
+        if (c == '\0') return;
+    }
+    buf[i] = '\0';
+}
+
+static void n_rd_wstr_ascii(const ZcWin32Native *s, uint32_t va, char *buf, size_t cap) {
+    if (!buf || cap == 0) return;
+    buf[0] = '\0';
+    if (!va_ok(s, va, 2)) return;
+    size_t i = 0;
+    for (; i + 1 < cap && va_ok(s, va + (uint32_t)i * 2u, 2); ++i) {
+        uint16_t wc = zc_rd16(s->arena.base, va + (uint32_t)i * 2u);
+        if (wc == 0) break;
+        buf[i] = (wc < 128u) ? (char)wc : '?';
+    }
+    buf[i] = '\0';
+}
+
+static uint32_t n_wr_static_cstr(ZcWin32Native *s, const char *str) {
+    size_t len = strlen(str) + 1u;
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t va = s->static_cursor;
+    if (va + len > ZC_GUEST_DATA_BASE + ZC_GUEST_DATA_SIZE) {
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0;
+    }
+    memcpy(arena_ptr(s, va), str, len);
+    s->static_cursor = (va + (uint32_t)len + 3u) & ~3u;
+    pthread_mutex_unlock(&s->api_mtx);
+    return va;
+}
+
+static uint32_t n_wr_static_bytes(ZcWin32Native *s, const void *data, size_t len) {
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t va = s->static_cursor;
+    if (va + len > ZC_GUEST_DATA_BASE + ZC_GUEST_DATA_SIZE) {
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0;
+    }
+    memcpy(arena_ptr(s, va), data, len);
+    s->static_cursor = (va + (uint32_t)len + 3u) & ~3u;
+    pthread_mutex_unlock(&s->api_mtx);
+    return va;
+}
+
+static int heap_bucket_floor(uint32_t aligned) {
+    uint32_t units = aligned >> 4;
+    int b = 0;
+    while (b < 31 && (1u << (b + 1)) <= units) b++;
+    return b;
+}
+
+uint32_t zc_win32_native_guest_alloc(ZcWin32Native *s, uint32_t size) {
+    if (size == 0) size = 16u;
+    uint32_t aligned = (size + 15u) & ~15u;
+    if (aligned < size) return 0; /* overflow guard */
+    uint32_t total = aligned + 16u; /* 16-byte header storing allocation size */
+    if (total < aligned) return 0;
+
+    pthread_mutex_lock(&s->heap_mtx);
+    int b0 = heap_bucket_floor(aligned);
+    /* First try up to 16 nodes in exact-floor bucket for same/slightly larger non-pow2 blocks (e.g. 1200x675 surfaces) */
+    uint32_t best_hdr = 0, best_prev = 0, best_sz = 0xFFFFFFFFu;
+    int best_b = -1;
+    uint32_t prev = 0, cur = s->heap_free_head[b0];
+    for (int step = 0; cur && step < 16; ++step) {
+        uint32_t bsz = zc_rd32(s->arena.base, cur);
+        if (bsz >= aligned && bsz < best_sz && (bsz <= aligned * 2u || bsz - aligned <= 4096u)) {
+            best_hdr = cur; best_prev = prev; best_sz = bsz; best_b = b0;
+            if (bsz == aligned) break;
+        }
+        prev = cur;
+        cur = zc_rd32(s->arena.base, cur + 8u);
+    }
+    /* Otherwise pop from smallest guaranteed-large-enough power-of-2 bucket */
+    if (!best_hdr) {
+        int b_start = (aligned > (16u << b0)) ? (b0 + 1) : b0;
+        for (int b = b_start; b < 32; ++b) {
+            cur = s->heap_free_head[b];
+            if (cur) {
+                uint32_t bsz = zc_rd32(s->arena.base, cur);
+                if (bsz >= aligned) {
+                    best_hdr = cur; best_prev = 0; best_b = b;
+                    break;
+                }
+            }
+        }
+    }
+    if (best_hdr) {
+        uint32_t next = zc_rd32(s->arena.base, best_hdr + 8u);
+        if (best_prev) zc_wr32(s->arena.base, best_prev + 8u, next);
+        else s->heap_free_head[best_b] = next;
+        pthread_mutex_unlock(&s->heap_mtx);
+        zc_wr32(s->arena.base, best_hdr + 4u, 0x5A434850u); /* 'ZCHP' */
+        zc_wr32(s->arena.base, best_hdr + 8u, 0u);
+        return best_hdr + 16u;
+    }
+
+    uint32_t hdr = s->heap_cursor;
+    uint64_t end = (uint64_t)hdr + total;
+    if (end > ZC_GUEST_HEAP_MAX) {
+        pthread_mutex_unlock(&s->heap_mtx);
+        return 0;
+    }
+    while (end > s->heap_mapped_end) {
+        uint32_t chunk = 0x00400000u; /* 4 MB commit step */
+        if (zc_arena_commit(&s->arena, s->heap_mapped_end, chunk) != 0) {
+            pthread_mutex_unlock(&s->heap_mtx);
+            return 0;
+        }
+        s->heap_mapped_end += chunk;
+    }
+    s->heap_cursor = (uint32_t)end;
+    pthread_mutex_unlock(&s->heap_mtx);
+
+    zc_wr32(s->arena.base, hdr, aligned);
+    zc_wr32(s->arena.base, hdr + 4u, 0x5A434850u); /* 'ZCHP' */
+    zc_wr32(s->arena.base, hdr + 8u, 0u);
+    return hdr + 16u;
+}
+
+static void zc_win32_native_guest_free(ZcWin32Native *s, uint32_t ptr) {
+    if (!s || ptr < ZC_GUEST_HEAP_BASE + 16u || (ptr & 15u)) return;
+    pthread_mutex_lock(&s->heap_mtx);
+    if (ptr >= s->heap_cursor) {
+        pthread_mutex_unlock(&s->heap_mtx);
+        return;
+    }
+    uint32_t hdr = ptr - 16u;
+    uint32_t magic = zc_rd32(s->arena.base, hdr + 4u);
+    if (magic != 0x5A434850u) {
+        pthread_mutex_unlock(&s->heap_mtx);
+        return;
+    }
+    uint32_t aligned = zc_rd32(s->arena.base, hdr);
+    if (aligned < 16u) aligned = 16u;
+    int b = heap_bucket_floor(aligned);
+    zc_wr32(s->arena.base, hdr + 4u, 0x5A434652u); /* 'ZCFR' */
+    zc_wr32(s->arena.base, hdr + 8u, s->heap_free_head[b]);
+    s->heap_free_head[b] = hdr;
+    pthread_mutex_unlock(&s->heap_mtx);
+}
+
+/* =========================================================================
+ * Handle Table (Protected by api_mtx)
+ * ========================================================================= */
+
+typedef enum ZcNativeHandleKind {
+    ZC_NHK_NONE = 0,
+    ZC_NHK_FILE,
+    ZC_NHK_MUTEX,
+    ZC_NHK_EVENT,
+    ZC_NHK_HEAP,
+    ZC_NHK_MODULE,
+    ZC_NHK_HWND,
+    ZC_NHK_THREAD,
+    ZC_NHK_FIND,
+    ZC_NHK_REGKEY
+} ZcNativeHandleKind;
+
+typedef struct ZcNativeHandleEntry {
+    ZcNativeHandleKind kind;
+    FILE    *fp;
+    char     name[256];
+    uint32_t val;
+    uint32_t extra;
+    uint32_t userdata;
+    uint32_t style;
+    uint32_t exstyle;
+    uint32_t ctrl_id;
+} ZcNativeHandleEntry;
+
+static ZcNativeHandleEntry g_nhandles[ZC_MAX_NATIVE_HANDLES];
+
+static uint32_t alloc_handle(ZcWin32Native *s, ZcNativeHandleKind kind, FILE *fp,
+                             const char *name, uint32_t val, uint32_t extra) {
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 4; i < ZC_MAX_NATIVE_HANDLES; ++i) {
+        if (g_nhandles[i].kind == ZC_NHK_NONE) {
+            memset(&g_nhandles[i], 0, sizeof(g_nhandles[i]));
+            g_nhandles[i].kind = kind;
+            g_nhandles[i].fp = fp;
+            g_nhandles[i].val = val;
+            g_nhandles[i].extra = extra;
+            if (name) snprintf(g_nhandles[i].name, sizeof(g_nhandles[i].name), "%s", name);
+            pthread_mutex_unlock(&s->api_mtx);
+            return 0x1000u + i * 4u;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0;
+}
+
+static ZcNativeHandleEntry *lookup_handle_nolock(uint32_t h) {
+    if (h < 0x1010u || ((h - 0x1000u) & 3u) != 0) return NULL;
+    uint32_t idx = (h - 0x1000u) / 4u;
+    if (idx >= ZC_MAX_NATIVE_HANDLES || g_nhandles[idx].kind == ZC_NHK_NONE) return NULL;
+    return &g_nhandles[idx];
+}
+
+/* =========================================================================
+ * Helpers: Path & Real INI (.inf / .ini) Access
+ * ========================================================================= */
+
+static void normalize_upper(const char *src, char *dst, size_t cap) {
+    size_t i = 0;
+    for (; src && src[i] && i + 1 < cap; ++i) {
+        dst[i] = (char)toupper((unsigned char)src[i]);
+    }
+    dst[i] = '\0';
+}
+
+static const char *extract_basename_ptr(const char *p) {
+    if (!p) return "";
+    const char *s1 = strrchr(p, '/');
+    const char *s2 = strrchr(p, '\\');
+    const char *b = p;
+    if (s1 && s1 + 1 > b) b = s1 + 1;
+    if (s2 && s2 + 1 > b) b = s2 + 1;
+    return b;
+}
+
+static const char *strip_win_drive_prefix(const char *win_path) {
+    const char *rel = win_path;
+    if (strlen(win_path) >= 2 && win_path[1] == ':') rel = win_path + 2;
+    while (*rel == '\\' || *rel == '/') rel++;
+    if (strncasecmp(rel, "Games\\Zuma\\", 11) == 0 ||
+        strncasecmp(rel, "Games/Zuma/", 11) == 0) {
+        rel += 11;
+    }
+    return rel;
+}
+
+static int resolve_ini_path(const ZcWin32Native *s, const char *win_ini,
+                            char *out_abs, size_t cap) {
+    if (!win_ini || !win_ini[0]) {
+        if (zc_vfs_resolve_file(s->game_root, "properties/zucomplexconf.ini", out_abs, cap)) return 1;
+        snprintf(out_abs, cap, "%s/properties/zucomplexconf.ini", s->game_root);
+        return 1;
+    }
+    const char *rel = strip_win_drive_prefix(win_ini);
+    const char *base = extract_basename_ptr(rel);
+    if (strcasecmp(base, "zucomplexconf.ini") == 0 || strcasecmp(base, "zucomplexconf.inf") == 0) {
+        if (zc_vfs_resolve_file(s->game_root, "properties/zucomplexconf.ini", out_abs, cap)) return 1;
+        if (s->reg_ini_path[0]) {
+            snprintf(out_abs, cap, "%s", s->reg_ini_path);
+            return 1;
+        }
+        snprintf(out_abs, cap, "%s/properties/zucomplexconf.ini", s->game_root);
+        return 1;
+    }
+    if (zc_vfs_resolve_file(s->game_root, rel, out_abs, cap)) return 1;
+    snprintf(out_abs, cap, "%s/%s", s->game_root, rel);
+    for (char *p = out_abs; *p; ++p) if (*p == '\\') *p = '/';
+    return 0;
+}
+
+static int ini_read_key(const char *abs_path, const char *section, const char *key,
+                        char *out_val, size_t cap) {
+    FILE *fp = fopen(abs_path, "r");
+    if (!fp) return 0;
+    char line[1024];
+    int in_sec = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+            p[--len] = '\0';
+        }
+        if (len == 0 || p[0] == ';' || p[0] == '#') continue;
+        if (p[0] == '[') {
+            char *end = strchr(p, ']');
+            if (end) {
+                *end = '\0';
+                in_sec = (strcasecmp(p + 1, section) == 0);
+            }
+            continue;
+        }
+        if (!in_sec) continue;
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *k = p;
+        char *kend = eq - 1;
+        while (kend >= k && (*kend == ' ' || *kend == '\t')) *kend-- = '\0';
+        if (strcasecmp(k, key) == 0) {
+            char *v = eq + 1;
+            while (*v == ' ' || *v == '\t') v++;
+            snprintf(out_val, cap, "%s", v);
+            fclose(fp);
+            return 1;
+        }
+    }
+    fclose(fp);
+    return 0;
+}
+
+/* =========================================================================
+ * Nested Synchronous Guest Execution Helper (DllMain / WndProc / initterm)
+ * ========================================================================= */
+
+static uint32_t call_guest_sync(ZcWin32Native *s, ZcCpu *c, uint32_t fn_va,
+                                int is_stdcall, int argc, const uint32_t *argv) {
+    (void)s;
+    (void)is_stdcall;
+    uint32_t saved_eip = c->eip;
+    uint32_t saved_esp = c->esp;
+
+    for (int i = argc - 1; i >= 0; --i) {
+        zc_push32(c, argv[i]);
+    }
+    zc_push32(c, ZC_GUEST_CALL_RET_SENTINEL);
+    uint32_t min_unwind_esp = saved_esp;
+
+    zc_call_va(c, fn_va, ZC_GUEST_CALL_RET_SENTINEL, min_unwind_esp);
+    uint32_t res = c->eax;
+
+    if (c->eip == ZC_GUEST_CALL_RET_SENTINEL) {
+        c->esp = saved_esp;
+        c->eip = saved_eip;
+    }
+    return res;
+}
+
+/* =========================================================================
+ * Stub Table Registration & Dispatch
+ * ========================================================================= */
+
+static uint32_t register_stub(ZcWin32Native *s, const char *dll, const char *name,
+                              uint16_t ordinal, uint16_t arg_count, ZcNativeShimFn fn) {
+    char dll_up[64];
+    normalize_upper(dll, dll_up, sizeof(dll_up));
+
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->stub_count; ++i) {
+        ZcNativeApiStub *st = &s->stubs[i];
+        if (strcmp(st->dll, dll_up) == 0 && strcmp(st->name, name) == 0) {
+            if (fn) {
+                st->fn = fn;
+                st->arg_count = arg_count;
+            }
+            uint32_t va = st->stub_va;
+            pthread_mutex_unlock(&s->api_mtx);
+            return va;
+        }
+    }
+    if (s->stub_count >= ZC_MAX_STUBS) {
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0;
+    }
+    uint32_t idx = s->stub_count++;
+    ZcNativeApiStub *st = &s->stubs[idx];
+    memset(st, 0, sizeof(*st));
+    snprintf(st->dll, sizeof(st->dll), "%s", dll_up);
+    snprintf(st->name, sizeof(st->name), "%s", name);
+    st->ordinal = ordinal;
+    st->arg_count = arg_count;
+    st->fn = fn;
+    st->stub_va = ZC_GUEST_STUB_BASE + idx * 4u;
+
+    /* Also write clean x86 RET bytes in arena in case anything inspects [stub_va] */
+    uint16_t pop_bytes = (!fn || arg_count == 0xFFFFu) ? 0u : (uint16_t)(arg_count * 4u);
+    uint8_t code[4];
+    if (pop_bytes == 0) {
+        code[0] = 0xC3; code[1] = 0x90; code[2] = 0x90; code[3] = 0x90;
+    } else {
+        code[0] = 0xC2; code[1] = (uint8_t)(pop_bytes & 0xFFu); code[2] = (uint8_t)(pop_bytes >> 8); code[3] = 0x90;
+    }
+    memcpy(arena_ptr(s, st->stub_va), code, 4);
+    pthread_mutex_unlock(&s->api_mtx);
+    return st->stub_va;
+}
+
+static uint32_t find_or_create_stub(ZcWin32Native *s, const char *dll,
+                                    const char *name, uint16_t ordinal) {
+    char dll_up[64];
+    normalize_upper(dll, dll_up, sizeof(dll_up));
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->stub_count; ++i) {
+        ZcNativeApiStub *st = &s->stubs[i];
+        if (strcmp(st->dll, dll_up) == 0) {
+            if ((name && name[0] && strcmp(st->name, name) == 0) ||
+                (ordinal != 0 && st->ordinal == ordinal && name && name[0] == '#')) {
+                uint32_t va = st->stub_va;
+                pthread_mutex_unlock(&s->api_mtx);
+                return va;
+            }
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return register_stub(s, dll_up, (name && name[0]) ? name : "#unknown", ordinal, 0u, NULL);
+}
+
+/* =========================================================================
+ * Shimmed Win32 Implementations
+ * ========================================================================= */
+
+static uint32_t sh_ReturnOne(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 1u;
+}
+static uint32_t sh_ReturnZero(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0u;
+}
+static uint32_t sh_GetVersion(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0x0A280105u;
+}
+static uint32_t sh_GetVersionExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0]) return 0;
+    n_wr32(s, a[0] + 4u, 5u);
+    n_wr32(s, a[0] + 8u, 1u);
+    n_wr32(s, a[0] + 12u, 2600u);
+    n_wr32(s, a[0] + 16u, 2u);
+    return 1u;
+}
+
+static uint32_t find_virtual_dll_handle(const char *name) {
+    const char *base = extract_basename_ptr(name);
+    if (strcasecmp(base, "kernel32") == 0 || strcasecmp(base, "kernel32.dll") == 0) return 0x77E60000u;
+    if (strcasecmp(base, "user32") == 0 || strcasecmp(base, "user32.dll") == 0) return 0x77D40000u;
+    if (strcasecmp(base, "gdi32") == 0 || strcasecmp(base, "gdi32.dll") == 0) return 0x77F10000u;
+    if (strcasecmp(base, "winmm") == 0 || strcasecmp(base, "winmm.dll") == 0) return 0x76B40000u;
+    if (strcasecmp(base, "advapi32") == 0 || strcasecmp(base, "advapi32.dll") == 0) return 0x77DD0000u;
+    if (strcasecmp(base, "ddraw") == 0 || strcasecmp(base, "ddraw.dll") == 0) return 0x73760000u;
+    if (strcasecmp(base, "dsound") == 0 || strcasecmp(base, "dsound.dll") == 0) return 0x73F10000u;
+    if (strcasecmp(base, "bass") == 0 || strcasecmp(base, "bass.dll") == 0) return 0x11000000u;
+    if (strcasecmp(base, "zumares") == 0 || strcasecmp(base, "zumares.dll") == 0) return 0x12000000u;
+    if (strcasecmp(base, "version") == 0 || strcasecmp(base, "version.dll") == 0) return 0x77C00000u;
+    if (strcasecmp(base, "ole32") == 0 || strcasecmp(base, "ole32.dll") == 0) return 0x774E0000u;
+    if (strcasecmp(base, "oleaut32") == 0 || strcasecmp(base, "oleaut32.dll") == 0) return 0x77120000u;
+    if (strcasecmp(base, "shell32") == 0 || strcasecmp(base, "shell32.dll") == 0) return 0x7C9C0000u;
+    if (strcasecmp(base, "wsock32") == 0 || strcasecmp(base, "wsock32.dll") == 0 ||
+        strcasecmp(base, "ws2_32") == 0 || strcasecmp(base, "ws2_32.dll") == 0) return 0x71AB0000u;
+    if (strcasecmp(base, "comctl32") == 0 || strcasecmp(base, "comctl32.dll") == 0) return 0x773D0000u;
+    if (strcasecmp(base, "msvcrt") == 0 || strcasecmp(base, "msvcrt.dll") == 0) return 0x77C10000u;
+    return 0;
+}
+
+static uint32_t sh_GetModuleHandleA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] == 0) return s->main_image.image_base ? s->main_image.image_base : 0x00400000u;
+    char name[128];
+    n_rd_cstr(s, a[0], name, sizeof(name));
+    uint32_t vh = find_virtual_dll_handle(name);
+    if (vh) return vh;
+    const char *base = extract_basename_ptr(name);
+    if (strcasecmp(base, "zumaerrorreport.dll") == 0 && s->error_reporter_enabled) {
+        return 0x13000000u;
+    }
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->loaded_dll_count; ++i) {
+        if (strcasecmp(s->loaded_dlls[i].module_name, base) == 0) {
+            uint32_t h = s->loaded_dlls[i].image_base;
+            pthread_mutex_unlock(&s->api_mtx);
+            return h;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0;
+}
+
+static uint32_t sh_GetModuleHandleW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] == 0) return s->main_image.image_base ? s->main_image.image_base : 0x00400000u;
+    char name[128];
+    n_rd_wstr_ascii(s, a[0], name, sizeof(name));
+    uint32_t vh = find_virtual_dll_handle(name);
+    if (vh) return vh;
+    const char *base = extract_basename_ptr(name);
+    if (strcasecmp(base, "zumaerrorreport.dll") == 0 && s->error_reporter_enabled) {
+        return 0x13000000u;
+    }
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->loaded_dll_count; ++i) {
+        if (strcasecmp(s->loaded_dlls[i].module_name, base) == 0) {
+            uint32_t h = s->loaded_dlls[i].image_base;
+            pthread_mutex_unlock(&s->api_mtx);
+            return h;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0;
+}
+
+static int peek_pe_preferred_range(const char *path, uint32_t *out_base, uint32_t *out_sz) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    uint8_t hdr[512];
+    size_t n = fread(hdr, 1, sizeof(hdr), fp);
+    fclose(fp);
+    if (n < 0x100 || hdr[0] != 'M' || hdr[1] != 'Z') return 0;
+    uint32_t pe = zc_rd32(hdr, 0x3Cu);
+    if (pe + 96u > n || memcmp(hdr + pe, "PE\0\0", 4) != 0) return 0;
+    *out_base = zc_rd32(hdr, pe + 24u + 28u);
+    *out_sz   = (zc_rd32(hdr, pe + 24u + 56u) + 0xFFFu) & ~0xFFFu;
+    return 1;
+}
+
+static uint32_t sh_LoadLibraryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char name[256];
+    n_rd_cstr(s, a[0], name, sizeof(name));
+
+    uint32_t vh = find_virtual_dll_handle(name);
+    if (vh) return vh;
+
+    const char *base = extract_basename_ptr(name);
+
+    /* Respect sidecar enable/disable toggle in properties/zucomplexconf.ini */
+    if (strncasecmp(base, "zuma", 4) == 0 &&
+        strcasecmp(base, "zumadllchecker.dll") != 0 &&
+        strcasecmp(base, "zumares.dll") != 0) {
+        char inf_path[1024], val_s[32];
+        resolve_ini_path(s, "properties\\zucomplexconf.ini", inf_path, sizeof(inf_path));
+        if (ini_read_key(inf_path, "Sidecars", base, val_s, sizeof(val_s)) && atoi(val_s) == 0) {
+            ZC_LOGI(TAG, "LoadLibraryA(\"%s\") skipped (disabled in zucomplexconf.ini)", base);
+            return 0;
+        }
+    }
+    if (strcasecmp(base, "zumaerrorreport.dll") == 0) {
+        s->error_reporter_enabled = 1;
+        ZC_LOGI(TAG, "LoadLibraryA(\"zumaerrorreport.dll\") -> handled natively by host Error Reporter");
+        return 0x13000000u;
+    }
+
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->loaded_dll_count; ++i) {
+        if (strcasecmp(s->loaded_dlls[i].module_name, base) == 0) {
+            uint32_t h = s->loaded_dlls[i].image_base;
+            pthread_mutex_unlock(&s->api_mtx);
+            return h;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+
+    char abs_path[1024];
+    int found = zc_vfs_resolve_file(s->game_root, name, abs_path, sizeof(abs_path));
+    if (!found) {
+        char mod_rel[300];
+        snprintf(mod_rel, sizeof(mod_rel), "modules/%s", base);
+        found = zc_vfs_resolve_file(s->game_root, mod_rel, abs_path, sizeof(abs_path));
+    }
+
+    if (found) {
+        uint32_t pref_base = 0, img_sz = 0;
+        uint32_t override_base = 0;
+        if (peek_pe_preferred_range(abs_path, &pref_base, &img_sz) &&
+            pref_base >= 0x10000000u && (uint64_t)pref_base + img_sz < 0x71A00000ULL &&
+            zc_arena_is_chunk_free(&s->arena, pref_base, img_sz)) {
+            override_base = 0; /* load at exact Preferred ImageBase -> 0 relocs & 1:1 AOT match! */
+        } else {
+            pthread_mutex_lock(&s->api_mtx);
+            override_base = (s->next_dll_base + 0xFFFFu) & ~0xFFFFu;
+            s->next_dll_base = override_base + 0x00400000u;
+            pthread_mutex_unlock(&s->api_mtx);
+        }
+
+        ZcNativePeImage tmp_img;
+        if (zc_native_pe_load_file(&s->arena, abs_path, override_base,
+                                   zc_win32_native_resolve_import, s, &tmp_img) == 0) {
+            pthread_mutex_lock(&s->api_mtx);
+            if (s->loaded_dll_count >= ZC_MAX_LOADED_DLLS) {
+                pthread_mutex_unlock(&s->api_mtx);
+                zc_native_pe_free(&tmp_img);
+                return 0;
+            }
+            ZcNativePeImage *img = &s->loaded_dlls[s->loaded_dll_count++];
+            *img = tmp_img;
+            uint32_t hmod = img->image_base;
+            uint32_t entry_va = img->entry_va;
+            if (override_base != 0) {
+                uint32_t end_va = (override_base + img->image_size + 0xFFFFu) & ~0xFFFFu;
+                if (end_va > s->next_dll_base) s->next_dll_base = end_va;
+            }
+            pthread_mutex_unlock(&s->api_mtx);
+
+            if (s->dll_load_hook) {
+                s->dll_load_hook(s, img);
+            }
+
+            ZC_LOGI(TAG, "LoadLibraryA(\"%s\") -> loaded \"%s\" @ 0x%08x (entry=0x%08x)",
+                    name, abs_path, hmod, entry_va);
+            if (entry_va != 0) {
+                uint32_t dm_args[3] = { hmod, 1u /* DLL_PROCESS_ATTACH */, 0u };
+                call_guest_sync(s, c, entry_va, 1, 3, dm_args);
+            }
+            if (s->dll_post_init_hook) {
+                s->dll_post_init_hook(s, img);
+            }
+            return hmod;
+        }
+    }
+
+    s->threads[c->thread_idx].last_error = 126u;
+    return 0;
+}
+
+static const char *module_handle_to_dll(uint32_t h) {
+    switch (h) {
+        case 0x77E60000u: return "KERNEL32.DLL";
+        case 0x77D40000u: return "USER32.DLL";
+        case 0x77F10000u: return "GDI32.DLL";
+        case 0x76B40000u: return "WINMM.DLL";
+        case 0x77DD0000u: return "ADVAPI32.DLL";
+        case 0x73760000u: return "DDRAW.DLL";
+        case 0x73F10000u: return "DSOUND.DLL";
+        case 0x11000000u: return "BASS.DLL";
+        case 0x12000000u: return "ZUMARES.DLL";
+        case 0x77C00000u: return "VERSION.DLL";
+        case 0x774E0000u: return "OLE32.DLL";
+        case 0x77120000u: return "OLEAUT32.DLL";
+        case 0x7C9C0000u: return "SHELL32.DLL";
+        case 0x71AB0000u: return "WSOCK32.DLL";
+        case 0x773D0000u: return "COMCTL32.DLL";
+        case 0x77C10000u: return "MSVCRT.DLL";
+        default: return "DYNAMIC.DLL";
+    }
+}
+
+static uint32_t sh_GetProcAddress(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char proc[128];
+    const char *query = NULL;
+    if (a[1] <= 0xFFFFu) {
+        query = (const char *)(uintptr_t)a[1];
+        snprintf(proc, sizeof(proc), "#%u", a[1]);
+    } else {
+        n_rd_cstr(s, a[1], proc, sizeof(proc));
+        query = proc;
+    }
+
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < s->loaded_dll_count; ++i) {
+        if (s->loaded_dlls[i].image_base == a[0]) {
+            uint32_t exp_va = zc_native_pe_find_export(&s->loaded_dlls[i], query);
+            pthread_mutex_unlock(&s->api_mtx);
+            return exp_va;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+
+    const char *dll = module_handle_to_dll(a[0]);
+    return find_or_create_stub(s, dll, proc, 0);
+}
+
+static uint32_t sh_GetModuleFileNameA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    const char *path = "C:\\Games\\Zuma\\Zuma.exe";
+    uint32_t buf = a[1], nsize = a[2];
+    if (!buf || nsize == 0) return 0;
+    size_t len = strlen(path);
+    size_t copy = (len + 1u <= nsize) ? (len + 1u) : nsize;
+    n_wr_bytes(s, buf, path, copy);
+    if (copy == nsize) { uint8_t z = 0; n_wr_bytes(s, buf + nsize - 1u, &z, 1); }
+    return (uint32_t)(copy > 0 ? copy - 1u : 0);
+}
+
+static uint32_t sh_GetCommandLineA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; return s->cmdline_va;
+}
+
+static uint32_t sh_GetStartupInfoA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || !va_ok(s, a[0], 68u)) return 0;
+    memset(arena_ptr(s, a[0]), 0, 68u);
+    n_wr32(s, a[0], 68u);
+    n_wr32(s, a[0] + 48u, 1u);
+    return 0;
+}
+
+static uint32_t sh_GetEnvironmentStrings(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; return s->env_ansi_va;
+}
+static uint32_t sh_GetEnvironmentStringsW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; return s->env_wide_va;
+}
+
+static uint32_t sh_HeapCreate(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; return alloc_handle(s, ZC_NHK_HEAP, NULL, "heap", 0, 0);
+}
+static uint32_t sh_GetProcessHeap(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0x10000001u;
+}
+static uint32_t sh_HeapAlloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t flags = a[1], sz = a[2] ? a[2] : 1u;
+    uint32_t va = zc_win32_native_guest_alloc(s, sz);
+    if (va && (flags & 0x08u) && va_ok(s, va, sz)) {
+        memset(arena_ptr(s, va), 0, sz);
+    }
+    return va;
+}
+static uint32_t sh_HeapSize(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[2] >= ZC_GUEST_HEAP_BASE + 16u && n_rd32(s, a[2] - 12u) == 0x5A434850u) {
+        return n_rd32(s, a[2] - 16u);
+    }
+    return 0;
+}
+static uint32_t sh_HeapReAlloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t old_ptr = a[2], new_sz = a[3] ? a[3] : 1u;
+    if (!old_ptr) return zc_win32_native_guest_alloc(s, new_sz);
+    uint32_t old_sz = sh_HeapSize(s, c, a, r);
+    if (old_sz >= new_sz) return old_ptr;
+    uint32_t nv = zc_win32_native_guest_alloc(s, new_sz);
+    if (!nv) return 0;
+    if (a[1] & 0x08u) memset(arena_ptr(s, nv), 0, new_sz);
+    uint32_t cp = old_sz ? (old_sz < new_sz ? old_sz : new_sz) : (new_sz < 4096u ? new_sz : 4096u);
+    if (va_ok(s, old_ptr, cp)) memcpy(arena_ptr(s, nv), arena_ptr(s, old_ptr), cp);
+    zc_win32_native_guest_free(s, old_ptr);
+    return nv;
+}
+static uint32_t sh_VirtualAlloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t sz = a[1] ? a[1] : 4096u;
+    uint32_t va = zc_win32_native_guest_alloc(s, (sz + 0xFFFu) & ~0xFFFu);
+    if (va && va_ok(s, va, sz)) memset(arena_ptr(s, va), 0, sz);
+    return va;
+}
+static uint32_t sh_HeapFree(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[2]) zc_win32_native_guest_free(s, a[2]);
+    return 1u;
+}
+static uint32_t sh_VirtualFree(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] && (a[2] & 0x8000u)) zc_win32_native_guest_free(s, a[0]);
+    return 1u;
+}
+static uint32_t sh_GlobalFree(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0]) zc_win32_native_guest_free(s, a[0]);
+    return 0u;
+}
+static uint32_t sh_GlobalAlloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    uint32_t ha[3] = {0x10000001u, (a[0] & 0x40u) ? 0x08u : 0u, a[1]};
+    return sh_HeapAlloc(s, c, ha, r);
+}
+static uint32_t sh_GlobalLock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return a[0];
+}
+static uint32_t sh_GetStdHandle(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r;
+    if (a[0] == 0xFFFFFFF6u) return 0x101u;
+    if (a[0] == 0xFFFFFFF5u) return 0x102u;
+    if (a[0] == 0xFFFFFFF4u) return 0x103u;
+    return 0x104u;
+}
+static uint32_t sh_GetFileType(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 2u;
+}
+static uint32_t sh_TlsAlloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t slot = s->next_tls_slot < 63u ? s->next_tls_slot++ : 63u;
+    pthread_mutex_unlock(&s->api_mtx);
+    return slot;
+}
+static uint32_t sh_TlsGetValue(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (a[0] >= 64u || c->thread_idx >= ZC_MAX_NATIVE_THREADS) return 0;
+    return s->threads[c->thread_idx].tls_values[a[0]];
+}
+static uint32_t sh_TlsSetValue(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (a[0] >= 64u || c->thread_idx >= ZC_MAX_NATIVE_THREADS) return 0;
+    s->threads[c->thread_idx].tls_values[a[0]] = a[1];
+    return 1u;
+}
+static uint32_t sh_GetLastError(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)a; (void)r; return s->threads[c->thread_idx].last_error;
+}
+static uint32_t sh_SetLastError(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r; s->threads[c->thread_idx].last_error = a[0]; return 0;
+}
+
+static uint32_t sh_InterlockedIncrement(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 4)) return 0;
+    uint32_t *p = (uint32_t *)arena_ptr(s, a[0]);
+    return __atomic_add_fetch(p, 1u, __ATOMIC_SEQ_CST);
+}
+static uint32_t sh_InterlockedDecrement(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 4)) return 0;
+    uint32_t *p = (uint32_t *)arena_ptr(s, a[0]);
+    return __atomic_sub_fetch(p, 1u, __ATOMIC_SEQ_CST);
+}
+static uint32_t sh_InterlockedExchange(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 4)) return 0;
+    uint32_t *p = (uint32_t *)arena_ptr(s, a[0]);
+    return __atomic_exchange_n(p, a[1], __ATOMIC_SEQ_CST);
+}
+
+/* ---- Recursive Real CRITICAL_SECTION Table (O(1) lock-free probe cache) ---- */
+static pthread_mutex_t *find_or_create_cs(ZcWin32Native *s, uint32_t guest_va) {
+    if (!guest_va) return NULL;
+    uint32_t h = ((guest_va >> 3) ^ (guest_va >> 13)) & 1023u;
+    for (uint32_t probe = 0; probe < 4u; ++probe) {
+        uint32_t slot = (h + probe) & 1023u;
+        uint32_t cached_va = __atomic_load_n(&s->cs_hash_va[slot], __ATOMIC_ACQUIRE);
+        if (cached_va == guest_va) {
+            uint32_t idx = __atomic_load_n(&s->cs_hash_idx[slot], __ATOMIC_RELAXED);
+            if (idx < ZC_MAX_NATIVE_CS && s->cs_entries[idx].in_use &&
+                s->cs_entries[idx].guest_va == guest_va) {
+                return &s->cs_entries[idx].mtx;
+            }
+        } else if (cached_va == 0u) {
+            break;
+        }
+    }
+
+    pthread_mutex_lock(&s->cs_tbl_mtx);
+    uint32_t found_idx = ZC_MAX_NATIVE_CS;
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_CS; ++i) {
+        if (s->cs_entries[i].in_use && s->cs_entries[i].guest_va == guest_va) {
+            found_idx = i;
+            break;
+        }
+    }
+    if (found_idx == ZC_MAX_NATIVE_CS) {
+        for (uint32_t i = 0; i < ZC_MAX_NATIVE_CS; ++i) {
+            if (!s->cs_entries[i].in_use) {
+                s->cs_entries[i].in_use = 1;
+                s->cs_entries[i].guest_va = guest_va;
+                pthread_mutexattr_t attr;
+                pthread_mutexattr_init(&attr);
+                pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+                pthread_mutex_init(&s->cs_entries[i].mtx, &attr);
+                pthread_mutexattr_destroy(&attr);
+                found_idx = i;
+                break;
+            }
+        }
+    }
+    if (found_idx < ZC_MAX_NATIVE_CS) {
+        for (uint32_t probe = 0; probe < 4u; ++probe) {
+            uint32_t slot = (h + probe) & 1023u;
+            uint32_t cur = __atomic_load_n(&s->cs_hash_va[slot], __ATOMIC_RELAXED);
+            if (cur == 0u || cur == guest_va) {
+                __atomic_store_n(&s->cs_hash_idx[slot], found_idx, __ATOMIC_RELAXED);
+                __atomic_store_n(&s->cs_hash_va[slot], guest_va, __ATOMIC_RELEASE);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s->cs_tbl_mtx);
+        return &s->cs_entries[found_idx].mtx;
+    }
+    pthread_mutex_unlock(&s->cs_tbl_mtx);
+    return NULL;
+}
+
+static uint32_t sh_InitializeCriticalSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    (void)find_or_create_cs(s, a[0]);
+    return 1u;
+}
+static uint32_t sh_EnterCriticalSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (s->shutting_down || (c && c->stop_flag)) return 0u;
+    pthread_mutex_t *m = find_or_create_cs(s, a[0]);
+    if (!m) return 0u;
+    int spin = 0;
+    while (pthread_mutex_trylock(m) != 0) {
+        if (s->shutting_down || (c && c->stop_flag)) return 0u;
+        if (spin < 8) {
+            spin++;
+            sched_yield();
+        } else {
+            usleep(100u);
+        }
+    }
+    return 0u;
+}
+static uint32_t sh_TryEnterCriticalSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_t *m = find_or_create_cs(s, a[0]);
+    if (!m) return 1u;
+    return (pthread_mutex_trylock(m) == 0) ? 1u : 0u;
+}
+static uint32_t sh_LeaveCriticalSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_t *m = find_or_create_cs(s, a[0]);
+    if (m) pthread_mutex_unlock(m);
+    return 0u;
+}
+static uint32_t sh_DeleteCriticalSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->cs_tbl_mtx);
+    uint32_t h = ((a[0] >> 3) ^ (a[0] >> 13)) & 1023u;
+    for (uint32_t probe = 0; probe < 4u; ++probe) {
+        uint32_t slot = (h + probe) & 1023u;
+        if (__atomic_load_n(&s->cs_hash_va[slot], __ATOMIC_RELAXED) == a[0]) {
+            __atomic_store_n(&s->cs_hash_va[slot], 0u, __ATOMIC_RELEASE);
+        }
+    }
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_CS; ++i) {
+        if (s->cs_entries[i].in_use && s->cs_entries[i].guest_va == a[0]) {
+            pthread_mutex_destroy(&s->cs_entries[i].mtx);
+            s->cs_entries[i].in_use = 0;
+            s->cs_entries[i].guest_va = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s->cs_tbl_mtx);
+    return 0u;
+}
+
+/* ---- Locale / Codepage / Timing ---- */
+static uint32_t sh_GetACP(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 1252u;
+}
+static uint32_t sh_GetOEMCP(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 437u;
+}
+static uint32_t sh_GetCPInfo(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1]) return 0;
+    uint8_t info[20] = {0};
+    info[0] = 1; info[4] = '?';
+    n_wr_bytes(s, a[1], info, sizeof(info));
+    return 1u;
+}
+static uint32_t sh_GetStringTypeW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t src = a[1], cnt = a[2], dst = a[3];
+    if (!src || !dst || cnt == 0 || cnt > 65536u) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        uint16_t wc = n_rd16(s, src + i * 2u);
+        uint16_t t = 0;
+        if (wc < 128u) {
+            int ch = (int)wc;
+            if (isupper(ch)) t |= 0x0001u; if (islower(ch)) t |= 0x0002u;
+            if (isdigit(ch)) t |= 0x0004u; if (isspace(ch)) t |= 0x0008u;
+            if (ispunct(ch)) t |= 0x0010u; if (iscntrl(ch)) t |= 0x0020u;
+            if (isxdigit(ch)) t |= 0x0080u;
+            if (isprint(ch)) t |= 0x0100u;
+        }
+        n_wr16(s, dst + i * 2u, t);
+    }
+    return 1u;
+}
+static uint32_t sh_GetStringTypeA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t src = a[2], cnt = a[3], dst = a[4];
+    if (!src || !dst || cnt == 0 || cnt > 65536u) return 0;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        int ch = (int)(uint8_t)(va_ok(s, src + i, 1) ? zc_rd8(s->arena.base, src + i) : 0);
+        uint16_t t = 0;
+        if (isupper(ch)) t |= 0x0001u; if (islower(ch)) t |= 0x0002u;
+        if (isdigit(ch)) t |= 0x0004u; if (isspace(ch)) t |= 0x0008u;
+        if (ispunct(ch)) t |= 0x0010u; if (iscntrl(ch)) t |= 0x0020u;
+        if (isxdigit(ch)) t |= 0x0080u;
+        n_wr16(s, dst + i * 2u, t);
+    }
+    return 1u;
+}
+static uint32_t sh_MultiByteToWideChar(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t src = a[2], slen = a[3], dst = a[4], dlen = a[5];
+    if (!src) return 0;
+    uint32_t actual = 0;
+    if ((int32_t)slen < 0) {
+        while (actual < 65535u && va_ok(s, src + actual, 1) && zc_rd8(s->arena.base, src + actual) != 0) actual++;
+        actual++;
+    } else actual = slen;
+    if (dlen == 0 || !dst) return actual;
+    uint32_t wr = actual < dlen ? actual : dlen;
+    for (uint32_t i = 0; i < wr; ++i) {
+        uint8_t ch = va_ok(s, src + i, 1) ? zc_rd8(s->arena.base, src + i) : 0;
+        n_wr16(s, dst + i * 2u, (uint16_t)ch);
+    }
+    return wr;
+}
+static uint32_t sh_WideCharToMultiByte(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t src = a[2], slen = a[3], dst = a[4], dlen = a[5];
+    if (!src) return 0;
+    uint32_t actual = 0;
+    if ((int32_t)slen < 0) {
+        while (actual < 65535u && n_rd16(s, src + actual * 2u) != 0) actual++;
+        actual++;
+    } else actual = slen;
+    if (dlen == 0 || !dst) return actual;
+    uint32_t wr = actual < dlen ? actual : dlen;
+    for (uint32_t i = 0; i < wr; ++i) {
+        uint16_t wc = n_rd16(s, src + i * 2u);
+        uint8_t ch = (wc < 256u) ? (uint8_t)wc : '?';
+        n_wr_bytes(s, dst + i, &ch, 1);
+    }
+    return wr;
+}
+static uint32_t sh_LCMapStringW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t flags = a[1], src = a[2], slen = a[3], dst = a[4], dlen = a[5];
+    if (!src) return 0;
+    uint32_t actual = 0;
+    if ((int32_t)slen < 0) { while (actual < 65535u && n_rd16(s, src + actual * 2u) != 0) actual++; actual++; }
+    else actual = slen;
+    if (dlen == 0 || !dst) return actual;
+    uint32_t wr = actual < dlen ? actual : dlen;
+    for (uint32_t i = 0; i < wr; ++i) {
+        uint16_t wc = n_rd16(s, src + i * 2u);
+        if (wc < 128u) {
+            if (flags & 0x100u) wc = (uint16_t)tolower((int)wc);
+            else if (flags & 0x200u) wc = (uint16_t)toupper((int)wc);
+        }
+        n_wr16(s, dst + i * 2u, wc);
+    }
+    return wr;
+}
+static uint32_t sh_LCMapStringA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t flags = a[1], src = a[2], slen = a[3], dst = a[4], dlen = a[5];
+    if (!src) return 0;
+    uint32_t actual = 0;
+    if ((int32_t)slen < 0) { while (actual < 65535u && zc_rd8(s->arena.base, src + actual) != 0) actual++; actual++; }
+    else actual = slen;
+    if (dlen == 0 || !dst) return actual;
+    uint32_t wr = actual < dlen ? actual : dlen;
+    for (uint32_t i = 0; i < wr; ++i) {
+        uint8_t ch = zc_rd8(s->arena.base, src + i);
+        if (flags & 0x100u) ch = (uint8_t)tolower((int)ch);
+        else if (flags & 0x200u) ch = (uint8_t)toupper((int)ch);
+        n_wr_bytes(s, dst + i, &ch, 1);
+    }
+    return wr;
+}
+static uint32_t sh_GetLocaleInfoA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    const char *val = (a[1] == 0x1004u) ? "1252" : ((a[1] == 0x0Eu) ? "." : "ENU");
+    size_t len = strlen(val) + 1u;
+    if (a[2] && a[3] >= len) n_wr_bytes(s, a[2], val, len);
+    return (uint32_t)len;
+}
+static uint32_t sh_GetLocaleInfoW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    const uint16_t w[] = {'E','N','U',0};
+    if (a[2] && a[3] >= 4u) n_wr_bytes(s, a[2], w, sizeof(w));
+    return 4u;
+}
+static uint32_t sh_GetCurrentProcessId(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 1000u;
+}
+static uint32_t sh_GetCurrentThreadId(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)a; (void)r; return s->threads[c->thread_idx].tid;
+}
+static uint32_t sh_GetCurrentProcess(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0xFFFFFFFFu;
+}
+static uint32_t sh_GetCurrentThread(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0xFFFFFFFEu;
+}
+static uint32_t sh_ExitProcess(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    s->stats.exit_requested = 1;
+    s->stats.exit_code = a[0];
+    snprintf(s->stats.last_halt_reason, sizeof(s->stats.last_halt_reason),
+             "ExitProcess(%u) called", a[0]);
+    if (c) c->stop_flag = 1;
+    zc_win32_native_signal_stop(s);
+    return 0;
+}
+static uint32_t sh_GetTickCount(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r;
+    return (uint32_t)(zc_time_now_sec() * 1000.0);
+}
+static uint32_t sh_QueryPerformanceFrequency(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint64_t freq = 1000000ULL;
+    if (a[0] && va_ok(s, a[0], 8)) zc_wr64(s->arena.base, a[0], freq);
+    return 1u;
+}
+static uint32_t sh_QueryPerformanceCounter(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint64_t ctr = (uint64_t)(zc_time_now_sec() * 1000000.0);
+    if (a[0] && va_ok(s, a[0], 8)) zc_wr64(s->arena.base, a[0], ctr);
+    return 1u;
+}
+static uint32_t sh_Sleep(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    uint32_t rem = a[0];
+    if (s->shutting_down || (c && c->stop_flag)) return 0;
+    if (rem == 1u) {
+        usleep(500u);
+    } else if (rem > 0) {
+        if (rem > 500u) rem = 500u;
+        while (rem > 0 && !s->shutting_down && !(c && c->stop_flag)) {
+            uint32_t step = (rem > 10u) ? 10u : rem;
+            usleep(step * 1000u);
+            rem -= step;
+        }
+    } else {
+        sched_yield();
+    }
+    return 0;
+}
+
+/* ---- Real POSIX Worker Threads + Events ---- */
+static void *native_worker_thread_proc(void *arg) {
+    ZcNativeThreadSlot *ts = (ZcNativeThreadSlot *)arg;
+    ZcWin32Native *s = ts->owner;
+    ZcCpu *c = &ts->cpu;
+
+    uint32_t teb_va = ts->teb_va;
+    zc_wr32(s->arena.base, teb_va + 0x00u, 0xFFFFFFFFu);
+    uint32_t stack_top = ts->stack_base + ts->stack_size;
+    zc_wr32(s->arena.base, teb_va + 0x04u, stack_top);
+    zc_wr32(s->arena.base, teb_va + 0x08u, ts->stack_base);
+    zc_wr32(s->arena.base, teb_va + 0x18u, teb_va);
+    zc_wr32(s->arena.base, teb_va + 0x20u, 1000u);
+    zc_wr32(s->arena.base, teb_va + 0x24u, ts->tid);
+    zc_wr32(s->arena.base, teb_va + 0x30u, ZC_GUEST_PEB_BASE);
+
+    ZC_LOGI(TAG, "Native worker pthread slot=%u tid=%u starting @ 0x%08x",
+            ts->slot_idx, ts->tid, ts->start_va);
+    zc_native_exec_until_sentinel(c, ts->start_va, 0);
+
+    pthread_mutex_lock(&ts->mtx);
+    ts->finished = 1;
+    ts->exit_code = c->eax;
+    pthread_cond_broadcast(&ts->cond);
+    pthread_mutex_unlock(&ts->mtx);
+    ZC_LOGI(TAG, "Native worker pthread slot=%u tid=%u finished (code=%u)",
+            ts->slot_idx, ts->tid, ts->exit_code);
+    return NULL;
+}
+
+static uint32_t spawn_native_thread(ZcWin32Native *s, uint32_t start_va, uint32_t param,
+                                    uint32_t creation_flags, uint32_t lp_tid) {
+    if (!start_va) return 0;
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t slot = 0;
+    for (uint32_t i = 1; i < ZC_MAX_NATIVE_THREADS; ++i) {
+        if (!s->threads[i].in_use) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == 0) {
+        pthread_mutex_unlock(&s->api_mtx);
+        ZC_LOGW(TAG, "Max native threads reached");
+        return 0;
+    }
+
+    ZcNativeThreadSlot *ts = &s->threads[slot];
+    memset(ts, 0, sizeof(*ts));
+    ts->in_use = 1;
+    ts->slot_idx = slot;
+    ts->tid = 1001u + slot;
+    ts->start_va = start_va;
+    ts->param = param;
+    ts->stack_size = ZC_GUEST_WORKER_STACK_STRIDE;
+    ts->stack_base = ZC_GUEST_WORKER_STACK_BASE + (slot - 1u) * ZC_GUEST_WORKER_STACK_STRIDE;
+    ts->teb_va     = ZC_GUEST_WORKER_TEB_BASE + slot * 0x1000u;
+    ts->owner      = s;
+    pthread_mutex_init(&ts->mtx, NULL);
+    pthread_cond_init(&ts->cond, NULL);
+
+    zc_arena_commit(&s->arena, ts->stack_base, ts->stack_size);
+    zc_arena_commit(&s->arena, ts->teb_va, 0x1000u);
+
+    uint32_t esp = ts->stack_base + ts->stack_size - 0x100u;
+    zc_wr32(s->arena.base, esp + 0u, ZC_GUEST_THREAD_EXIT_SENT);
+    zc_wr32(s->arena.base, esp + 4u, param);
+
+    memset(&ts->cpu, 0, sizeof(ts->cpu));
+    ts->cpu.eip = start_va;
+    ts->cpu.esp = esp;
+    ts->cpu.ebp = esp;
+    ts->cpu.fpu_cw = 0x037Fu;
+    ts->cpu.mxcsr  = 0x1F80u;
+    ts->cpu.mem    = s->arena.base;
+    ts->cpu.arena  = &s->arena;
+    ts->cpu.shim   = s;
+    ts->cpu.teb_va = ts->teb_va;
+    ts->cpu.thread_idx = slot;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    ts->handle = alloc_handle(s, ZC_NHK_THREAD, NULL, "thread", slot, ts->tid);
+    if (lp_tid) n_wr32(s, lp_tid, ts->tid);
+
+    if ((creation_flags & 0x04u) == 0u) {
+        ts->started = 1;
+        pthread_create(&ts->pt, NULL, native_worker_thread_proc, ts);
+    }
+    return ts->handle;
+}
+
+static uint32_t sh_CreateThread(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; return spawn_native_thread(s, a[2], a[3], a[4], a[5]);
+}
+static uint32_t sh_msvcrt_beginthreadex(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; return spawn_native_thread(s, a[2], a[3], a[4], a[5]);
+}
+static uint32_t sh_ResumeThread(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    uint32_t slot = (e && e->kind == ZC_NHK_THREAD) ? e->val : 0;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (slot > 0 && slot < ZC_MAX_NATIVE_THREADS) {
+        ZcNativeThreadSlot *ts = &s->threads[slot];
+        if (!ts->started && !ts->finished) {
+            ts->started = 1;
+            pthread_create(&ts->pt, NULL, native_worker_thread_proc, ts);
+            return 1u;
+        }
+    }
+    return 0u;
+}
+static uint32_t sh_ExitThread(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    if (c->thread_idx > 0) {
+        c->eax = a[0];
+        c->stop_flag = 1;
+        return a[0];
+    }
+    return sh_ExitProcess(s, c, a, r);
+}
+
+static uint32_t sh_CreateEventA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t idx = ZC_MAX_NATIVE_EVENTS;
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_EVENTS; ++i) {
+        if (!s->event_entries[i].in_use) { idx = i; break; }
+    }
+    if (idx >= ZC_MAX_NATIVE_EVENTS) {
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0;
+    }
+    ZcNativeEventEntry *ev = &s->event_entries[idx];
+    ev->in_use = 1;
+    ev->manual_reset = a[1] ? 1 : 0;
+    ev->signaled = a[2] ? 1 : 0;
+    pthread_mutex_init(&ev->mtx, NULL);
+    pthread_cond_init(&ev->cond, NULL);
+    pthread_mutex_unlock(&s->api_mtx);
+    return alloc_handle(s, ZC_NHK_EVENT, NULL, "event", idx, 0);
+}
+
+static uint32_t sh_SetEvent(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    uint32_t idx = (e && e->kind == ZC_NHK_EVENT) ? e->val : ZC_MAX_NATIVE_EVENTS;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (idx >= ZC_MAX_NATIVE_EVENTS || !s->event_entries[idx].in_use) return 0;
+    ZcNativeEventEntry *ev = &s->event_entries[idx];
+    pthread_mutex_lock(&ev->mtx);
+    ev->signaled = 1;
+    if (ev->manual_reset) pthread_cond_broadcast(&ev->cond);
+    else pthread_cond_signal(&ev->cond);
+    pthread_mutex_unlock(&ev->mtx);
+    return 1u;
+}
+
+static uint32_t sh_ResetEvent(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    uint32_t idx = (e && e->kind == ZC_NHK_EVENT) ? e->val : ZC_MAX_NATIVE_EVENTS;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (idx >= ZC_MAX_NATIVE_EVENTS || !s->event_entries[idx].in_use) return 0;
+    ZcNativeEventEntry *ev = &s->event_entries[idx];
+    pthread_mutex_lock(&ev->mtx);
+    ev->signaled = 0;
+    pthread_mutex_unlock(&ev->mtx);
+    return 1u;
+}
+
+static void compute_abs_deadline_ms(struct timespec *out, uint32_t ms) {
+    clock_gettime(CLOCK_REALTIME, out);
+    out->tv_sec  += ms / 1000u;
+    out->tv_nsec += (long)(ms % 1000u) * 1000000L;
+    if (out->tv_nsec >= 1000000000L) {
+        out->tv_sec++;
+        out->tv_nsec -= 1000000000L;
+    }
+}
+
+static void slice_deadline_50ms(struct timespec *step, const struct timespec *end_ts) {
+    compute_abs_deadline_ms(step, 50u);
+    if (step->tv_sec > end_ts->tv_sec ||
+        (step->tv_sec == end_ts->tv_sec && step->tv_nsec > end_ts->tv_nsec)) {
+        *step = *end_ts;
+    }
+}
+
+static uint32_t sh_WaitForSingleObject(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    ZcNativeHandleKind kind = e ? e->kind : ZC_NHK_NONE;
+    uint32_t val = e ? e->val : 0;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    if (kind == ZC_NHK_EVENT && val < ZC_MAX_NATIVE_EVENTS) {
+        ZcNativeEventEntry *ev = &s->event_entries[val];
+        pthread_mutex_lock(&ev->mtx);
+        if (!ev->signaled && a[1] == 0u) {
+            pthread_mutex_unlock(&ev->mtx);
+            return 0x00000102u; /* WAIT_TIMEOUT */
+        }
+        if (a[1] == 0xFFFFFFFFu) {
+            while (!ev->signaled && !s->shutting_down && !c->stop_flag) {
+                struct timespec ts;
+                compute_abs_deadline_ms(&ts, 50u);
+                pthread_cond_timedwait(&ev->cond, &ev->mtx, &ts);
+            }
+        } else if (!ev->signaled && a[1] > 0u) {
+            struct timespec end_ts;
+            compute_abs_deadline_ms(&end_ts, a[1]);
+            while (!ev->signaled && !s->shutting_down && !c->stop_flag) {
+                struct timespec step;
+                slice_deadline_50ms(&step, &end_ts);
+                int rc = pthread_cond_timedwait(&ev->cond, &ev->mtx, &step);
+                if (rc == ETIMEDOUT &&
+                    step.tv_sec == end_ts.tv_sec && step.tv_nsec == end_ts.tv_nsec) {
+                    break;
+                }
+            }
+        }
+        int got = ev->signaled;
+        if (got && !ev->manual_reset) ev->signaled = 0;
+        pthread_mutex_unlock(&ev->mtx);
+        return got ? 0u : 0x00000102u;
+    }
+
+    if (kind == ZC_NHK_THREAD && val > 0 && val < ZC_MAX_NATIVE_THREADS) {
+        ZcNativeThreadSlot *ts = &s->threads[val];
+        pthread_mutex_lock(&ts->mtx);
+        if (!ts->finished && a[1] == 0u) {
+            pthread_mutex_unlock(&ts->mtx);
+            return 0x00000102u;
+        }
+        if (a[1] == 0xFFFFFFFFu) {
+            while (!ts->finished && !s->shutting_down && !c->stop_flag) {
+                struct timespec dts;
+                compute_abs_deadline_ms(&dts, 50u);
+                pthread_cond_timedwait(&ts->cond, &ts->mtx, &dts);
+            }
+        } else if (!ts->finished && a[1] > 0u) {
+            struct timespec end_ts;
+            compute_abs_deadline_ms(&end_ts, a[1]);
+            while (!ts->finished && !s->shutting_down && !c->stop_flag) {
+                struct timespec step;
+                slice_deadline_50ms(&step, &end_ts);
+                int rc = pthread_cond_timedwait(&ts->cond, &ts->mtx, &step);
+                if (rc == ETIMEDOUT &&
+                    step.tv_sec == end_ts.tv_sec && step.tv_nsec == end_ts.tv_nsec) {
+                    break;
+                }
+            }
+        }
+        int done = ts->finished;
+        pthread_mutex_unlock(&ts->mtx);
+        return done ? 0u : 0x00000102u;
+    }
+    return 0u;
+}
+
+static void ensure_parent_dirs(const char *abs_path) {
+    if (!abs_path || !abs_path[0]) return;
+    char tmp[1024];
+    snprintf(tmp, sizeof(tmp), "%s", abs_path);
+    for (char *p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0775);
+            *p = '/';
+        }
+    }
+}
+
+static int ini_write_or_delete_key(const char *abs_path, const char *section,
+                                   const char *key, const char *val) {
+    if (!abs_path || !section || !section[0]) return 0;
+
+    char **lines = NULL;
+    size_t nlines = 0, caplines = 0;
+    FILE *fp = fopen(abs_path, "rb");
+    if (fp) {
+        char buf[2048];
+        while (fgets(buf, sizeof(buf), fp)) {
+            size_t len = strlen(buf);
+            while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+            if (nlines == caplines) {
+                size_t nc = caplines ? (caplines * 2u) : 32u;
+                char **nl = (char **)realloc(lines, nc * sizeof(char *));
+                if (!nl) { fclose(fp); for (size_t i = 0; i < nlines; ++i) free(lines[i]); free(lines); return 0; }
+                lines = nl; caplines = nc;
+            }
+            lines[nlines] = strdup(buf);
+            if (lines[nlines]) nlines++;
+        }
+        fclose(fp);
+    }
+
+    ensure_parent_dirs(abs_path);
+    FILE *out = fopen(abs_path, "wb");
+    if (!out) {
+        for (size_t i = 0; i < nlines; ++i) free(lines[i]);
+        free(lines);
+        return 0;
+    }
+
+    int in_sec = 0, sec_found = 0, key_written = 0;
+    for (size_t i = 0; i < nlines; ++i) {
+        char *ln = lines[i];
+        char *p = ln;
+        while (*p == ' ' || *p == '\t') p++;
+        if (p[0] == '[') {
+            char *end = strchr(p, ']');
+            char sec_hdr[256] = {0};
+            if (end) {
+                size_t sl = (size_t)(end - (p + 1));
+                if (sl >= sizeof(sec_hdr)) sl = sizeof(sec_hdr) - 1u;
+                memcpy(sec_hdr, p + 1, sl);
+                sec_hdr[sl] = '\0';
+            }
+            if (in_sec && !key_written && key && val) {
+                fprintf(out, "%s=%s\r\n", key, val);
+                key_written = 1;
+            }
+            int is_target = (strcasecmp(sec_hdr, section) == 0);
+            in_sec = is_target;
+            if (is_target) {
+                sec_found = 1;
+                if (!key) continue; /* Delete entire section */
+            }
+            fprintf(out, "%s\r\n", ln);
+            continue;
+        }
+        if (in_sec) {
+            if (!key) continue; /* Deleting section */
+            char *eq = strchr(p, '=');
+            if (eq && p[0] != ';' && p[0] != '#') {
+                char kbuf[256];
+                size_t kl = (size_t)(eq - p);
+                while (kl > 0 && (p[kl - 1] == ' ' || p[kl - 1] == '\t')) kl--;
+                if (kl >= sizeof(kbuf)) kl = sizeof(kbuf) - 1u;
+                memcpy(kbuf, p, kl);
+                kbuf[kl] = '\0';
+                if (strcasecmp(kbuf, key) == 0) {
+                    if (val) {
+                        if (!key_written) {
+                            fprintf(out, "%s=%s\r\n", key, val);
+                            key_written = 1;
+                        }
+                    }
+                    continue; /* Drop old line (or delete if val == NULL) */
+                }
+            }
+        }
+        fprintf(out, "%s\r\n", ln);
+    }
+
+    if (key && val && !key_written) {
+        if (!sec_found) {
+            if (nlines > 0) fprintf(out, "\r\n");
+            fprintf(out, "[%s]\r\n", section);
+        }
+        fprintf(out, "%s=%s\r\n", key, val);
+    }
+
+    fflush(out);
+    fclose(out);
+    for (size_t i = 0; i < nlines; ++i) free(lines[i]);
+    free(lines);
+    zc_vfs_invalidate_cache();
+    return 1;
+}
+
+static uint32_t sh_WritePrivateProfileStringA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] && !a[1] && !a[2]) return 1u; /* Flush */
+    if (!a[0] || !a[3]) return 0u;
+    char sec[128] = {0}, key[128] = {0}, val[512] = {0}, fname[256] = {0}, abs[1024] = {0};
+    n_rd_cstr(s, a[0], sec, sizeof(sec));
+    if (a[1]) n_rd_cstr(s, a[1], key, sizeof(key));
+    if (a[2]) n_rd_cstr(s, a[2], val, sizeof(val));
+    n_rd_cstr(s, a[3], fname, sizeof(fname));
+    resolve_ini_path(s, fname, abs, sizeof(abs));
+    pthread_mutex_lock(&s->api_mtx);
+    int ok = ini_write_or_delete_key(abs, sec, a[1] ? key : NULL, a[2] ? val : NULL);
+    pthread_mutex_unlock(&s->api_mtx);
+    return ok ? 1u : 0u;
+}
+
+/* =========================================================================
+ * Persistent Registry & Options Emulation (<game_root>/properties/zucomplexconf.ini)
+ * ========================================================================= */
+
+static int reg_is_known_dword_key(const char *name) {
+    static const char *const k_dw[] = {
+        "ScreenMode", "CustomCursors", "MusicVolume", "SfxVolume", "Muted",
+        "WaitForVSync", "InProgress", "ITSuccess", "TimesPlayed", "TimesExecuted",
+        "LastVerCheckQueryTime", "Version", "MinVidMemory", "RecVidMemory"
+    };
+    if (!name || !name[0]) return 0;
+    for (size_t i = 0; i < sizeof(k_dw) / sizeof(k_dw[0]); ++i) {
+        if (strcasecmp(name, k_dw[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int reg_is_known_str_key(const char *name) {
+    static const char *const k_sz[] = { "CurUser", "FailureReason", "Warning" };
+    if (!name || !name[0]) return 0;
+    for (size_t i = 0; i < sizeof(k_sz) / sizeof(k_sz[0]); ++i) {
+        if (strcasecmp(name, k_sz[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static void reg_normalize_key(const char *parent_sub, const char *sub, char *out, size_t cap) {
+    char tmp[256] = {0};
+    if (parent_sub && parent_sub[0] && sub && sub[0]) {
+        snprintf(tmp, sizeof(tmp), "%s\\%s", parent_sub, sub);
+    } else if (sub && sub[0]) {
+        snprintf(tmp, sizeof(tmp), "%s", sub);
+    } else if (parent_sub && parent_sub[0]) {
+        snprintf(tmp, sizeof(tmp), "%s", parent_sub);
+    }
+    size_t i = 0;
+    for (size_t j = 0; tmp[j] && i + 1 < cap; ++j) {
+        char ch = tmp[j];
+        if (ch == '/') ch = '\\';
+        if (i == 0 && ch == '\\') continue;
+        if (i > 0 && ch == '\\' && out[i - 1] == '\\') continue;
+        out[i++] = ch;
+    }
+    while (i > 0 && out[i - 1] == '\\') --i;
+    out[i] = '\0';
+}
+
+static void reg_make_section(const char *subkey, char *out, size_t cap) {
+    if (subkey && subkey[0]) {
+        const char *hit = strcasestr(subkey, "PopCap\\");
+        if (hit) {
+            const char *after = hit + 7; /* skip "PopCap\" */
+            const char *slash = strchr(after, '\\');
+            if (!slash || !slash[1]) {
+                snprintf(out, cap, "GameOptions");
+            } else {
+                char sub[128] = {0};
+                size_t si = 0;
+                for (const char *p = slash + 1; *p && si + 1 < sizeof(sub); ++p) {
+                    sub[si++] = (*p == '\\') ? ':' : *p;
+                }
+                sub[si] = '\0';
+                snprintf(out, cap, "GameOptions:%s", sub);
+            }
+            return;
+        }
+    }
+    snprintf(out, cap, "REG:%s", (subkey && subkey[0]) ? subkey : "ROOT");
+}
+
+static void migrate_legacy_game_configs(const char *game_root, const char *conf_ini) {
+    if (!game_root || !game_root[0] || !conf_ini || !conf_ini[0]) return;
+
+    struct stat st_ini;
+    if (stat(conf_ini, &st_ini) != 0) {
+        char leg_inf[1024] = {0};
+        if (zc_vfs_resolve_file(game_root, "properties/zucomplexconf.inf", leg_inf, sizeof(leg_inf))) {
+            if (rename(leg_inf, conf_ini) == 0) {
+                ZC_LOGI(TAG, "Migrated %s -> %s", leg_inf, conf_ini);
+            }
+        }
+    }
+
+    char leg_reg[1024] = {0};
+    int has_reg = zc_vfs_resolve_file(game_root, "zuma_android_reg.ini", leg_reg, sizeof(leg_reg));
+    if (!has_reg) {
+        snprintf(leg_reg, sizeof(leg_reg), "%s/zuma_android_reg.ini", game_root);
+        struct stat st_r;
+        has_reg = (stat(leg_reg, &st_r) == 0 && S_ISREG(st_r.st_mode));
+    }
+    if (!has_reg) return;
+
+    FILE *fp = fopen(leg_reg, "r");
+    if (!fp) return;
+    char cur_sec[300] = {0};
+    char line[1024];
+    int migrated_any = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ' || line[len - 1] == '\t')) {
+            line[--len] = '\0';
+        }
+        char *p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (!*p || *p == ';' || *p == '#') continue;
+        if (p[0] == '[') {
+            char *rb = strchr(p + 1, ']');
+            if (rb) {
+                *rb = '\0';
+                char *sec_raw = p + 1;
+                if (strncasecmp(sec_raw, "REG:", 4) == 0) sec_raw += 4;
+                reg_make_section(sec_raw, cur_sec, sizeof(cur_sec));
+            }
+            continue;
+        }
+        if (!cur_sec[0]) continue;
+        char *eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *k = p, *v = eq + 1;
+        char *kend = eq - 1;
+        while (kend >= k && (*kend == ' ' || *kend == '\t')) *kend-- = '\0';
+        while (*v == ' ' || *v == '\t') ++v;
+        if (!k[0]) continue;
+
+        char existing[64];
+        if (ini_read_key(conf_ini, cur_sec, k, existing, sizeof(existing))) {
+            migrated_any = 1;
+            continue;
+        }
+
+        char enc[1024];
+        if (strncmp(v, "D:", 2) == 0 && reg_is_known_dword_key(k)) {
+            uint32_t dv = (uint32_t)strtoul(v + 2, NULL, 16);
+            snprintf(enc, sizeof(enc), "%u", (unsigned)dv);
+        } else if (strncmp(v, "S:", 2) == 0 && reg_is_known_str_key(k)) {
+            snprintf(enc, sizeof(enc), "%s", v + 2);
+        } else {
+            snprintf(enc, sizeof(enc), "%s", v);
+        }
+        if (ini_write_or_delete_key(conf_ini, cur_sec, k, enc)) migrated_any = 1;
+    }
+    fclose(fp);
+    if (migrated_any) {
+        unlink(leg_reg);
+        ZC_LOGI(TAG, "Migrated %s into %s", leg_reg, conf_ini);
+    }
+}
+
+static void reg_parent_prefix(ZcWin32Native *s, uint32_t hkey, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (hkey == 0x80000001u) { snprintf(out, cap, "HKCU"); return; }
+    if (hkey == 0x80000002u) { snprintf(out, cap, "HKLM"); return; }
+    if (hkey == 0x80000000u) { snprintf(out, cap, "HKCR"); return; }
+    if (hkey == 0x80000003u) { snprintf(out, cap, "HKU");  return; }
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(hkey);
+    if (e && e->kind == ZC_NHK_REGKEY) snprintf(out, cap, "%s", e->name);
+    pthread_mutex_unlock(&s->api_mtx);
+}
+
+static uint32_t sh_RegOpenOrCreateKeyExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r, int is_create) {
+    (void)c; (void)r;
+    uint32_t hParent = a[0];
+    uint32_t sub_va  = a[1];
+    uint32_t phk_va  = is_create ? a[7] : a[4];
+    if (!phk_va) return 87u; /* ERROR_INVALID_PARAMETER */
+    char sub[256] = {0}, parent[256] = {0}, norm[256] = {0};
+    if (sub_va) n_rd_cstr(s, sub_va, sub, sizeof(sub));
+    reg_parent_prefix(s, hParent, parent, sizeof(parent));
+    reg_normalize_key(parent, sub, norm, sizeof(norm));
+    uint32_t hk = alloc_handle(s, ZC_NHK_REGKEY, NULL, norm, 0u, 0u);
+    if (!hk) return 14u; /* ERROR_OUTOFMEMORY */
+    n_wr32(s, phk_va, hk);
+    if (is_create && a[8]) n_wr32(s, a[8], 2u); /* REG_OPENED_EXISTING_KEY */
+    return 0u; /* ERROR_SUCCESS */
+}
+
+static uint32_t sh_RegOpenKeyExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    return sh_RegOpenOrCreateKeyExA(s, c, a, r, 0);
+}
+
+static uint32_t sh_RegCreateKeyExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    return sh_RegOpenOrCreateKeyExA(s, c, a, r, 1);
+}
+
+static uint32_t sh_RegQueryValueExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t hk = a[0], val_va = a[1], type_va = a[3], data_va = a[4], cb_va = a[5];
+    char vname[128] = {0};
+    if (val_va) n_rd_cstr(s, val_va, vname, sizeof(vname));
+
+#ifdef __ANDROID__
+    /* ScreenMode is ALWAYS locked to Fullscreen (DWORD 1) on Android */
+    if (strcasecmp(vname, "ScreenMode") == 0) {
+        if (type_va) n_wr32(s, type_va, 4u); /* REG_DWORD */
+        if (cb_va) {
+            uint32_t cap = n_rd32(s, cb_va);
+            n_wr32(s, cb_va, 4u);
+            if (data_va && cap >= 4u) n_wr32(s, data_va, 1u);
+            else if (data_va && cap < 4u) return 234u; /* ERROR_MORE_DATA */
+        } else if (data_va) {
+            n_wr32(s, data_va, 1u);
+        }
+        return 0u;
+    }
+#endif
+
+    char sub[256] = {0}, sec[300] = {0}, raw[1024] = {0};
+    reg_parent_prefix(s, hk, sub, sizeof(sub));
+    reg_make_section(sub, sec, sizeof(sec));
+    pthread_mutex_lock(&s->api_mtx);
+    int found = (s->reg_ini_path[0] && ini_read_key(s->reg_ini_path, sec, vname, raw, sizeof(raw)));
+    pthread_mutex_unlock(&s->api_mtx);
+
+#ifndef __ANDROID__
+    if ((s->initial_fullscreen || !found) && strcasecmp(vname, "ScreenMode") == 0) {
+        uint32_t dv = s->initial_fullscreen ? 1u : 0u;
+        if (type_va) n_wr32(s, type_va, 4u);
+        if (cb_va) {
+            uint32_t cap = n_rd32(s, cb_va);
+            n_wr32(s, cb_va, 4u);
+            if (data_va && cap >= 4u) n_wr32(s, data_va, dv);
+            else if (data_va && cap < 4u) return 234u;
+        } else if (data_va) {
+            n_wr32(s, data_va, dv);
+        }
+        return 0u;
+    }
+#endif
+
+    if (!found) return 2u; /* ERROR_FILE_NOT_FOUND */
+
+    if (strncmp(raw, "D:", 2) == 0) {
+        uint32_t dv = (uint32_t)strtoul(raw + 2, NULL, 16);
+        if (type_va) n_wr32(s, type_va, 4u);
+        uint32_t cap = cb_va ? n_rd32(s, cb_va) : 4u;
+        if (cb_va) n_wr32(s, cb_va, 4u);
+        if (data_va) {
+            if (cap < 4u) return 234u;
+            n_wr32(s, data_va, dv);
+        }
+        return 0u;
+    } else if (strncmp(raw, "B:", 2) == 0) {
+        const char *hex = raw + 2;
+        uint32_t blen = (uint32_t)(strlen(hex) / 2u);
+        if (type_va) n_wr32(s, type_va, 3u);
+        uint32_t cap = cb_va ? n_rd32(s, cb_va) : blen;
+        if (cb_va) n_wr32(s, cb_va, blen);
+        if (data_va) {
+            if (cap < blen) return 234u;
+            uint8_t tmp[512];
+            uint32_t copy_n = (blen < sizeof(tmp)) ? blen : (uint32_t)sizeof(tmp);
+            for (uint32_t i = 0; i < copy_n; ++i) {
+                char hh[3] = { hex[i * 2u], hex[i * 2u + 1u], '\0' };
+                tmp[i] = (uint8_t)strtoul(hh, NULL, 16);
+            }
+            n_wr_bytes(s, data_va, tmp, copy_n);
+        }
+        return 0u;
+    } else if (strncmp(raw, "S:", 2) != 0 && reg_is_known_dword_key(vname)) {
+        uint32_t dv = (uint32_t)strtoul(raw, NULL, 0);
+        if (type_va) n_wr32(s, type_va, 4u);
+        uint32_t cap = cb_va ? n_rd32(s, cb_va) : 4u;
+        if (cb_va) n_wr32(s, cb_va, 4u);
+        if (data_va) {
+            if (cap < 4u) return 234u;
+            n_wr32(s, data_va, dv);
+        }
+        return 0u;
+    } else {
+        const char *str = (strncmp(raw, "S:", 2) == 0) ? (raw + 2) : raw;
+        uint32_t slen = (uint32_t)strlen(str) + 1u;
+        if (type_va) n_wr32(s, type_va, 1u);
+        uint32_t cap = cb_va ? n_rd32(s, cb_va) : slen;
+        if (cb_va) n_wr32(s, cb_va, slen);
+        if (data_va) {
+            if (cap < slen) return 234u;
+            n_wr_bytes(s, data_va, str, slen);
+        }
+        return 0u;
+    }
+}
+
+static uint32_t sh_RegSetValueExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t hk = a[0], val_va = a[1], dwType = a[3], data_va = a[4], cbData = a[5];
+    char vname[128] = {0}, sub[256] = {0}, sec[300] = {0}, encoded[1024] = {0};
+    if (val_va) n_rd_cstr(s, val_va, vname, sizeof(vname));
+
+#ifdef __ANDROID__
+    /* Android stays Fullscreen without overwriting PC ScreenMode in shared zucomplexconf.ini */
+    if (strcasecmp(vname, "ScreenMode") == 0) {
+        return 0u;
+    }
+#endif
+    if (dwType == 4u && data_va && cbData >= 4u) {
+        uint32_t dv = n_rd32(s, data_va);
+#ifndef __ANDROID__
+        if (strcasecmp(vname, "ScreenMode") == 0) {
+            int fs = (dv != 0u) ? 1 : 0;
+            pthread_mutex_lock(&s->api_mtx);
+            if (fs != s->guest_fullscreen) {
+                s->guest_fullscreen = fs;
+                s->guest_fullscreen_gen++;
+            }
+            pthread_mutex_unlock(&s->api_mtx);
+        }
+#endif
+        if (reg_is_known_dword_key(vname)) snprintf(encoded, sizeof(encoded), "%u", (unsigned)dv);
+        else snprintf(encoded, sizeof(encoded), "D:%08x", dv);
+    } else if ((dwType == 1u || dwType == 2u) && data_va && cbData > 0u) {
+        char sbuf[512] = {0};
+        uint32_t n = (cbData < sizeof(sbuf) - 1u) ? cbData : (uint32_t)(sizeof(sbuf) - 1u);
+        n_rd_bytes(s, data_va, sbuf, n);
+        sbuf[n] = '\0';
+        if (reg_is_known_str_key(vname)) snprintf(encoded, sizeof(encoded), "%s", sbuf);
+        else snprintf(encoded, sizeof(encoded), "S:%s", sbuf);
+    } else if (data_va && cbData > 0u) {
+        uint8_t bbuf[256];
+        uint32_t n = (cbData < sizeof(bbuf)) ? cbData : (uint32_t)sizeof(bbuf);
+        n_rd_bytes(s, data_va, bbuf, n);
+        strcpy(encoded, "B:");
+        for (uint32_t i = 0; i < n && 2u + i * 2u + 2u < sizeof(encoded); ++i) {
+            snprintf(encoded + 2u + i * 2u, 3, "%02x", bbuf[i]);
+        }
+    } else {
+        snprintf(encoded, sizeof(encoded), "D:00000000");
+    }
+
+    reg_parent_prefix(s, hk, sub, sizeof(sub));
+    reg_make_section(sub, sec, sizeof(sec));
+    pthread_mutex_lock(&s->api_mtx);
+    if (s->reg_ini_path[0]) ini_write_or_delete_key(s->reg_ini_path, sec, vname, encoded);
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+
+static uint32_t sh_RegDeleteValueA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t hk = a[0], val_va = a[1];
+    char vname[128] = {0}, sub[256] = {0}, sec[300] = {0};
+    if (val_va) n_rd_cstr(s, val_va, vname, sizeof(vname));
+    reg_parent_prefix(s, hk, sub, sizeof(sub));
+    reg_make_section(sub, sec, sizeof(sec));
+    pthread_mutex_lock(&s->api_mtx);
+    if (s->reg_ini_path[0]) ini_write_or_delete_key(s->reg_ini_path, sec, vname, NULL);
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+
+static uint32_t sh_RegCloseKey(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t hk = a[0];
+    if (hk >= 0x80000000u) return 0u;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(hk);
+    if (e && e->kind == ZC_NHK_REGKEY) memset(e, 0, sizeof(*e));
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+
+static uint32_t sh_GetPrivateProfileIntA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char sec[128] = {0}, key[128] = {0}, fname[256] = {0}, abs[1024], val[64];
+    if (a[0]) n_rd_cstr(s, a[0], sec, sizeof(sec));
+    if (a[1]) n_rd_cstr(s, a[1], key, sizeof(key));
+    if (a[3]) n_rd_cstr(s, a[3], fname, sizeof(fname));
+    resolve_ini_path(s, fname, abs, sizeof(abs));
+    pthread_mutex_lock(&s->api_mtx);
+    int ok = ini_read_key(abs, sec, key, val, sizeof(val));
+    pthread_mutex_unlock(&s->api_mtx);
+    if (ok) {
+        return (uint32_t)atoi(val);
+    }
+    return a[2];
+}
+
+static uint32_t sh_GetPrivateProfileStringA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char sec[128] = {0}, key[128] = {0}, def_s[256] = {0}, fname[256] = {0}, abs[1024], out_s[256] = {0};
+    if (a[0]) n_rd_cstr(s, a[0], sec, sizeof(sec));
+    if (a[1]) n_rd_cstr(s, a[1], key, sizeof(key));
+    if (a[2]) n_rd_cstr(s, a[2], def_s, sizeof(def_s));
+    if (a[5]) n_rd_cstr(s, a[5], fname, sizeof(fname));
+    resolve_ini_path(s, fname, abs, sizeof(abs));
+    pthread_mutex_lock(&s->api_mtx);
+    int ok = ini_read_key(abs, sec, key, out_s, sizeof(out_s));
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!ok) {
+        snprintf(out_s, sizeof(out_s), "%s", def_s);
+    }
+    uint32_t dst = a[3], nsize = a[4];
+    if (!dst || nsize == 0) return 0;
+    size_t len = strlen(out_s);
+    if (len >= nsize) len = nsize - 1u;
+    n_wr_bytes(s, dst, out_s, len);
+    uint8_t z = 0; n_wr_bytes(s, dst + (uint32_t)len, &z, 1);
+    return (uint32_t)len;
+}
+
+static uint32_t sh_getenv(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char key[128];
+    n_rd_cstr(s, a[0], key, sizeof(key));
+    if (strcasecmp(key, "ZUMA_NO_CHECKER") == 0) return n_wr_static_cstr(s, "1");
+    return 0u;
+}
+static uint32_t sh_GetEnvironmentVariableA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char key[128];
+    n_rd_cstr(s, a[0], key, sizeof(key));
+    if (strcasecmp(key, "ZUMA_NO_CHECKER") == 0) {
+        if (a[1] && a[2] >= 2u) n_wr_bytes(s, a[1], "1", 2);
+        return 1u;
+    }
+    s->threads[c->thread_idx].last_error = 203u;
+    return 0u;
+}
+static inline void set_last_error(ZcWin32Native *s, ZcCpu *c, uint32_t err) {
+    if (s && c && c->thread_idx < ZC_MAX_NATIVE_THREADS) {
+        s->threads[c->thread_idx].last_error = err;
+    }
+}
+
+static int build_game_abs_path(const ZcWin32Native *s, const char *win_path,
+                               char *out_abs, size_t out_sz) {
+    if (!s || !win_path || !win_path[0] || !out_abs || out_sz == 0) return 0;
+    const char *rel = strip_win_drive_prefix(win_path);
+    while (rel[0] == '.' && (rel[1] == '/' || rel[1] == '\\')) rel += 2;
+    if (!rel[0]) return 0;
+    if (strncasecmp(rel, "Windows\\", 8) == 0 || strncasecmp(rel, "Windows/", 8) == 0) {
+        return 0;
+    }
+    char clean_rel[512];
+    snprintf(clean_rel, sizeof(clean_rel), "%s", rel);
+    for (char *p = clean_rel; *p; ++p) if (*p == '\\') *p = '/';
+
+    /* Resolve parent directory case-insensitively when present */
+    char *sl = strrchr(clean_rel, '/');
+    if (sl && sl != clean_rel) {
+        *sl = '\0';
+        const char *leaf = sl + 1;
+        char resolved_dir[1024];
+        if (zc_vfs_resolve_dir(s->game_root, clean_rel, resolved_dir, sizeof(resolved_dir))) {
+            snprintf(out_abs, out_sz, "%s/%s", resolved_dir, leaf);
+            return 1;
+        }
+        *sl = '/';
+    }
+    snprintf(out_abs, out_sz, "%s/%s", s->game_root, clean_rel);
+    return 1;
+}
+
+static uint32_t sh_GetSystemTimeAsFileTime(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint64_t ft = (11644473600ULL + (uint64_t)time(NULL)) * 10000000ULL;
+    if (a[0] && va_ok(s, a[0], 8)) zc_wr64(s->arena.base, a[0], ft);
+    return 0;
+}
+static uint32_t sh_GetLocalTime(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    time_t now = time(NULL);
+    struct tm tm_buf;
+    struct tm *lt = localtime_r(&now, &tm_buf);
+    uint16_t st[8] = {
+        (uint16_t)(lt ? (lt->tm_year + 1900) : 2026),
+        (uint16_t)(lt ? (lt->tm_mon + 1) : 11),
+        (uint16_t)(lt ? lt->tm_wday : 3),
+        (uint16_t)(lt ? lt->tm_mday : 25),
+        (uint16_t)(lt ? lt->tm_hour : 12),
+        (uint16_t)(lt ? lt->tm_min : 0),
+        (uint16_t)(lt ? lt->tm_sec : 0),
+        0
+    };
+    if (a[0]) n_wr_bytes(s, a[0], st, sizeof(st));
+    return 0;
+}
+static uint32_t sh_GetSystemTime(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    time_t now = time(NULL);
+    struct tm tm_buf;
+    struct tm *gt = gmtime_r(&now, &tm_buf);
+    uint16_t st[8] = {
+        (uint16_t)(gt ? (gt->tm_year + 1900) : 2026),
+        (uint16_t)(gt ? (gt->tm_mon + 1) : 11),
+        (uint16_t)(gt ? gt->tm_wday : 3),
+        (uint16_t)(gt ? gt->tm_mday : 25),
+        (uint16_t)(gt ? gt->tm_hour : 12),
+        (uint16_t)(gt ? gt->tm_min : 0),
+        (uint16_t)(gt ? gt->tm_sec : 0),
+        0
+    };
+    if (a[0]) n_wr_bytes(s, a[0], st, sizeof(st));
+    return 0;
+}
+static uint32_t sh_OutputDebugStringA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char msg[256];
+    n_rd_cstr(s, a[0], msg, sizeof(msg));
+    size_t n = strlen(msg);
+    while (n > 0 && (msg[n - 1] == '\n' || msg[n - 1] == '\r')) msg[--n] = '\0';
+    if (!s->trace_calls) {
+        if (strncmp(msg, "[ZRES_FILE] FALLBACK:", 21) == 0 ||
+            strncmp(msg, "[ZRES] VERIFY FAILED", 20) == 0 ||
+            strncmp(msg, "[ZRES] Patched ", 15) == 0 ||
+            strncmp(msg, "[ADV_RUNTIME] Patch ", 20) == 0 ||
+            strncmp(msg, "[GAUNT_RUNTIME] Patch ", 22) == 0) {
+            return 0;
+        }
+    }
+    ZC_LOGI(TAG, "OutputDebugStringA: %s", msg);
+    return 0;
+}
+
+/* ---- File I/O ---- */
+static uint32_t sh_CreateFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    uint32_t access = a[1], disp = a[4];
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    int exists = zc_vfs_resolve_file(s->game_root, rel, abs_path, sizeof(abs_path));
+    if (!exists && !build_game_abs_path(s, win_path, abs_path, sizeof(abs_path))) {
+        set_last_error(s, c, 2u);
+        return 0xFFFFFFFFu;
+    }
+
+    FILE *fp = NULL;
+    if (disp == 1u) { /* CREATE_NEW */
+        if (exists) {
+            set_last_error(s, c, 80u); /* ERROR_FILE_EXISTS */
+            return 0xFFFFFFFFu;
+        }
+        ensure_parent_dirs(abs_path);
+        fp = fopen(abs_path, "w+b");
+        if (fp) zc_vfs_invalidate_cache();
+    } else if (disp == 2u) { /* CREATE_ALWAYS */
+        ensure_parent_dirs(abs_path);
+        fp = fopen(abs_path, "w+b");
+        if (fp) zc_vfs_invalidate_cache();
+    } else if (disp == 3u) { /* OPEN_EXISTING */
+        if (exists) {
+            fp = fopen(abs_path, (access & 0x40000000u) ? "r+b" : "rb");
+        }
+    } else if (disp == 4u) { /* OPEN_ALWAYS */
+        if (exists) {
+            fp = fopen(abs_path, (access & 0x40000000u) ? "r+b" : "rb");
+        } else {
+            ensure_parent_dirs(abs_path);
+            fp = fopen(abs_path, "w+b");
+            if (fp) zc_vfs_invalidate_cache();
+        }
+    } else if (disp == 5u) { /* TRUNCATE_EXISTING */
+        if (exists) {
+            fp = fopen(abs_path, "w+b");
+            if (fp) zc_vfs_invalidate_cache();
+        }
+    }
+
+    if (!fp) {
+        set_last_error(s, c, exists ? 5u : 2u);
+        return 0xFFFFFFFFu;
+    }
+    set_last_error(s, c, exists && disp == 2u ? 183u : 0u);
+    return alloc_handle(s, ZC_NHK_FILE, fp, abs_path, 0, 0);
+}
+static uint32_t sh_GetFileAttributesA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    if (zc_vfs_resolve_file(s->game_root, rel, abs_path, sizeof(abs_path))) return 0x80u;
+    if (zc_vfs_resolve_dir(s->game_root, rel, abs_path, sizeof(abs_path))) return 0x10u;
+    s->threads[c->thread_idx].last_error = 2u;
+    return 0xFFFFFFFFu;
+}
+static void unix_sec_to_filetime(uint64_t sec, uint32_t *out_lo, uint32_t *out_hi) {
+    uint64_t ft = (11644473600ULL + sec) * 10000000ULL;
+    *out_lo = (uint32_t)(ft & 0xFFFFFFFFULL);
+    *out_hi = (uint32_t)(ft >> 32);
+}
+static uint32_t sh_GetFileAttributesExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (!a[0] || !a[2] || !va_ok(s, a[2], 36u)) {
+        s->threads[c->thread_idx].last_error = 87u;
+        return 0u;
+    }
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    uint32_t attrs = 0;
+    if (zc_vfs_resolve_file(s->game_root, rel, abs_path, sizeof(abs_path))) {
+        attrs = 0x80u;
+    } else if (zc_vfs_resolve_dir(s->game_root, rel, abs_path, sizeof(abs_path))) {
+        attrs = 0x10u;
+    } else {
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0u;
+    }
+    struct stat st;
+    if (stat(abs_path, &st) != 0) {
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0u;
+    }
+    uint8_t fad[36];
+    memset(fad, 0, sizeof(fad));
+    uint32_t ft_lo = 0, ft_hi = 0;
+    unix_sec_to_filetime((uint64_t)(st.st_mtime > 0 ? st.st_mtime : 0), &ft_lo, &ft_hi);
+    zc_wr32(fad, 0x00u, attrs);
+    zc_wr32(fad, 0x04u, ft_lo); zc_wr32(fad, 0x08u, ft_hi);
+    zc_wr32(fad, 0x0Cu, ft_lo); zc_wr32(fad, 0x10u, ft_hi);
+    zc_wr32(fad, 0x14u, ft_lo); zc_wr32(fad, 0x18u, ft_hi);
+    uint64_t fsz = (attrs & 0x10u) ? 0ULL : (uint64_t)(st.st_size > 0 ? st.st_size : 0);
+    zc_wr32(fad, 0x1Cu, (uint32_t)(fsz >> 32));
+    zc_wr32(fad, 0x20u, (uint32_t)(fsz & 0xFFFFFFFFULL));
+    n_wr_bytes(s, a[2], fad, sizeof(fad));
+    return 1u;
+}
+static int win32_wildcard_match_ci(const char *pat, const char *str) {
+    if (!pat || !str) return 0;
+    if (strcmp(pat, "*.*") == 0 || strcmp(pat, "*") == 0) return 1;
+    const char *p = pat, *s = str;
+    const char *star_p = NULL, *star_s = NULL;
+    while (*s) {
+        if (*p == '*') {
+            star_p = p++;
+            star_s = s;
+        } else if (*p == '?' || tolower((unsigned char)*p) == tolower((unsigned char)*s)) {
+            p++;
+            s++;
+        } else if (star_p) {
+            p = star_p + 1;
+            s = ++star_s;
+        } else {
+            return 0;
+        }
+    }
+    while (*p == '*') p++;
+    /* On Windows, trailing ".*" in pattern also matches names with no dot (e.g. "foo*.*") */
+    if (*p == '\0') return 1;
+    if (strcmp(p, ".*") == 0 || strcmp(p, ".") == 0) return 1;
+    return 0;
+}
+static void write_win32_find_data_a(ZcWin32Native *s, uint32_t dst_va, const ZcNativeFindItem *it) {
+    uint8_t fd[320];
+    memset(fd, 0, sizeof(fd));
+    uint32_t ft_lo = 0, ft_hi = 0;
+    unix_sec_to_filetime(it->mtime_sec, &ft_lo, &ft_hi);
+    zc_wr32(fd, 0x00u, it->attrs);
+    zc_wr32(fd, 0x04u, ft_lo); zc_wr32(fd, 0x08u, ft_hi);
+    zc_wr32(fd, 0x0Cu, ft_lo); zc_wr32(fd, 0x10u, ft_hi);
+    zc_wr32(fd, 0x14u, ft_lo); zc_wr32(fd, 0x18u, ft_hi);
+    zc_wr32(fd, 0x1Cu, (uint32_t)(it->size >> 32));
+    zc_wr32(fd, 0x20u, (uint32_t)(it->size & 0xFFFFFFFFULL));
+    snprintf((char *)(fd + 0x2Cu), 260, "%s", it->name);
+    n_wr_bytes(s, dst_va, fd, sizeof(fd));
+}
+static uint32_t sh_FindFirstFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (!a[0] || !a[1] || !va_ok(s, a[1], 320u)) {
+        s->threads[c->thread_idx].last_error = 87u;
+        return 0xFFFFFFFFu;
+    }
+    char win_pat[512];
+    n_rd_cstr(s, a[0], win_pat, sizeof(win_pat));
+    const char *rel = strip_win_drive_prefix(win_pat);
+    char rel_norm[512];
+    snprintf(rel_norm, sizeof(rel_norm), "%s", rel);
+    for (char *p = rel_norm; *p; ++p) if (*p == '\\') *p = '/';
+    char *slash = strrchr(rel_norm, '/');
+    char dir_rel[512], pat[260];
+    if (slash) {
+        size_t dlen = (size_t)(slash - rel_norm);
+        if (dlen >= sizeof(dir_rel)) dlen = sizeof(dir_rel) - 1u;
+        memcpy(dir_rel, rel_norm, dlen);
+        dir_rel[dlen] = '\0';
+        snprintf(pat, sizeof(pat), "%s", slash + 1);
+    } else {
+        dir_rel[0] = '\0';
+        snprintf(pat, sizeof(pat), "%s", rel_norm);
+    }
+    if (!pat[0]) {
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0xFFFFFFFFu;
+    }
+
+    char abs_dir[1024];
+    if (!zc_vfs_resolve_dir(s->game_root, dir_rel, abs_dir, sizeof(abs_dir))) {
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0xFFFFFFFFu;
+    }
+
+    DIR *d = opendir(abs_dir);
+    if (!d) {
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0xFFFFFFFFu;
+    }
+
+    ZcNativeFindItem *items = NULL;
+    uint32_t cnt = 0, cap = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.' &&
+            (ent->d_name[1] == '\0' || (ent->d_name[1] == '.' && ent->d_name[2] == '\0'))) {
+            continue;
+        }
+        if (!win32_wildcard_match_ci(pat, ent->d_name)) continue;
+        if (cnt >= cap) {
+            uint32_t ncap = cap ? cap * 2u : 32u;
+            ZcNativeFindItem *tmp = (ZcNativeFindItem *)realloc(items, (size_t)ncap * sizeof(ZcNativeFindItem));
+            if (!tmp) break;
+            items = tmp;
+            cap = ncap;
+        }
+        ZcNativeFindItem *it = &items[cnt++];
+        memset(it, 0, sizeof(*it));
+        snprintf(it->name, sizeof(it->name), "%s", ent->d_name);
+        char full[1280];
+        snprintf(full, sizeof(full), "%s/%s", abs_dir, ent->d_name);
+        struct stat st;
+        if (stat(full, &st) == 0) {
+            it->attrs = S_ISDIR(st.st_mode) ? 0x10u : 0x80u;
+            it->size  = S_ISDIR(st.st_mode) ? 0ULL : (uint64_t)(st.st_size > 0 ? st.st_size : 0);
+            it->mtime_sec = (uint64_t)(st.st_mtime > 0 ? st.st_mtime : 0);
+        } else {
+            it->attrs = (ent->d_type == DT_DIR) ? 0x10u : 0x80u;
+        }
+    }
+    closedir(d);
+
+    if (cnt == 0) {
+        free(items);
+        s->threads[c->thread_idx].last_error = 2u;
+        return 0xFFFFFFFFu;
+    }
+
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t fslot = ZC_MAX_NATIVE_FINDS;
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_FINDS; ++i) {
+        if (!s->find_entries[i].in_use) { fslot = i; break; }
+    }
+    if (fslot >= ZC_MAX_NATIVE_FINDS) {
+        pthread_mutex_unlock(&s->api_mtx);
+        free(items);
+        s->threads[c->thread_idx].last_error = 8u;
+        return 0xFFFFFFFFu;
+    }
+    s->find_entries[fslot].in_use = 1;
+    s->find_entries[fslot].items = items;
+    s->find_entries[fslot].count = cnt;
+    s->find_entries[fslot].pos = 1u;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    write_win32_find_data_a(s, a[1], &items[0]);
+    uint32_t h = alloc_handle(s, ZC_NHK_FIND, NULL, win_pat, fslot, 0);
+    if (!h) {
+        pthread_mutex_lock(&s->api_mtx);
+        free(s->find_entries[fslot].items);
+        memset(&s->find_entries[fslot], 0, sizeof(s->find_entries[fslot]));
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0xFFFFFFFFu;
+    }
+    return h;
+}
+static uint32_t sh_FindNextFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (!a[1] || !va_ok(s, a[1], 320u)) return 0u;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    uint32_t fslot = (e && e->kind == ZC_NHK_FIND) ? e->val : ZC_MAX_NATIVE_FINDS;
+    if (fslot >= ZC_MAX_NATIVE_FINDS || !s->find_entries[fslot].in_use) {
+        pthread_mutex_unlock(&s->api_mtx);
+        s->threads[c->thread_idx].last_error = 6u;
+        return 0u;
+    }
+    ZcNativeFindEntry *fe = &s->find_entries[fslot];
+    if (fe->pos >= fe->count) {
+        pthread_mutex_unlock(&s->api_mtx);
+        s->threads[c->thread_idx].last_error = 18u; /* ERROR_NO_MORE_FILES */
+        return 0u;
+    }
+    ZcNativeFindItem item = fe->items[fe->pos++];
+    pthread_mutex_unlock(&s->api_mtx);
+    write_win32_find_data_a(s, a[1], &item);
+    return 1u;
+}
+static uint32_t sh_FindClose(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    if (e && e->kind == ZC_NHK_FIND) {
+        uint32_t fslot = e->val;
+        if (fslot < ZC_MAX_NATIVE_FINDS && s->find_entries[fslot].in_use) {
+            free(s->find_entries[fslot].items);
+            memset(&s->find_entries[fslot], 0, sizeof(s->find_entries[fslot]));
+        }
+        memset(e, 0, sizeof(*e));
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 1u;
+}
+static uint32_t sh_GetFileSize(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return 0xFFFFFFFFu;
+    long cur = ftell(fp); fseek(fp, 0, SEEK_END); long sz = ftell(fp); fseek(fp, cur, SEEK_SET);
+    if (a[1]) n_wr32(s, a[1], 0);
+    return (uint32_t)sz;
+}
+static uint32_t sh_SetFilePointer(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return 0xFFFFFFFFu;
+    int whence = (a[3] == 1u) ? SEEK_CUR : (a[3] == 2u ? SEEK_END : SEEK_SET);
+    fseek(fp, (int32_t)a[1], whence);
+    return (uint32_t)ftell(fp);
+}
+static uint32_t sh_ReadFile(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp || !va_ok(s, a[1], a[2])) return 0;
+    size_t got = fread(arena_ptr(s, a[1]), 1, a[2], fp);
+    if (a[3]) n_wr32(s, a[3], (uint32_t)got);
+    return 1u;
+}
+static uint32_t sh_WriteFile(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] == 0x102u || a[0] == 0x103u) {
+        if (a[3]) n_wr32(s, a[3], a[2]);
+        return 1u;
+    }
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp || !va_ok(s, a[1], a[2])) return 0;
+    size_t put = fwrite(arena_ptr(s, a[1]), 1, a[2], fp);
+    if (a[3]) n_wr32(s, a[3], (uint32_t)put);
+    return 1u;
+}
+static uint32_t sh_CloseHandle(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    if (e) {
+        if (e->kind == ZC_NHK_FILE && e->fp) fclose(e->fp);
+        else if (e->kind == ZC_NHK_FIND && e->val < ZC_MAX_NATIVE_FINDS && s->find_entries[e->val].in_use) {
+            free(s->find_entries[e->val].items);
+            memset(&s->find_entries[e->val], 0, sizeof(s->find_entries[e->val]));
+        }
+        else if (e->kind == ZC_NHK_EVENT && e->val < ZC_MAX_NATIVE_EVENTS) {
+            pthread_mutex_destroy(&s->event_entries[e->val].mtx);
+            pthread_cond_destroy(&s->event_entries[e->val].cond);
+            s->event_entries[e->val].in_use = 0;
+        }
+        memset(e, 0, sizeof(*e));
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 1u;
+}
+static uint32_t sh_GetCurrentDirectoryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    const char *dir = "C:\\Games\\Zuma";
+    size_t len = strlen(dir);
+    if (a[0] > len && a[1]) n_wr_bytes(s, a[1], dir, len + 1u);
+    return (uint32_t)len;
+}
+static uint32_t sh_CreateDirectoryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    if (zc_vfs_resolve_dir(s->game_root, rel, abs_path, sizeof(abs_path))) {
+        set_last_error(s, c, 183u); /* ERROR_ALREADY_EXISTS */
+        return 0u;
+    }
+    if (!build_game_abs_path(s, win_path, abs_path, sizeof(abs_path))) {
+        set_last_error(s, c, 3u);
+        return 0u;
+    }
+    if (mkdir(abs_path, 0775) == 0) {
+        zc_vfs_invalidate_cache();
+        set_last_error(s, c, 0u);
+        return 1u;
+    }
+    set_last_error(s, c, (errno == EEXIST) ? 183u : 3u);
+    return 0u;
+}
+static uint32_t sh_DeleteFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    if (!zc_vfs_resolve_file(s->game_root, rel, abs_path, sizeof(abs_path)) &&
+        !build_game_abs_path(s, win_path, abs_path, sizeof(abs_path))) {
+        set_last_error(s, c, 2u);
+        return 0u;
+    }
+    if (unlink(abs_path) == 0) {
+        zc_vfs_invalidate_cache();
+        set_last_error(s, c, 0u);
+        return 1u;
+    }
+    set_last_error(s, c, 2u);
+    return 0u;
+}
+static uint32_t sh_RemoveDirectoryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char win_path[512];
+    n_rd_cstr(s, a[0], win_path, sizeof(win_path));
+    const char *rel = strip_win_drive_prefix(win_path);
+    char abs_path[1024];
+    if (!zc_vfs_resolve_dir(s->game_root, rel, abs_path, sizeof(abs_path)) &&
+        !build_game_abs_path(s, win_path, abs_path, sizeof(abs_path))) {
+        set_last_error(s, c, 2u);
+        return 0u;
+    }
+    if (rmdir(abs_path) == 0) {
+        zc_vfs_invalidate_cache();
+        set_last_error(s, c, 0u);
+        return 1u;
+    }
+    set_last_error(s, c, 3u);
+    return 0u;
+}
+static uint32_t sh_CopyFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char src_win[512], dst_win[512];
+    n_rd_cstr(s, a[0], src_win, sizeof(src_win));
+    n_rd_cstr(s, a[1], dst_win, sizeof(dst_win));
+    uint32_t fail_if_exists = a[2];
+    const char *src_rel = strip_win_drive_prefix(src_win);
+    const char *dst_rel = strip_win_drive_prefix(dst_win);
+    char src_abs[1024], dst_abs[1024];
+    if (!zc_vfs_resolve_file(s->game_root, src_rel, src_abs, sizeof(src_abs))) {
+        set_last_error(s, c, 2u);
+        return 0u;
+    }
+    int dst_exists = zc_vfs_resolve_file(s->game_root, dst_rel, dst_abs, sizeof(dst_abs));
+    if (fail_if_exists && dst_exists) {
+        set_last_error(s, c, 80u); /* ERROR_FILE_EXISTS */
+        return 0u;
+    }
+    if (!dst_exists && !build_game_abs_path(s, dst_win, dst_abs, sizeof(dst_abs))) {
+        set_last_error(s, c, 3u);
+        return 0u;
+    }
+    ensure_parent_dirs(dst_abs);
+    FILE *fi = fopen(src_abs, "rb");
+    if (!fi) { set_last_error(s, c, 2u); return 0u; }
+    FILE *fo = fopen(dst_abs, "wb");
+    if (!fo) { fclose(fi); set_last_error(s, c, 5u); return 0u; }
+    uint8_t buf[32768];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), fi)) > 0) {
+        if (fwrite(buf, 1, n, fo) != n) { ok = 0; break; }
+    }
+    if (ferror(fi) || fflush(fo) != 0) ok = 0;
+    fclose(fo);
+    fclose(fi);
+    if (!ok) {
+        unlink(dst_abs);
+        set_last_error(s, c, 5u);
+        return 0u;
+    }
+    zc_vfs_invalidate_cache();
+    set_last_error(s, c, 0u);
+    return 1u;
+}
+static uint32_t sh_CompareFileTime(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || !a[1] || !va_ok(s, a[0], 8u) || !va_ok(s, a[1], 8u)) return 0u;
+    uint64_t t1 = zc_rd64(s->arena.base, a[0]);
+    uint64_t t2 = zc_rd64(s->arena.base, a[1]);
+    if (t1 < t2) return 0xFFFFFFFFu;
+    if (t1 > t2) return 1u;
+    return 0u;
+}
+static uint32_t sh_GetFileTime(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) { set_last_error(s, c, 6u); return 0u; }
+    struct stat st;
+    if (fstat(fileno(fp), &st) != 0) { set_last_error(s, c, 6u); return 0u; }
+    uint32_t fts[3][2];
+    unix_sec_to_filetime((uint64_t)(st.st_ctime > 0 ? st.st_ctime : 0), &fts[0][0], &fts[0][1]);
+    unix_sec_to_filetime((uint64_t)(st.st_atime > 0 ? st.st_atime : 0), &fts[1][0], &fts[1][1]);
+    unix_sec_to_filetime((uint64_t)(st.st_mtime > 0 ? st.st_mtime : 0), &fts[2][0], &fts[2][1]);
+    for (int i = 0; i < 3; ++i) {
+        if (a[1 + i] && va_ok(s, a[1 + i], 8u)) {
+            n_wr_bytes(s, a[1 + i], fts[i], 8u);
+        }
+    }
+    return 1u;
+}
+static uint32_t sh_FlushFileBuffers(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (fp) fflush(fp);
+    return 1u;
+}
+static uint32_t sh_SetEndOfFile(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) { set_last_error(s, c, 6u); return 0u; }
+    fflush(fp);
+    off_t pos = ftello(fp);
+    if (pos < 0 || ftruncate(fileno(fp), pos) != 0) {
+        set_last_error(s, c, 5u);
+        return 0u;
+    }
+    return 1u;
+}
+static uint32_t sh_IsBadPtr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t lp = a[0], ucb = a[1];
+    if (ucb == 0u) return 0u;
+    if (lp < 0x10000u || (uint64_t)lp + (uint64_t)ucb > ZC_ARENA_SIZE) return 1u;
+    uint32_t start_chunk = lp >> 16;
+    uint32_t end_chunk = (lp + ucb - 1u) >> 16;
+    for (uint32_t ch = start_chunk; ch <= end_chunk; ++ch) {
+        if (!s->arena.committed[ch]) return 1u;
+    }
+    return 0u;
+}
+static uint32_t sh_IsBadCodePtr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t lp = a[0];
+    return (lp < 0x10000u || !va_ok(s, lp, 1u)) ? 1u : 0u;
+}
+
+/* ---- SEH: RaiseException & RtlUnwind ---- */
+static void ensure_seh_buffers(ZcWin32Native *s) {
+    if (s->seh_exrec_va) return;
+    s->seh_exrec_va = zc_win32_native_guest_alloc(s, 128);
+    s->seh_ctx_va   = zc_win32_native_guest_alloc(s, 768);
+    s->seh_disp_va  = zc_win32_native_guest_alloc(s, 16);
+}
+
+static uint32_t sh_RaiseException(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    ensure_seh_buffers(s);
+    uint8_t er[80] = {0}, ctx[716] = {0};
+    uint32_t nparams = a[2] > 15u ? 15u : a[2];
+    memcpy(er + 0x00, &a[0], 4);
+    memcpy(er + 0x04, &a[1], 4);
+    memcpy(er + 0x0C, &r, 4);
+    memcpy(er + 0x10, &nparams, 4);
+    if (nparams > 0 && a[3]) n_rd_bytes(s, a[3], er + 0x14, nparams * 4u);
+    n_wr_bytes(s, s->seh_exrec_va, er, sizeof(er));
+
+    uint32_t ctx_flags = 0x10007u, eflags = zc_pack_eflags(c);
+    memcpy(ctx + 0x00, &ctx_flags, 4);
+    memcpy(ctx + 0x9C, &c->edi, 4);
+    memcpy(ctx + 0xA0, &c->esi, 4);
+    memcpy(ctx + 0xA4, &c->ebx, 4);
+    memcpy(ctx + 0xB4, &c->ebp, 4);
+    memcpy(ctx + 0xB8, &r, 4);
+    memcpy(ctx + 0xC0, &eflags, 4);
+    memcpy(ctx + 0xC4, &c->esp, 4);
+    n_wr_bytes(s, s->seh_ctx_va, ctx, sizeof(ctx));
+
+    uint32_t frame = n_rd32(s, c->teb_va);
+    while (frame != 0xFFFFFFFFu && frame != 0u) {
+        uint32_t handler = n_rd32(s, frame + 4u);
+        uint32_t next_frame = n_rd32(s, frame);
+        if (!handler) break;
+        uint32_t saved_esp = c->esp;
+        uint32_t hargs[4] = { s->seh_exrec_va, frame, s->seh_ctx_va, s->seh_disp_va };
+        uint32_t disp = call_guest_sync(s, c, handler, 0, 4, hargs);
+        if (c->esp > saved_esp || disp == 0u) break;
+        frame = next_frame;
+    }
+    return 0;
+}
+
+static uint32_t sh_RtlUnwind(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    ensure_seh_buffers(s);
+    uint32_t target_frame = a[0];
+    uint32_t exrec = a[2] ? a[2] : s->seh_exrec_va;
+    uint32_t flags = n_rd32(s, exrec + 4u) | 2u; /* EH_UNWINDING */
+    n_wr32(s, exrec + 4u, flags);
+
+    uint32_t frame = n_rd32(s, c->teb_va);
+    while (frame != 0xFFFFFFFFu && frame != 0u && frame != target_frame) {
+        uint32_t next_frame = n_rd32(s, frame);
+        uint32_t handler = n_rd32(s, frame + 4u);
+        n_wr32(s, c->teb_va, next_frame);
+        if (handler) {
+            uint32_t hargs[4] = { exrec, frame, s->seh_ctx_va, s->seh_disp_va };
+            call_guest_sync(s, c, handler, 0, 4, hargs);
+        }
+        frame = next_frame;
+    }
+    return 0;
+}
+
+/* ---- MSVCRT ---- */
+static void ensure_msvcrt_globals(ZcWin32Native *s) {
+    pthread_mutex_lock(&s->api_mtx);
+    if (!s->msvcrt_errno_va) {
+        s->msvcrt_errno_va = zc_win32_native_guest_alloc(s, 16);
+        s->msvcrt_iob_va   = zc_win32_native_guest_alloc(s, 512);
+        s->msvcrt_mbcur_va = zc_win32_native_guest_alloc(s, 16);
+        uint32_t one = 1u;
+        n_wr_bytes(s, s->msvcrt_mbcur_va, &one, 4);
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+}
+
+static uint32_t sh_msvcrt_initterm(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    uint32_t cur = a[0], end = a[1];
+    while (cur < end && !c->stop_flag) {
+        uint32_t fn = n_rd32(s, cur);
+        cur += 4u;
+        if (fn != 0u) call_guest_sync(s, c, fn, 0, 0, NULL);
+    }
+    return 0;
+}
+static uint32_t sh_msvcrt_malloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; return zc_win32_native_guest_alloc(s, a[0] ? a[0] : 1u);
+}
+static uint32_t sh_msvcrt_calloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    uint32_t tot = a[0] * a[1];
+    uint32_t ha[3] = {0x10000001u, 0x08u, tot ? tot : 1u};
+    return sh_HeapAlloc(s, c, ha, r);
+}
+static uint32_t sh_msvcrt_realloc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    uint32_t hra[4] = {0x10000001u, 0x08u, a[0], a[1]};
+    return sh_HeapReAlloc(s, c, hra, r);
+}
+static uint32_t sh_msvcrt_free(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0]) zc_win32_native_guest_free(s, a[0]);
+    return 0u;
+}
+static uint32_t sh_msvcrt_memcpy(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] && a[1] && a[2] > 0 && va_ok(s, a[0], a[2]) && va_ok(s, a[1], a[2])) {
+        memmove(arena_ptr(s, a[0]), arena_ptr(s, a[1]), a[2]);
+    }
+    return a[0];
+}
+static uint32_t sh_msvcrt_memset(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] && a[2] > 0 && va_ok(s, a[0], a[2])) {
+        memset(arena_ptr(s, a[0]), (int)(a[1] & 0xFFu), a[2]);
+    }
+    return a[0];
+}
+static uint32_t sh_msvcrt_memcmp(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || !a[1] || a[2] == 0 || !va_ok(s, a[0], a[2]) || !va_ok(s, a[1], a[2])) return 0;
+    return (uint32_t)memcmp(arena_ptr(s, a[0]), arena_ptr(s, a[1]), a[2]);
+}
+static uint32_t sh_msvcrt_strlen(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    return (uint32_t)strlen((const char *)arena_ptr(s, a[0]));
+}
+static uint32_t sh_msvcrt_strcmp(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1) || !va_ok(s, a[1], 1)) return 0;
+    return (uint32_t)strcmp((const char *)arena_ptr(s, a[0]), (const char *)arena_ptr(s, a[1]));
+}
+static uint32_t sh_msvcrt_stricmp(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1) || !va_ok(s, a[1], 1)) return 0;
+    return (uint32_t)strcasecmp((const char *)arena_ptr(s, a[0]), (const char *)arena_ptr(s, a[1]));
+}
+static uint32_t sh_msvcrt_strncmp(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1) || !va_ok(s, a[1], 1)) return 0;
+    return (uint32_t)strncmp((const char *)arena_ptr(s, a[0]), (const char *)arena_ptr(s, a[1]), a[2]);
+}
+static uint32_t sh_msvcrt_strnicmp(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1) || !va_ok(s, a[1], 1)) return 0;
+    return (uint32_t)strncasecmp((const char *)arena_ptr(s, a[0]), (const char *)arena_ptr(s, a[1]), a[2]);
+}
+static uint32_t sh_msvcrt_strcpy(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (va_ok(s, a[0], 1) && va_ok(s, a[1], 1)) {
+        strcpy((char *)arena_ptr(s, a[0]), (const char *)arena_ptr(s, a[1]));
+    }
+    return a[0];
+}
+static uint32_t sh_msvcrt_strdup(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    const char *src = (const char *)arena_ptr(s, a[0]);
+    size_t len = strlen(src) + 1u;
+    uint32_t p = zc_win32_native_guest_alloc(s, (uint32_t)len);
+    if (p) memcpy(arena_ptr(s, p), src, len);
+    return p;
+}
+static uint32_t sh_msvcrt_strchr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    const char *base = (const char *)arena_ptr(s, a[0]);
+    const char *f = strchr(base, (int)(a[1] & 0xFFu));
+    return f ? (a[0] + (uint32_t)(f - base)) : 0u;
+}
+static uint32_t sh_msvcrt_strrchr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    const char *base = (const char *)arena_ptr(s, a[0]);
+    const char *f = strrchr(base, (int)(a[1] & 0xFFu));
+    return f ? (a[0] + (uint32_t)(f - base)) : 0u;
+}
+static uint32_t sh_msvcrt_strstr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1) || !va_ok(s, a[1], 1)) return 0;
+    const char *base = (const char *)arena_ptr(s, a[0]);
+    const char *f = strstr(base, (const char *)arena_ptr(s, a[1]));
+    return f ? (a[0] + (uint32_t)(f - base)) : 0u;
+}
+static uint32_t sh_msvcrt_errno(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; ensure_msvcrt_globals(s); return s->msvcrt_errno_va;
+}
+static uint32_t sh_msvcrt_piob(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; ensure_msvcrt_globals(s); return s->msvcrt_iob_va;
+}
+static size_t format_guest_printf(ZcWin32Native *s, char *out, size_t out_cap,
+                                  uint32_t fmt_va, const uint32_t *direct_args,
+                                  uint32_t max_direct, uint32_t va_list_va) {
+    if (!out || out_cap == 0u) return 0u;
+    out[0] = '\0';
+    if (!fmt_va || !va_ok(s, fmt_va, 1u)) return 0u;
+
+    char fmt[512];
+    n_rd_cstr(s, fmt_va, fmt, sizeof(fmt));
+
+    size_t oi = 0u;
+    uint32_t ai = 0u;
+    #define NEXT_U32() ((va_list_va != 0u) ? (ai++, n_rd32(s, va_list_va + (ai - 1u) * 4u)) \
+                                           : (ai < max_direct ? direct_args[ai++] : 0u))
+
+    for (size_t fi = 0; fmt[fi] && oi + 1u < out_cap; ++fi) {
+        if (fmt[fi] != '%' || !fmt[fi + 1]) {
+            out[oi++] = fmt[fi];
+            continue;
+        }
+        char spec[32];
+        size_t si = 0u;
+        spec[si++] = '%';
+        fi++;
+        while (fmt[fi] && si + 2u < sizeof(spec) &&
+               (fmt[fi] == '-' || fmt[fi] == '+' || fmt[fi] == ' ' || fmt[fi] == '#' || fmt[fi] == '0')) {
+            spec[si++] = fmt[fi++];
+        }
+        if (fmt[fi] == '*') {
+            int w = (int32_t)NEXT_U32();
+            int wn = snprintf(spec + si, sizeof(spec) - si, "%d", w);
+            if (wn > 0) si += (size_t)wn;
+            fi++;
+        } else {
+            while (fmt[fi] >= '0' && fmt[fi] <= '9' && si + 2u < sizeof(spec)) spec[si++] = fmt[fi++];
+        }
+        if (fmt[fi] == '.' && si + 2u < sizeof(spec)) {
+            spec[si++] = fmt[fi++];
+            if (fmt[fi] == '*') {
+                int p = (int32_t)NEXT_U32();
+                int pn = snprintf(spec + si, sizeof(spec) - si, "%d", p);
+                if (pn > 0) si += (size_t)pn;
+                fi++;
+            } else {
+                while (fmt[fi] >= '0' && fmt[fi] <= '9' && si + 2u < sizeof(spec)) spec[si++] = fmt[fi++];
+            }
+        }
+        int is_ll = 0;
+        while ((fmt[fi] == 'l' || fmt[fi] == 'h') && si + 2u < sizeof(spec)) {
+            if (fmt[fi] == 'l') is_ll++;
+            if (fmt[fi] == 'l' && is_ll <= 2) spec[si++] = fmt[fi];
+            fi++;
+        }
+        char conv = fmt[fi];
+        if (!conv) break;
+        if (conv == '%') {
+            out[oi++] = '%';
+            continue;
+        }
+        if (si + 2u < sizeof(spec)) {
+            spec[si++] = conv;
+            spec[si] = '\0';
+        } else {
+            snprintf(spec, sizeof(spec), "%%%c", conv);
+        }
+
+        int n = 0;
+        size_t rem = out_cap - oi;
+        if (conv == 's') {
+            uint32_t str_va = NEXT_U32();
+            if (!str_va || !va_ok(s, str_va, 1u)) {
+                n = snprintf(out + oi, rem, "%s", "(null)");
+            } else {
+                char tmp[512];
+                n_rd_cstr(s, str_va, tmp, sizeof(tmp));
+                n = snprintf(out + oi, rem, spec, tmp);
+            }
+        } else if (conv == 'd' || conv == 'i') {
+            if (is_ll >= 2) {
+                uint32_t lo = NEXT_U32(), hi = NEXT_U32();
+                int64_t v = (int64_t)(((uint64_t)hi << 32) | lo);
+                n = snprintf(out + oi, rem, spec, (long long)v);
+            } else {
+                n = snprintf(out + oi, rem, spec, (int32_t)NEXT_U32());
+            }
+        } else if (conv == 'u' || conv == 'x' || conv == 'X' || conv == 'o') {
+            if (is_ll >= 2) {
+                uint32_t lo = NEXT_U32(), hi = NEXT_U32();
+                uint64_t v = ((uint64_t)hi << 32) | lo;
+                n = snprintf(out + oi, rem, spec, (unsigned long long)v);
+            } else {
+                n = snprintf(out + oi, rem, spec, NEXT_U32());
+            }
+        } else if (conv == 'p') {
+            uint32_t ptr_va = NEXT_U32();
+            n = snprintf(out + oi, rem, "0x%08X", ptr_va);
+        } else if (conv == 'c') {
+            int ch = (int)(NEXT_U32() & 0xFFu);
+            n = snprintf(out + oi, rem, "%c", ch);
+        } else if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' || conv == 'G') {
+            uint32_t lo = NEXT_U32(), hi = NEXT_U32();
+            uint64_t bits = ((uint64_t)hi << 32) | lo;
+            double dv = 0.0;
+            memcpy(&dv, &bits, sizeof(dv));
+            n = snprintf(out + oi, rem, spec, dv);
+        } else {
+            out[oi++] = conv;
+            n = 0;
+        }
+        if (n > 0) {
+            if ((size_t)n >= rem) {
+                oi = out_cap - 1u;
+                break;
+            }
+            oi += (size_t)n;
+        }
+    }
+    #undef NEXT_U32
+    out[oi] = '\0';
+    return oi;
+}
+static uint32_t sh_msvcrt_strncpy(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] && a[1] && a[2] > 0 && va_ok(s, a[0], a[2]) && va_ok(s, a[1], 1u)) {
+        uint8_t *dst = arena_ptr(s, a[0]);
+        const uint8_t *src = arena_ptr(s, a[1]);
+        uint32_t i = 0;
+        for (; i < a[2] && src[i] != '\0'; ++i) {
+            dst[i] = src[i];
+        }
+        for (; i < a[2]; ++i) {
+            dst[i] = '\0';
+        }
+    }
+    return a[0];
+}
+static uint32_t sh_msvcrt_pmbcur(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; ensure_msvcrt_globals(s); return s->msvcrt_mbcur_va;
+}
+static uint32_t sh_wsprintfA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r);
+static uint32_t sh_msvcrt_snprintf(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || a[1] == 0u || !va_ok(s, a[0], a[1])) return 0u;
+    char out[2048];
+    size_t cap = a[1] < sizeof(out) ? (size_t)a[1] : sizeof(out);
+    size_t written = format_guest_printf(s, out, cap, a[2], &a[3], 13u, 0u);
+    n_wr_bytes(s, a[0], out, written + 1u);
+    return (uint32_t)written;
+}
+static uint32_t sh_msvcrt_vsnprintf(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || a[1] == 0u || !va_ok(s, a[0], a[1])) return 0u;
+    char out[2048];
+    size_t cap = a[1] < sizeof(out) ? (size_t)a[1] : sizeof(out);
+    size_t written = format_guest_printf(s, out, cap, a[2], NULL, 0u, a[3]);
+    n_wr_bytes(s, a[0], out, written + 1u);
+    return (uint32_t)written;
+}
+static FILE *lookup_guest_file_nolock(ZcWin32Native *s, uint32_t stream) {
+    (void)s;
+    if (stream < 0x1000u) return NULL;
+    ZcNativeHandleEntry *e = lookup_handle_nolock(stream);
+    return (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+}
+static uint32_t sh_msvcrt_fprintf(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char out[2048];
+    size_t written = format_guest_printf(s, out, sizeof(out), a[1], &a[2], 14u, 0u);
+    pthread_mutex_lock(&s->api_mtx);
+    FILE *fp = lookup_guest_file_nolock(s, a[0]);
+    if (fp && written > 0u) fwrite(out, 1, written, fp);
+    pthread_mutex_unlock(&s->api_mtx);
+    return (uint32_t)written;
+}
+static uint32_t sh_msvcrt_vfprintf(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char out[2048];
+    size_t written = format_guest_printf(s, out, sizeof(out), a[1], NULL, 0u, a[2]);
+    pthread_mutex_lock(&s->api_mtx);
+    FILE *fp = lookup_guest_file_nolock(s, a[0]);
+    if (fp && written > 0u) fwrite(out, 1, written, fp);
+    pthread_mutex_unlock(&s->api_mtx);
+    return (uint32_t)written;
+}
+static uint32_t sh_msvcrt_fputs(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || !va_ok(s, a[0], 1u)) return 0u;
+    const char *str = (const char *)arena_ptr(s, a[0]);
+    pthread_mutex_lock(&s->api_mtx);
+    FILE *fp = lookup_guest_file_nolock(s, a[1]);
+    if (fp) fputs(str, fp);
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+static uint32_t sh_msvcrt_fputc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int ch = (int)(a[0] & 0xFFu);
+    pthread_mutex_lock(&s->api_mtx);
+    FILE *fp = lookup_guest_file_nolock(s, a[1]);
+    if (fp) fputc(ch, fp);
+    pthread_mutex_unlock(&s->api_mtx);
+    return (uint32_t)ch;
+}
+static uint32_t sh_msvcrt_fflush(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    FILE *fp = lookup_guest_file_nolock(s, a[0]);
+    if (fp) fflush(fp);
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+static uint32_t sh_msvcrt_fopen(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char p[512], mode[32];
+    n_rd_cstr(s, a[0], p, sizeof(p));
+    n_rd_cstr(s, a[1], mode, sizeof(mode));
+    const char *rel = strip_win_drive_prefix(p);
+    char abs[1024];
+    FILE *fp = NULL;
+    int is_write = (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')) ? 1 : 0;
+    if (zc_vfs_resolve_file(s->game_root, rel, abs, sizeof(abs))) {
+        fp = fopen(abs, mode);
+    } else if (strchr(mode, 'w') || strchr(mode, 'a')) {
+        snprintf(abs, sizeof(abs), "%s/%s", s->game_root, rel);
+        for (char *q = abs; *q; ++q) if (*q == '\\') *q = '/';
+        fp = fopen(abs, mode);
+        if (fp && is_write) zc_vfs_invalidate_cache();
+    }
+    if (!fp) return 0;
+    return alloc_handle(s, ZC_NHK_FILE, fp, abs, 0, 0);
+}
+static uint32_t sh_msvcrt_fread(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[3]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    uint64_t total = (uint64_t)a[1] * (uint64_t)a[2];
+    if (!fp || a[1] == 0 || a[2] == 0 || total > 0x20000000ULL || !va_ok(s, a[0], (uint32_t)total)) return 0;
+    return (uint32_t)fread(arena_ptr(s, a[0]), a[1], a[2], fp);
+}
+static uint32_t sh_msvcrt_fwrite(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[1] == 0 || a[2] == 0) return 0;
+    uint64_t total = (uint64_t)a[1] * (uint64_t)a[2];
+    if (total > 0x20000000ULL || !va_ok(s, a[0], (uint32_t)total)) return 0;
+    if (s->msvcrt_iob_va && a[3] >= s->msvcrt_iob_va && a[3] < s->msvcrt_iob_va + 0x100u) {
+        return a[2];
+    }
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[3]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return 0;
+    return (uint32_t)fwrite(arena_ptr(s, a[0]), a[1], a[2], fp);
+}
+static uint32_t sh_msvcrt_fgets(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int32_t n = (int32_t)a[1];
+    if (n <= 0 || !a[0] || !va_ok(s, a[0], (uint32_t)n)) return 0;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[2]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return 0;
+    if ((uint32_t)n > 65536u) n = 65536;
+    char stack_buf[4096];
+    char *heap_buf = NULL;
+    char *tmp = stack_buf;
+    if ((size_t)n > sizeof(stack_buf)) {
+        heap_buf = (char *)malloc((size_t)n);
+        if (!heap_buf) return 0;
+        tmp = heap_buf;
+    }
+    char *got = fgets(tmp, (int)n, fp);
+    uint32_t ret = 0u;
+    if (got) {
+        size_t len = strlen(tmp);
+        if (len >= (size_t)n) len = (size_t)n - 1u;
+        n_wr_bytes(s, a[0], tmp, len + 1u);
+        ret = a[0];
+    }
+    free(heap_buf);
+    return ret;
+}
+static uint32_t sh_msvcrt_fclose(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    if (e && e->kind == ZC_NHK_FILE) {
+        if (e->fp) fclose(e->fp);
+        memset(e, 0, sizeof(*e));
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0;
+}
+static uint32_t sh_msvcrt_fseek(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return (uint32_t)-1;
+    return (uint32_t)fseek(fp, (int32_t)a[1], (int)a[2]);
+}
+static uint32_t sh_msvcrt_ftell(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return (uint32_t)-1;
+    return (uint32_t)ftell(fp);
+}
+static uint32_t sh_msvcrt_atoi(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    return (uint32_t)atoi((const char *)arena_ptr(s, a[0]));
+}
+static uint32_t sh_msvcrt_tolower(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return (uint32_t)tolower((int)(a[0] & 0xFFu));
+}
+static uint32_t sh_msvcrt_islower(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return islower((int)(a[0] & 0xFFu)) ? 1u : 0u;
+}
+static uint32_t sh_msvcrt_isupper(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return isupper((int)(a[0] & 0xFFu)) ? 1u : 0u;
+}
+static uint32_t sh_gdi32_SetDIBitsToDevice(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r;
+    return a[8]; /* cLines */
+}
+static uint32_t sh_msvcrt_isspace(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return (uint32_t)isspace((int)(a[0] & 0xFFu));
+}
+static uint32_t sh_msvcrt_isxdigit(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r; return (uint32_t)isxdigit((int)(a[0] & 0xFFu));
+}
+static uint32_t sh_msvcrt_strtol(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    const char *base = (const char *)arena_ptr(s, a[0]);
+    char *end = NULL;
+    long v = strtol(base, &end, (int)a[2]);
+    if (a[1] && end) n_wr32(s, a[1], a[0] + (uint32_t)(end - base));
+    return (uint32_t)(int32_t)v;
+}
+static uint32_t sh_msvcrt_strtoul(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!va_ok(s, a[0], 1)) return 0;
+    const char *base = (const char *)arena_ptr(s, a[0]);
+    char *end = NULL;
+    unsigned long v = strtoul(base, &end, (int)a[2]);
+    if (a[1] && end) n_wr32(s, a[1], a[0] + (uint32_t)(end - base));
+    return (uint32_t)v;
+}
+static uint32_t sh_msvcrt_memchr(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || a[2] == 0 || !va_ok(s, a[0], a[2])) return 0u;
+    const uint8_t *base = arena_ptr(s, a[0]);
+    const void *p = memchr(base, (int)(a[1] & 0xFFu), a[2]);
+    return p ? (a[0] + (uint32_t)((const uint8_t *)p - base)) : 0u;
+}
+static uint32_t sh_msvcrt_wcslen(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0]) return 0u;
+    uint32_t len = 0;
+    while (len < 65536u && n_rd16(s, a[0] + len * 2u) != 0) len++;
+    return len;
+}
+static uint32_t sh_msvcrt_ultoa(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char out[64] = {0};
+    int radix = (int)a[2];
+    if (radix == 16) snprintf(out, sizeof(out), "%x", a[0]);
+    else if (radix == 8) snprintf(out, sizeof(out), "%o", a[0]);
+    else snprintf(out, sizeof(out), "%u", a[0]);
+    if (a[1]) n_wr_bytes(s, a[1], out, strlen(out) + 1u);
+    return a[1];
+}
+static uint32_t sh_msvcrt_rand_s(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    static uint32_t rng = 0x9E3779B9u;
+    uint32_t v = __atomic_add_fetch(&rng, 0x9E3779B9u, __ATOMIC_RELAXED);
+    v ^= v << 13; v ^= v >> 17; v ^= v << 5;
+    if (a[0]) n_wr32(s, a[0], v);
+    return 0u;
+}
+static uint32_t sh_msvcrt_localeconv(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t lv = s->msvcrt_lconv_va;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!lv) {
+        uint32_t dot = n_wr_static_cstr(s, ".");
+        uint32_t empty = n_wr_static_cstr(s, "");
+        uint32_t lc[12];
+        lc[0] = dot;
+        for (int i = 1; i < 12; ++i) lc[i] = empty;
+        lv = n_wr_static_bytes(s, lc, sizeof(lc));
+        s->msvcrt_lconv_va = lv;
+    }
+    return lv;
+}
+static uint32_t sh_msvcrt_srand(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    s->msvcrt_rand_state = a[0];
+    s->msvcrt_rand_seeded = 1;
+    pthread_mutex_unlock(&s->api_mtx);
+    return 0u;
+}
+static uint32_t sh_msvcrt_rand(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    if (!s->msvcrt_rand_seeded) {
+        s->msvcrt_rand_state = 1u;
+        s->msvcrt_rand_seeded = 1;
+    }
+    s->msvcrt_rand_state = s->msvcrt_rand_state * 214013u + 2531011u;
+    uint32_t out = (s->msvcrt_rand_state >> 16) & 0x7FFFu;
+    pthread_mutex_unlock(&s->api_mtx);
+    return out;
+}
+static uint32_t sh_msvcrt_atof(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    double v = (a[0] && va_ok(s, a[0], 1u)) ? strtod((const char *)arena_ptr(s, a[0]), NULL) : 0.0;
+    if (c) {
+        c->fpu_top = (c->fpu_top - 1) & 7;
+        c->st[c->fpu_top] = v;
+    }
+    return 0u;
+}
+static void qsort_sift_down(ZcWin32Native *s, ZcCpu *c, uint32_t base, uint8_t *arr,
+                            uint8_t *tmp, uint32_t size, uint32_t compar,
+                            uint32_t start, uint32_t count) {
+    uint32_t root = start;
+    while (root * 2u + 1u < count) {
+        uint32_t child = root * 2u + 1u;
+        if (child + 1u < count) {
+            uint32_t cargs[2] = { base + child * size, base + (child + 1u) * size };
+            if ((int32_t)call_guest_sync(s, c, compar, 0, 2, cargs) < 0) child++;
+        }
+        uint32_t cargs2[2] = { base + root * size, base + child * size };
+        if ((int32_t)call_guest_sync(s, c, compar, 0, 2, cargs2) < 0) {
+            memcpy(tmp, arr + (size_t)root * size, size);
+            memcpy(arr + (size_t)root * size, arr + (size_t)child * size, size);
+            memcpy(arr + (size_t)child * size, tmp, size);
+            root = child;
+        } else {
+            break;
+        }
+    }
+}
+static uint32_t sh_msvcrt_qsort(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    uint32_t base = a[0], nmemb = a[1], size = a[2], compar = a[3];
+    if (!c || !base || !compar || nmemb <= 1u || nmemb > 100000u ||
+        size == 0u || size > 4096u || !va_ok(s, base, nmemb * size)) {
+        return 0u;
+    }
+    uint8_t tmp[4096];
+    uint8_t *arr = arena_ptr(s, base);
+    for (uint32_t start = nmemb / 2u; start > 0u; --start) {
+        qsort_sift_down(s, c, base, arr, tmp, size, compar, start - 1u, nmemb);
+    }
+    for (uint32_t end = nmemb - 1u; end > 0u; --end) {
+        memcpy(tmp, arr, size);
+        memcpy(arr, arr + (size_t)end * size, size);
+        memcpy(arr + (size_t)end * size, tmp, size);
+        qsort_sift_down(s, c, base, arr, tmp, size, compar, 0u, end);
+    }
+    return 0u;
+}
+static uint32_t sh_msvcrt_warn_stub(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0u;
+}
+
+static uint32_t sh_MulDiv(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r;
+    int32_t den = (int32_t)a[2];
+    if (den == 0) return 0xFFFFFFFFu;
+    int64_t prod = (int64_t)(int32_t)a[0] * (int64_t)(int32_t)a[1];
+    return (uint32_t)(int32_t)(prod / den);
+}
+static uint32_t sh_GetWindowsDirectoryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    const char *wdir = "C:\\Windows";
+    size_t len = strlen(wdir);
+    if (a[0] && a[1] > len) n_wr_bytes(s, a[0], wdir, len + 1u);
+    return (uint32_t)len;
+}
+static uint32_t sh_GetSystemInfo(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0]) return 0;
+    uint32_t si[9] = {0, 4096u, 0x00010000u, 0x7FFEFFFFu, 0xFu, 4u, 586u, 65536u, 0x0006u};
+    n_wr_bytes(s, a[0], si, sizeof(si));
+    return 0;
+}
+static uint32_t sh_VirtualQuery(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1] || a[2] < 28u) return 0;
+    uint32_t mbi[7] = {a[0] & ~0xFFFu, a[0] & ~0xFFFu, 0x40u, 0x00100000u, 0x1000u, 0x40u, 0x00020000u};
+    n_wr_bytes(s, a[1], mbi, sizeof(mbi));
+    return 28u;
+}
+static uint32_t sh_VirtualProtect(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    /* Whenever guest asks to make executable memory writable (or modifies code),
+     * mark exact bytes [lpAddress .. lpAddress + dwSize) as dynamically patched. */
+    uint32_t addr = a[0], sz = a[1], prot = a[2];
+    if (sz > 0 && addr < 0x7F000000u) {
+        if ((prot & 0xCCu) != 0u) { /* PAGE_READWRITE / WRITECOPY / EXECUTE_READWRITE / EXECUTE_WRITECOPY */
+            zc_arena_mark_patched(&s->arena, addr, sz);
+        }
+        zc_jit_invalidate_range(addr, sz);
+    }
+    if (a[3]) n_wr32(s, a[3], 0x40u);
+    return 1u;
+}
+static uint32_t sh_FlushInstructionCache(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r;
+    if (a[2] > 0 && a[1] < 0x7F000000u) {
+        zc_aot_loader_invalidate_range(a[1], a[2]);
+    }
+    zc_jit_invalidate_range(a[1], a[2]);
+    return 1u;
+}
+static uint32_t sh_GetFullPathNameA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char in_p[256], out_p[320];
+    n_rd_cstr(s, a[0], in_p, sizeof(in_p));
+    snprintf(out_p, sizeof(out_p), "C:\\Games\\Zuma\\%s", in_p);
+    size_t len = strlen(out_p);
+    if (a[2] && a[1] > len) {
+        n_wr_bytes(s, a[2], out_p, len + 1u);
+        if (a[3]) {
+            const char *sl = strrchr(out_p, '\\');
+            n_wr32(s, a[3], a[2] + (uint32_t)(sl ? (sl + 1 - out_p) : 0));
+        }
+    }
+    return (uint32_t)len;
+}
+
+/* ---- ZUMARES.DLL Unwrapper ---- */
+static uint32_t compute_zumares_oep_key(const char *game_root) {
+    char zr_path[1024];
+    if (!zc_vfs_resolve_file(game_root, "zumares.dll", zr_path, sizeof(zr_path))) return 0;
+    FILE *fp = fopen(zr_path, "rb");
+    if (!fp) return 0;
+    fseek(fp, 0, SEEK_END); long fsz = ftell(fp); fseek(fp, 0, SEEK_SET);
+    if (fsz <= 0 || fsz > 1024 * 1024) { fclose(fp); return 0; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
+    if (!buf) { fclose(fp); return 0; }
+    size_t got = fread(buf, 1, (size_t)fsz, fp);
+    fclose(fp);
+    uint32_t key = 0;
+    if (got > 0x100 && buf[0] == 'M' && buf[1] == 'Z') {
+        uint32_t pe_off = zc_rd32(buf, 0x3Cu);
+        if (pe_off + 24u < got) {
+            uint16_t nsec = zc_rd16(buf, pe_off + 6u);
+            uint16_t opt = zc_rd16(buf, pe_off + 20u);
+            size_t sec_off = (size_t)pe_off + 24u + opt;
+            for (uint16_t i = 0; i < nsec && sec_off + (size_t)i * 40u + 40u <= got; ++i) {
+                const uint8_t *sh = buf + sec_off + (size_t)i * 40u;
+                uint32_t va = zc_rd32(sh, 12), rsz = zc_rd32(sh, 16), rptr = zc_rd32(sh, 20);
+                if (0x6000u >= va && 0x6000u < va + rsz) {
+                    size_t off = (size_t)rptr + (0x6000u - va);
+                    while (off < got && buf[off] != 0) {
+                        key = (key >> 24) | (key << 8) | (uint32_t)buf[off];
+                        off++;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    free(buf);
+    return key;
+}
+static uint32_t skip_guest_cstr_list(const ZcWin32Native *s, uint32_t p, int list_mode) {
+    if (!list_mode) {
+        for (int i = 0; i < 1024; ++i) {
+            uint8_t ch = zc_rd8(s->arena.base, p++);
+            if (ch == 0) break;
+        }
+        return p;
+    }
+    for (int outer = 0; outer < 1024; ++outer) {
+        if (zc_rd8(s->arena.base, p) == 0) return p + 1u;
+        p = skip_guest_cstr_list(s, p, 0);
+    }
+    return p;
+}
+static uint32_t sh_ZumaRes_DoMessage(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    uint32_t param2 = a[1];
+    uint32_t key = compute_zumares_oep_key(s->game_root);
+    if (param2 != 0 && key != 0) {
+        uint32_t p = param2 + 4u;
+        p = skip_guest_cstr_list(s, p, 0);
+        p = skip_guest_cstr_list(s, p, 0);
+        p = skip_guest_cstr_list(s, p, 1);
+        p = skip_guest_cstr_list(s, p, 1);
+        uint32_t mode = n_rd32(s, p); p += 4u;
+        if (mode != 0 && mode != 1) p += 4u;
+        uint32_t enc_oep = n_rd32(s, p);
+        uint32_t real_oep = enc_oep ^ key;
+        ZC_LOGI(TAG, "ZUMARES!DoMessage unwrapped real CRT OEP = 0x%08x", real_oep);
+        c->esp = ZC_GUEST_STACK_TOP;
+        n_wr32(s, c->esp, ZC_GUEST_EXIT_SENTINEL);
+        c->eip = real_oep;
+    }
+    return 0;
+}
+
+/* ---- USER32 / Windowing ---- */
+static int n_strcasestr_ci(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return 0;
+    size_t nlen = strlen(needle);
+    for (size_t i = 0; hay[i]; ++i) {
+        size_t j = 0;
+        while (j < nlen && hay[i + j]) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a += ('a' - 'A');
+            if (b >= 'A' && b <= 'Z') b += ('a' - 'A');
+            if (a != b) break;
+            ++j;
+        }
+        if (j == nlen) return 1;
+    }
+    return 0;
+}
+
+void zc_win32_native_record_crash(ZcWin32Native *s, ZcCpu *c,
+                                  const char *title, const char *summary, const char *details) {
+    if (!s) return;
+    const char *ttl = (title && title[0]) ? title : "Fatal Error";
+    const char *sum = (summary && summary[0]) ? summary : "An unexpected error occurred.";
+    const char *det = (details && details[0]) ? details : "";
+
+    snprintf(s->crash_title, sizeof(s->crash_title), "%s", ttl);
+    snprintf(s->crash_summary, sizeof(s->crash_summary), "%s", sum);
+
+    if (s->game_root[0]) {
+        snprintf(s->crash_path, sizeof(s->crash_path), "%s/crash.txt", s->game_root);
+    } else {
+        snprintf(s->crash_path, sizeof(s->crash_path), "crash.txt");
+    }
+
+#ifdef __ANDROID__
+    const char *plat = "Android (Native ARM64/x86_64 Runner)";
+#else
+    const char *plat = "Linux (Native x86_64 Runner)";
+#endif
+
+    size_t pos = 0;
+    size_t cap = sizeof(s->crash_text);
+    pos += (size_t)snprintf(s->crash_text + pos, (pos < cap) ? (cap - pos) : 0,
+        "Zuma Deluxe - Fatal Error Report\n"
+        "Platform: %s\n"
+        "Error: %s\n"
+        "Summary: %s\n",
+        plat, s->crash_title, s->crash_summary);
+    if (det[0] && pos < cap) {
+        pos += (size_t)snprintf(s->crash_text + pos, cap - pos, "Details: %s\n", det);
+    }
+    if (c && pos < cap) {
+        uint32_t eflags = 0x00000202u
+                        | (c->cf ? 0x0001u : 0u)
+                        | (c->pf ? 0x0004u : 0u)
+                        | (c->af ? 0x0010u : 0u)
+                        | (c->zf ? 0x0040u : 0u)
+                        | (c->sf ? 0x0080u : 0u)
+                        | (c->df ? 0x0400u : 0u)
+                        | (c->of ? 0x0800u : 0u);
+        pos += (size_t)snprintf(s->crash_text + pos, cap - pos,
+            "\nGuest CPU State:\n"
+            "  EIP=%08X  ESP=%08X  EBP=%08X  EFlags=%08X\n"
+            "  EAX=%08X  EBX=%08X  ECX=%08X  EDX=%08X\n"
+            "  ESI=%08X  EDI=%08X\n",
+            c->eip, c->esp, c->ebp, eflags,
+            c->eax, c->ebx, c->ecx, c->edx, c->esi, c->edi);
+    }
+    if (pos < cap) {
+        pos += (size_t)snprintf(s->crash_text + pos, cap - pos,
+            "\nRuntime Stats:\n"
+            "  Frames Presented: %llu\n"
+            "  Total API Calls:  %llu\n"
+            "  Last Halt Reason: %s\n"
+            "  Loaded DLLs (%u):\n",
+            (unsigned long long)s->frames_presented,
+            (unsigned long long)s->stats.total_api_calls,
+            s->stats.last_halt_reason[0] ? s->stats.last_halt_reason : "(none)",
+            s->loaded_dll_count);
+    }
+    for (uint32_t i = 0; i < s->loaded_dll_count && pos < cap; ++i) {
+        pos += (size_t)snprintf(s->crash_text + pos, cap - pos,
+                                "    - %s (base=0x%08X)\n",
+                                s->loaded_dlls[i].module_name, s->loaded_dlls[i].image_base);
+    }
+    if (s->missing_api_count > 0 && pos < cap) {
+        pos += (size_t)snprintf(s->crash_text + pos, cap - pos,
+                                "\nMissing APIs (%u):\n", s->missing_api_count);
+        for (uint32_t i = 0; i < s->missing_api_count && i < 12 && pos < cap; ++i) {
+            pos += (size_t)snprintf(s->crash_text + pos, cap - pos,
+                                    "    - %s\n", s->missing_apis[i]);
+        }
+    }
+
+    FILE *fp = fopen(s->crash_path, "wb");
+    if (fp) {
+        fwrite(s->crash_text, 1, strlen(s->crash_text), fp);
+        fclose(fp);
+    }
+    s->crash_pending = 1;
+    ZC_LOGE(TAG, "Crash recorded -> %s (%s: %s)", s->crash_path, s->crash_title, s->crash_summary);
+}
+
+static uint32_t sh_MessageBoxA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    char text[1024], cap[128];
+    n_rd_cstr(s, a[1], text, sizeof(text));
+    n_rd_cstr(s, a[2], cap, sizeof(cap));
+    ZC_LOGI(TAG, "MessageBoxA(\"%s\", \"%s\", flags=0x%X)", cap, text, a[3]);
+    int is_fatal = ((a[3] & 0xF0u) == 0x10u) ||
+                   n_strcasestr_ci(cap, "Fatal") ||
+                   n_strcasestr_ci(cap, "Error") ||
+                   n_strcasestr_ci(cap, "Exception") ||
+                   n_strcasestr_ci(text, "Fatal") ||
+                   n_strcasestr_ci(text, "Exception") ||
+                   n_strcasestr_ci(text, "Failed to");
+    if (is_fatal) {
+        const char *ttl = cap[0] ? cap : "Fatal Error";
+        const char *msg = text[0] ? text : "Application reported a fatal error.";
+        snprintf(s->stats.last_halt_reason, sizeof(s->stats.last_halt_reason),
+                 "%s: %s", ttl, msg);
+        zc_win32_native_record_crash(s, c, ttl, msg, "Intercepted Zuma.exe MessageBoxA fatal error.");
+        s->stats.exit_requested = 1;
+        s->stats.exit_code = 1;
+        if (c) c->stop_flag = 1;
+        zc_win32_native_signal_stop(s);
+    }
+    return 1u;
+}
+static uint32_t find_wndproc_for_class(const ZcWin32Native *s, const char *cls_name) {
+    for (uint32_t i = 0; i < s->wnd_class_count; ++i) {
+        if (strcasecmp(s->wnd_classes[i].name, cls_name) == 0) return s->wnd_classes[i].wndproc;
+    }
+    return 0;
+}
+static uint32_t sh_RegisterClassCommon(ZcWin32Native *s, uint32_t wc_va, int is_ex) {
+    if (!wc_va) return 0;
+    uint32_t wndproc = n_rd32(s, wc_va + (is_ex ? 8u : 4u));
+    uint32_t name_ptr = n_rd32(s, wc_va + (is_ex ? 40u : 36u));
+    char cls_name[96];
+    if (name_ptr > 0xFFFFu) n_rd_cstr(s, name_ptr, cls_name, sizeof(cls_name));
+    else snprintf(cls_name, sizeof(cls_name), "#%u", name_ptr);
+    pthread_mutex_lock(&s->api_mtx);
+    if (s->wnd_class_count < ZC_MAX_WND_CLASSES) {
+        ZcNativeWndClass *wc = &s->wnd_classes[s->wnd_class_count++];
+        snprintf(wc->name, sizeof(wc->name), "%s", cls_name);
+        wc->wndproc = wndproc;
+    }
+    uint32_t atom = 0xC000u + s->wnd_class_count;
+    pthread_mutex_unlock(&s->api_mtx);
+    return atom;
+}
+static uint32_t sh_RegisterClassA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; return sh_RegisterClassCommon(s, a[0], 0);
+}
+static uint32_t sh_RegisterClassExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; return sh_RegisterClassCommon(s, a[0], 1);
+}
+static uint32_t sh_CreateWindowExA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char cls[128], title[128];
+    if (a[1] > 0xFFFFu) n_rd_cstr(s, a[1], cls, sizeof(cls));
+    else snprintf(cls, sizeof(cls), "#%u", a[1]);
+    n_rd_cstr(s, a[2], title, sizeof(title));
+    uint32_t wndproc = find_wndproc_for_class(s, cls);
+    uint32_t hwnd = alloc_handle(s, ZC_NHK_HWND, NULL, title, wndproc, 0);
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(hwnd);
+    if (e) { e->exstyle = a[0]; e->style = a[3]; e->ctrl_id = a[9]; }
+    if ((int32_t)a[6] >= 320 || strcasecmp(cls, "MainWindow") == 0) {
+        s->main_hwnd = hwnd;
+        s->main_wndproc = wndproc;
+        if (a[6] >= 320u && a[6] <= 2048u && a[7] >= 240u && a[7] <= 2048u) {
+            s->mode_w = a[6];
+            s->mode_h = a[7];
+        }
+#ifndef __ANDROID__
+        int want_fs = ((a[3] & 0x00C00000u) == 0u) ? 1 : 0;
+        if (want_fs != s->guest_fullscreen) {
+            s->guest_fullscreen = want_fs;
+            s->guest_fullscreen_gen++;
+        }
+#endif
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    s->stats.winmain_reached = 1;
+    ZC_LOGI(TAG, "CreateWindowExA(\"%s\", \"%s\", %ux%u, wndproc=0x%08x)", cls, title, a[6], a[7], wndproc);
+    return hwnd;
+}
+
+static void enqueue_window_msg(ZcWin32Native *s, uint32_t hwnd, uint32_t message,
+                               uint32_t wparam, uint32_t lparam) {
+    pthread_mutex_lock(&s->msg_mtx);
+    uint32_t next_tail = (s->msg_tail + 1u) % ZC_MSG_QUEUE_CAP;
+    if (next_tail != s->msg_head) {
+        ZcNativeGuestMsg *m = &s->msg_queue[s->msg_tail];
+        m->hwnd = hwnd ? hwnd : s->main_hwnd;
+        m->message = message;
+        m->wparam = wparam;
+        m->lparam = lparam;
+        m->time_ms = (uint32_t)(zc_time_now_sec() * 1000.0);
+        m->pt_x = s->cursor_x;
+        m->pt_y = s->cursor_y;
+        s->msg_tail = next_tail;
+    }
+    pthread_mutex_unlock(&s->msg_mtx);
+}
+
+static uint32_t sh_SetWindowLongA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    if (!e || e->kind != ZC_NHK_HWND) { pthread_mutex_unlock(&s->api_mtx); return 0u; }
+    uint32_t old = 0u;
+    switch ((int32_t)a[1]) {
+        case -4:  old = e->val; e->val = a[2]; if (a[0] == s->main_hwnd) s->main_wndproc = a[2]; break;
+        case -21: old = e->userdata; e->userdata = a[2]; break;
+        case -16:
+            old = e->style;
+            e->style = a[2];
+#ifndef __ANDROID__
+            if (a[0] == s->main_hwnd) {
+                int want_fs = ((a[2] & 0x00C00000u) == 0u) ? 1 : 0;
+                if (want_fs != s->guest_fullscreen) {
+                    s->guest_fullscreen = want_fs;
+                    s->guest_fullscreen_gen++;
+                }
+            }
+#endif
+            break;
+        case -20: old = e->exstyle; e->exstyle = a[2]; break;
+        case -12: old = e->ctrl_id; e->ctrl_id = a[2]; break;
+        case -6:  old = s->main_image.image_base ? s->main_image.image_base : 0x00400000u; break;
+        default:  break;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return old;
+}
+static uint32_t sh_GetWindowLongA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
+    uint32_t out = 0u;
+    if (e && e->kind == ZC_NHK_HWND) {
+        switch ((int32_t)a[1]) {
+            case -4:  out = e->val; break;
+            case -21: out = e->userdata; break;
+            case -16: out = e->style; break;
+            case -20: out = e->exstyle; break;
+            case -12: out = e->ctrl_id; break;
+            case -6:  out = s->main_image.image_base ? s->main_image.image_base : 0x00400000u; break;
+            default:  out = 0u; break;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return out;
+}
+static uint32_t sh_ShowWindow(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] == s->main_hwnd && a[1] != 0) {
+        enqueue_window_msg(s, a[0], 0x001Cu, 1u, 0u);
+        enqueue_window_msg(s, a[0], 0x0006u, 1u, 0u);
+        enqueue_window_msg(s, a[0], 0x0007u, 0u, 0u);
+        enqueue_window_msg(s, a[0], 0x000Fu, 0u, 0u);
+    }
+    return 1u;
+}
+static uint32_t sh_GetLastInputInfo(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0]) return 0u;
+    n_wr32(s, a[0] + 4u, (uint32_t)(zc_time_now_sec() * 1000.0));
+    return 1u;
+}
+static uint32_t sh_GetClientRect(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1]) return 0;
+    uint32_t rc[4] = {0, 0, s->mode_w ? s->mode_w : 640u, s->mode_h ? s->mode_h : 480u};
+    n_wr_bytes(s, a[1], rc, sizeof(rc));
+    return 1u;
+}
+static uint32_t sh_GetCursorPos(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0]) return 0;
+    int32_t pt[2] = {s->cursor_x, s->cursor_y};
+    n_wr_bytes(s, a[0], pt, sizeof(pt));
+    return 1u;
+}
+static int is_supported_url(const char *url) {
+    if (!url || !url[0]) return 0;
+    return (strncasecmp(url, "http://", 7) == 0 ||
+            strncasecmp(url, "https://", 8) == 0 ||
+            strncasecmp(url, "mailto:", 7) == 0);
+}
+static void queue_open_url(ZcWin32Native *s, const char *url) {
+    if (!s || !is_supported_url(url)) return;
+    pthread_mutex_lock(&s->api_mtx);
+    snprintf(s->pending_open_url, sizeof(s->pending_open_url), "%s", url);
+    s->pending_open_url_ready = 1;
+    pthread_mutex_unlock(&s->api_mtx);
+    ZC_LOGI(TAG, "ShellExecute queued URL: %s", s->pending_open_url);
+}
+static uint32_t sh_ShellExecuteA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char file_buf[1024], param_buf[1024];
+    file_buf[0] = '\0'; param_buf[0] = '\0';
+    if (a[2]) n_rd_cstr(s, a[2], file_buf, sizeof(file_buf));
+    if (a[3]) n_rd_cstr(s, a[3], param_buf, sizeof(param_buf));
+    if (is_supported_url(file_buf)) queue_open_url(s, file_buf);
+    else if (is_supported_url(param_buf)) queue_open_url(s, param_buf);
+    return 33u; /* HINSTANCE > 32 = success */
+}
+static uint32_t sh_ShellExecuteW(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    char file_buf[1024], param_buf[1024];
+    file_buf[0] = '\0'; param_buf[0] = '\0';
+    if (a[2]) n_rd_wstr_ascii(s, a[2], file_buf, sizeof(file_buf));
+    if (a[3]) n_rd_wstr_ascii(s, a[3], param_buf, sizeof(param_buf));
+    if (is_supported_url(file_buf)) queue_open_url(s, file_buf);
+    else if (is_supported_url(param_buf)) queue_open_url(s, param_buf);
+    return 33u;
+}
+static uint32_t sh_LoadCursorA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)r;
+    uint32_t lp = a[1];
+    if (lp != 0u && lp < 0x10000u) return 0xC0000000u | lp;
+    return 0xC0007F00u; /* IDC_ARROW */
+}
+static uint32_t sh_CreateCursor(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    pthread_mutex_lock(&s->cursor_mtx);
+    s->create_cursor_seq++;
+    uint32_t seq = s->create_cursor_seq;
+    pthread_mutex_unlock(&s->cursor_mtx);
+    return 0xC0010000u | (seq & 0xFFFFu);
+}
+static uint32_t sh_CreateDIBSection(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t pbmi_va = a[1];
+    uint32_t ppv_va  = a[3];
+    if (!pbmi_va || !zc_arena_is_va_committed(&s->arena, pbmi_va + 15u)) return 0;
+    int32_t bi_w   = (int32_t)zc_rd32(s->arena.base, pbmi_va + 4u);
+    int32_t bi_h   = (int32_t)zc_rd32(s->arena.base, pbmi_va + 8u);
+    uint16_t bi_bc = zc_rd16(s->arena.base, pbmi_va + 14u);
+    int top_down = (bi_h < 0) ? 1 : 0;
+    int32_t h = (bi_h < 0) ? -bi_h : bi_h;
+    uint32_t bpp = (bi_bc == 0u) ? 32u : (uint32_t)bi_bc;
+    if (bi_w <= 0 || h <= 0 || bi_w > 512 || h > 512) return 0;
+
+    uint32_t row_bytes = (((uint32_t)bi_w * bpp + 31u) / 32u) * 4u;
+    uint32_t sz = row_bytes * (uint32_t)h;
+    uint32_t bits_va = zc_win32_native_guest_alloc(s, sz);
+    if (!bits_va || !zc_arena_is_va_committed(&s->arena, bits_va + sz - 1u)) return 0;
+    memset(s->arena.base + bits_va, 0, sz);
+
+    if (ppv_va != 0u && zc_arena_is_va_committed(&s->arena, ppv_va + 3u)) {
+        zc_wr32(s->arena.base, ppv_va, bits_va);
+    }
+
+    uint32_t handle = 0;
+    pthread_mutex_lock(&s->cursor_mtx);
+    int free_idx = -1;
+    for (int i = 0; i < 32; ++i) {
+        if (!s->dib_sections[i].in_use) { free_idx = i; break; }
+    }
+    if (free_idx >= 0) {
+        s->dib_sections[free_idx].in_use   = 1;
+        handle = 0xD1B00001u + (uint32_t)free_idx;
+        s->dib_sections[free_idx].handle   = handle;
+        s->dib_sections[free_idx].w        = bi_w;
+        s->dib_sections[free_idx].h        = h;
+        s->dib_sections[free_idx].top_down = top_down;
+        s->dib_sections[free_idx].bits_va  = bits_va;
+    }
+    pthread_mutex_unlock(&s->cursor_mtx);
+    return handle ? handle : 1u;
+}
+static uint32_t sh_DeleteObject(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t obj = a[0];
+    if ((obj & 0xFFFF0000u) == 0xD1B00000u) {
+        pthread_mutex_lock(&s->cursor_mtx);
+        for (int i = 0; i < 32; ++i) {
+            if (s->dib_sections[i].in_use && s->dib_sections[i].handle == obj) {
+                s->dib_sections[i].in_use = 0;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s->cursor_mtx);
+    }
+    return 1;
+}
+static uint32_t sh_CreateIconIndirect(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t ii_va = a[0];
+    if (!ii_va || !zc_arena_is_va_committed(&s->arena, ii_va + 19u)) return 0xC0010001u;
+    int32_t hot_x = (int32_t)zc_rd32(s->arena.base, ii_va + 4u);
+    int32_t hot_y = (int32_t)zc_rd32(s->arena.base, ii_va + 8u);
+    uint32_t hbm_color = zc_rd32(s->arena.base, ii_va + 16u);
+
+    uint32_t handle = 0;
+    pthread_mutex_lock(&s->cursor_mtx);
+    const ZcNativeDibSection *dib = NULL;
+    for (int i = 0; i < 32; ++i) {
+        if (s->dib_sections[i].in_use && s->dib_sections[i].handle == hbm_color) {
+            dib = &s->dib_sections[i];
+            break;
+        }
+    }
+    if (dib && dib->w > 0 && dib->h > 0 && dib->w <= 128 && dib->h <= 128 &&
+        dib->bits_va != 0u &&
+        zc_arena_is_va_committed(&s->arena, dib->bits_va + (uint32_t)dib->w * (uint32_t)dib->h * 4u - 1u)) {
+        int free_idx = -1;
+        for (int i = 0; i < 32; ++i) {
+            if (!s->custom_cursors[i].in_use) { free_idx = i; break; }
+        }
+        if (free_idx >= 0) {
+            int32_t w = dib->w, h = dib->h;
+            uint32_t *buf = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+            if (buf) {
+                const uint32_t *src = (const uint32_t *)(s->arena.base + dib->bits_va);
+                for (int32_t y = 0; y < h; ++y) {
+                    int32_t sy = dib->top_down ? y : (h - 1 - y);
+                    const uint32_t *srow = src + (size_t)sy * (size_t)w;
+                    uint32_t *drow = buf + (size_t)y * (size_t)w;
+                    for (int32_t x = 0; x < w; ++x) {
+                        uint32_t p = srow[x];
+                        uint32_t pa = p >> 24;
+                        if (pa == 0u) {
+                            drow[x] = 0u;
+                        } else if (pa == 255u) {
+                            drow[x] = p;
+                        } else {
+                            uint32_t cr = (((p >> 16) & 0xFFu) * 255u + (pa >> 1)) / pa;
+                            uint32_t cg = (((p >>  8) & 0xFFu) * 255u + (pa >> 1)) / pa;
+                            uint32_t cb = (( p        & 0xFFu) * 255u + (pa >> 1)) / pa;
+                            if (cr > 255u) cr = 255u;
+                            if (cg > 255u) cg = 255u;
+                            if (cb > 255u) cb = 255u;
+                            drow[x] = (pa << 24) | (cr << 16) | (cg << 8) | cb;
+                        }
+                    }
+                }
+                if (hot_x < 0) hot_x = 0;
+                if (hot_y < 0) hot_y = 0;
+                if (hot_x >= w) hot_x = w - 1;
+                if (hot_y >= h) hot_y = h - 1;
+                handle = 0xC0020001u + (uint32_t)free_idx;
+                s->custom_cursors[free_idx].in_use = 1;
+                s->custom_cursors[free_idx].handle = handle;
+                s->custom_cursors[free_idx].w      = w;
+                s->custom_cursors[free_idx].h      = h;
+                s->custom_cursors[free_idx].hot_x  = hot_x;
+                s->custom_cursors[free_idx].hot_y  = hot_y;
+                s->custom_cursors[free_idx].argb   = buf;
+            }
+        }
+    }
+    pthread_mutex_unlock(&s->cursor_mtx);
+    return handle ? handle : 0xC0010001u;
+}
+static uint32_t sh_DestroyIcon(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if ((h & 0xFFFF0000u) == 0xC0020000u) {
+        pthread_mutex_lock(&s->cursor_mtx);
+        for (int i = 0; i < 32; ++i) {
+            if (s->custom_cursors[i].in_use && s->custom_cursors[i].handle == h) {
+                free(s->custom_cursors[i].argb);
+                s->custom_cursors[i].argb = NULL;
+                s->custom_cursors[i].in_use = 0;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&s->cursor_mtx);
+    }
+    return 1;
+}
+static uint32_t sh_SetCursor(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    pthread_mutex_lock(&s->cursor_mtx);
+    if ((h & 0xFFFF0000u) == 0xC0020000u) {
+        for (int i = 0; i < 32; ++i) {
+            if (s->custom_cursors[i].in_use && s->custom_cursors[i].handle == h &&
+                s->custom_cursors[i].argb != NULL) {
+                size_t npx = (size_t)s->custom_cursors[i].w * (size_t)s->custom_cursors[i].h;
+                memcpy(s->cursor_argb, s->custom_cursors[i].argb, npx * sizeof(uint32_t));
+                s->cursor_w = s->custom_cursors[i].w;
+                s->cursor_h = s->custom_cursors[i].h;
+                s->cursor_hot_x = s->custom_cursors[i].hot_x;
+                s->cursor_hot_y = s->custom_cursors[i].hot_y;
+                s->cursor_has_custom = 1;
+                s->cursor_mode = 3;
+                s->cursor_gen++;
+                break;
+            }
+        }
+    } else {
+        int sys_mode = 0;
+        if (h == 0u) sys_mode = 5;                      /* hidden */
+        else if (h == 0xC0007F01u) sys_mode = 2;        /* IDC_IBEAM */
+        else if (h == 0xC0007F88u) sys_mode = 4;        /* IDC_NO */
+        else if (h == 0xC0007F89u || (h & 0xFFFF0000u) == 0xC0010000u) sys_mode = 1; /* hand/drag */
+        else sys_mode = 0;                              /* arrow */
+        int had_custom = s->cursor_has_custom;
+        s->cursor_has_custom = 0;
+        s->last_sys_cursor_mode = sys_mode;
+        if (had_custom || s->cursor_mode != sys_mode) {
+            s->cursor_mode = sys_mode;
+            s->cursor_gen++;
+        }
+    }
+    pthread_mutex_unlock(&s->cursor_mtx);
+    return h;
+}
+static uint32_t sh_GetMainHwnd(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    return s->main_hwnd ? s->main_hwnd : 0x00001028u;
+}
+static uint32_t sh_GetKeyState(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    return s->key_state[a[0] & 0xFFu] ? 0x8000u : 0u;
+}
+static uint32_t msg_to_vk_down(uint32_t message, uint32_t wparam) {
+    if (message == 0x0201u) return 0x01u; /* WM_LBUTTONDOWN */
+    if (message == 0x0204u) return 0x02u; /* WM_RBUTTONDOWN */
+    if (message == 0x0207u) return 0x04u; /* WM_MBUTTONDOWN */
+    if (message == 0x0100u) return wparam & 0xFFu; /* WM_KEYDOWN */
+    return 0u;
+}
+static uint32_t msg_to_vk_up(uint32_t message, uint32_t wparam) {
+    if (message == 0x0202u) return 0x01u; /* WM_LBUTTONUP */
+    if (message == 0x0205u) return 0x02u; /* WM_RBUTTONUP */
+    if (message == 0x0208u) return 0x04u; /* WM_MBUTTONUP */
+    if (message == 0x0101u) return wparam & 0xFFu; /* WM_KEYUP */
+    return 0u;
+}
+static uint32_t sh_PeekMessageA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t lp_msg = a[0], remove_flags = a[4];
+    if (!lp_msg) return 0;
+    pthread_mutex_lock(&s->msg_mtx);
+    if (s->msg_head == s->msg_tail) {
+        pthread_mutex_unlock(&s->msg_mtx);
+        return 0;
+    }
+    ZcNativeGuestMsg gm = s->msg_queue[s->msg_head];
+    uint32_t up_vk = msg_to_vk_up(gm.message, gm.wparam);
+    if (up_vk != 0u && s->key_down_frame_pending[up_vk]) {
+        uint64_t cur_frame = s->frames_presented;
+        uint32_t now_ms = (uint32_t)(zc_time_now_sec() * 1000.0);
+        if (cur_frame == s->key_down_frame_id[up_vk] &&
+            (uint32_t)(now_ms - s->key_down_time_ms[up_vk]) < 120u) {
+            pthread_mutex_unlock(&s->msg_mtx);
+            return 0;
+        }
+    }
+    if (remove_flags & 1u) {
+        s->msg_head = (s->msg_head + 1u) % ZC_MSG_QUEUE_CAP;
+        if (gm.message >= 0x0200u && gm.message <= 0x0209u) {
+            s->cursor_x = gm.pt_x;
+            s->cursor_y = gm.pt_y;
+        }
+        uint32_t down_vk = msg_to_vk_down(gm.message, gm.wparam);
+        if (down_vk != 0u) {
+            s->key_state[down_vk] = 1u;
+            s->key_down_frame_pending[down_vk] = 1u;
+            s->key_down_frame_id[down_vk] = s->frames_presented;
+            s->key_down_time_ms[down_vk] = (uint32_t)(zc_time_now_sec() * 1000.0);
+        } else if (up_vk != 0u) {
+            s->key_state[up_vk] = 0u;
+            s->key_down_frame_pending[up_vk] = 0u;
+        }
+    }
+    pthread_mutex_unlock(&s->msg_mtx);
+    uint32_t raw[7] = {gm.hwnd ? gm.hwnd : s->main_hwnd, gm.message, gm.wparam, gm.lparam, gm.time_ms, (uint32_t)gm.pt_x, (uint32_t)gm.pt_y};
+    n_wr_bytes(s, lp_msg, raw, sizeof(raw));
+    return 1u;
+}
+static uint32_t sh_GetMessageA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    if (s->shutting_down || (c && c->stop_flag)) return 0u;
+    if (sh_PeekMessageA(s, c, a, r) != 0) return 1u;
+    if (a[0]) {
+        uint32_t raw[7] = {s->main_hwnd, 0u, 0, 0, (uint32_t)(zc_time_now_sec() * 1000.0), (uint32_t)s->cursor_x, (uint32_t)s->cursor_y};
+        n_wr_bytes(s, a[0], raw, sizeof(raw));
+    }
+    usleep(1000); /* avoid busy spin when message queue is empty */
+    return 1u;
+}
+static uint32_t sh_TranslateMessage(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!s || !a[0]) return 0u;
+    uint32_t raw[7] = {0};
+    n_rd_bytes(s, a[0], raw, sizeof(raw));
+    if (raw[1] != 0x0100u) return 0u; /* only translate WM_KEYDOWN */
+    uint32_t vk = raw[2] & 0xFFu;
+    uint32_t ch = 0u;
+    if (vk == 0x20u || vk == 0x0Du || vk == 0x08u || vk == 0x09u || vk == 0x1Bu) {
+        ch = vk;
+    } else if (vk >= 0x30u && vk <= 0x39u) {
+        ch = vk;
+    } else if (vk >= 0x41u && vk <= 0x5Au) {
+        pthread_mutex_lock(&s->msg_mtx);
+        uint8_t shifted = s->key_state[0x10];
+        pthread_mutex_unlock(&s->msg_mtx);
+        ch = shifted ? vk : (vk + 32u);
+    }
+    if (ch == 0u) return 0u;
+    pthread_mutex_lock(&s->msg_mtx);
+    uint32_t next_tail = (s->msg_tail + 1u) % ZC_MSG_QUEUE_CAP;
+    if (next_tail != s->msg_head) {
+        ZcNativeGuestMsg *m = &s->msg_queue[s->msg_tail];
+        m->hwnd = raw[0] ? raw[0] : s->main_hwnd;
+        m->message = 0x0102u; /* WM_CHAR */
+        m->wparam = ch;
+        m->lparam = raw[3];
+        m->time_ms = raw[4];
+        m->pt_x = (int32_t)raw[5];
+        m->pt_y = (int32_t)raw[6];
+        s->msg_tail = next_tail;
+    }
+    pthread_mutex_unlock(&s->msg_mtx);
+    return 1u;
+}
+static uint32_t sh_DispatchMessageA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    if (!a[0]) return 0;
+    uint32_t msg_raw[4] = {0};
+    n_rd_bytes(s, a[0], msg_raw, sizeof(msg_raw));
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(msg_raw[0]);
+    uint32_t wndproc = (e && e->kind == ZC_NHK_HWND) ? e->val : 0;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!wndproc) wndproc = s->main_wndproc;
+    if (!wndproc) return 0;
+    return call_guest_sync(s, c, wndproc, 1, 4, msg_raw);
+}
+static uint32_t sh_CallWindowProcA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)r;
+    uint32_t prev = a[0];
+    if (!prev || (prev >= ZC_GUEST_STUB_BASE && prev < ZC_GUEST_STUB_BASE + ZC_GUEST_STUB_SIZE)) return 0;
+    return call_guest_sync(s, c, prev, 1, 4, &a[1]);
+}
+static uint32_t sh_GetSystemMetrics(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[0] == 0) return s->mode_w ? s->mode_w : 640u;
+    if (a[0] == 1) return s->mode_h ? s->mode_h : 480u;
+#ifndef __ANDROID__
+    if (a[0] == 16 || a[0] == 17) return 4096u;
+#endif
+    return 0u;
+}
+static uint32_t sh_GetDeviceCaps(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    switch (a[1]) {
+        case 12: return 32u;
+        case 8:  return s->mode_w ? s->mode_w : 640u;
+        case 10: return s->mode_h ? s->mode_h : 480u;
+        case 14: return 1u;
+        default: return 0u;
+    }
+}
+static uint32_t sh_GetDC(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0xDC000001u;
+}
+static uint32_t sh_wsprintfA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[0] || !va_ok(s, a[0], 1u)) return 0u;
+    char out[1024];
+    size_t written = format_guest_printf(s, out, sizeof(out), a[1], &a[2], 14u, 0u);
+    n_wr_bytes(s, a[0], out, written + 1u);
+    return (uint32_t)written;
+}
+static uint32_t sh_GetTextMetricsA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1]) return 0;
+    uint32_t tm[14] = {16, 13, 3, 0, 0, 8, 16, 0};
+    n_wr_bytes(s, a[1], tm, sizeof(tm));
+    return 1u;
+}
+
+/* =========================================================================
+ * DirectDraw7 2D Software Surface & Zero-Copy Present Pipeline
+ * ========================================================================= */
+
+static void resize_host_framebuffer(ZcWin32Native *s, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0 || w > 2048 || h > 2048) return;
+    pthread_mutex_lock(&s->fb_mtx);
+    if (s->fb_w != w || s->fb_h != h || !s->fb_rgba) {
+        uint32_t *nb = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+        if (nb) { free(s->fb_rgba); s->fb_rgba = nb; s->fb_w = w; s->fb_h = h; }
+    }
+    pthread_mutex_unlock(&s->fb_mtx);
+}
+static ZcNativeDdSurface *find_surface_by_obj(ZcWin32Native *s, uint32_t obj_va) {
+    uint32_t last = s->last_surf_idx;
+    if (last < ZC_MAX_DD_SURFACES && s->surfaces[last].in_use &&
+        s->surfaces[last].obj_va == obj_va) {
+        return &s->surfaces[last];
+    }
+    for (uint32_t i = 0; i < ZC_MAX_DD_SURFACES; ++i) {
+        if (s->surfaces[i].in_use && s->surfaces[i].obj_va == obj_va) {
+            s->last_surf_idx = i;
+            return &s->surfaces[i];
+        }
+    }
+    return NULL;
+}
+static ZcNativeDdSurface *alloc_dd_surface(ZcWin32Native *s, uint32_t w, uint32_t h,
+                                           int is_primary, int is_backbuffer, uint32_t *out_idx) {
+    if (w == 0) w = s->mode_w ? s->mode_w : 640u;
+    if (h == 0) h = s->mode_h ? s->mode_h : 480u;
+    pthread_mutex_lock(&s->api_mtx);
+    for (uint32_t i = 0; i < ZC_MAX_DD_SURFACES; ++i) {
+        if (!s->surfaces[i].in_use) {
+            ZcNativeDdSurface *sf = &s->surfaces[i];
+            memset(sf, 0, sizeof(*sf));
+            sf->in_use = 1; sf->width = w; sf->height = h; sf->bpp = 32; sf->pitch = w * 4u;
+            sf->is_primary = is_primary; sf->is_backbuffer = is_backbuffer; sf->attached_idx = 0xFFFFFFFFu;
+            sf->obj_va = zc_win32_native_guest_alloc(s, 16);
+            sf->pixels_va = zc_win32_native_guest_alloc(s, sf->pitch * sf->height);
+            if (!sf->obj_va || !sf->pixels_va) { sf->in_use = 0; pthread_mutex_unlock(&s->api_mtx); return NULL; }
+            zc_wr32(s->arena.base, sf->obj_va, s->dd_surf_vt_va);
+            if (is_primary) s->primary_surf_idx = i;
+            if (out_idx) *out_idx = i;
+            pthread_mutex_unlock(&s->api_mtx);
+            if (is_primary) resize_host_framebuffer(s, w, h);
+            return sf;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return NULL;
+}
+
+#ifdef ZC_HOST_CLI
+static uint64_t g_prof_pres_primary = 0;
+static uint64_t g_prof_pres_backbuf = 0;
+#endif
+
+static void present_guest_surface(ZcWin32Native *s, const ZcNativeDdSurface *sf) {
+    if (!sf || !sf->pixels_va || sf->width == 0 || sf->height == 0) return;
+#ifdef ZC_HOST_CLI
+    if (sf->is_primary) __atomic_add_fetch(&g_prof_pres_primary, 1ULL, __ATOMIC_RELAXED);
+    else __atomic_add_fetch(&g_prof_pres_backbuf, 1ULL, __ATOMIC_RELAXED);
+#endif
+    uint32_t w = sf->width, h = sf->height, pitch = sf->pitch;
+    if (!va_ok(s, sf->pixels_va, pitch * h)) return;
+    const uint8_t *src_base = arena_ptr(s, sf->pixels_va);
+
+    pthread_mutex_lock(&s->fb_mtx);
+    if (!s->fb_rgba || s->fb_w != w || s->fb_h != h) {
+        uint32_t *nb = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+        if (nb) { free(s->fb_rgba); s->fb_rgba = nb; s->fb_w = w; s->fb_h = h; }
+    }
+    if (s->fb_rgba && s->fb_w == w && s->fb_h == h) {
+#if defined(__aarch64__)
+        const uint8x16_t a_ff = vdupq_n_u8(0xFFu);
+        for (uint32_t y = 0; y < h; ++y) {
+            const uint8_t *srow = src_base + (size_t)y * pitch;
+            uint8_t *drow = (uint8_t *)(s->fb_rgba + (size_t)y * w);
+            uint32_t x = 0;
+            for (; x + 16u <= w; x += 16u) {
+                uint8x16x4_t px = vld4q_u8(srow + x * 4u);
+                uint8x16x4_t out;
+                out.val[0] = px.val[2]; /* R */
+                out.val[1] = px.val[1]; /* G */
+                out.val[2] = px.val[0]; /* B */
+                out.val[3] = a_ff;      /* A = 255 */
+                vst4q_u8(drow + x * 4u, out);
+            }
+            const uint32_t *sr32 = (const uint32_t *)srow;
+            uint32_t *dr32 = (uint32_t *)drow;
+            for (; x < w; ++x) {
+                uint32_t bgra = sr32[x];
+                dr32[x] = ((bgra & 0x00FF0000u) >> 16) | (bgra & 0x0000FF00u) |
+                          ((bgra & 0x000000FFu) << 16) | 0xFF000000u;
+            }
+        }
+#else
+        for (uint32_t y = 0; y < h; ++y) {
+            const uint32_t *srow = (const uint32_t *)(src_base + (size_t)y * pitch);
+            uint32_t *drow = s->fb_rgba + (size_t)y * w;
+            for (uint32_t x = 0; x < w; ++x) {
+                uint32_t bgra = srow[x];
+                drow[x] = ((bgra & 0x00FF0000u) >> 16) | (bgra & 0x0000FF00u) |
+                          ((bgra & 0x000000FFu) << 16) | 0xFF000000u;
+            }
+        }
+#endif
+        s->frames_presented++;
+        pthread_cond_signal(&s->fb_cond);
+        if (s->stop_after_frames && s->frames_presented >= s->stop_after_frames) {
+            s->main_cpu.stop_flag = 1;
+        }
+    }
+    pthread_mutex_unlock(&s->fb_mtx);
+}
+
+static void write_ddpixelformat(ZcWin32Native *s, uint32_t pf_va) {
+    uint32_t pf[8] = {32u, 0x40u, 0u, 32u, 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u};
+    n_wr_bytes(s, pf_va, pf, sizeof(pf));
+}
+static void write_ddsurfacedesc(ZcWin32Native *s, uint32_t ddsd_va, uint32_t w, uint32_t h,
+                                uint32_t pitch, uint32_t pixels_va, int is_primary) {
+    uint32_t caller_sz = n_rd32(s, ddsd_va);
+    uint32_t out_sz = (caller_sz == 108u || caller_sz == 124u) ? caller_sz : 124u;
+    uint8_t buf[124] = {0};
+    uint32_t flags = 0x0000100Fu | (pixels_va ? 0x04u : 0u);
+    uint32_t caps = is_primary ? 0x00000200u : 0x00000040u;
+    memcpy(buf + 0x00, &out_sz, 4); memcpy(buf + 0x04, &flags, 4);
+    memcpy(buf + 0x08, &h, 4);      memcpy(buf + 0x0C, &w, 4);
+    memcpy(buf + 0x10, &pitch, 4);  memcpy(buf + 0x24, &pixels_va, 4);
+    uint32_t pf[8] = {32u, 0x40u, 0u, 32u, 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u};
+    memcpy(buf + 0x48, pf, sizeof(pf)); memcpy(buf + 0x68, &caps, 4);
+    n_wr_bytes(s, ddsd_va, buf, out_sz);
+}
+
+static uint32_t sh_DirectDrawCreate(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    s->stats.winmain_reached = 1; s->stats.ddraw_initialized = 1;
+    if (a[1]) n_wr32(s, a[1], s->dd1_com_obj_va);
+    return 0;
+}
+static uint32_t sh_DirectDrawCreateEx(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    s->stats.winmain_reached = 1; s->stats.ddraw_initialized = 1;
+    if (a[1]) n_wr32(s, a[1], s->dd_com_obj_va);
+    return 0;
+}
+static uint32_t sh_DDraw_QueryInterface(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    static const uint8_t kIID1[16] = {0x80,0xdb,0x14,0x6c, 0x33,0xa7, 0xce,0x11, 0xa5,0x21, 0x00,0x20,0xaf,0x0b,0xe5,0x60};
+    static const uint8_t kIID2[16] = {0xc0,0x5e,0x6c,0xb3, 0x60,0x35, 0xce,0x11, 0xa5,0x21, 0x00,0x20,0xaf,0x0b,0xe5,0x60};
+    static const uint8_t kIID7[16] = {0xc0,0x5e,0xe6,0x15, 0x9c,0x3b, 0xd2,0x11, 0xb9,0x2f, 0x00,0x60,0x97,0x97,0xea,0x5b};
+    uint8_t guid[16] = {0};
+    if (a[1]) n_rd_bytes(s, a[1], guid, 16);
+    if (memcmp(guid, kIID1, 16) == 0 || memcmp(guid, kIID2, 16) == 0) {
+        if (a[2]) n_wr32(s, a[2], s->dd1_com_obj_va);
+        return 0;
+    }
+    if (memcmp(guid, kIID7, 16) == 0) {
+        if (a[2]) n_wr32(s, a[2], s->dd_com_obj_va);
+        return 0;
+    }
+    if (a[2]) n_wr32(s, a[2], 0);
+    return 0x80004002u;
+}
+static uint32_t sh_DDraw_CreateClipper(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; if (a[2]) n_wr32(s, a[2], s->dd_clip_obj_va); return 0;
+}
+static uint32_t sh_DDraw_CreateSurface(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t ddsd_va = a[1], flags = 0, w = 0, h = 0, bb_cnt = 0, caps = 0;
+    if (ddsd_va) {
+        flags = n_rd32(s, ddsd_va + 0x04u);
+        if (flags & 0x02u) h = n_rd32(s, ddsd_va + 0x08u);
+        if (flags & 0x04u) w = n_rd32(s, ddsd_va + 0x0Cu);
+        if (flags & 0x20u) bb_cnt = n_rd32(s, ddsd_va + 0x14u);
+        if (flags & 0x01u) caps = n_rd32(s, ddsd_va + 0x68u);
+    }
+    if (caps & 0x00002000u) { if (a[2]) n_wr32(s, a[2], 0); return 0x887600D4u; }
+    int is_prim = (caps & 0x00000200u) ? 1 : 0;
+    uint32_t surf_idx = 0;
+    ZcNativeDdSurface *sf = alloc_dd_surface(s, w, h, is_prim, 0, &surf_idx);
+    if (!sf) return 0x8007000Eu;
+    if (is_prim && bb_cnt > 0) {
+        uint32_t bb_idx = 0;
+        if (alloc_dd_surface(s, sf->width, sf->height, 0, 1, &bb_idx)) sf->attached_idx = bb_idx;
+    }
+    if (a[2]) n_wr32(s, a[2], sf->obj_va);
+    return 0;
+}
+static uint32_t sh_DDraw_GetCaps(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[1]) {
+        uint32_t sz = n_rd32(s, a[1]);
+        if (sz > 1024u) sz = 380u;
+        if (sz >= 12u && va_ok(s, a[1], sz)) {
+            memset(arena_ptr(s, a[1]), 0, sz);
+            n_wr32(s, a[1], sz);
+            if (sz >= 0x4Cu) { n_wr32(s, a[1] + 0x44u, 64u*1024u*1024u); n_wr32(s, a[1] + 0x48u, 64u*1024u*1024u); }
+        }
+    }
+    if (a[2]) {
+        uint32_t sz = n_rd32(s, a[2]);
+        if (sz > 0 && sz <= 1024u && va_ok(s, a[2], sz)) {
+            memset(arena_ptr(s, a[2]), 0, sz);
+            n_wr32(s, a[2], sz);
+        }
+    }
+    return 0;
+}
+static uint32_t sh_DDraw_GetDisplayMode(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1]) return 0x80070057u;
+    uint32_t w = s->mode_w ? s->mode_w : 640u, h = s->mode_h ? s->mode_h : 480u;
+    write_ddsurfacedesc(s, a[1], w, h, w * 4u, 0, 1);
+    return 0;
+}
+static uint32_t sh_DDraw_SetDisplayMode(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (a[1] > 0 && a[2] > 0 && a[1] <= 2048 && a[2] <= 2048) {
+        s->mode_w = a[1]; s->mode_h = a[2]; s->mode_bpp = a[3] ? a[3] : 32u;
+        resize_host_framebuffer(s, s->mode_w, s->mode_h);
+    }
+    return 0;
+}
+static uint32_t sh_DDraw_GetAvailableVidMem(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t v = 64u * 1024u * 1024u;
+    if (a[2]) n_wr32(s, a[2], v);
+    if (a[3]) n_wr32(s, a[3], v);
+    return 0;
+}
+static uint32_t sh_DDraw_GetGDISurface(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t obj = (s->primary_surf_idx < ZC_MAX_DD_SURFACES && s->surfaces[s->primary_surf_idx].in_use)
+                   ? s->surfaces[s->primary_surf_idx].obj_va : 0;
+    if (a[1]) n_wr32(s, a[1], obj);
+    return obj ? 0u : 0x8876021Bu;
+}
+static uint32_t sh_DDSurf_QueryInterface(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    static const uint8_t kI1[16] = {0x81,0xdb,0x14,0x6c, 0x33,0xa7, 0xce,0x11, 0xa5,0x21, 0x00,0x20,0xaf,0x0b,0xe5,0x60};
+    static const uint8_t kI7[16] = {0x80,0x5a,0x67,0x06, 0x9b,0x3b, 0xd2,0x11, 0xb9,0x2f, 0x00,0x60,0x97,0x97,0xea,0x5b};
+    uint8_t guid[16] = {0};
+    if (a[1]) n_rd_bytes(s, a[1], guid, 16);
+    if (memcmp(guid, kI1, 16) == 0 || memcmp(guid, kI7, 16) == 0) {
+        if (a[2]) n_wr32(s, a[2], a[0]);
+        return 0;
+    }
+    if (a[2]) n_wr32(s, a[2], 0);
+    return 0x80004002u;
+}
+static uint32_t sh_DDSurf_Lock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (!sf || !a[2]) return 0x80070057u;
+    sf->locked = 1;
+    write_ddsurfacedesc(s, a[2], sf->width, sf->height, sf->pitch, sf->pixels_va, sf->is_primary);
+    return 0;
+}
+static uint32_t sh_DDSurf_Unlock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (sf) {
+        sf->locked = 0;
+        if (sf->is_primary || sf->is_backbuffer) present_guest_surface(s, sf);
+    }
+    return 0;
+}
+static uint32_t sh_DDSurf_Blt(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *dst = find_surface_by_obj(s, a[0]);
+    if (!dst || !dst->pixels_va) return 0;
+    int32_t dx0 = 0, dy0 = 0, dx1 = (int32_t)dst->width, dy1 = (int32_t)dst->height;
+    if (a[1]) {
+        int32_t rc[4]; n_rd_bytes(s, a[1], rc, sizeof(rc));
+        dx0 = rc[0]; dy0 = rc[1]; dx1 = rc[2]; dy1 = rc[3];
+    }
+    if (dx0 < 0) dx0 = 0; if (dy0 < 0) dy0 = 0;
+    if (dx1 > (int32_t)dst->width) dx1 = (int32_t)dst->width;
+    if (dy1 > (int32_t)dst->height) dy1 = (int32_t)dst->height;
+    if (dx1 <= dx0 || dy1 <= dy0) return 0;
+
+    uint32_t dw_flags = a[4];
+    ZcNativeDdSurface *src = a[2] ? find_surface_by_obj(s, a[2]) : NULL;
+    if ((dw_flags & 0x04000000u) && a[5]) {
+        uint32_t fill = n_rd32(s, a[5] + 0x54u);
+        for (int32_t y = dy0; y < dy1; ++y) {
+            uint32_t *row = (uint32_t *)(arena_ptr(s, dst->pixels_va) + (size_t)y * dst->pitch) + dx0;
+            for (int32_t x = 0; x < dx1 - dx0; ++x) row[x] = fill;
+        }
+    } else if (src && src->pixels_va) {
+        int32_t sx0 = 0, sy0 = 0, sx1 = (int32_t)src->width, sy1 = (int32_t)src->height;
+        if (a[3]) {
+            int32_t rc[4]; n_rd_bytes(s, a[3], rc, sizeof(rc));
+            sx0 = rc[0]; sy0 = rc[1]; sx1 = rc[2]; sy1 = rc[3];
+        }
+        if (sx0 < 0) sx0 = 0; if (sy0 < 0) sy0 = 0;
+        if (sx1 > (int32_t)src->width) sx1 = (int32_t)src->width;
+        if (sy1 > (int32_t)src->height) sy1 = (int32_t)src->height;
+        int32_t src_w = sx1 - sx0, src_h = sy1 - sy0, dst_w = dx1 - dx0, dst_h = dy1 - dy0;
+        if (src_w > 0 && src_h > 0 && dst_w > 0 && dst_h > 0) {
+            int use_ckey = (dw_flags & 0x00008000u) ? 1 : 0;
+            uint32_t ckey = src->color_key & 0x00FFFFFFu;
+            const uint8_t *sb = arena_ptr(s, src->pixels_va);
+            uint8_t *db = arena_ptr(s, dst->pixels_va);
+            if (dst_w == src_w && dst_h == src_h && !use_ckey) {
+                for (int32_t y = 0; y < dst_h; ++y) {
+                    memcpy(db + (size_t)(dy0 + y) * dst->pitch + (size_t)dx0 * 4u,
+                           sb + (size_t)(sy0 + y) * src->pitch + (size_t)sx0 * 4u,
+                           (size_t)dst_w * 4u);
+                }
+            } else {
+                for (int32_t y = 0; y < dst_h; ++y) {
+                    int32_t sy = sy0 + (int32_t)(((int64_t)y * src_h) / dst_h);
+                    const uint32_t *srow = (const uint32_t *)(sb + (size_t)sy * src->pitch) + sx0;
+                    uint32_t *drow = (uint32_t *)(db + (size_t)(dy0 + y) * dst->pitch) + dx0;
+                    for (int32_t x = 0; x < dst_w; ++x) {
+                        int32_t sx = (dst_w == src_w) ? x : (int32_t)(((int64_t)x * src_w) / dst_w);
+                        uint32_t px = srow[sx];
+                        if (!use_ckey || (px & 0x00FFFFFFu) != ckey) drow[x] = px;
+                    }
+                }
+            }
+        }
+    }
+    if (dst->is_primary || dst->is_backbuffer) present_guest_surface(s, dst);
+    return 0;
+}
+static uint32_t sh_DDSurf_BltFast(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *dst = find_surface_by_obj(s, a[0]);
+    ZcNativeDdSurface *src = a[3] ? find_surface_by_obj(s, a[3]) : NULL;
+    if (!dst || !dst->pixels_va || !src || !src->pixels_va) return 0;
+    int32_t dx = (int32_t)a[1], dy = (int32_t)a[2];
+    int32_t sx0 = 0, sy0 = 0, sx1 = (int32_t)src->width, sy1 = (int32_t)src->height;
+    if (a[4]) {
+        int32_t rc[4]; n_rd_bytes(s, a[4], rc, sizeof(rc));
+        sx0 = rc[0]; sy0 = rc[1]; sx1 = rc[2]; sy1 = rc[3];
+    }
+    if (sx0 < 0) { dx -= sx0; sx0 = 0; } if (sy0 < 0) { dy -= sy0; sy0 = 0; }
+    if (sx1 > (int32_t)src->width) sx1 = (int32_t)src->width;
+    if (sy1 > (int32_t)src->height) sy1 = (int32_t)src->height;
+    if (dx < 0) { sx0 -= dx; dx = 0; } if (dy < 0) { sy0 -= dy; dy = 0; }
+    int32_t copy_w = sx1 - sx0, copy_h = sy1 - sy0;
+    if (dx + copy_w > (int32_t)dst->width) copy_w = (int32_t)dst->width - dx;
+    if (dy + copy_h > (int32_t)dst->height) copy_h = (int32_t)dst->height - dy;
+    if (copy_w > 0 && copy_h > 0) {
+        int use_ckey = (a[5] & 0x10u) ? 1 : 0;
+        uint32_t ckey = src->color_key & 0x00FFFFFFu;
+        const uint8_t *sb = arena_ptr(s, src->pixels_va);
+        uint8_t *db = arena_ptr(s, dst->pixels_va);
+        for (int32_t y = 0; y < copy_h; ++y) {
+            const uint32_t *srow = (const uint32_t *)(sb + (size_t)(sy0 + y) * src->pitch) + sx0;
+            uint32_t *drow = (uint32_t *)(db + (size_t)(dy + y) * dst->pitch) + dx;
+            if (!use_ckey) memcpy(drow, srow, (size_t)copy_w * 4u);
+            else for (int32_t x = 0; x < copy_w; ++x) if ((srow[x] & 0x00FFFFFFu) != ckey) drow[x] = srow[x];
+        }
+    }
+    if (dst->is_primary || dst->is_backbuffer) present_guest_surface(s, dst);
+    return 0;
+}
+static uint32_t sh_DDSurf_Flip(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (sf && sf->attached_idx < ZC_MAX_DD_SURFACES && s->surfaces[sf->attached_idx].in_use) {
+        present_guest_surface(s, &s->surfaces[sf->attached_idx]);
+    } else if (sf) {
+        present_guest_surface(s, sf);
+    }
+    return 0;
+}
+static uint32_t sh_DDSurf_GetAttachedSurface(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (!sf || !a[2]) return 0x80070057u;
+    if (sf->attached_idx >= ZC_MAX_DD_SURFACES || !s->surfaces[sf->attached_idx].in_use) {
+        uint32_t bb_idx = 0;
+        if (!alloc_dd_surface(s, sf->width, sf->height, 0, 1, &bb_idx)) return 0x8007000Eu;
+        sf->attached_idx = bb_idx;
+    }
+    n_wr32(s, a[2], s->surfaces[sf->attached_idx].obj_va);
+    return 0;
+}
+static uint32_t sh_DDSurf_GetSurfaceDesc(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (!sf || !a[1]) return 0x80070057u;
+    write_ddsurfacedesc(s, a[1], sf->width, sf->height, sf->pitch, sf->pixels_va, sf->is_primary);
+    return 0;
+}
+static uint32_t sh_DDSurf_GetPixelFormat(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; if (!a[1]) return 0x80070057u; write_ddpixelformat(s, a[1]); return 0;
+}
+static uint32_t sh_DDSurf_GetCaps(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (a[1]) n_wr32(s, a[1], (sf && sf->is_primary) ? 0x200u : 0x40u);
+    return 0;
+}
+static uint32_t sh_DDSurf_SetColorKey(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    ZcNativeDdSurface *sf = find_surface_by_obj(s, a[0]);
+    if (sf && a[2]) sf->color_key = n_rd32(s, a[2]);
+    return 0;
+}
+static uint32_t sh_DDSurf_GetDC(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; if (a[1]) n_wr32(s, a[1], 0xDC000001u); return 0;
+}
+
+/* ---- DirectSound & BASS ---- */
+static ZcNativeDsBuffer *find_ds_buf_nolock(ZcWin32Native *s, uint32_t obj_va) {
+    if (!s || !obj_va) return NULL;
+    for (int i = 0; i < ZC_MAX_DS_BUFFERS; ++i) {
+        if (s->ds_buffers[i].in_use && s->ds_buffers[i].obj_va == obj_va) {
+            return &s->ds_buffers[i];
+        }
+    }
+    return NULL;
+}
+
+static ZcNativeDsBuffer *alloc_ds_buf_slot_nolock(ZcWin32Native *s) {
+    for (int i = 0; i < ZC_MAX_DS_BUFFERS; ++i) {
+        if (!s->ds_buffers[i].in_use) {
+            memset(&s->ds_buffers[i], 0, sizeof(s->ds_buffers[i]));
+            s->ds_buffers[i].in_use = 1;
+            s->ds_buffers[i].buf_id = -1;
+            s->ds_buffers[i].voice_id = -1;
+            s->ds_buffers[i].refcount = 1;
+            return &s->ds_buffers[i];
+        }
+    }
+    return NULL;
+}
+
+static uint32_t sh_DirectSoundCreate(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r; if (a[1]) n_wr32(s, a[1], s->ds_com_obj_va); return 0;
+}
+
+static uint32_t sh_DSound_CreateSoundBuffer(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t desc_va = a[1];
+    uint32_t out_pp  = a[2];
+    if (!desc_va || !out_pp) return 0x80070057u;
+
+    uint32_t dwFlags    = n_rd32(s, desc_va + 4u);
+    uint32_t dwBytes    = n_rd32(s, desc_va + 8u);
+    uint32_t wfx_va     = n_rd32(s, desc_va + 16u);
+    int      is_primary = (dwFlags & 1u) || (wfx_va == 0u) || (dwBytes == 0u);
+
+    int ch = 1, rate = 22050, bps = 16;
+    if (!is_primary && va_ok(s, wfx_va, 16u)) {
+        ch   = (int)n_rd16(s, wfx_va + 2u);
+        rate = (int)n_rd32(s, wfx_va + 4u);
+        bps  = (int)n_rd16(s, wfx_va + 14u);
+        if (ch <= 0 || ch > 2) ch = 1;
+        if (rate < 4000 || rate > 192000) rate = 22050;
+        if (bps != 8 && bps != 16) bps = 16;
+    }
+
+    uint32_t alloc_sz = is_primary ? 0u : ((dwBytes > (32u << 20)) ? (32u << 20) : dwBytes);
+    uint32_t pcm_va = alloc_sz ? zc_win32_native_guest_alloc(s, alloc_sz) : 0u;
+    if (alloc_sz && !pcm_va) return 0x8007000Eu;
+
+    uint32_t obj_va = zc_win32_native_guest_alloc(s, 16u);
+    if (!obj_va) return 0x8007000Eu;
+    n_wr32(s, obj_va, s->ds_buf_vt_va);
+
+    int buf_id = -1;
+    int voice_id = -1;
+    if (!is_primary && s->audio_cb.on_sfx_alloc_buf) {
+        buf_id = s->audio_cb.on_sfx_alloc_buf(s->audio_cb.user_data);
+    }
+
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = alloc_ds_buf_slot_nolock(s);
+    if (!b) {
+        pthread_mutex_unlock(&s->api_mtx);
+        n_wr32(s, out_pp, s->ds_buf_obj_va);
+        return 0;
+    }
+    b->is_primary = is_primary;
+    b->obj_va = obj_va;
+    b->buf_id = buf_id;
+    b->voice_id = voice_id;
+    b->pcm_va = pcm_va;
+    b->byte_len = alloc_sz;
+    b->rate = rate;
+    b->channels = ch;
+    b->bps = bps;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    n_wr32(s, out_pp, obj_va);
+    return 0;
+}
+
+static uint32_t sh_DSound_DuplicateSoundBuffer(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    if (!a[1] || !a[2]) return 0x80070057u;
+
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *src = find_ds_buf_nolock(s, a[1]);
+    if (!src || src->is_primary) {
+        pthread_mutex_unlock(&s->api_mtx);
+        n_wr32(s, a[2], a[1]);
+        return 0;
+    }
+    int src_buf_id = src->buf_id;
+    int src_rate = src->rate;
+    int src_ch = src->channels;
+    int src_bps = src->bps;
+    uint32_t src_len = src->byte_len;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    uint32_t obj_va = zc_win32_native_guest_alloc(s, 16u);
+    if (!obj_va) return 0x8007000Eu;
+    n_wr32(s, obj_va, s->ds_buf_vt_va);
+
+    int voice_id = (src_buf_id >= 0 && s->audio_cb.on_sfx_alloc_voice)
+        ? s->audio_cb.on_sfx_alloc_voice(src_buf_id, src_rate, s->audio_cb.user_data)
+        : -1;
+
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *dst = alloc_ds_buf_slot_nolock(s);
+    if (dst) {
+        dst->obj_va = obj_va;
+        dst->buf_id = src_buf_id;
+        dst->voice_id = voice_id;
+        dst->byte_len = src_len;
+        dst->rate = src_rate;
+        dst->channels = src_ch;
+        dst->bps = src_bps;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+
+    n_wr32(s, a[2], obj_va);
+    return 0;
+}
+
+static uint32_t sh_DSBuf_AddRef(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    uint32_t rc = b ? ++b->refcount : 1u;
+    pthread_mutex_unlock(&s->api_mtx);
+    return rc;
+}
+
+static uint32_t sh_DSBuf_Release(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int rel_voice = -1;
+    uint32_t rc = 0u;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    if (b) {
+        if (b->refcount > 1u) {
+            rc = --b->refcount;
+        } else {
+            rel_voice = b->voice_id;
+            memset(b, 0, sizeof(*b));
+            rc = 0u;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    if (rel_voice >= 0 && s->audio_cb.on_sfx_release) {
+        s->audio_cb.on_sfx_release(rel_voice, s->audio_cb.user_data);
+    }
+    return rc;
+}
+
+static uint32_t sh_DSBuf_GetStatus(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int voice_id = -1, looping = 0;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    if (b) {
+        voice_id = b->voice_id;
+        looping = b->looping;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    uint32_t status = 0u;
+    if (voice_id >= 0 && s->audio_cb.on_sfx_is_playing &&
+        s->audio_cb.on_sfx_is_playing(voice_id, s->audio_cb.user_data)) {
+        status = 1u | (looping ? 4u : 0u);
+    }
+    if (a[1]) n_wr32(s, a[1], status);
+    return 0;
+}
+
+static uint32_t sh_DSBuf_Lock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t off   = a[1];
+    uint32_t bytes = a[2];
+
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    uint32_t pcm_va = b ? b->pcm_va : 0u;
+    uint32_t max_len = b ? b->byte_len : 0u;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    if (pcm_va != 0u && max_len > 0u) {
+        if (off >= max_len) off = 0u;
+        uint32_t avail = max_len - off;
+        if (bytes == 0u || bytes > avail) bytes = avail;
+        if (a[3]) n_wr32(s, a[3], pcm_va + off);
+        if (a[4]) n_wr32(s, a[4], bytes);
+        if (a[5]) n_wr32(s, a[5], 0);
+        if (a[6]) n_wr32(s, a[6], 0);
+        return 0;
+    }
+
+    uint32_t alloc_sz = bytes ? (bytes > (32u << 20) ? (32u << 20) : bytes) : 4096u;
+    uint32_t buf = zc_win32_native_guest_alloc(s, alloc_sz);
+    if (!buf) {
+        if (a[3]) n_wr32(s, a[3], 0);
+        if (a[4]) n_wr32(s, a[4], 0);
+        return 0x8007000Eu;
+    }
+    if (a[3]) n_wr32(s, a[3], buf);
+    if (a[4]) n_wr32(s, a[4], alloc_sz);
+    if (a[5]) n_wr32(s, a[5], 0);
+    if (a[6]) n_wr32(s, a[6], 0);
+    return 0;
+}
+
+static uint32_t sh_DSBuf_Unlock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    if (!b || b->is_primary || b->buf_id < 0 || !b->pcm_va || b->byte_len == 0u) {
+        pthread_mutex_unlock(&s->api_mtx);
+        return 0;
+    }
+    int buf_id = b->buf_id;
+    int voice_id = b->voice_id;
+    uint32_t pcm_va = b->pcm_va;
+    uint32_t byte_len = b->byte_len;
+    int rate = b->rate;
+    int ch = b->channels;
+    int bps = b->bps;
+    pthread_mutex_unlock(&s->api_mtx);
+
+    if (va_ok(s, pcm_va, byte_len) && s->audio_cb.on_sfx_upload) {
+        s->audio_cb.on_sfx_upload(buf_id, arena_ptr(s, pcm_va), (size_t)byte_len,
+                                  rate, ch, bps, s->audio_cb.user_data);
+    }
+    if (voice_id < 0 && s->audio_cb.on_sfx_alloc_voice) {
+        int new_vid = s->audio_cb.on_sfx_alloc_voice(buf_id, rate, s->audio_cb.user_data);
+        pthread_mutex_lock(&s->api_mtx);
+        ZcNativeDsBuffer *b2 = find_ds_buf_nolock(s, a[0]);
+        if (b2 && b2->voice_id < 0) b2->voice_id = new_vid;
+        pthread_mutex_unlock(&s->api_mtx);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_Play(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int loop = (a[3] & 1u) ? 1 : 0;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    if (b) b->looping = loop;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (voice_id >= 0 && s->audio_cb.on_sfx_play) {
+        s->audio_cb.on_sfx_play(voice_id, loop, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_Stop(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    if (b) b->looping = 0;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (voice_id >= 0 && s->audio_cb.on_sfx_stop) {
+        s->audio_cb.on_sfx_stop(voice_id, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_SetCurrentPosition(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    int ch = b ? b->channels : 1;
+    int bps = b ? b->bps : 16;
+    pthread_mutex_unlock(&s->api_mtx);
+    uint32_t frame_bytes = (uint32_t)(ch * (bps / 8));
+    if (frame_bytes == 0u) frame_bytes = 2u;
+    if (voice_id >= 0 && s->audio_cb.on_sfx_set_pos) {
+        s->audio_cb.on_sfx_set_pos(voice_id, a[1] / frame_bytes, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_SetVolume(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int32_t mb = (int32_t)a[1];
+    float vol = (mb >= 0) ? 1.0f : ((mb <= -10000) ? 0.0f : powf(10.0f, (float)mb / 2000.0f));
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (voice_id >= 0 && s->audio_cb.on_sfx_set_vol) {
+        s->audio_cb.on_sfx_set_vol(voice_id, vol, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_SetPan(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int32_t pan_mb = (int32_t)a[1];
+    float pan = (float)pan_mb / 10000.0f;
+    if (pan < -1.0f) pan = -1.0f;
+    if (pan > 1.0f) pan = 1.0f;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    pthread_mutex_unlock(&s->api_mtx);
+    if (voice_id >= 0 && s->audio_cb.on_sfx_set_pan) {
+        s->audio_cb.on_sfx_set_pan(voice_id, pan, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_DSBuf_SetFrequency(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeDsBuffer *b = find_ds_buf_nolock(s, a[0]);
+    int voice_id = b ? b->voice_id : -1;
+    int rate = b ? b->rate : 22050;
+    pthread_mutex_unlock(&s->api_mtx);
+    int freq = a[1] ? (int)a[1] : rate;
+    if (voice_id >= 0 && s->audio_cb.on_sfx_set_freq) {
+        s->audio_cb.on_sfx_set_freq(voice_id, freq, s->audio_cb.user_data);
+    }
+    return 0;
+}
+
+static uint32_t sh_BASS_Init(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r; s->stats.bass_initialized = 1; return 1u;
+}
+static uint32_t sh_BASS_Free(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    s->bass_active_mask = 0u;
+    s->bass_paused_mask = 0u;
+    s->bass_next_slot = 0u;
+    if (s->audio_cb.on_music_free) s->audio_cb.on_music_free(0u, s->audio_cb.user_data);
+    else if (s->audio_cb.on_music_stop) s->audio_cb.on_music_stop(0u, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_Start(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    if (s->audio_cb.on_music_set_global_pause) s->audio_cb.on_music_set_global_pause(0, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_Stop(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)a; (void)r;
+    if (s->audio_cb.on_music_set_global_pause) s->audio_cb.on_music_set_global_pause(1, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_MusicLoad(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t mem = a[0];
+    uint32_t file_ptr = a[1];
+    uint32_t offset = a[2];
+    uint32_t length = a[3];
+    uint32_t flags = a[4];
+    int loop = (flags & 4u) ? 1 : 0; /* BASS_MUSIC_LOOP == BASS_SAMPLE_LOOP == 4 */
+    uint32_t handle = 0u;
+
+    if (mem == 0u && file_ptr != 0u) {
+        char path[512], abs_path[1024];
+        n_rd_cstr(s, file_ptr, path, sizeof(path));
+        const char *rel = strip_win_drive_prefix(path);
+        if (zc_vfs_resolve_file(s->game_root, rel, abs_path, sizeof(abs_path))) {
+            if (s->audio_cb.on_music_load_file) {
+                handle = s->audio_cb.on_music_load_file(abs_path, loop, s->audio_cb.user_data);
+            } else {
+                uint32_t slot = s->bass_next_slot++;
+                if (slot < 32u) handle = 0x5001u + slot;
+            }
+        }
+    } else if (mem != 0u && file_ptr != 0u && length > 0u) {
+        uint32_t data_va = file_ptr + offset;
+        if (va_ok(s, data_va, length)) {
+            if (s->audio_cb.on_music_load_mem) {
+                handle = s->audio_cb.on_music_load_mem(arena_ptr(s, data_va), (size_t)length,
+                                                       loop, s->audio_cb.user_data);
+            } else {
+                uint32_t slot = s->bass_next_slot++;
+                if (slot < 32u) handle = 0x5001u + slot;
+            }
+        }
+    }
+    return handle;
+}
+static uint32_t sh_BASS_MusicFree(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        s->bass_active_mask &= ~bit;
+        s->bass_paused_mask &= ~bit;
+    }
+    if (s->audio_cb.on_music_free) s->audio_cb.on_music_free(h, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_MusicPlay(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        s->bass_active_mask |= bit;
+        s->bass_paused_mask &= ~bit;
+    }
+    if (s->audio_cb.on_music_play_ex) {
+        s->audio_cb.on_music_play_ex(h, -1, 0, 0, 0, 0, s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_StreamPlay(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    int flush = (a[1] != 0u) ? 1 : 0;
+    uint32_t flags = a[2];
+    int loop = (flags & 4u) ? 1 : 0;
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        s->bass_active_mask |= bit;
+        s->bass_paused_mask &= ~bit;
+    }
+    if (s->audio_cb.on_music_play_ex) {
+        s->audio_cb.on_music_play_ex(h, flush ? 0 : -1, 0, loop, 1, flush, s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_GetVersion(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)s; (void)c; (void)a; (void)r; return 0x00080001u; /* BASS 1.8 per .bass.dll.c */
+}
+static uint32_t sh_BASS_MusicPlayEx(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h     = a[0];
+    uint32_t pos   = a[1];
+    uint32_t flags = a[2];
+    int      reset = (a[3] != 0u) ? 1 : 0;
+    int update_flags = (flags != 0xFFFFFFFFu) ? 1 : 0;
+    int loop = (update_flags && (flags & 4u)) ? 1 : 0; /* BASS_MUSIC_LOOP == 4 */
+    int order, row;
+
+    if (pos == 0xFFFFFFFFu) {
+        /* Per .bass.dll.c @ BASS_MusicPlayEx: pos == -1 updates flags only without seeking/starting */
+        order = -3;
+        row   = 0;
+    } else {
+        order = (int)(pos & 0xFFFFu);
+        row   = (int)((pos >> 16) & 0xFFFFu);
+        if (h >= 0x5001u && h < 0x5021u) {
+            uint32_t bit = 1u << (h - 0x5001u);
+            s->bass_active_mask |= bit;
+            s->bass_paused_mask &= ~bit;
+        }
+    }
+    if (s->audio_cb.on_music_play_ex) {
+        s->audio_cb.on_music_play_ex(h, order, row, loop, update_flags, reset, s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelSetPosition(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    uint32_t pos = a[1];
+    int order = (int)(pos & 0xFFFFu);
+    int row   = (int)((pos >> 16) & 0xFFFFu);
+    if (s->audio_cb.on_music_set_pos) {
+        s->audio_cb.on_music_set_pos(h, order, row, s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelResume(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        s->bass_active_mask |= bit;
+        s->bass_paused_mask &= ~bit;
+    }
+    if (s->audio_cb.on_music_resume) s->audio_cb.on_music_resume(h, s->audio_cb.user_data);
+    else if (s->audio_cb.on_music_play_ex) s->audio_cb.on_music_play_ex(h, -2, 0, 1, 0, 0, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelPause(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        if (s->bass_active_mask & bit) s->bass_paused_mask |= bit;
+    }
+    if (s->audio_cb.on_music_pause) s->audio_cb.on_music_pause(h, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelStop(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        s->bass_active_mask &= ~bit;
+        s->bass_paused_mask &= ~bit;
+    }
+    if (s->audio_cb.on_music_stop) s->audio_cb.on_music_stop(h, s->audio_cb.user_data);
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelSetAttributes(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    int32_t vol = (int32_t)a[2];
+    int32_t pan = (int32_t)a[3];
+    int set_vol = (vol >= 0) ? 1 : 0;
+    int set_pan = (pan >= -100 && pan <= 100) ? 1 : 0;
+    if (vol > 100) vol = 100;
+    if (s->audio_cb.on_music_set_attrs) {
+        s->audio_cb.on_music_set_attrs(h, set_vol ? ((float)vol / 100.0f) : 1.0f, set_vol,
+                                       set_pan ? ((float)pan / 100.0f) : 0.0f, set_pan,
+                                       s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_SetGlobalVolumes(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    int32_t musvol = (int32_t)a[0];
+    if (musvol >= 0 && s->audio_cb.on_music_set_global_volume) {
+        if (musvol > 100) musvol = 100;
+        s->audio_cb.on_music_set_global_volume((float)musvol / 100.0f, s->audio_cb.user_data);
+    }
+    return 1u;
+}
+static uint32_t sh_BASS_ChannelIsActive(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
+    (void)c; (void)r;
+    uint32_t h = a[0];
+    if (s->audio_cb.on_music_is_active) {
+        return (uint32_t)s->audio_cb.on_music_is_active(h, s->audio_cb.user_data);
+    }
+    if (h >= 0x5001u && h < 0x5021u) {
+        uint32_t bit = 1u << (h - 0x5001u);
+        if (s->bass_active_mask & bit) return (s->bass_paused_mask & bit) ? 3u : 1u;
+    }
+    return 0u;
+}
+
+/* =========================================================================
+ * COM Objects & API Registry
+ * ========================================================================= */
+
+static void init_com_objects(ZcWin32Native *s) {
+    static const uint16_t dd7_args[28] = {3,1,1,1, 4,5,4,3, 5,5,1,3, 2,3,2,2, 2,2,2,1, 3,6,3,4, 3,1,1,3};
+    uint32_t dd7_vt[28];
+    for (int i = 0; i < 28; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDirectDraw7::M%d", i);
+        ZcNativeShimFn fn = sh_ReturnZero;
+        if (i == 0) fn = sh_DDraw_QueryInterface; else if (i == 1) fn = sh_ReturnOne;
+        else if (i == 4) fn = sh_DDraw_CreateClipper; else if (i == 6) fn = sh_DDraw_CreateSurface;
+        else if (i == 11) fn = sh_DDraw_GetCaps; else if (i == 12) fn = sh_DDraw_GetDisplayMode;
+        else if (i == 14) fn = sh_DDraw_GetGDISurface; else if (i == 21) fn = sh_DDraw_SetDisplayMode;
+        else if (i == 23) fn = sh_DDraw_GetAvailableVidMem;
+        dd7_vt[i] = register_stub(s, "DDRAW7_COM", mn, 0, dd7_args[i], fn);
+    }
+    s->dd_vt_va = n_wr_static_bytes(s, dd7_vt, sizeof(dd7_vt));
+    s->dd_com_obj_va = zc_win32_native_guest_alloc(s, 16);
+    n_wr32(s, s->dd_com_obj_va, s->dd_vt_va);
+
+    static const uint16_t dd1_args[24] = {3,1,1,1, 4,5,4,3, 5,5,1,3, 2,3,2,2, 2,2,2,1, 3,4,3,1};
+    uint32_t dd1_vt[24];
+    for (int i = 0; i < 24; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDirectDraw1::M%d", i);
+        ZcNativeShimFn fn = sh_ReturnZero;
+        if (i == 0) fn = sh_DDraw_QueryInterface; else if (i == 1) fn = sh_ReturnOne;
+        else if (i == 4) fn = sh_DDraw_CreateClipper; else if (i == 6) fn = sh_DDraw_CreateSurface;
+        else if (i == 11) fn = sh_DDraw_GetCaps; else if (i == 12) fn = sh_DDraw_GetDisplayMode;
+        else if (i == 14) fn = sh_DDraw_GetGDISurface; else if (i == 21) fn = sh_DDraw_SetDisplayMode;
+        dd1_vt[i] = register_stub(s, "DDRAW1_COM", mn, 0, dd1_args[i], fn);
+    }
+    uint32_t dd1_vt_va = n_wr_static_bytes(s, dd1_vt, sizeof(dd1_vt));
+    s->dd1_com_obj_va = zc_win32_native_guest_alloc(s, 16);
+    n_wr32(s, s->dd1_com_obj_va, dd1_vt_va);
+
+    static const uint16_t clip_args[10] = {3,1,1,4, 2,3,2,3, 3,2};
+    uint32_t clip_vt[10];
+    for (int i = 0; i < 10; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDDClipper::M%d", i);
+        clip_vt[i] = register_stub(s, "DDRAW_CLIP", mn, 0, clip_args[i], (i == 1) ? sh_ReturnOne : sh_ReturnZero);
+    }
+    uint32_t clip_vt_va = n_wr_static_bytes(s, clip_vt, sizeof(clip_vt));
+    s->dd_clip_obj_va = zc_win32_native_guest_alloc(s, 16);
+    n_wr32(s, s->dd_clip_obj_va, clip_vt_va);
+
+    static const uint16_t surf_args[36] = {
+        3,1,1,2, 2,6,4,6, 3,3,4,3, 3,2,2,2, 3,2,2,3, 2,2,2,3, 1,5,2,1, 2,3,3,2, 2,6,2,3
+    };
+    uint32_t surf_vt[36];
+    for (int i = 0; i < 36; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDDSurface::M%d", i);
+        ZcNativeShimFn fn = sh_ReturnZero;
+        if (i == 0) fn = sh_DDSurf_QueryInterface; else if (i == 1) fn = sh_ReturnOne;
+        else if (i == 5) fn = sh_DDSurf_Blt; else if (i == 7) fn = sh_DDSurf_BltFast;
+        else if (i == 11) fn = sh_DDSurf_Flip; else if (i == 12) fn = sh_DDSurf_GetAttachedSurface;
+        else if (i == 14) fn = sh_DDSurf_GetCaps; else if (i == 17) fn = sh_DDSurf_GetDC;
+        else if (i == 21) fn = sh_DDSurf_GetPixelFormat; else if (i == 22) fn = sh_DDSurf_GetSurfaceDesc;
+        else if (i == 25) fn = sh_DDSurf_Lock; else if (i == 29) fn = sh_DDSurf_SetColorKey;
+        else if (i == 32) fn = sh_DDSurf_Unlock;
+        surf_vt[i] = register_stub(s, "DDRAW_SURF", mn, 0, surf_args[i], fn);
+    }
+    s->dd_surf_vt_va = n_wr_static_bytes(s, surf_vt, sizeof(surf_vt));
+
+    static const uint16_t ds_args[12] = {3,1,1,4, 2,3,3,1, 2,2,2,2};
+    uint32_t ds_vt[12];
+    for (int i = 0; i < 12; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDirectSound::M%d", i);
+        ZcNativeShimFn fn = sh_ReturnZero;
+        if (i == 1) fn = sh_ReturnOne;
+        else if (i == 3) fn = sh_DSound_CreateSoundBuffer;
+        else if (i == 5) fn = sh_DSound_DuplicateSoundBuffer;
+        ds_vt[i] = register_stub(s, "DSOUND_COM", mn, 0, ds_args[i], fn);
+    }
+    uint32_t ds_vt_va = n_wr_static_bytes(s, ds_vt, sizeof(ds_vt));
+    s->ds_com_obj_va = zc_win32_native_guest_alloc(s, 16);
+    n_wr32(s, s->ds_com_obj_va, ds_vt_va);
+
+    static const uint16_t dsb_args[24] = {3,1,1,2, 3,4,2,2, 2,2,3,8, 4,2,2,2, 2,2,1,5, 1,2,2,2};
+    uint32_t dsb_vt[24];
+    for (int i = 0; i < 24; ++i) {
+        char mn[48]; snprintf(mn, sizeof(mn), "IDSBuf::M%d", i);
+        ZcNativeShimFn fn = sh_ReturnZero;
+        if (i == 1) fn = sh_DSBuf_AddRef;
+        else if (i == 2) fn = sh_DSBuf_Release;
+        else if (i == 9) fn = sh_DSBuf_GetStatus;
+        else if (i == 11) fn = sh_DSBuf_Lock;
+        else if (i == 12) fn = sh_DSBuf_Play;
+        else if (i == 13) fn = sh_DSBuf_SetCurrentPosition;
+        else if (i == 15) fn = sh_DSBuf_SetVolume;
+        else if (i == 16) fn = sh_DSBuf_SetPan;
+        else if (i == 17) fn = sh_DSBuf_SetFrequency;
+        else if (i == 18) fn = sh_DSBuf_Stop;
+        else if (i == 19) fn = sh_DSBuf_Unlock;
+        dsb_vt[i] = register_stub(s, "DSOUND_BUF", mn, 0, dsb_args[i], fn);
+    }
+    s->ds_buf_vt_va = n_wr_static_bytes(s, dsb_vt, sizeof(dsb_vt));
+    s->ds_buf_obj_va = zc_win32_native_guest_alloc(s, 16);
+    n_wr32(s, s->ds_buf_obj_va, s->ds_buf_vt_va);
+}
+
+static void register_known_apis(ZcWin32Native *s) {
+    /* KERNEL32.DLL */
+    register_stub(s, "KERNEL32.DLL", "GetVersion", 0, 0, sh_GetVersion);
+    register_stub(s, "KERNEL32.DLL", "GetVersionExA", 0, 1, sh_GetVersionExA);
+    register_stub(s, "KERNEL32.DLL", "GetModuleHandleA", 0, 1, sh_GetModuleHandleA);
+    register_stub(s, "KERNEL32.DLL", "GetModuleHandleW", 0, 1, sh_GetModuleHandleW);
+    register_stub(s, "KERNEL32.DLL", "GetModuleFileNameA", 0, 3, sh_GetModuleFileNameA);
+    register_stub(s, "KERNEL32.DLL", "LoadLibraryA", 0, 1, sh_LoadLibraryA);
+    register_stub(s, "KERNEL32.DLL", "FreeLibrary", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetProcAddress", 0, 2, sh_GetProcAddress);
+    register_stub(s, "KERNEL32.DLL", "GetCommandLineA", 0, 0, sh_GetCommandLineA);
+    register_stub(s, "KERNEL32.DLL", "GetStartupInfoA", 0, 1, sh_GetStartupInfoA);
+    register_stub(s, "KERNEL32.DLL", "GetEnvironmentStrings", 0, 0, sh_GetEnvironmentStrings);
+    register_stub(s, "KERNEL32.DLL", "GetEnvironmentStringsW", 0, 0, sh_GetEnvironmentStringsW);
+    register_stub(s, "KERNEL32.DLL", "FreeEnvironmentStringsA", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "FreeEnvironmentStringsW", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "HeapCreate", 0, 3, sh_HeapCreate);
+    register_stub(s, "KERNEL32.DLL", "HeapDestroy", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetProcessHeap", 0, 0, sh_GetProcessHeap);
+    register_stub(s, "KERNEL32.DLL", "HeapAlloc", 0, 3, sh_HeapAlloc);
+    register_stub(s, "KERNEL32.DLL", "HeapReAlloc", 0, 4, sh_HeapReAlloc);
+    register_stub(s, "KERNEL32.DLL", "HeapFree", 0, 3, sh_HeapFree);
+    register_stub(s, "KERNEL32.DLL", "HeapSize", 0, 3, sh_HeapSize);
+    register_stub(s, "KERNEL32.DLL", "VirtualAlloc", 0, 4, sh_VirtualAlloc);
+    register_stub(s, "KERNEL32.DLL", "VirtualFree", 0, 3, sh_VirtualFree);
+    register_stub(s, "KERNEL32.DLL", "GlobalAlloc", 0, 2, sh_GlobalAlloc);
+    register_stub(s, "KERNEL32.DLL", "GlobalFree", 0, 1, sh_GlobalFree);
+    register_stub(s, "KERNEL32.DLL", "GlobalLock", 0, 1, sh_GlobalLock);
+    register_stub(s, "KERNEL32.DLL", "GlobalUnlock", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "LocalAlloc", 0, 2, sh_GlobalAlloc);
+    register_stub(s, "KERNEL32.DLL", "LocalFree", 0, 1, sh_GlobalFree);
+    register_stub(s, "KERNEL32.DLL", "GetStdHandle", 0, 1, sh_GetStdHandle);
+    register_stub(s, "KERNEL32.DLL", "SetHandleCount", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetFileType", 0, 1, sh_GetFileType);
+    register_stub(s, "KERNEL32.DLL", "TlsAlloc", 0, 0, sh_TlsAlloc);
+    register_stub(s, "KERNEL32.DLL", "TlsFree", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "TlsGetValue", 0, 1, sh_TlsGetValue);
+    register_stub(s, "KERNEL32.DLL", "TlsSetValue", 0, 2, sh_TlsSetValue);
+    register_stub(s, "KERNEL32.DLL", "GetLastError", 0, 0, sh_GetLastError);
+    register_stub(s, "KERNEL32.DLL", "SetLastError", 0, 1, sh_SetLastError);
+    register_stub(s, "KERNEL32.DLL", "InitializeCriticalSection", 0, 1, sh_InitializeCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "InitializeCriticalSectionAndSpinCount", 0, 2, sh_InitializeCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "InitializeCriticalSectionEx", 0, 3, sh_InitializeCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "EnterCriticalSection", 0, 1, sh_EnterCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "TryEnterCriticalSection", 0, 1, sh_TryEnterCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "LeaveCriticalSection", 0, 1, sh_LeaveCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "DeleteCriticalSection", 0, 1, sh_DeleteCriticalSection);
+    register_stub(s, "KERNEL32.DLL", "InterlockedIncrement", 0, 1, sh_InterlockedIncrement);
+    register_stub(s, "KERNEL32.DLL", "InterlockedDecrement", 0, 1, sh_InterlockedDecrement);
+    register_stub(s, "KERNEL32.DLL", "InterlockedExchange", 0, 2, sh_InterlockedExchange);
+    register_stub(s, "KERNEL32.DLL", "GetACP", 0, 0, sh_GetACP);
+    register_stub(s, "KERNEL32.DLL", "GetOEMCP", 0, 0, sh_GetOEMCP);
+    register_stub(s, "KERNEL32.DLL", "IsValidCodePage", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetCPInfo", 0, 2, sh_GetCPInfo);
+    register_stub(s, "KERNEL32.DLL", "GetStringTypeA", 0, 5, sh_GetStringTypeA);
+    register_stub(s, "KERNEL32.DLL", "GetStringTypeW", 0, 4, sh_GetStringTypeW);
+    register_stub(s, "KERNEL32.DLL", "MultiByteToWideChar", 0, 6, sh_MultiByteToWideChar);
+    register_stub(s, "KERNEL32.DLL", "WideCharToMultiByte", 0, 8, sh_WideCharToMultiByte);
+    register_stub(s, "KERNEL32.DLL", "LCMapStringA", 0, 6, sh_LCMapStringA);
+    register_stub(s, "KERNEL32.DLL", "LCMapStringW", 0, 6, sh_LCMapStringW);
+    register_stub(s, "KERNEL32.DLL", "GetLocaleInfoA", 0, 4, sh_GetLocaleInfoA);
+    register_stub(s, "KERNEL32.DLL", "GetLocaleInfoW", 0, 4, sh_GetLocaleInfoW);
+    register_stub(s, "KERNEL32.DLL", "GetCurrentProcessId", 0, 0, sh_GetCurrentProcessId);
+    register_stub(s, "KERNEL32.DLL", "GetCurrentThreadId", 0, 0, sh_GetCurrentThreadId);
+    register_stub(s, "KERNEL32.DLL", "GetCurrentProcess", 0, 0, sh_GetCurrentProcess);
+    register_stub(s, "KERNEL32.DLL", "GetCurrentThread", 0, 0, sh_GetCurrentThread);
+    register_stub(s, "KERNEL32.DLL", "ExitProcess", 0, 1, sh_ExitProcess);
+    register_stub(s, "KERNEL32.DLL", "TerminateProcess", 0, 2, sh_ExitProcess);
+    register_stub(s, "KERNEL32.DLL", "GetTickCount", 0, 0, sh_GetTickCount);
+    register_stub(s, "KERNEL32.DLL", "QueryPerformanceFrequency", 0, 1, sh_QueryPerformanceFrequency);
+    register_stub(s, "KERNEL32.DLL", "QueryPerformanceCounter", 0, 1, sh_QueryPerformanceCounter);
+    register_stub(s, "KERNEL32.DLL", "Sleep", 0, 1, sh_Sleep);
+    register_stub(s, "KERNEL32.DLL", "GetSystemTimeAsFileTime", 0, 1, sh_GetSystemTimeAsFileTime);
+    register_stub(s, "KERNEL32.DLL", "GetLocalTime", 0, 1, sh_GetLocalTime);
+    register_stub(s, "KERNEL32.DLL", "GetSystemTime", 0, 1, sh_GetSystemTime);
+    register_stub(s, "KERNEL32.DLL", "SetUnhandledExceptionFilter", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "UnhandledExceptionFilter", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "SetErrorMode", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "OutputDebugStringA", 0, 1, sh_OutputDebugStringA);
+    register_stub(s, "KERNEL32.DLL", "CreateFileA", 0, 7, sh_CreateFileA);
+    register_stub(s, "KERNEL32.DLL", "GetFileAttributesA", 0, 1, sh_GetFileAttributesA);
+    register_stub(s, "KERNEL32.DLL", "GetFileSize", 0, 2, sh_GetFileSize);
+    register_stub(s, "KERNEL32.DLL", "SetFilePointer", 0, 4, sh_SetFilePointer);
+    register_stub(s, "KERNEL32.DLL", "ReadFile", 0, 5, sh_ReadFile);
+    register_stub(s, "KERNEL32.DLL", "WriteFile", 0, 5, sh_WriteFile);
+    register_stub(s, "KERNEL32.DLL", "FlushFileBuffers", 0, 1, sh_FlushFileBuffers);
+    register_stub(s, "KERNEL32.DLL", "CloseHandle", 0, 1, sh_CloseHandle);
+    register_stub(s, "KERNEL32.DLL", "GetCurrentDirectoryA", 0, 2, sh_GetCurrentDirectoryA);
+    register_stub(s, "KERNEL32.DLL", "SetCurrentDirectoryA", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "CreateDirectoryA", 0, 2, sh_CreateDirectoryA);
+    register_stub(s, "KERNEL32.DLL", "DeleteFileA", 0, 1, sh_DeleteFileA);
+    register_stub(s, "KERNEL32.DLL", "FindFirstFileA", 0, 2, sh_FindFirstFileA);
+    register_stub(s, "KERNEL32.DLL", "FindNextFileA", 0, 2, sh_FindNextFileA);
+    register_stub(s, "KERNEL32.DLL", "FindClose", 0, 1, sh_FindClose);
+    register_stub(s, "KERNEL32.DLL", "CreateEventA", 0, 4, sh_CreateEventA);
+    register_stub(s, "KERNEL32.DLL", "CreateMutexA", 0, 3, sh_HeapCreate);
+    register_stub(s, "KERNEL32.DLL", "SetEvent", 0, 1, sh_SetEvent);
+    register_stub(s, "KERNEL32.DLL", "ResetEvent", 0, 1, sh_ResetEvent);
+    register_stub(s, "KERNEL32.DLL", "WaitForSingleObject", 0, 2, sh_WaitForSingleObject);
+    register_stub(s, "KERNEL32.DLL", "ReleaseMutex", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "IsBadReadPtr", 0, 2, sh_IsBadPtr);
+    register_stub(s, "KERNEL32.DLL", "IsBadWritePtr", 0, 2, sh_IsBadPtr);
+    register_stub(s, "KERNEL32.DLL", "RtlUnwind", 0, 4, sh_RtlUnwind);
+    register_stub(s, "KERNEL32.DLL", "CreateThread", 0, 6, sh_CreateThread);
+    register_stub(s, "KERNEL32.DLL", "GetUserDefaultLCID", 0, 0, sh_GetACP);
+    register_stub(s, "KERNEL32.DLL", "IsProcessorFeaturePresent", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "GlobalMemoryStatus", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "SetFileAttributesA", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "FileTimeToLocalFileTime", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "FileTimeToSystemTime", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "CompareStringA", 0, 6, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "CompareStringW", 0, 6, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetTimeZoneInformation", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "DuplicateHandle", 0, 7, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SetThreadPriority", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetThreadPriority", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "MulDiv", 0, 3, sh_MulDiv);
+    register_stub(s, "KERNEL32.DLL", "GetWindowsDirectoryA", 0, 2, sh_GetWindowsDirectoryA);
+    register_stub(s, "KERNEL32.DLL", "VirtualQuery", 0, 3, sh_VirtualQuery);
+    register_stub(s, "KERNEL32.DLL", "VirtualProtect", 0, 4, sh_VirtualProtect);
+    register_stub(s, "KERNEL32.DLL", "GetSystemInfo", 0, 1, sh_GetSystemInfo);
+    register_stub(s, "KERNEL32.DLL", "GetFileTime", 0, 4, sh_GetFileTime);
+    register_stub(s, "KERNEL32.DLL", "RaiseException", 0, 4, sh_RaiseException);
+    register_stub(s, "KERNEL32.DLL", "ExitThread", 0, 1, sh_ExitThread);
+    register_stub(s, "KERNEL32.DLL", "ResumeThread", 0, 1, sh_ResumeThread);
+    register_stub(s, "KERNEL32.DLL", "GetDriveTypeA", 0, 1, sh_GetFileType);
+    register_stub(s, "KERNEL32.DLL", "GetFullPathNameA", 0, 4, sh_GetFullPathNameA);
+    register_stub(s, "KERNEL32.DLL", "GetTimeFormatA", 0, 6, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "GetDateFormatA", 0, 6, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "EnumSystemLocalesA", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "IsValidLocale", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "IsBadCodePtr", 0, 1, sh_IsBadCodePtr);
+    register_stub(s, "KERNEL32.DLL", "SetStdHandle", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SetEnvironmentVariableA", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SetEndOfFile", 0, 1, sh_SetEndOfFile);
+    register_stub(s, "KERNEL32.DLL", "RemoveDirectoryA", 0, 1, sh_RemoveDirectoryA);
+    register_stub(s, "KERNEL32.DLL", "GetDiskFreeSpaceA", 0, 5, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SetDllDirectoryA", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "lstrlenA", 0, 1, sh_msvcrt_strlen);
+    register_stub(s, "KERNEL32.DLL", "DisableThreadLibraryCalls", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "FlushInstructionCache", 0, 3, sh_FlushInstructionCache);
+    register_stub(s, "KERNEL32.DLL", "LoadLibraryW", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "IsDebuggerPresent", 0, 0, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "GetEnvironmentVariableA", 0, 3, sh_GetEnvironmentVariableA);
+    register_stub(s, "KERNEL32.DLL", "GetPrivateProfileIntA", 0, 4, sh_GetPrivateProfileIntA);
+    register_stub(s, "KERNEL32.DLL", "GetPrivateProfileStringA", 0, 6, sh_GetPrivateProfileStringA);
+    register_stub(s, "KERNEL32.DLL", "WritePrivateProfileStringA", 0, 4, sh_WritePrivateProfileStringA);
+    register_stub(s, "KERNEL32.DLL", "CreateSemaphoreA", 0, 4, sh_HeapCreate);
+    register_stub(s, "KERNEL32.DLL", "ReleaseSemaphore", 0, 3, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "WaitForSingleObjectEx", 0, 3, sh_WaitForSingleObject);
+    register_stub(s, "KERNEL32.DLL", "WaitForMultipleObjects", 0, 4, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "AddVectoredExceptionHandler", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "RemoveVectoredExceptionHandler", 0, 1, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SuspendThread", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "GetThreadContext", 0, 2, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "SetThreadContext", 0, 2, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "GetProcessAffinityMask", 0, 3, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "SetProcessAffinityMask", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "OpenProcess", 0, 3, sh_GetCurrentProcess);
+    register_stub(s, "KERNEL32.DLL", "GetHandleInformation", 0, 2, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "GetFileAttributesExA", 0, 3, sh_GetFileAttributesExA);
+    register_stub(s, "KERNEL32.DLL", "CopyFileA", 0, 3, sh_CopyFileA);
+    register_stub(s, "KERNEL32.DLL", "CompareFileTime", 0, 2, sh_CompareFileTime);
+    register_stub(s, "KERNEL32.DLL", "IsDBCSLeadByteEx", 0, 2, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "InitializeConditionVariable", 0, 1, sh_ReturnZero);
+    register_stub(s, "KERNEL32.DLL", "SleepConditionVariableCS", 0, 3, sh_ReturnOne);
+    register_stub(s, "KERNEL32.DLL", "WakeConditionVariable", 0, 1, sh_ReturnZero);
+
+    /* MSVCRT.DLL */
+    register_stub(s, "MSVCRT.DLL", "_initterm", 0, 0xFFFFu, sh_msvcrt_initterm);
+    register_stub(s, "MSVCRT.DLL", "__setusermatherr", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "_amsg_exit", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "_lock", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "_unlock", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "_errno", 0, 0xFFFFu, sh_msvcrt_errno);
+    register_stub(s, "MSVCRT.DLL", "__p__iob", 0, 0xFFFFu, sh_msvcrt_piob);
+    register_stub(s, "MSVCRT.DLL", "__p___mb_cur_max", 0, 0xFFFFu, sh_msvcrt_pmbcur);
+    register_stub(s, "MSVCRT.DLL", "malloc", 0, 0xFFFFu, sh_msvcrt_malloc);
+    register_stub(s, "MSVCRT.DLL", "calloc", 0, 0xFFFFu, sh_msvcrt_calloc);
+    register_stub(s, "MSVCRT.DLL", "realloc", 0, 0xFFFFu, sh_msvcrt_realloc);
+    register_stub(s, "MSVCRT.DLL", "free", 0, 0xFFFFu, sh_msvcrt_free);
+    register_stub(s, "MSVCRT.DLL", "memcpy", 0, 0xFFFFu, sh_msvcrt_memcpy);
+    register_stub(s, "MSVCRT.DLL", "memmove", 0, 0xFFFFu, sh_msvcrt_memcpy);
+    register_stub(s, "MSVCRT.DLL", "memset", 0, 0xFFFFu, sh_msvcrt_memset);
+    register_stub(s, "MSVCRT.DLL", "memcmp", 0, 0xFFFFu, sh_msvcrt_memcmp);
+    register_stub(s, "MSVCRT.DLL", "strlen", 0, 0xFFFFu, sh_msvcrt_strlen);
+    register_stub(s, "MSVCRT.DLL", "strcmp", 0, 0xFFFFu, sh_msvcrt_strcmp);
+    register_stub(s, "MSVCRT.DLL", "_stricmp", 0, 0xFFFFu, sh_msvcrt_stricmp);
+    register_stub(s, "MSVCRT.DLL", "strncmp", 0, 0xFFFFu, sh_msvcrt_strncmp);
+    register_stub(s, "MSVCRT.DLL", "_strnicmp", 0, 0xFFFFu, sh_msvcrt_strnicmp);
+    register_stub(s, "MSVCRT.DLL", "strcpy", 0, 0xFFFFu, sh_msvcrt_strcpy);
+    register_stub(s, "MSVCRT.DLL", "strncpy", 0, 0xFFFFu, sh_msvcrt_strncpy);
+    register_stub(s, "MSVCRT.DLL", "_strdup", 0, 0xFFFFu, sh_msvcrt_strdup);
+    register_stub(s, "MSVCRT.DLL", "strchr", 0, 0xFFFFu, sh_msvcrt_strchr);
+    register_stub(s, "MSVCRT.DLL", "strrchr", 0, 0xFFFFu, sh_msvcrt_strrchr);
+    register_stub(s, "MSVCRT.DLL", "strstr", 0, 0xFFFFu, sh_msvcrt_strstr);
+    register_stub(s, "MSVCRT.DLL", "_snprintf", 0, 0xFFFFu, sh_msvcrt_snprintf);
+    register_stub(s, "MSVCRT.DLL", "_vsnprintf", 0, 0xFFFFu, sh_msvcrt_vsnprintf);
+    register_stub(s, "MSVCRT.DLL", "printf", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "fprintf", 0, 0xFFFFu, sh_msvcrt_fprintf);
+    register_stub(s, "MSVCRT.DLL", "vfprintf", 0, 0xFFFFu, sh_msvcrt_vfprintf);
+    register_stub(s, "MSVCRT.DLL", "fopen", 0, 0xFFFFu, sh_msvcrt_fopen);
+    register_stub(s, "MSVCRT.DLL", "fread", 0, 0xFFFFu, sh_msvcrt_fread);
+    register_stub(s, "MSVCRT.DLL", "fwrite", 0, 0xFFFFu, sh_msvcrt_fwrite);
+    register_stub(s, "MSVCRT.DLL", "fgets", 0, 0xFFFFu, sh_msvcrt_fgets);
+    register_stub(s, "MSVCRT.DLL", "fclose", 0, 0xFFFFu, sh_msvcrt_fclose);
+    register_stub(s, "MSVCRT.DLL", "fflush", 0, 0xFFFFu, sh_msvcrt_fflush);
+    register_stub(s, "MSVCRT.DLL", "fseek", 0, 0xFFFFu, sh_msvcrt_fseek);
+    register_stub(s, "MSVCRT.DLL", "ftell", 0, 0xFFFFu, sh_msvcrt_ftell);
+    register_stub(s, "MSVCRT.DLL", "atoi", 0, 0xFFFFu, sh_msvcrt_atoi);
+    register_stub(s, "MSVCRT.DLL", "tolower", 0, 0xFFFFu, sh_msvcrt_tolower);
+    register_stub(s, "MSVCRT.DLL", "islower", 0, 0xFFFFu, sh_msvcrt_islower);
+    register_stub(s, "MSVCRT.DLL", "isupper", 0, 0xFFFFu, sh_msvcrt_isupper);
+    register_stub(s, "MSVCRT.DLL", "isspace", 0, 0xFFFFu, sh_msvcrt_isspace);
+    register_stub(s, "MSVCRT.DLL", "isxdigit", 0, 0xFFFFu, sh_msvcrt_isxdigit);
+    register_stub(s, "MSVCRT.DLL", "strtol", 0, 0xFFFFu, sh_msvcrt_strtol);
+    register_stub(s, "MSVCRT.DLL", "strtoul", 0, 0xFFFFu, sh_msvcrt_strtoul);
+    register_stub(s, "MSVCRT.DLL", "_strtoi64", 0, 0xFFFFu, sh_msvcrt_strtol);
+    register_stub(s, "MSVCRT.DLL", "_strtoui64", 0, 0xFFFFu, sh_msvcrt_strtoul);
+    register_stub(s, "MSVCRT.DLL", "atof", 0, 0xFFFFu, sh_msvcrt_atof);
+    register_stub(s, "MSVCRT.DLL", "strtod", 0, 0xFFFFu, sh_msvcrt_atof);
+    register_stub(s, "MSVCRT.DLL", "memchr", 0, 0xFFFFu, sh_msvcrt_memchr);
+    register_stub(s, "MSVCRT.DLL", "wcslen", 0, 0xFFFFu, sh_msvcrt_wcslen);
+    register_stub(s, "MSVCRT.DLL", "_ultoa", 0, 0xFFFFu, sh_msvcrt_ultoa);
+    register_stub(s, "MSVCRT.DLL", "rand_s", 0, 0xFFFFu, sh_msvcrt_rand_s);
+    register_stub(s, "MSVCRT.DLL", "localeconv", 0, 0xFFFFu, sh_msvcrt_localeconv);
+    register_stub(s, "MSVCRT.DLL", "qsort", 0, 0xFFFFu, sh_msvcrt_qsort);
+    register_stub(s, "MSVCRT.DLL", "_setjmp3", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "longjmp", 0, 0xFFFFu, sh_msvcrt_warn_stub);
+    register_stub(s, "MSVCRT.DLL", "_vsnwprintf", 0, 0xFFFFu, sh_GetCurrentProcess);
+    register_stub(s, "MSVCRT.DLL", "___lc_codepage_func", 0, 0xFFFFu, sh_GetACP);
+    register_stub(s, "MSVCRT.DLL", "___mb_cur_max_func", 0, 0xFFFFu, sh_ReturnOne);
+    register_stub(s, "MSVCRT.DLL", "_get_osfhandle", 0, 0xFFFFu, sh_GetCurrentProcess);
+    register_stub(s, "MSVCRT.DLL", "_write", 0, 0xFFFFu, sh_ReturnOne);
+    register_stub(s, "MSVCRT.DLL", "fgetwc", 0, 0xFFFFu, sh_GetCurrentProcess);
+    register_stub(s, "MSVCRT.DLL", "fputc", 0, 0xFFFFu, sh_msvcrt_fputc);
+    register_stub(s, "MSVCRT.DLL", "fputs", 0, 0xFFFFu, sh_msvcrt_fputs);
+    register_stub(s, "MSVCRT.DLL", "getc", 0, 0xFFFFu, sh_GetCurrentProcess);
+    register_stub(s, "MSVCRT.DLL", "ungetc", 0, 0xFFFFu, sh_GlobalLock);
+    register_stub(s, "MSVCRT.DLL", "abort", 0, 0xFFFFu, sh_ExitProcess);
+    register_stub(s, "MSVCRT.DLL", "exit", 0, 0xFFFFu, sh_ExitProcess);
+    register_stub(s, "MSVCRT.DLL", "getenv", 0, 0xFFFFu, sh_getenv);
+    register_stub(s, "MSVCRT.DLL", "setlocale", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "srand", 0, 0xFFFFu, sh_msvcrt_srand);
+    register_stub(s, "MSVCRT.DLL", "rand", 0, 0xFFFFu, sh_msvcrt_rand);
+    register_stub(s, "MSVCRT.DLL", "strerror", 0, 0xFFFFu, sh_ReturnZero);
+    register_stub(s, "MSVCRT.DLL", "_beginthreadex", 0, 0xFFFFu, sh_msvcrt_beginthreadex);
+    register_stub(s, "MSVCRT.DLL", "_endthreadex", 0, 0xFFFFu, sh_ExitThread);
+
+    /* WINMM.DLL */
+    register_stub(s, "WINMM.DLL", "timeGetTime", 0, 0, sh_GetTickCount);
+    register_stub(s, "WINMM.DLL", "timeBeginPeriod", 0, 1, sh_ReturnZero);
+    register_stub(s, "WINMM.DLL", "timeEndPeriod", 0, 1, sh_ReturnZero);
+    register_stub(s, "WINMM.DLL", "timeGetDevCaps", 0, 2, sh_ReturnZero);
+    register_stub(s, "WINMM.DLL", "mixerClose", 0, 1, sh_ReturnZero);
+    register_stub(s, "WINMM.DLL", "mixerGetControlDetailsA", 0, 3, sh_ReturnOne);
+    register_stub(s, "WINMM.DLL", "mixerGetLineControlsA", 0, 3, sh_ReturnOne);
+    register_stub(s, "WINMM.DLL", "mixerGetLineInfoA", 0, 3, sh_ReturnOne);
+    register_stub(s, "WINMM.DLL", "mixerGetDevCapsA", 0, 3, sh_ReturnOne);
+    register_stub(s, "WINMM.DLL", "mixerOpen", 0, 5, sh_ReturnOne);
+    register_stub(s, "WINMM.DLL", "mixerSetControlDetails", 0, 3, sh_ReturnOne);
+
+    /* USER32.DLL */
+    register_stub(s, "USER32.DLL", "MessageBoxA", 0, 4, sh_MessageBoxA);
+    register_stub(s, "USER32.DLL", "RegisterClassA", 0, 1, sh_RegisterClassA);
+    register_stub(s, "USER32.DLL", "RegisterClassExA", 0, 1, sh_RegisterClassExA);
+    register_stub(s, "USER32.DLL", "CreateWindowExA", 0, 12, sh_CreateWindowExA);
+    register_stub(s, "USER32.DLL", "ShowWindow", 0, 2, sh_ShowWindow);
+    register_stub(s, "USER32.DLL", "UpdateWindow", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "DestroyWindow", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "PeekMessageA", 0, 5, sh_PeekMessageA);
+    register_stub(s, "USER32.DLL", "GetMessageA", 0, 4, sh_GetMessageA);
+    register_stub(s, "USER32.DLL", "TranslateMessage", 0, 1, sh_TranslateMessage);
+    register_stub(s, "USER32.DLL", "DispatchMessageA", 0, 1, sh_DispatchMessageA);
+    register_stub(s, "USER32.DLL", "CallWindowProcA", 0, 5, sh_CallWindowProcA);
+    register_stub(s, "USER32.DLL", "PostQuitMessage", 0, 1, sh_ExitProcess);
+    register_stub(s, "USER32.DLL", "DefWindowProcA", 0, 4, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "GetSystemMetrics", 0, 1, sh_GetSystemMetrics);
+    register_stub(s, "USER32.DLL", "LoadCursorA", 0, 2, sh_LoadCursorA);
+    register_stub(s, "USER32.DLL", "LoadIconA", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "SetCursor", 0, 1, sh_SetCursor);
+    register_stub(s, "USER32.DLL", "ShowCursor", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetDesktopWindow", 0, 0, sh_GetProcessHeap);
+    register_stub(s, "USER32.DLL", "AdjustWindowRect", 0, 3, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "AdjustWindowRectEx", 0, 4, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "SetWindowPos", 0, 7, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "MoveWindow", 0, 6, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetClientRect", 0, 2, sh_GetClientRect);
+    register_stub(s, "USER32.DLL", "GetWindowRect", 0, 2, sh_GetClientRect);
+    register_stub(s, "USER32.DLL", "GetWindowPlacement", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "ClientToScreen", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "ScreenToClient", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetKeyState", 0, 1, sh_GetKeyState);
+    register_stub(s, "USER32.DLL", "GetAsyncKeyState", 0, 1, sh_GetKeyState);
+    register_stub(s, "USER32.DLL", "GetCursorPos", 0, 1, sh_GetCursorPos);
+    register_stub(s, "USER32.DLL", "WindowFromPoint", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "SetCapture", 0, 1, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "ReleaseCapture", 0, 0, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "wsprintfA", 0, 0xFFFFu, sh_wsprintfA);
+    register_stub(s, "USER32.DLL", "SetTimer", 0, 4, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "KillTimer", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "FindWindowA", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "SetForegroundWindow", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "SetFocus", 0, 1, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "GetActiveWindow", 0, 0, sh_GetMainHwnd);
+    register_stub(s, "USER32.DLL", "GetFocus", 0, 0, sh_GetMainHwnd);
+    register_stub(s, "USER32.DLL", "SetWindowTextA", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetWindowTextA", 0, 3, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "SetWindowLongA", 0, 3, sh_SetWindowLongA);
+    register_stub(s, "USER32.DLL", "GetWindowLongA", 0, 2, sh_GetWindowLongA);
+    register_stub(s, "USER32.DLL", "SendMessageA", 0, 4, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "PostMessageA", 0, 4, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "RegisterWindowMessageA", 0, 1, sh_RegisterClassA);
+    register_stub(s, "USER32.DLL", "IsWindowVisible", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetLastInputInfo", 0, 1, sh_GetLastInputInfo);
+    register_stub(s, "USER32.DLL", "CloseWindow", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "LoadStringA", 0, 4, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "BeginPaint", 0, 2, sh_GetDC);
+    register_stub(s, "USER32.DLL", "EndPaint", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "FillRect", 0, 3, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "OffsetRect", 0, 3, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "DrawTextA", 0, 5, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "DrawTextExA", 0, 6, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "CreateCursor", 0, 7, sh_CreateCursor);
+    register_stub(s, "USER32.DLL", "DestroyCursor", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "OpenClipboard", 0, 1, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "CloseClipboard", 0, 0, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "SetClipboardData", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "GetClipboardData", 0, 1, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "EndDialog", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetDlgItem", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "DialogBoxIndirectParamA", 0, 5, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "IsDialogMessageA", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "GetSysColor", 0, 1, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "GetSysColorBrush", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "SystemParametersInfoA", 0, 4, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetDC", 0, 1, sh_GetDC);
+    register_stub(s, "USER32.DLL", "ReleaseDC", 0, 2, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "InvalidateRect", 0, 3, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "GetForegroundWindow", 0, 0, sh_GetMainHwnd);
+    register_stub(s, "USER32.DLL", "PtInRect", 0, 3, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "EqualRect", 0, 2, sh_ReturnZero);
+    register_stub(s, "USER32.DLL", "MapWindowPoints", 0, 4, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "CreateIconIndirect", 0, 1, sh_CreateIconIndirect);
+    register_stub(s, "USER32.DLL", "DestroyIcon", 0, 1, sh_DestroyIcon);
+    register_stub(s, "USER32.DLL", "TrackMouseEvent", 0, 1, sh_ReturnOne);
+    register_stub(s, "USER32.DLL", "UnregisterClassA", 0, 2, sh_ReturnOne);
+
+    /* VERSION / GDI32 / ADVAPI32 / OLE / SHELL / WSOCK / DDRAW / DSOUND / BASS */
+    register_stub(s, "VERSION.DLL", "GetFileVersionInfoSizeA", 0, 2, sh_ReturnZero);
+    register_stub(s, "VERSION.DLL", "GetFileVersionInfoA", 0, 4, sh_ReturnZero);
+    register_stub(s, "VERSION.DLL", "VerQueryValueA", 0, 4, sh_ReturnZero);
+    register_stub(s, "GDI32.DLL", "GetDeviceCaps", 0, 2, sh_GetDeviceCaps);
+    register_stub(s, "GDI32.DLL", "GetStockObject", 0, 1, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateCompatibleDC", 0, 1, sh_GetDC);
+    register_stub(s, "GDI32.DLL", "DeleteDC", 0, 1, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "SelectObject", 0, 2, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "DeleteObject", 0, 1, sh_DeleteObject);
+    register_stub(s, "GDI32.DLL", "CreateFontA", 0, 14, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateFontIndirectA", 0, 1, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateSolidBrush", 0, 1, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "GetTextMetricsA", 0, 2, sh_GetTextMetricsA);
+    register_stub(s, "GDI32.DLL", "GetTextExtentPoint32A", 0, 4, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "TextOutA", 0, 5, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "SetTextColor", 0, 2, sh_ReturnZero);
+    register_stub(s, "GDI32.DLL", "SetBkMode", 0, 2, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "GetObjectA", 0, 3, sh_ReturnZero);
+    register_stub(s, "GDI32.DLL", "IntersectClipRect", 0, 5, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "BitBlt", 0, 9, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateBitmap", 0, 5, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateCompatibleBitmap", 0, 3, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateDIBSection", 0, 6, sh_CreateDIBSection);
+    register_stub(s, "GDI32.DLL", "CreatePen", 0, 3, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "CreateRectRgn", 0, 4, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "SelectClipRgn", 0, 2, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "SetBkColor", 0, 2, sh_ReturnZero);
+    register_stub(s, "GDI32.DLL", "MoveToEx", 0, 4, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "LineTo", 0, 3, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "Rectangle", 0, 5, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "RoundRect", 0, 7, sh_ReturnOne);
+    register_stub(s, "GDI32.DLL", "SetDIBitsToDevice", 0, 12, sh_gdi32_SetDIBitsToDevice);
+    register_stub(s, "ADVAPI32.DLL", "RegOpenKeyExA", 0, 5, sh_RegOpenKeyExA);
+    register_stub(s, "ADVAPI32.DLL", "RegCreateKeyExA", 0, 9, sh_RegCreateKeyExA);
+    register_stub(s, "ADVAPI32.DLL", "RegQueryValueExA", 0, 6, sh_RegQueryValueExA);
+    register_stub(s, "ADVAPI32.DLL", "RegSetValueExA", 0, 6, sh_RegSetValueExA);
+    register_stub(s, "ADVAPI32.DLL", "RegDeleteValueA", 0, 2, sh_RegDeleteValueA);
+    register_stub(s, "ADVAPI32.DLL", "RegCloseKey", 0, 1, sh_RegCloseKey);
+    register_stub(s, "OLE32.DLL", "CoInitialize", 0, 1, sh_ReturnZero);
+    register_stub(s, "OLE32.DLL", "CoUninitialize", 0, 0, sh_ReturnZero);
+    register_stub(s, "OLE32.DLL", "CoCreateInstance", 0, 5, sh_ReturnZero);
+    register_stub(s, "OLEAUT32.DLL", "SysAllocString", 0, 1, sh_ReturnZero);
+    register_stub(s, "OLEAUT32.DLL", "SysFreeString", 0, 1, sh_ReturnZero);
+    register_stub(s, "SHELL32.DLL", "ShellExecuteA", 0, 6, sh_ShellExecuteA);
+    register_stub(s, "SHELL32.DLL", "ShellExecuteW", 0, 6, sh_ShellExecuteW);
+    register_stub(s, "ZUMARES.DLL", "DoMessage", 0, 2, sh_ZumaRes_DoMessage);
+    register_stub(s, "WSOCK32.DLL", "WSAStartup", 0, 2, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "WSACleanup", 0, 0, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "__WSAFDIsSet", 0, 2, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "select", 0, 5, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "closesocket", 0, 1, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "recv", 0, 4, sh_GetCurrentProcess);
+    register_stub(s, "WSOCK32.DLL", "send", 0, 4, sh_GetCurrentProcess);
+    register_stub(s, "WSOCK32.DLL", "WSAGetLastError", 0, 0, sh_GetLastError);
+    register_stub(s, "WSOCK32.DLL", "inet_addr", 0, 1, sh_GetCurrentProcess);
+    register_stub(s, "WSOCK32.DLL", "ioctlsocket", 0, 3, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "gethostbyname", 0, 1, sh_ReturnZero);
+    register_stub(s, "WSOCK32.DLL", "htons", 0, 1, sh_GlobalLock);
+    register_stub(s, "WSOCK32.DLL", "connect", 0, 3, sh_GetCurrentProcess);
+    register_stub(s, "WSOCK32.DLL", "socket", 0, 3, sh_GetCurrentProcess);
+    register_stub(s, "DDRAW.DLL", "DirectDrawCreate", 0, 3, sh_DirectDrawCreate);
+    register_stub(s, "DDRAW.DLL", "DirectDrawCreateEx", 0, 4, sh_DirectDrawCreateEx);
+    register_stub(s, "DSOUND.DLL", "DirectSoundCreate", 0, 3, sh_DirectSoundCreate);
+    register_stub(s, "BASS.DLL", "BASS_Init", 0, 4, sh_BASS_Init);
+    register_stub(s, "BASS.DLL", "BASS_Free", 0, 0, sh_BASS_Free);
+    register_stub(s, "BASS.DLL", "BASS_Start", 0, 0, sh_BASS_Start);
+    register_stub(s, "BASS.DLL", "BASS_Stop", 0, 0, sh_BASS_Stop);
+    register_stub(s, "BASS.DLL", "BASS_SetGlobalVolumes", 0, 3, sh_BASS_SetGlobalVolumes);
+    register_stub(s, "BASS.DLL", "BASS_MusicLoad", 0, 5, sh_BASS_MusicLoad);
+    register_stub(s, "BASS.DLL", "BASS_MusicFree", 0, 1, sh_BASS_MusicFree);
+    register_stub(s, "BASS.DLL", "BASS_MusicPlay", 0, 1, sh_BASS_MusicPlay);
+    register_stub(s, "BASS.DLL", "BASS_MusicPlayEx", 0, 4, sh_BASS_MusicPlayEx);
+    register_stub(s, "BASS.DLL", "BASS_StreamCreateFile", 0, 5, sh_BASS_MusicLoad);
+    register_stub(s, "BASS.DLL", "BASS_StreamPlay", 0, 3, sh_BASS_StreamPlay);
+    register_stub(s, "BASS.DLL", "BASS_StreamFree", 0, 1, sh_BASS_MusicFree);
+    register_stub(s, "BASS.DLL", "BASS_ChannelStop", 0, 1, sh_BASS_ChannelStop);
+    register_stub(s, "BASS.DLL", "BASS_ChannelPause", 0, 1, sh_BASS_ChannelPause);
+    register_stub(s, "BASS.DLL", "BASS_ChannelResume", 0, 1, sh_BASS_ChannelResume);
+    register_stub(s, "BASS.DLL", "BASS_ChannelSetAttributes", 0, 4, sh_BASS_ChannelSetAttributes);
+    register_stub(s, "BASS.DLL", "BASS_ChannelSetPosition", 0, 2, sh_BASS_ChannelSetPosition);
+    register_stub(s, "BASS.DLL", "BASS_ChannelIsActive", 0, 1, sh_BASS_ChannelIsActive);
+    register_stub(s, "BASS.DLL", "BASS_GetVersion", 0, 0, sh_BASS_GetVersion);
+    register_stub(s, "BASS.DLL", "BASS_ErrorGetCode", 0, 0, sh_ReturnZero);
+    register_stub(s, "BASS.DLL", "BASS_MusicSetAmplify", 0, 2, sh_ReturnOne);
+    register_stub(s, "BASS.DLL", "BASS_MusicSetPanSep", 0, 2, sh_ReturnOne);
+    register_stub(s, "BASS.DLL", "BASS_SetLogCurves", 0, 2, sh_ReturnOne);
+}
+
+/* =========================================================================
+ * Lifecycle, Dispatch, Input, Framebuffer & Export API
+ * ========================================================================= */
+
+int zc_win32_native_init(ZcWin32Native *s, const char *game_root, int trace_calls) {
+    if (!s || !game_root) return -1;
+    memset(s, 0, sizeof(*s));
+    memset(g_nhandles, 0, sizeof(g_nhandles));
+
+    if (zc_arena_init(&s->arena) != 0) return -2;
+
+    /* Commit essential fixed regions in the 2 GB flat arena */
+    if (zc_arena_commit(&s->arena, ZC_GUEST_STACK_BASE, ZC_GUEST_STACK_SIZE) != 0 ||
+        zc_arena_commit(&s->arena, ZC_GUEST_HEAP_BASE, ZC_GUEST_HEAP_INITIAL) != 0 ||
+        zc_arena_commit(&s->arena, ZC_GUEST_DATA_BASE, 0x10000u) != 0 ||
+        zc_arena_commit(&s->arena, ZC_GUEST_TEB_BASE, 0x10000u) != 0 ||
+        zc_arena_commit(&s->arena, ZC_GUEST_STUB_BASE, ZC_GUEST_STUB_SIZE) != 0 ||
+        zc_arena_commit(&s->arena, ZC_GUEST_EXIT_SENTINEL, 0x1000u) != 0) {
+        zc_arena_destroy(&s->arena);
+        return -3;
+    }
+
+    pthread_mutex_init(&s->api_mtx, NULL);
+    pthread_mutex_init(&s->heap_mtx, NULL);
+    pthread_mutex_init(&s->cs_tbl_mtx, NULL);
+    pthread_mutex_init(&s->fb_mtx, NULL);
+    pthread_cond_init(&s->fb_cond, NULL);
+    pthread_mutex_init(&s->msg_mtx, NULL);
+    pthread_mutex_init(&s->cursor_mtx, NULL);
+    s->cursor_gen = 1u;
+    s->cursor_mode = 0;
+    s->last_sys_cursor_mode = 0;
+
+    snprintf(s->game_root, sizeof(s->game_root), "%s", game_root);
+    s->heap_cursor = ZC_GUEST_HEAP_BASE;
+    s->heap_mapped_end = ZC_GUEST_HEAP_BASE + ZC_GUEST_HEAP_INITIAL;
+    s->static_cursor = ZC_GUEST_DATA_BASE;
+    s->next_dll_base = 0x48000000u;
+    s->trace_calls = trace_calls;
+    s->mode_w = 640u;
+    s->mode_h = 480u;
+    s->mode_bpp = 32u;
+    s->primary_surf_idx = 0xFFFFFFFFu;
+    s->fb_w = 640u;
+    s->fb_h = 480u;
+    s->fb_rgba = (uint32_t *)calloc(640u * 480u, sizeof(uint32_t));
+
+    /* Setup main TEB & PEB */
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x00u, 0xFFFFFFFFu);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x04u, ZC_GUEST_STACK_TOP);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x08u, ZC_GUEST_STACK_BASE);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x18u, ZC_GUEST_TEB_BASE);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x20u, 1000u);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x24u, 1001u);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x30u, ZC_GUEST_PEB_BASE);
+
+    zc_wr32(s->arena.base, ZC_GUEST_PEB_BASE + 0x08u, 0x00400000u);
+    zc_wr32(s->arena.base, ZC_GUEST_PEB_BASE + 0x18u, 0x10000001u);
+
+    s->threads[0].in_use = 1;
+    s->threads[0].tid = 1001u;
+    s->threads[0].teb_va = ZC_GUEST_TEB_BASE;
+    s->threads[0].stack_base = ZC_GUEST_STACK_BASE;
+    s->threads[0].stack_size = ZC_GUEST_STACK_SIZE;
+
+    s->cmdline_va = n_wr_static_cstr(s, "\"C:\\Games\\Zuma\\Zuma.exe\"");
+    s->modpath_va = n_wr_static_cstr(s, "C:\\Games\\Zuma\\Zuma.exe");
+    if (s->game_root[0]) {
+        char prop_dir[1024] = {0};
+        if (!zc_vfs_resolve_dir(s->game_root, "properties", prop_dir, sizeof(prop_dir))) {
+            snprintf(prop_dir, sizeof(prop_dir), "%s/properties", s->game_root);
+            mkdir(prop_dir, 0755);
+        }
+        if (zc_vfs_resolve_file(s->game_root, "properties/zucomplexconf.ini",
+                                s->reg_ini_path, sizeof(s->reg_ini_path))) {
+            /* resolved case-insensitively */
+        } else {
+            snprintf(s->reg_ini_path, sizeof(s->reg_ini_path), "%s/zucomplexconf.ini", prop_dir);
+        }
+        migrate_legacy_game_configs(s->game_root, s->reg_ini_path);
+    }
+    const char env_ansi[] = "PATH=C:\\Windows\0OS=Windows_NT\0ZUMA_NO_CHECKER=1\0";
+    s->env_ansi_va = n_wr_static_bytes(s, env_ansi, sizeof(env_ansi));
+    uint16_t env_w[64];
+    size_t wi = 0;
+    for (size_t i = 0; i < sizeof(env_ansi) && wi < 64; ++i) env_w[wi++] = (uint16_t)(uint8_t)env_ansi[i];
+    s->env_wide_va = n_wr_static_bytes(s, env_w, wi * sizeof(uint16_t));
+
+    register_known_apis(s);
+    init_com_objects(s);
+    return 0;
+}
+
+void zc_win32_native_signal_stop(ZcWin32Native *s) {
+    if (!s) return;
+    s->shutting_down = 1;
+    s->main_cpu.stop_flag = 1;
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_THREADS; ++i) {
+        s->threads[i].cpu.stop_flag = 1;
+    }
+    pthread_mutex_lock(&s->fb_mtx);
+    pthread_cond_broadcast(&s->fb_cond);
+    pthread_mutex_unlock(&s->fb_mtx);
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_EVENTS; ++i) {
+        if (s->event_entries[i].in_use) {
+            pthread_mutex_lock(&s->event_entries[i].mtx);
+            pthread_cond_broadcast(&s->event_entries[i].cond);
+            pthread_mutex_unlock(&s->event_entries[i].mtx);
+        }
+    }
+    for (uint32_t i = 1; i < ZC_MAX_NATIVE_THREADS; ++i) {
+        if (s->threads[i].in_use) {
+            pthread_mutex_lock(&s->threads[i].mtx);
+            pthread_cond_broadcast(&s->threads[i].cond);
+            pthread_mutex_unlock(&s->threads[i].mtx);
+        }
+    }
+}
+
+void zc_win32_native_destroy(ZcWin32Native *s) {
+    if (!s) return;
+    zc_win32_native_signal_stop(s);
+    for (uint32_t i = 1; i < ZC_MAX_NATIVE_THREADS; ++i) {
+        if (s->threads[i].in_use && s->threads[i].started) {
+            pthread_join(s->threads[i].pt, NULL);
+            pthread_mutex_destroy(&s->threads[i].mtx);
+            pthread_cond_destroy(&s->threads[i].cond);
+        }
+    }
+    zc_vfs_invalidate_cache();
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_HANDLES; ++i) {
+        if (g_nhandles[i].kind == ZC_NHK_FILE && g_nhandles[i].fp) fclose(g_nhandles[i].fp);
+        g_nhandles[i].kind = ZC_NHK_NONE;
+    }
+    for (uint32_t i = 0; i < s->loaded_dll_count; ++i) zc_native_pe_free(&s->loaded_dlls[i]);
+    zc_native_pe_free(&s->main_image);
+    for (int i = 0; i < 32; ++i) {
+        if (s->custom_cursors[i].in_use && s->custom_cursors[i].argb) {
+            free(s->custom_cursors[i].argb);
+            s->custom_cursors[i].argb = NULL;
+        }
+        s->custom_cursors[i].in_use = 0;
+        s->dib_sections[i].in_use = 0;
+    }
+
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_CS; ++i) {
+        if (s->cs_entries[i].in_use) pthread_mutex_destroy(&s->cs_entries[i].mtx);
+    }
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_EVENTS; ++i) {
+        if (s->event_entries[i].in_use) {
+            pthread_mutex_destroy(&s->event_entries[i].mtx);
+            pthread_cond_destroy(&s->event_entries[i].cond);
+        }
+    }
+    for (uint32_t i = 0; i < ZC_MAX_NATIVE_FINDS; ++i) {
+        if (s->find_entries[i].in_use) {
+            free(s->find_entries[i].items);
+            memset(&s->find_entries[i], 0, sizeof(s->find_entries[i]));
+        }
+    }
+
+    pthread_mutex_lock(&s->fb_mtx);
+    free(s->fb_rgba);
+    s->fb_rgba = NULL;
+    pthread_mutex_unlock(&s->fb_mtx);
+
+    pthread_mutex_destroy(&s->api_mtx);
+    pthread_mutex_destroy(&s->heap_mtx);
+    pthread_mutex_destroy(&s->cs_tbl_mtx);
+    pthread_cond_destroy(&s->fb_cond);
+    pthread_mutex_destroy(&s->fb_mtx);
+    pthread_mutex_destroy(&s->msg_mtx);
+    pthread_mutex_destroy(&s->cursor_mtx);
+    zc_arena_destroy(&s->arena);
+}
+
+void zc_win32_native_set_audio_callbacks(ZcWin32Native *s, const ZcNativeAudioCallbacks *cb) {
+    if (!s) return;
+    if (cb) s->audio_cb = *cb;
+    else memset(&s->audio_cb, 0, sizeof(s->audio_cb));
+}
+
+void zc_win32_native_set_dll_hook(ZcWin32Native *s, ZcNativeDllLoadHookFn hook) {
+    if (s) s->dll_load_hook = hook;
+}
+
+void zc_win32_native_set_dll_post_init_hook(ZcWin32Native *s, ZcNativeDllLoadHookFn hook) {
+    if (s) s->dll_post_init_hook = hook;
+}
+
+uint32_t zc_win32_native_resolve_import(const char *dll_name, const char *func_name,
+                                        uint16_t ordinal, uint32_t iat_va, void *user_data) {
+    (void)iat_va;
+    ZcWin32Native *s = (ZcWin32Native *)user_data;
+    if (dll_name && strcasecmp(dll_name, "MSVCRT.DLL") == 0 && func_name) {
+        ensure_msvcrt_globals(s);
+        if (strcmp(func_name, "_iob") == 0) return s->msvcrt_iob_va;
+        if (strcmp(func_name, "__mb_cur_max") == 0) return s->msvcrt_mbcur_va;
+        if (strcmp(func_name, "__lc_codepage") == 0) return s->msvcrt_errno_va + 8u;
+    }
+    return find_or_create_stub(s, dll_name, func_name, ordinal);
+}
+
+int zc_win32_native_handle_stub(ZcWin32Native *s, ZcCpu *c, uint32_t stub_va) {
+    if (!s || !c || stub_va < ZC_GUEST_STUB_BASE) return -1;
+    uint32_t idx = (stub_va - ZC_GUEST_STUB_BASE) / 4u;
+    if (idx >= s->stub_count) return -1;
+    ZcNativeApiStub *st = &s->stubs[idx];
+
+    uint32_t esp = c->esp;
+    uint32_t words[17] = {0};
+    words[0] = zc_rd32(s->arena.base, esp);
+    uint32_t nargs = (st->fn && st->arg_count <= 16u) ? (uint32_t)st->arg_count : (st->fn ? 16u : 4u);
+    for (uint32_t i = 1u; i <= nargs; ++i) {
+        words[i] = zc_rd32(s->arena.base, esp + i * 4u);
+    }
+    uint32_t ret_eip = words[0];
+    const uint32_t *args = &words[1];
+
+    __atomic_add_fetch(&s->stats.total_api_calls, 1ULL, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&st->call_count, 1u, __ATOMIC_RELAXED);
+
+    if (!st->fn) {
+        pthread_mutex_lock(&s->api_mtx);
+        if (s->missing_api_count < ZC_MAX_MISSING_APIS) {
+            snprintf(s->missing_apis[s->missing_api_count++], 192,
+                     "%s!%s (ret=0x%08x, args=0x%x,0x%x,0x%x,0x%x)",
+                     st->dll, st->name, ret_eip, args[0], args[1], args[2], args[3]);
+        }
+        s->stats.missing_api_count = s->missing_api_count;
+        s->stats.halted_on_missing = 1;
+        snprintf(s->stats.last_halt_reason, sizeof(s->stats.last_halt_reason),
+                 "Unimplemented API: %s!%s @ caller 0x%08x", st->dll, st->name, ret_eip);
+        pthread_mutex_unlock(&s->api_mtx);
+        ZC_LOGW(TAG, "%s", s->stats.last_halt_reason);
+        c->stop_flag = 1;
+        return -2;
+    }
+
+    if (s->trace_calls && (s->trace_calls > 1 || !s->unique_call_logged[idx])) {
+        s->unique_call_logged[idx] = 1;
+        ZC_LOGI(TAG, "[API #%03llu] (tid=%u) %s!%s(0x%x, 0x%x, 0x%x) <- 0x%08x",
+                (unsigned long long)s->stats.total_api_calls,
+                c->thread_idx, st->dll, st->name, args[0], args[1], args[2], ret_eip);
+    }
+
+    /* Advance caller ESP + EIP BEFORE executing body so re-entrant callbacks (LoadLibrary/DispatchMessage/etc) see clean stack */
+    uint32_t pop_dwords = (st->arg_count == 0xFFFFu) ? 0u : (uint32_t)st->arg_count;
+    c->esp = esp + 4u + pop_dwords * 4u;
+    c->eip = ret_eip;
+
+    uint32_t ret_val = st->fn(s, c, args, ret_eip);
+    if (c->eip == ret_eip) {
+        c->eax = ret_val;
+    }
+    return 0;
+}
+
+FILE *zc_win32_native_get_host_file(ZcWin32Native *shim, uint32_t guest_handle) {
+    if (!shim || !guest_handle) return NULL;
+    pthread_mutex_lock(&shim->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(guest_handle);
+    FILE *fp = (e && e->kind == ZC_NHK_FILE) ? e->fp : NULL;
+    pthread_mutex_unlock(&shim->api_mtx);
+    return fp;
+}
+
+int zc_win32_native_read_and_close_file_handle(ZcWin32Native *s, uint32_t guest_handle,
+                                               uint8_t **out_buf, size_t *out_len) {
+    if (!s || !guest_handle || !out_buf || !out_len) return 0;
+    *out_buf = NULL;
+    *out_len = 0;
+
+    FILE *fp = NULL;
+    pthread_mutex_lock(&s->api_mtx);
+    ZcNativeHandleEntry *e = lookup_handle_nolock(guest_handle);
+    if (e && e->kind == ZC_NHK_FILE && e->fp) {
+        fp = e->fp;
+        e->fp = NULL;
+        e->kind = ZC_NHK_NONE;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    if (!fp) return 0;
+
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return 0; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > (64L * 1024L * 1024L)) { fclose(fp); return 0; }
+    if (fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return 0; }
+
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (!buf) { fclose(fp); return 0; }
+    size_t got = fread(buf, 1, (size_t)sz, fp);
+    fclose(fp);
+    if (got != (size_t)sz) {
+        free(buf);
+        return 0;
+    }
+    *out_buf = buf;
+    *out_len = got;
+    return 1;
+}
+
+void zc_win32_native_push_mouse(ZcWin32Native *s, int32_t x, int32_t y,
+                                uint32_t message, uint32_t wparam) {
+    if (!s) return;
+    pthread_mutex_lock(&s->msg_mtx);
+    uint32_t next_tail = (s->msg_tail + 1u) % ZC_MSG_QUEUE_CAP;
+    if (s->msg_head == s->msg_tail) {
+        s->cursor_x = x;
+        s->cursor_y = y;
+    }
+    if (next_tail != s->msg_head) {
+        ZcNativeGuestMsg *m = &s->msg_queue[s->msg_tail];
+        m->hwnd = s->main_hwnd;
+        m->message = message;
+        m->wparam = wparam;
+        m->lparam = ((uint32_t)(y & 0xFFFF) << 16) | ((uint32_t)(x & 0xFFFF));
+        m->time_ms = (uint32_t)(zc_time_now_sec() * 1000.0);
+        m->pt_x = x; m->pt_y = y;
+        s->msg_tail = next_tail;
+    } else {
+        s->cursor_x = x;
+        s->cursor_y = y;
+        if (message == 0x0201u) s->key_state[0x01] = 1u;
+        else if (message == 0x0202u) s->key_state[0x01] = 0u;
+        else if (message == 0x0204u) s->key_state[0x02] = 1u;
+        else if (message == 0x0205u) s->key_state[0x02] = 0u;
+        else if (message == 0x0207u) s->key_state[0x04] = 1u;
+        else if (message == 0x0208u) s->key_state[0x04] = 0u;
+    }
+    pthread_mutex_unlock(&s->msg_mtx);
+}
+
+void zc_win32_native_push_key(ZcWin32Native *s, uint32_t vk, int down) {
+    if (!s || vk >= 256u) return;
+    pthread_mutex_lock(&s->msg_mtx);
+    uint32_t next_tail = (s->msg_tail + 1u) % ZC_MSG_QUEUE_CAP;
+    if (next_tail != s->msg_head) {
+        ZcNativeGuestMsg *m = &s->msg_queue[s->msg_tail];
+        m->hwnd = s->main_hwnd;
+        m->message = down ? 0x0100u : 0x0101u;
+        m->wparam = vk;
+        m->lparam = down ? 1u : 0xC0000001u;
+        m->time_ms = (uint32_t)(zc_time_now_sec() * 1000.0);
+        m->pt_x = s->cursor_x; m->pt_y = s->cursor_y;
+        s->msg_tail = next_tail;
+    } else {
+        s->key_state[vk] = down ? 1u : 0u;
+    }
+    pthread_mutex_unlock(&s->msg_mtx);
+}
+
+static uint32_t get_active_board_va(const ZcWin32Native *s) {
+    if (!s || !s->arena.base || !s->zuma_app_ptr_va ||
+        !zc_arena_is_va_committed(&s->arena, s->zuma_app_ptr_va + 3u)) {
+        return 0u;
+    }
+    uint32_t app_va = zc_rd32(s->arena.base, s->zuma_app_ptr_va);
+    if (app_va < 0x10000u || (uint64_t)app_va + 0x5E8ULL >= ZC_ARENA_SIZE ||
+        !zc_arena_is_va_committed(&s->arena, app_va + 0x5E4u + 3u)) {
+        return 0u;
+    }
+    uint32_t board_va = zc_rd32(s->arena.base, app_va + 0x5E4u);
+    return (board_va >= 0x10000u && board_va < ZC_ARENA_SIZE) ? board_va : 0u;
+}
+
+int zc_win32_native_is_in_gameplay(const ZcWin32Native *s) {
+    return (get_active_board_va(s) != 0u) ? 1 : 0;
+}
+
+int zc_win32_native_is_gameplay_paused(const ZcWin32Native *s) {
+    uint32_t board_va = get_active_board_va(s);
+    if (board_va == 0u || s->board_pause_off == 0u ||
+        (uint64_t)board_va + (uint64_t)s->board_pause_off + 4ULL > ZC_ARENA_SIZE ||
+        !zc_arena_is_va_committed(&s->arena, board_va + s->board_pause_off + 3u)) {
+        return 0;
+    }
+    return ((int32_t)zc_rd32(s->arena.base, board_va + s->board_pause_off) > 0) ? 1 : 0;
+}
+
+void zc_win32_native_request_gameplay_pause(ZcWin32Native *s) {
+    if (!zc_win32_native_is_in_gameplay(s)) return;
+    if (s->board_pause_off != 0u && zc_win32_native_is_gameplay_paused(s)) return;
+    /* sh_PeekMessageA holds WM_KEYUP for one presented frame via key_down_frame_pending. */
+    zc_win32_native_push_key(s, 0x20u, 1);
+    zc_win32_native_push_key(s, 0x20u, 0);
+}
+
+int zc_win32_native_copy_framebuffer(ZcWin32Native *s, uint32_t *out_rgba, uint32_t max_pixels,
+                                     uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id) {
+    if (!s) return -1;
+    pthread_mutex_lock(&s->fb_mtx);
+    uint32_t w = s->fb_w, h = s->fb_h;
+    uint64_t fid = s->frames_presented;
+    int copied = 0;
+    if (s->fb_rgba && out_rgba && (uint64_t)w * (uint64_t)h <= max_pixels) {
+        memcpy(out_rgba, s->fb_rgba, (size_t)w * (size_t)h * sizeof(uint32_t));
+        copied = 1;
+    }
+    pthread_mutex_unlock(&s->fb_mtx);
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    if (out_frame_id) *out_frame_id = fid;
+    return copied ? 0 : -2;
+}
+
+int zc_win32_native_wait_copy_framebuffer(ZcWin32Native *s, uint32_t *out_rgba, uint32_t max_pixels,
+                                          uint64_t last_frame_id, uint32_t timeout_ms,
+                                          uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id) {
+    if (!s) return -1;
+    pthread_mutex_lock(&s->fb_mtx);
+    if (s->frames_presented == last_frame_id && !s->shutting_down && timeout_ms > 0u) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += (time_t)(timeout_ms / 1000u);
+        ts.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&s->fb_cond, &s->fb_mtx, &ts);
+    }
+    uint32_t w = s->fb_w, h = s->fb_h;
+    uint64_t fid = s->frames_presented;
+    int status = 0;
+    if (fid != last_frame_id && s->fb_rgba && out_rgba && (uint64_t)w * (uint64_t)h <= max_pixels) {
+        memcpy(out_rgba, s->fb_rgba, (size_t)w * (size_t)h * sizeof(uint32_t));
+        status = 1;
+    }
+    pthread_mutex_unlock(&s->fb_mtx);
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+    if (out_frame_id) *out_frame_id = fid;
+    return status;
+}
+
+int zc_win32_native_poll_open_url(ZcWin32Native *s, char *out_url, size_t out_cap) {
+    if (!s || !out_url || out_cap == 0u) return 0;
+    int got = 0;
+    pthread_mutex_lock(&s->api_mtx);
+    if (s->pending_open_url_ready && s->pending_open_url[0]) {
+        snprintf(out_url, out_cap, "%s", s->pending_open_url);
+        s->pending_open_url_ready = 0;
+        s->pending_open_url[0] = '\0';
+        got = 1;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return got;
+}
+
+void zc_win32_native_set_hw_pointer(ZcWin32Native *s, int active) {
+    if (!s) return;
+    s->hw_pointer_active = active ? 1 : 0;
+}
+
+void zc_win32_native_set_custom_cursor(ZcWin32Native *s, const uint32_t *argb,
+                                       int w, int h, int hot_x, int hot_y) {
+    if (!s) return;
+    pthread_mutex_lock(&s->cursor_mtx);
+    if (argb && w > 0 && h > 0 && w <= 128 && h <= 128) {
+        size_t n = (size_t)w * (size_t)h;
+        memcpy(s->cursor_argb, argb, n * sizeof(uint32_t));
+        s->cursor_has_custom = 1;
+        s->cursor_mode = 3;
+        s->cursor_w = w;
+        s->cursor_h = h;
+        s->cursor_hot_x = (hot_x >= 0 && hot_x < w) ? hot_x : (w / 2);
+        s->cursor_hot_y = (hot_y >= 0 && hot_y < h) ? hot_y : (h / 2);
+        s->cursor_gen++;
+    } else {
+        if (s->cursor_has_custom || s->cursor_mode == 3) {
+            s->cursor_has_custom = 0;
+            s->cursor_mode = s->last_sys_cursor_mode;
+            s->cursor_w = 0;
+            s->cursor_h = 0;
+            s->cursor_gen++;
+        }
+    }
+    pthread_mutex_unlock(&s->cursor_mtx);
+}
+
+uint32_t zc_win32_native_get_cursor_gen(ZcWin32Native *s) {
+    if (!s) return 0u;
+    pthread_mutex_lock(&s->cursor_mtx);
+    uint32_t g = s->cursor_gen;
+    pthread_mutex_unlock(&s->cursor_mtx);
+    return g;
+}
+
+int zc_win32_native_copy_cursor(ZcWin32Native *s, int *out_mode, int *out_w, int *out_h,
+                                int *out_hot_x, int *out_hot_y, uint32_t *out_argb, size_t max_pixels) {
+    if (!s) return 0;
+    pthread_mutex_lock(&s->cursor_mtx);
+    int mode = s->cursor_mode;
+    int w = s->cursor_w;
+    int h = s->cursor_h;
+    int hx = s->cursor_hot_x;
+    int hy = s->cursor_hot_y;
+    int count = 0;
+    if (mode == 3 && s->cursor_has_custom && w > 0 && h > 0 && w <= 128 && h <= 128) {
+        size_t need = (size_t)w * (size_t)h;
+        if (out_argb && need <= max_pixels) {
+            memcpy(out_argb, s->cursor_argb, need * sizeof(uint32_t));
+            count = (int)need;
+        }
+    }
+    pthread_mutex_unlock(&s->cursor_mtx);
+    if (out_mode)  *out_mode  = mode;
+    if (out_w)     *out_w     = w;
+    if (out_h)     *out_h     = h;
+    if (out_hot_x) *out_hot_x = hx;
+    if (out_hot_y) *out_hot_y = hy;
+    return count;
+}
+
+void zc_win32_native_set_initial_fullscreen(ZcWin32Native *s, int is_fs) {
+    if (!s) return;
+    pthread_mutex_lock(&s->api_mtx);
+    int fs = is_fs ? 1 : 0;
+    s->initial_fullscreen = fs;
+    s->guest_fullscreen = fs;
+    pthread_mutex_unlock(&s->api_mtx);
+}
+
+int zc_win32_native_poll_fullscreen(ZcWin32Native *s, uint32_t *io_gen, int *out_fs) {
+    if (!s || !io_gen) return 0;
+    int changed = 0;
+    pthread_mutex_lock(&s->api_mtx);
+#ifndef __ANDROID__
+    if (s->main_hwnd != 0u && s->frames_presented > 0u &&
+        s->zuma_app_ptr_va != 0u && va_ok(s, s->zuma_app_ptr_va, 4u)) {
+        uint32_t app_va = zc_rd32(s->arena.base, s->zuma_app_ptr_va);
+        if (app_va != 0u && va_ok(s, app_va, 0x300u)) {
+            uint8_t is_win = s->arena.base[app_va + 0x2F2u];
+            if (is_win <= 1u) {
+                int app_fs = (is_win == 0u) ? 1 : 0;
+                if (app_fs != s->guest_fullscreen) {
+                    s->guest_fullscreen = app_fs;
+                    s->guest_fullscreen_gen++;
+                }
+            }
+        }
+    }
+#endif
+    if (s->guest_fullscreen_gen != *io_gen) {
+        *io_gen = s->guest_fullscreen_gen;
+        if (out_fs) *out_fs = s->guest_fullscreen;
+        changed = 1;
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+    return changed;
+}
+
+void zc_win32_native_set_guest_fullscreen(ZcWin32Native *s, int is_fs) {
+    if (!s) return;
+    int fs = is_fs ? 1 : 0;
+    pthread_mutex_lock(&s->api_mtx);
+    s->guest_fullscreen = fs;
+    if (s->zuma_app_ptr_va != 0u && va_ok(s, s->zuma_app_ptr_va, 4u)) {
+        uint32_t app_va = zc_rd32(s->arena.base, s->zuma_app_ptr_va);
+        if (app_va != 0u && va_ok(s, app_va, 0x300u)) {
+            s->arena.base[app_va + 0x2F2u] = fs ? 0u : 1u;
+        }
+    }
+    pthread_mutex_unlock(&s->api_mtx);
+}
+
+void zc_win32_native_dump_summary(const ZcWin32Native *s) {
+    ZC_LOGI(TAG, "=== Native Win32 Summary: calls=%llu, frames=%llu, dlls=%u, webp_hijacks=%llu ===",
+            (unsigned long long)s->stats.total_api_calls,
+            (unsigned long long)s->frames_presented,
+            s->loaded_dll_count,
+            (unsigned long long)s->webp_hijack_calls);
+#ifdef ZC_HOST_CLI
+    fprintf(stderr, "  present_calls: primary=%llu backbuffer=%llu total=%llu\n",
+            (unsigned long long)g_prof_pres_primary,
+            (unsigned long long)g_prof_pres_backbuf,
+            (unsigned long long)(g_prof_pres_primary + g_prof_pres_backbuf));
+#endif
+    if (s->missing_api_count > 0) {
+        ZC_LOGW(TAG, "=== Missing APIs (%u) ===", s->missing_api_count);
+        for (uint32_t i = 0; i < s->missing_api_count; ++i) {
+            ZC_LOGW(TAG, "  %s", s->missing_apis[i]);
+        }
+    }
+}

@@ -2,9 +2,9 @@
 #include "zc_clay_ui.h"
 #include "zc_config.h"
 #include "zc_menu.h"
+#include "../../compat/common/zc_brand_icons.h"
 #include <wininet.h>
 #include <zlib.h>
-#include <dwmapi.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,6 +71,24 @@ static HWND s_hwnd_status_text = NULL;
 static HWND s_hwnd_status_bar = NULL;
 static int s_status_progress_pct = -1;
 static char s_status_msg[256] = {0};
+static LONG s_status_cs_state = 0;
+static CRITICAL_SECTION s_status_cs;
+
+static void zc_status_lock(void) {
+    if (s_status_cs_state != 2) {
+        if (InterlockedCompareExchange(&s_status_cs_state, 1, 0) == 0) {
+            InitializeCriticalSection(&s_status_cs);
+            InterlockedExchange(&s_status_cs_state, 2);
+        } else {
+            while (s_status_cs_state != 2) Sleep(0);
+        }
+    }
+    EnterCriticalSection(&s_status_cs);
+}
+
+static void zc_status_unlock(void) {
+    LeaveCriticalSection(&s_status_cs);
+}
 
 /* ========================================================================= */
 /* Endian-safe helpers & ZIP Reading                                         */
@@ -517,9 +535,11 @@ static bool zc_http_exchange(
 
     DWORD timeout_conn = 10000;
     DWORD timeout_recv = 15000;
+    DWORD retries = 1;
     InternetSetOptionA(hNet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_conn, sizeof(timeout_conn));
     InternetSetOptionA(hNet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_conn, sizeof(timeout_conn));
     InternetSetOptionA(hNet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_recv, sizeof(timeout_recv));
+    InternetSetOptionA(hNet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
 
     HINTERNET hConn = InternetConnectA(hNet, host, port, NULL, NULL, INTERNET_SERVICE_HTTP, 0, 0);
     if (!hConn) {
@@ -708,6 +728,14 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
         case WM_ERASEBKGND:
             return 1;
         case WM_APP_UPDATE_STATUS_TEXT:
+            if (wParam == 1) {
+                int pct = (int)lParam;
+                ZCClayUpdateStatusLayout clay;
+                zc_clay_layout_update_status(420, (pct >= 0), &clay);
+                int target_w = clay.dialog_width > 0 ? clay.dialog_width : 420;
+                int target_h = clay.dialog_height > 0 ? clay.dialog_height : ((pct >= 0) ? 98 : 76);
+                SetWindowPos(hwnd, NULL, 0, 0, target_w, target_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
             InvalidateRect(hwnd, NULL, TRUE);
             UpdateWindow(hwnd);
             return 0;
@@ -716,6 +744,17 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc;
             GetClientRect(hwnd, &rc);
+            if (rc.right <= 0 || rc.bottom <= 0) {
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+
+            char local_msg[256];
+            int local_pct = -1;
+            zc_status_lock();
+            snprintf(local_msg, sizeof(local_msg), "%s", s_status_msg);
+            local_pct = s_status_progress_pct;
+            zc_status_unlock();
 
             HDC mem_dc = CreateCompatibleDC(hdc);
             HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
@@ -738,15 +777,17 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 
             /* Compute Clay layout */
             ZCClayUpdateStatusLayout clay;
-            zc_clay_layout_update_status(rc.right > 0 ? rc.right : 420, (s_status_progress_pct >= 0), &clay);
+            zc_clay_layout_update_status(rc.right > 0 ? rc.right : 420, (local_pct >= 0), &clay);
 
             /* Circular icon badge (accent blue) */
             COLORREF icon_bg = th->text_accent_blue;
             HBRUSH icon_brush = CreateSolidBrush(icon_bg);
             HPEN icon_pen = CreatePen(PS_SOLID, 1, icon_bg);
-            SelectObject(mem_dc, icon_brush);
-            SelectObject(mem_dc, icon_pen);
+            HBRUSH old_icon_brush = (HBRUSH)SelectObject(mem_dc, icon_brush);
+            HPEN old_icon_pen = (HPEN)SelectObject(mem_dc, icon_pen);
             Ellipse(mem_dc, clay.rc_badge.left, clay.rc_badge.top, clay.rc_badge.right, clay.rc_badge.bottom);
+            SelectObject(mem_dc, old_icon_brush);
+            SelectObject(mem_dc, old_icon_pen);
             DeleteObject(icon_brush);
             DeleteObject(icon_pen);
 
@@ -767,10 +808,10 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
             /* Status message */
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-            DrawTextA(mem_dc, s_status_msg, -1, &clay.rc_msg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextA(mem_dc, local_msg, -1, &clay.rc_msg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 
-            /* Progress bar if s_status_progress_pct >= 0 */
-            if (s_status_progress_pct >= 0) {
+            /* Progress bar if local_pct >= 0 */
+            if (local_pct >= 0) {
                 RECT rc_bar_bg = clay.rc_pbar;
                 int bar_w = rc_bar_bg.right - rc_bar_bg.left;
                 HBRUSH bar_bg_br = CreateSolidBrush(is_dark ? RGB(35, 42, 54) : RGB(226, 232, 240));
@@ -784,7 +825,7 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 SelectObject(mem_dc, old_p);
                 DeleteObject(pbd_pen);
 
-                int fill_w = (int)((double)(bar_w - 4) * ((double)s_status_progress_pct / 100.0));
+                int fill_w = (int)((double)(bar_w - 4) * ((double)local_pct / 100.0));
                 if (fill_w > bar_w - 4) fill_w = bar_w - 4;
                 if (fill_w > 0) {
                     RECT rc_bar_fill = { rc_bar_bg.left + 2, rc_bar_bg.top + 2, rc_bar_bg.left + 2 + fill_w, rc_bar_bg.bottom - 2 };
@@ -794,7 +835,7 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 }
 
                 char pct_str[32];
-                snprintf(pct_str, sizeof(pct_str), "%d%%", s_status_progress_pct);
+                snprintf(pct_str, sizeof(pct_str), "%d%%", local_pct);
                 SetTextColor(mem_dc, RGB(255, 255, 255));
                 SelectObject(mem_dc, g_ui_state.font_mono_bold ? g_ui_state.font_mono_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
                 DrawTextA(mem_dc, pct_str, -1, &rc_bar_bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
@@ -818,8 +859,10 @@ static LRESULT CALLBACK StatusModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, L
 }
 
 static void update_status_modal_show(HWND parent_hwnd, const char *title, const char *msg) {
-    strncpy(s_status_msg, msg ? msg : "Processing...", sizeof(s_status_msg) - 1);
+    zc_status_lock();
+    snprintf(s_status_msg, sizeof(s_status_msg), "%s", msg ? msg : "Processing...");
     s_status_progress_pct = -1;
+    zc_status_unlock();
 
     if (s_hwnd_status_modal && IsWindow(s_hwnd_status_modal)) {
         if (title) SetWindowTextA(s_hwnd_status_modal, title);
@@ -875,21 +918,20 @@ static void update_status_modal_show(HWND parent_hwnd, const char *title, const 
 
 static void update_status_modal_set_text(const char *msg) {
     if (!msg) return;
-    strncpy(s_status_msg, msg, sizeof(s_status_msg) - 1);
+    zc_status_lock();
+    snprintf(s_status_msg, sizeof(s_status_msg), "%s", msg);
+    zc_status_unlock();
     if (s_hwnd_status_modal && IsWindow(s_hwnd_status_modal)) {
         PostMessageA(s_hwnd_status_modal, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
     }
 }
 
 static void update_status_modal_set_progress(int progress) {
+    zc_status_lock();
     s_status_progress_pct = progress;
+    zc_status_unlock();
     if (s_hwnd_status_modal && IsWindow(s_hwnd_status_modal)) {
-        ZCClayUpdateStatusLayout clay;
-        zc_clay_layout_update_status(420, (progress >= 0), &clay);
-        int target_w = clay.dialog_width > 0 ? clay.dialog_width : 420;
-        int target_h = clay.dialog_height > 0 ? clay.dialog_height : ((progress >= 0) ? 98 : 76);
-        SetWindowPos(s_hwnd_status_modal, NULL, 0, 0, target_w, target_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        PostMessageA(s_hwnd_status_modal, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
+        PostMessageA(s_hwnd_status_modal, WM_APP_UPDATE_STATUS_TEXT, 1, (LPARAM)progress);
     }
 }
 
@@ -1086,6 +1128,10 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             HDC hdc = BeginPaint(hwnd, &ps);
             RECT rc_client;
             GetClientRect(hwnd, &rc_client);
+            if (rc_client.right <= 0 || rc_client.bottom <= 0) {
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
 
             HDC mem_dc = CreateCompatibleDC(hdc);
             HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc_client.right, rc_client.bottom);
@@ -1619,9 +1665,11 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
 
         DWORD timeout_connect = 15000;
         DWORD timeout_receive = 20000;
+        DWORD retries = 1;
         InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
+        InternetSetOptionA(hInternet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
 
         DWORD dl_hdrs_len = dl_hdrs[0] ? (DWORD)strlen(dl_hdrs) : 0;
         HINTERNET hUrl = InternetOpenUrlA(hInternet, resolved_url, dl_hdrs[0] ? dl_hdrs : NULL, dl_hdrs_len,
@@ -2089,6 +2137,117 @@ static void show_update_available_dialog(HWND parent_hwnd, const ZCUpdateCheckRe
 }
 
 /* ========================================================================= */
+/* WinHTTP TLS 1.2 Fallback Helper (Dynamic, Win7 SP1 / Win8 Safe)           */
+/* ========================================================================= */
+static bool zc_winhttp_get_tls12(
+    const char *url,
+    const char *headers,
+    DWORD *out_status,
+    char *out_buf,
+    size_t buf_cap,
+    DWORD *out_len
+) {
+    if (out_status) *out_status = 0;
+    if (out_len) *out_len = 0;
+    if (!url || !url[0] || !out_buf || buf_cap < 2) return false;
+
+    const char *p = url;
+    if (_strnicmp(p, "https://", 8) != 0) return false;
+    p += 8;
+
+    const char *slash = strchr(p, '/');
+    size_t host_len = slash ? (size_t)(slash - p) : strlen(p);
+    if (host_len == 0 || host_len >= 255) return false;
+
+    char host_a[256] = {0};
+    memcpy(host_a, p, host_len);
+    host_a[host_len] = '\0';
+    INTERNET_PORT port = 443;
+    char *colon = strchr(host_a, ':');
+    if (colon) {
+        *colon = '\0';
+        int cp = atoi(colon + 1);
+        if (cp > 0 && cp <= 65535) port = (INTERNET_PORT)cp;
+    }
+    const char *path_a = slash ? slash : "/";
+
+    HMODULE hWH = GetModuleHandleA("winhttp.dll");
+    if (!hWH) hWH = LoadLibraryA("winhttp.dll");
+    if (!hWH) return false;
+
+    typedef HINTERNET (WINAPI *pfnWinHttpOpen)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
+    typedef BOOL (WINAPI *pfnWinHttpSetTimeouts)(HINTERNET, int, int, int, int);
+    typedef BOOL (WINAPI *pfnWinHttpSetOption)(HINTERNET, DWORD, LPVOID, DWORD);
+    typedef HINTERNET (WINAPI *pfnWinHttpConnect)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
+    typedef HINTERNET (WINAPI *pfnWinHttpOpenRequest)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD);
+    typedef BOOL (WINAPI *pfnWinHttpSendRequest)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
+    typedef BOOL (WINAPI *pfnWinHttpReceiveResponse)(HINTERNET, LPVOID);
+    typedef BOOL (WINAPI *pfnWinHttpQueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
+    typedef BOOL (WINAPI *pfnWinHttpReadData)(HINTERNET, LPVOID, DWORD, LPDWORD);
+    typedef BOOL (WINAPI *pfnWinHttpCloseHandle)(HINTERNET);
+
+    pfnWinHttpOpen fnOpen = (pfnWinHttpOpen)(void*)GetProcAddress(hWH, "WinHttpOpen");
+    pfnWinHttpSetTimeouts fnTimeouts = (pfnWinHttpSetTimeouts)(void*)GetProcAddress(hWH, "WinHttpSetTimeouts");
+    pfnWinHttpSetOption fnSetOpt = (pfnWinHttpSetOption)(void*)GetProcAddress(hWH, "WinHttpSetOption");
+    pfnWinHttpConnect fnConnect = (pfnWinHttpConnect)(void*)GetProcAddress(hWH, "WinHttpConnect");
+    pfnWinHttpOpenRequest fnOpenReq = (pfnWinHttpOpenRequest)(void*)GetProcAddress(hWH, "WinHttpOpenRequest");
+    pfnWinHttpSendRequest fnSend = (pfnWinHttpSendRequest)(void*)GetProcAddress(hWH, "WinHttpSendRequest");
+    pfnWinHttpReceiveResponse fnRecv = (pfnWinHttpReceiveResponse)(void*)GetProcAddress(hWH, "WinHttpReceiveResponse");
+    pfnWinHttpQueryHeaders fnQuery = (pfnWinHttpQueryHeaders)(void*)GetProcAddress(hWH, "WinHttpQueryHeaders");
+    pfnWinHttpReadData fnRead = (pfnWinHttpReadData)(void*)GetProcAddress(hWH, "WinHttpReadData");
+    pfnWinHttpCloseHandle fnClose = (pfnWinHttpCloseHandle)(void*)GetProcAddress(hWH, "WinHttpCloseHandle");
+    if (!fnOpen || !fnConnect || !fnOpenReq || !fnSend || !fnRecv || !fnQuery || !fnRead || !fnClose) {
+        return false;
+    }
+
+    WCHAR host_w[256] = {0};
+    WCHAR path_w[1024] = {0};
+    WCHAR hdrs_w[1024] = {0};
+    MultiByteToWideChar(CP_UTF8, 0, host_a, -1, host_w, 256);
+    MultiByteToWideChar(CP_UTF8, 0, path_a, -1, path_w, 1024);
+    if (headers && headers[0]) {
+        MultiByteToWideChar(CP_UTF8, 0, headers, -1, hdrs_w, 1024);
+    }
+
+    HINTERNET hSes = fnOpen(L"ZuCompleluxe-Updater/" L"v0.8", 0 /* WINHTTP_ACCESS_TYPE_DEFAULT_PROXY */, NULL, NULL, 0);
+    if (!hSes) return false;
+
+    if (fnTimeouts) fnTimeouts(hSes, 5000, 5000, 5000, 7000);
+    if (fnSetOpt) {
+        DWORD protos = 0x00000A80; /* TLS 1.2 | TLS 1.1 | TLS 1.0 */
+        fnSetOpt(hSes, 84 /* WINHTTP_OPTION_SECURE_PROTOCOLS */, &protos, sizeof(protos));
+    }
+
+    bool ok = false;
+    HINTERNET hConn = fnConnect(hSes, host_w, port, 0);
+    if (hConn) {
+        HINTERNET hReq = fnOpenReq(hConn, L"GET", path_w, NULL, NULL, NULL, 0x00800100 /* WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH */);
+        if (hReq) {
+            LPCWSTR h_ptr = hdrs_w[0] ? hdrs_w : NULL;
+            DWORD h_len = hdrs_w[0] ? (DWORD)wcslen(hdrs_w) : 0;
+            if (fnSend(hReq, h_ptr, h_len, NULL, 0, 0, 0) && fnRecv(hReq, NULL)) {
+                DWORD status = 0, slen = sizeof(status);
+                if (fnQuery(hReq, 0x20000000 | 19 /* WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_STATUS_CODE */, NULL, &status, &slen, NULL)) {
+                    if (out_status) *out_status = status;
+                }
+                DWORD tot = 0, avail = 0;
+                while (tot + 1024 < (DWORD)(buf_cap - 1) && fnRead(hReq, out_buf + tot, 1024, &avail) && avail > 0) {
+                    tot += avail;
+                }
+                out_buf[tot] = '\0';
+                if (out_len) *out_len = tot;
+                ok = true;
+            }
+            fnClose(hReq);
+        }
+        fnClose(hConn);
+    }
+    SecureZeroMemory(hdrs_w, sizeof(hdrs_w));
+    fnClose(hSes);
+    return ok;
+}
+
+/* ========================================================================= */
 /* Update Check Thread Worker (Dual Provider: GitHub <-> GitLab)             */
 /* ========================================================================= */
 static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_lite, bool is_manual, ZCUpdateCheckResult *out_res) {
@@ -2109,6 +2268,7 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
 
     bool fetch_success = false;
     bool gl_refreshed = false;
+    bool wh_used = false;
     for (int attempt = 1; attempt <= 2; attempt++) {
         if (is_manual) {
             char status_txt[128];
@@ -2120,18 +2280,20 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
             update_status_modal_set_text(status_txt);
         }
 
-        DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
+        DWORD access_type = (attempt == 1) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
         HINTERNET hInternet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, access_type, NULL, NULL, 0);
         if (!hInternet) {
-            if (attempt < 2) { Sleep(500); continue; }
+            if (attempt < 2) { Sleep(300); continue; }
             break;
         }
 
-        DWORD timeout_connect = 8000;
-        DWORD timeout_receive = 10000;
+        DWORD timeout_connect = 5000;
+        DWORD timeout_receive = 7000;
+        DWORD retries = 1;
         InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
+        InternetSetOptionA(hInternet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
 
         char headers[640];
         char used_gl_token[512] = {0};
@@ -2180,13 +2342,65 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
 
         HINTERNET hUrl = InternetOpenUrlA(hInternet, api_url, headers, (DWORD)strlen(headers),
                                           INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
-        SecureZeroMemory(headers, sizeof(headers));
         if (!hUrl) {
-            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+            DWORD inet_err = GetLastError();
             InternetCloseHandle(hInternet);
-            if (attempt < 2) { Sleep(500); continue; }
+
+            if ((inet_err == 12157 /* ERROR_INTERNET_SECURITY_CHANNEL_ERROR */ ||
+                 inet_err == 12175 /* ERROR_INTERNET_SECURE_FAILURE */) && !wh_used) {
+                wh_used = true;
+                DWORD wh_status = 0, wh_len = 0;
+                bool wh_ok = zc_winhttp_get_tls12(api_url, headers, &wh_status, json_buf, 65536, &wh_len);
+                SecureZeroMemory(headers, sizeof(headers));
+                if (wh_ok) {
+                    out_res->http_status = wh_status;
+#ifndef ZC_BUILD_LITE
+                    if (provider == ZC_PROVIDER_GITLAB && !is_lite && wh_status == 401 && !gl_refreshed && used_gl_token[0]) {
+                        bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
+                        SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+                        if (ref_ok) {
+                            gl_refreshed = true;
+                            wh_used = false;
+                            attempt = 0;
+                            continue;
+                        }
+                        out_res->network_ok = true;
+                        out_res->has_release = false;
+                        out_res->update_available = false;
+                        free(json_buf);
+                        return false;
+                    }
+#endif
+                    SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+                    if (wh_status == 404 || wh_status == 401 || wh_status == 403) {
+                        out_res->network_ok = true;
+                        out_res->has_release = false;
+                        out_res->update_available = false;
+                        free(json_buf);
+                        return false;
+                    } else if (wh_status == 200 && wh_len > 0) {
+                        fetch_success = true;
+                        break;
+                    }
+                    break;
+                }
+                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+                out_res->tls_unsupported = true;
+                break;
+            }
+
+            SecureZeroMemory(headers, sizeof(headers));
+            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+            if (inet_err == 12007 /* NAME_NOT_RESOLVED */ ||
+                inet_err == 12029 /* CANNOT_CONNECT */ ||
+                inet_err == 12157 || inet_err == 12175) {
+                if (inet_err == 12157 || inet_err == 12175) out_res->tls_unsupported = true;
+                break;
+            }
+            if (attempt < 2) { Sleep(300); continue; }
             break;
         }
+        SecureZeroMemory(headers, sizeof(headers));
 
         DWORD status_code = 0;
         DWORD status_len = sizeof(status_code);
@@ -2223,7 +2437,7 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
                 SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
-                if (attempt < 2) { Sleep(500); continue; }
+                if (attempt < 2) { Sleep(300); continue; }
                 break;
             }
         }
@@ -2243,7 +2457,7 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
             break;
         }
 
-        if (attempt < 2) Sleep(500);
+        if (attempt < 2) Sleep(300);
     }
 
     if (!fetch_success) {
@@ -2323,17 +2537,23 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         Sleep(1200);
     }
 
-    ZCUpdateCheckResult chosen;
-    memset(&chosen, 0, sizeof(chosen));
+    ZCUpdateCheckResult *chosen = (ZCUpdateCheckResult*)calloc(1, sizeof(ZCUpdateCheckResult));
+    ZCUpdateCheckResult *primary = (ZCUpdateCheckResult*)calloc(1, sizeof(ZCUpdateCheckResult));
+    ZCUpdateCheckResult *backup  = (ZCUpdateCheckResult*)calloc(1, sizeof(ZCUpdateCheckResult));
+    if (!chosen || !primary || !backup) {
+        free(chosen); free(primary); free(backup);
+        free(res);
+        s_update_check_busy = 0;
+        return 0;
+    }
 
     if (is_lite) {
-        ZCUpdateCheckResult gh_res, gl_res;
-        fetch_release_from_provider(ZC_PROVIDER_GITHUB, true, is_manual, &gh_res);
-        if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
-            fetch_release_from_provider(ZC_PROVIDER_GITLAB, true, is_manual, &gl_res);
-            pick_better_release_result(&gh_res, &gl_res, &chosen);
+        fetch_release_from_provider(ZC_PROVIDER_GITHUB, true, is_manual, primary);
+        if (!primary->tls_unsupported && (!primary->network_ok || !primary->has_release || !primary->update_available)) {
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, true, is_manual, backup);
+            pick_better_release_result(primary, backup, chosen);
         } else {
-            chosen = gh_res;
+            *chosen = *primary;
         }
     } else {
 #ifndef ZC_BUILD_LITE
@@ -2341,58 +2561,62 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         bool has_gl = zc_config_has_gitlab_session();
 
         if (!has_gh && !has_gl) {
-            ZCUpdateCheckResult gl_res, gh_res;
-            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
-            if (!gl_res.has_release) {
-                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
-                pick_better_release_result(&gl_res, &gh_res, &chosen);
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, primary);
+            if (!primary->has_release && !primary->tls_unsupported) {
+                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, backup);
+                pick_better_release_result(primary, backup, chosen);
             } else {
-                chosen = gl_res;
+                *chosen = *primary;
             }
-            if (!chosen.has_release && chosen.network_ok &&
-                (chosen.http_status == 401 || chosen.http_status == 403 || chosen.http_status == 404)) {
-                chosen.provider = ZC_PROVIDER_GITLAB;
-                chosen.http_status = 401;
+            if (!chosen->has_release && chosen->network_ok &&
+                (chosen->http_status == 401 || chosen->http_status == 403 || chosen->http_status == 404)) {
+                chosen->provider = ZC_PROVIDER_GITLAB;
+                chosen->http_status = 401;
             }
         } else if (has_gh && has_gl) {
-            ZCUpdateCheckResult gh_res, gl_res;
-            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
-            if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
-                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
-                pick_better_release_result(&gh_res, &gl_res, &chosen);
+            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, primary);
+            if (!primary->tls_unsupported && (!primary->network_ok || !primary->has_release || !primary->update_available)) {
+                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, backup);
+                pick_better_release_result(primary, backup, chosen);
             } else {
-                chosen = gh_res;
+                *chosen = *primary;
             }
         } else if (has_gh) {
-            ZCUpdateCheckResult gh_res, gl_res;
-            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
-            if (!gh_res.has_release) {
-                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
-                chosen = gl_res.has_release ? gl_res : gh_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, primary);
+            if (!primary->has_release && !primary->tls_unsupported) {
+                fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, backup);
+                *chosen = backup->has_release ? *backup : *primary;
             } else {
-                chosen = gh_res;
+                *chosen = *primary;
             }
         } else {
-            ZCUpdateCheckResult gl_res, gh_res;
-            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, &gl_res);
-            if (!gl_res.has_release) {
-                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, &gh_res);
-                chosen = gh_res.has_release ? gh_res : gl_res;
+            fetch_release_from_provider(ZC_PROVIDER_GITLAB, false, is_manual, primary);
+            if (!primary->has_release && !primary->tls_unsupported) {
+                fetch_release_from_provider(ZC_PROVIDER_GITHUB, false, is_manual, backup);
+                *chosen = backup->has_release ? *backup : *primary;
             } else {
-                chosen = gl_res;
+                *chosen = *primary;
             }
         }
 #else
-        chosen.network_ok = true;
-        chosen.has_release = false;
+        chosen->network_ok = true;
+        chosen->has_release = false;
 #endif
     }
 
-    chosen.parent_hwnd = parent;
-    chosen.is_manual = is_manual;
-    *res = chosen;
+    chosen->parent_hwnd = parent;
+    chosen->is_manual = is_manual;
+    *res = *chosen;
+    free(primary);
+    free(backup);
+    free(chosen);
 
-    PostMessageA(g_ui_state.hwnd ? g_ui_state.hwnd : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+    HWND target = (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) ? g_ui_state.hwnd : res->parent_hwnd;
+    if (target && IsWindow(target) && PostMessageA(target, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res)) {
+        return 0;
+    }
+    free(res);
+    s_update_check_busy = 0;
     return 0;
 }
 
@@ -2445,8 +2669,12 @@ void zc_handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
     if (!res->network_ok) {
         if (res->is_manual) {
-            show_themed_notice_dialog(res->parent_hwnd, "Update Check Failed", "Connection Error",
-                                      "Could not connect to GitHub or GitLab Releases. Please check your internet connection.");
+            const char *msg = res->tls_unsupported
+                ? "This Windows 7/XP system does not have TLS 1.2 enabled for GitHub/GitLab HTTPS.\n\nInstall the Windows 7 TLS 1.2 update (KB3140245) or check releases manually in a modern browser."
+                : "Could not connect to GitHub or GitLab Releases. Please check your internet connection.";
+            show_themed_notice_dialog(res->parent_hwnd, "Update Check Failed",
+                                      res->tls_unsupported ? "TLS 1.2 Not Available" : "Connection Error",
+                                      msg);
         }
         free(res);
         return;
@@ -2878,6 +3106,10 @@ typedef struct {
     HWND hwnd_btn_github;
     HWND hwnd_btn_gitlab;
     HWND hwnd_btn_close;
+    RECT rc_dev_gh;
+    RECT rc_dev_gl;
+    bool hover_dev_gh;
+    bool hover_dev_gl;
     bool is_done;
     bool is_lite;
 } AboutModalData;
@@ -3015,13 +3247,13 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             SetTextColor(mem_dc, th->text_accent_green);
             SelectObject(mem_dc, g_ui_state.font_mono_bold);
-            DrawTextA(mem_dc, "Version " ZC_APP_VERSION_STR " (32-bit x86)", -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Version " ZC_APP_VERSION_STR, -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             /* 4. Concise 2-Line Summary (Clay Layout) */
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_ui_state.font_primary_regular);
             const char *desc = (data && data->is_lite)
-                ? "A native modding utility for patching custom resolutions, priority layers & Affinity blend modes, custom maps, and custom level progressions into Zuma Deluxe."
+                ? "A native modding utility for patching custom resolutions, 12-ball colors, multi-path (4-10 curves), priority layers & Affinity blend modes, and custom maps into Zuma Deluxe."
                 : "A native modding utility for patching custom resolutions, extra color expansion spheres, WebP/RGBA assets, and custom level features into Zuma Deluxe.";
             DrawTextA(mem_dc, desc, -1, &clay.rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
@@ -3056,13 +3288,13 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 const char *label;
                 const char *val;
             } s_info_rows[7] = {
-                { "Author / Creator:",  "Rizky Bayuu (@rizkybayuu)" },
+                { "Author / Creator:",  "Rizky Bayuu" },
                 { "Target Game:",       "PopCap Zuma Deluxe (1.0 / 1.1.0.0)" },
                 { "UI Layout Engine:",  "Clay UI by Nic Barker (zlib License)" },
                 { "Display & Media:",   (data && data->is_lite) ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA" : "Any W x H Resolution, Universal WebP Loader & Player, Stacked Overlays, 32-bit RGBA" },
                 { "Engine Expansion:",  (data && data->is_lite)
-                    ? "9 Active DLLs: zumadllchecker, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr.\n(Omitted in Lite: zumaextracolor, zumaextrapath, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
-                    : "15 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition" },
+                    ? "14 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextrapath (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
+                    : "18 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport" },
                 { "Software License:",  "GPLv3 License (Copyleft Open Source)" },
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
@@ -3079,6 +3311,54 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 DrawTextA(mem_dc, s_info_rows[i].val, -1, &clay.rc_info_row_val[i],
                           is_multiline ? (DT_WORDBREAK | DT_LEFT | DT_TOP | DT_NOPREFIX)
                                        : (DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS));
+
+                if (i == 0 && data) {
+                    SIZE txt_sz = {0};
+                    GetTextExtentPoint32A(mem_dc, s_info_rows[0].val, (int)strlen(s_info_rows[0].val), &txt_sz);
+                    int cy = (clay.rc_info_row_val[0].top + clay.rc_info_row_val[0].bottom) / 2;
+                    int x0 = clay.rc_info_row_val[0].left + txt_sz.cx + 8;
+                    data->rc_dev_gh = (RECT){ x0, cy - 10, x0 + 20, cy + 10 };
+                    data->rc_dev_gl = (RECT){ x0 + 24, cy - 10, x0 + 44, cy + 10 };
+
+                    for (int b = 0; b < 2; ++b) {
+                        const RECT *brc = (b == 0) ? &data->rc_dev_gh : &data->rc_dev_gl;
+                        bool bhover = (b == 0) ? data->hover_dev_gh : data->hover_dev_gl;
+                        COLORREF pill_col = bhover
+                            ? (is_dark ? RGB(52, 60, 76) : RGB(224, 232, 245))
+                            : card_bg;
+                        if (bhover) {
+                            HBRUSH hbr = CreateSolidBrush(pill_col);
+                            HPEN hp = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+                            HBRUSH obr = (HBRUSH)SelectObject(mem_dc, hbr);
+                            HPEN op = (HPEN)SelectObject(mem_dc, hp);
+                            RoundRect(mem_dc, brc->left, brc->top, brc->right, brc->bottom, 5, 5);
+                            SelectObject(mem_dc, obr);
+                            SelectObject(mem_dc, op);
+                            DeleteObject(hbr);
+                            DeleteObject(hp);
+                        }
+                        enum { AB_ICON_SZ = 16 };
+                        uint8_t rgba[AB_ICON_SZ * AB_ICON_SZ * 4];
+                        uint32_t bgra[AB_ICON_SZ * AB_ICON_SZ];
+                        if (b == 0) {
+                            if (is_dark) zc_brand_render_github_rgba(rgba, AB_ICON_SZ, 240, 244, 250);
+                            else         zc_brand_render_github_rgba(rgba, AB_ICON_SZ, 36, 41, 47);
+                        } else {
+                            zc_brand_render_gitlab_rgba(rgba, AB_ICON_SZ);
+                        }
+                        zc_brand_blend_over_bgra(bgra, rgba, AB_ICON_SZ, AB_ICON_SZ, (uint32_t)pill_col);
+                        BITMAPINFO bmi;
+                        memset(&bmi, 0, sizeof(bmi));
+                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                        bmi.bmiHeader.biWidth = AB_ICON_SZ;
+                        bmi.bmiHeader.biHeight = -AB_ICON_SZ;
+                        bmi.bmiHeader.biPlanes = 1;
+                        bmi.bmiHeader.biBitCount = 32;
+                        bmi.bmiHeader.biCompression = BI_RGB;
+                        SetDIBitsToDevice(mem_dc, brc->left + 2, brc->top + 2, AB_ICON_SZ, AB_ICON_SZ,
+                                          0, 0, 0, AB_ICON_SZ, bgra, &bmi, DIB_RGB_COLORS);
+                    }
+                }
             }
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
@@ -3158,6 +3438,51 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 if (is_pressed) { rc_t.left += 1; rc_t.top += 1; }
                 DrawTextA(dis->hDC, text, -1, &rc_t, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
                 return TRUE;
+            }
+            break;
+        }
+
+        case WM_MOUSEMOVE: {
+            if (data) {
+                POINT pt = { (int)(short)LOWORD(lParam), (int)(short)HIWORD(lParam) };
+                bool h_gh = PtInRect(&data->rc_dev_gh, pt);
+                bool h_gl = PtInRect(&data->rc_dev_gl, pt);
+                if (h_gh != data->hover_dev_gh) {
+                    data->hover_dev_gh = h_gh;
+                    InvalidateRect(hwnd, &data->rc_dev_gh, FALSE);
+                }
+                if (h_gl != data->hover_dev_gl) {
+                    data->hover_dev_gl = h_gl;
+                    InvalidateRect(hwnd, &data->rc_dev_gl, FALSE);
+                }
+            }
+            return 0;
+        }
+
+        case WM_SETCURSOR: {
+            if (data && LOWORD(lParam) == HTCLIENT) {
+                POINT pt;
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd, &pt);
+                if (PtInRect(&data->rc_dev_gh, pt) || PtInRect(&data->rc_dev_gl, pt)) {
+                    SetCursor(LoadCursor(NULL, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
+        }
+
+        case WM_LBUTTONUP: {
+            if (data) {
+                POINT pt = { (int)(short)LOWORD(lParam), (int)(short)HIWORD(lParam) };
+                if (PtInRect(&data->rc_dev_gh, pt)) {
+                    ShellExecuteA(hwnd, "open", "https://github.com/rizkybayuu", NULL, NULL, SW_SHOWNORMAL);
+                    return 0;
+                }
+                if (PtInRect(&data->rc_dev_gl, pt)) {
+                    ShellExecuteA(hwnd, "open", "https://gitlab.com/rizkybayuu", NULL, NULL, SW_SHOWNORMAL);
+                    return 0;
+                }
             }
             break;
         }
@@ -3519,6 +3844,7 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
     LONG my_id = st->worker_id;
     zc_update_provider_t prov = st->provider;
     const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
 
     char user[64] = {0}, tok[512] = {0};
     bool has = (prov == ZC_PROVIDER_GITLAB)
@@ -3529,10 +3855,12 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
         if (!has || !tok[0]) {
             EnterCriticalSection(&st->lock);
             st->authenticated = false;
-            st->mode = GH_UI_IDLE;
+            st->mode = GH_UI_TOKEN_INPUT;
             st->username[0] = '\0';
-            snprintf(st->status_line, sizeof(st->status_line), "Not connected");
-            snprintf(st->detail_line, sizeof(st->detail_line), "No saved %s session found.", prov_name);
+            snprintf(st->status_line, sizeof(st->status_line), "Enter %s Personal Access Token", prov_name);
+            snprintf(st->detail_line, sizeof(st->detail_line),
+                     "Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                     req_scope);
             LeaveCriticalSection(&st->lock);
             gh_post_ui_refresh(st);
         } else {
@@ -3574,13 +3902,14 @@ static DWORD WINAPI gh_verify_existing_thread(LPVOID lp) {
                     }
                 } else {
                     st->authenticated = false;
-                    st->mode = GH_UI_IDLE;
+                    st->mode = GH_UI_TOKEN_INPUT;
                     if (prov == ZC_PROVIDER_GITLAB) zc_config_clear_gitlab_session();
                     else zc_config_clear_github_session();
                     st->username[0] = '\0';
                     snprintf(st->status_line, sizeof(st->status_line), "Session Expired (HTTP %lu)", (unsigned long)user_st);
                     snprintf(st->detail_line, sizeof(st->detail_line),
-                             "Your cached %s session is no longer valid and has been cleared. Please sign in again.", prov_name);
+                             "Your cached %s session expired. Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                             prov_name, req_scope);
                 }
                 LeaveCriticalSection(&st->lock);
                 gh_post_ui_refresh(st);
@@ -3630,196 +3959,6 @@ static DWORD WINAPI gh_verify_manual_token_thread(LPVOID lp) {
     }
 
     SecureZeroMemory(tok, sizeof(tok));
-    gh_state_release(st);
-    return 0;
-}
-
-static void gh_run_device_flow(ZCGHAuthState *st, LONG my_id, const char *client_id) {
-    bool is_gl = (st->provider == ZC_PROVIDER_GITLAB);
-    const char *prov_name = is_gl ? "GitLab" : "GitHub";
-    const char *device_url = is_gl ? "https://gitlab.com/oauth/authorize_device" : "https://github.com/login/device/code";
-    const char *token_url = is_gl ? "https://gitlab.com/oauth/token" : "https://github.com/login/oauth/access_token";
-    const char *scope_str = is_gl ? "read_api" : "repo";
-    const char *default_uri = is_gl ? "https://gitlab.com/oauth/device" : "https://github.com/login/device";
-    const char *display_host = is_gl ? "gitlab.com/oauth/device" : "github.com/login/device";
-    int default_exp = is_gl ? 300 : 900;
-
-    char post_body[256];
-    snprintf(post_body, sizeof(post_body), "client_id=%s&scope=%s", client_id, scope_str);
-    const char *hdrs = "User-Agent: ZuCompleluxe-Updater/" ZC_APP_VERSION_STR "\r\n"
-                       "Accept: application/json\r\n"
-                       "Content-Type: application/x-www-form-urlencoded\r\n";
-
-    DWORD dc_status = 0;
-    char *dc_resp = NULL;
-    bool dc_ok = zc_http_exchange("POST", device_url, hdrs, post_body, 0,
-                                  &dc_status, NULL, 0, &dc_resp, NULL);
-
-    char device_code[256] = {0};
-    char user_code[32] = {0};
-    char verify_uri[256] = {0};
-    int interval = 5;
-    int expires_in = default_exp;
-
-    if (dc_ok && dc_status == 200 && dc_resp) {
-        extract_json_value(dc_resp, "device_code", device_code, sizeof(device_code), false);
-        extract_json_value(dc_resp, "user_code", user_code, sizeof(user_code), false);
-        if (is_gl) {
-            if (!extract_json_value(dc_resp, "verification_uri_complete", verify_uri, sizeof(verify_uri), false) || !verify_uri[0]) {
-                extract_json_value(dc_resp, "verification_uri", verify_uri, sizeof(verify_uri), false);
-            }
-        } else {
-            extract_json_value(dc_resp, "verification_uri", verify_uri, sizeof(verify_uri), false);
-        }
-        interval = extract_json_int(dc_resp, "interval", 5);
-        expires_in = extract_json_int(dc_resp, "expires_in", default_exp);
-        if (interval < 5) interval = 5;
-        if (!verify_uri[0]) snprintf(verify_uri, sizeof(verify_uri), "%s", default_uri);
-    }
-    if (dc_resp) free(dc_resp);
-
-    if (!device_code[0] || !user_code[0]) {
-        if (!st->cancelled && st->worker_id == my_id) {
-            EnterCriticalSection(&st->lock);
-            st->mode = GH_UI_IDLE;
-            snprintf(st->status_line, sizeof(st->status_line), "%s OAuth Error (HTTP %lu)", prov_name, (unsigned long)dc_status);
-            snprintf(st->detail_line, sizeof(st->detail_line),
-                     "Could not start %s Device Flow. Check internet connectivity and your OAuthClientId.", prov_name);
-            LeaveCriticalSection(&st->lock);
-            gh_post_ui_refresh(st);
-        }
-        return;
-    }
-
-    if (!st->cancelled && st->worker_id == my_id) {
-        EnterCriticalSection(&st->lock);
-        st->mode = GH_UI_DEVICE_WAIT;
-        snprintf(st->user_code, sizeof(st->user_code), "%s", user_code);
-        snprintf(st->verification_uri, sizeof(st->verification_uri), "%s", verify_uri);
-        snprintf(st->status_line, sizeof(st->status_line), "Waiting for Browser Authorization...");
-        snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Enter the one-time code below at %s in your browser (already copied to clipboard).", display_host);
-        LeaveCriticalSection(&st->lock);
-        HWND h = st->hwnd;
-        if (h && IsWindow(h)) {
-            PostMessageA(h, WM_APP_GH_AUTH_EVENT, 1, 0);
-        }
-    }
-
-    DWORD start_tick = GetTickCount();
-    DWORD max_ms = (DWORD)expires_in * 1000UL;
-    while (!st->cancelled && st->worker_id == my_id && (GetTickCount() - start_tick) < max_ms) {
-        int steps = (interval * 1000) / 200;
-        for (int s = 0; s < steps; ++s) {
-            if (st->cancelled || st->worker_id != my_id) break;
-            Sleep(200);
-        }
-        if (st->cancelled || st->worker_id != my_id) break;
-
-        char poll_body[512];
-        snprintf(poll_body, sizeof(poll_body),
-                 "client_id=%s&device_code=%s&grant_type=urn:ietf:params:oauth:grant-type:device_code",
-                 client_id, device_code);
-
-        DWORD tok_status = 0;
-        char *tok_resp = NULL;
-        bool tok_ex = zc_http_exchange("POST", token_url, hdrs, poll_body, 0,
-                                       &tok_status, NULL, 0, &tok_resp, NULL);
-        if (tok_ex && tok_resp) {
-            char access_tok[512] = {0};
-            char refresh_tok[512] = {0};
-            char err_code[64] = {0};
-            if (extract_json_value(tok_resp, "access_token", access_tok, sizeof(access_tok), false) && access_tok[0]) {
-                extract_json_value(tok_resp, "refresh_token", refresh_tok, sizeof(refresh_tok), false);
-                SecureZeroMemory(tok_resp, strlen(tok_resp));
-                free(tok_resp);
-
-                char login[64] = {0};
-                bool repo_ok = false;
-                DWORD repo_st = 0, user_st = 0;
-                bool user_ok = gh_verify_token_and_repo(st->provider, access_tok, login, sizeof(login), &repo_ok, &repo_st, &user_st);
-
-                if (!st->cancelled && st->worker_id == my_id) {
-                    if (user_ok && login[0]) {
-                        gh_commit_verified_session(st, my_id, login, access_tok, refresh_tok[0] ? refresh_tok : NULL,
-                                                   repo_ok, repo_st, "Connected as @%s (Credential Vault Saved)");
-                    } else {
-                        EnterCriticalSection(&st->lock);
-                        st->mode = GH_UI_IDLE;
-                        snprintf(st->status_line, sizeof(st->status_line), "%s Verification Failed (HTTP %lu)", prov_name, (unsigned long)user_st);
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Could not retrieve authenticated user profile.");
-                        LeaveCriticalSection(&st->lock);
-                        gh_post_ui_refresh(st);
-                    }
-                }
-                SecureZeroMemory(access_tok, sizeof(access_tok));
-                SecureZeroMemory(refresh_tok, sizeof(refresh_tok));
-                return;
-            } else if (extract_json_value(tok_resp, "error", err_code, sizeof(err_code), false)) {
-                free(tok_resp);
-                if (strcmp(err_code, "authorization_pending") == 0) {
-                    continue;
-                } else if (strcmp(err_code, "slow_down") == 0) {
-                    interval += 5;
-                    continue;
-                } else {
-                    if (!st->cancelled && st->worker_id == my_id) {
-                        EnterCriticalSection(&st->lock);
-                        st->mode = GH_UI_IDLE;
-                        snprintf(st->status_line, sizeof(st->status_line), "%s Sign-In Cancelled (%s)", prov_name, err_code);
-                        snprintf(st->detail_line, sizeof(st->detail_line), "Authorization did not complete. Please try again.");
-                        LeaveCriticalSection(&st->lock);
-                        gh_post_ui_refresh(st);
-                    }
-                    return;
-                }
-            }
-            free(tok_resp);
-        }
-    }
-
-    if (!st->cancelled && st->worker_id == my_id) {
-        EnterCriticalSection(&st->lock);
-        st->mode = GH_UI_IDLE;
-        snprintf(st->status_line, sizeof(st->status_line), "Authorization Timed Out");
-        snprintf(st->detail_line, sizeof(st->detail_line), "Device code expired before sign-in finished. Please try again.");
-        LeaveCriticalSection(&st->lock);
-        gh_post_ui_refresh(st);
-    }
-}
-
-static DWORD WINAPI gh_browser_login_thread(LPVOID lp) {
-    ZCGHAuthState *st = (ZCGHAuthState*)lp;
-    LONG my_id = st->worker_id;
-    bool is_gl = (st->provider == ZC_PROVIDER_GITLAB);
-    const char *prov_name = is_gl ? "GitLab" : "GitHub";
-    const char *macro_name = is_gl ? "ZC_GITLAB_OAUTH_CLIENT_ID" : "ZC_GITHUB_OAUTH_CLIENT_ID";
-    const char *ini_sec = is_gl ? "GitLabAuth" : "GitHubAuth";
-
-    char client_id[128] = {0};
-    bool has_cid = is_gl
-        ? zc_config_get_gitlab_oauth_client_id(client_id, sizeof(client_id))
-        : zc_config_get_oauth_client_id(client_id, sizeof(client_id));
-    if (has_cid && client_id[0]) {
-        gh_run_device_flow(st, my_id, client_id);
-        gh_state_release(st);
-        return 0;
-    }
-
-    /* Keep Sign in via Browser strictly separate from Enter Access Token when OAuthClientId is unset */
-    if (!st->cancelled && st->worker_id == my_id) {
-        EnterCriticalSection(&st->lock);
-        st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
-        snprintf(st->status_line, sizeof(st->status_line), "Browser OAuth App Not Configured");
-        snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Sign in via Browser uses %s OAuth Device Flow, which requires a configured OAuth Client ID "
-                 "(%s or [%s] OAuthClientId in properties/zucomplexconf.inf). "
-                 "Click 'Enter Access Token' or configure an OAuth App once available.",
-                 prov_name, macro_name, ini_sec);
-        LeaveCriticalSection(&st->lock);
-        gh_post_ui_refresh(st);
-    }
-
     gh_state_release(st);
     return 0;
 }
@@ -3887,19 +4026,11 @@ static void gh_get_button_labels(
 ) {
     if (out_pri_dis) *out_pri_dis = false;
     if (out_sec_dis) *out_sec_dis = false;
-    if (mode == GH_UI_IDLE) {
-        (void)provider;
-        *out_pri = "Sign in via Browser";
-        *out_sec = "Enter Access Token";
-        *out_cls = "Close";
-    } else if (mode == GH_UI_DEVICE_WAIT) {
-        *out_pri = "Open Browser Login";
-        *out_sec = "Copy Code";
-        *out_cls = "Cancel";
-    } else if (mode == GH_UI_TOKEN_INPUT) {
+    (void)provider;
+    if (mode == GH_UI_TOKEN_INPUT || mode == GH_UI_IDLE) {
         *out_pri = "Verify & Connect";
         *out_sec = "Open Token Page";
-        *out_cls = "Cancel";
+        *out_cls = "Close";
     } else if (mode == GH_UI_BUSY) {
         *out_pri = "Working...";
         *out_sec = "Wait...";
@@ -4113,24 +4244,13 @@ static void gh_paste_token_from_clipboard(ZCGHAuthState *st, HWND hwnd) {
 
 static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
     if (!st) return;
+    (void)hwnd;
     EnterCriticalSection(&st->lock);
     zc_gh_ui_mode_t m = st->mode;
     zc_update_provider_t prov = st->provider;
     const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
     const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
-    char uri[256] = {0};
-    snprintf(uri, sizeof(uri), "%s", st->verification_uri);
-    if (m == GH_UI_IDLE) {
-        st->mode = GH_UI_BUSY;
-        snprintf(st->status_line, sizeof(st->status_line), "Starting %s Browser Sign-In...", prov_name);
-        snprintf(st->detail_line, sizeof(st->detail_line), "Checking %s OAuth Device Flow configuration...", prov_name);
-        LeaveCriticalSection(&st->lock);
-        gh_sync_ui(st);
-        gh_launch_worker(st, gh_browser_login_thread);
-    } else if (m == GH_UI_DEVICE_WAIT) {
-        LeaveCriticalSection(&st->lock);
-        if (uri[0]) ShellExecuteA(hwnd, "open", uri, NULL, NULL, SW_SHOWNORMAL);
-    } else if (m == GH_UI_TOKEN_INPUT) {
+    if (m == GH_UI_TOKEN_INPUT || m == GH_UI_IDLE) {
         char tok_buf[512] = {0};
         snprintf(tok_buf, sizeof(tok_buf), "%s", st->pending_token);
         char *start = tok_buf;
@@ -4141,6 +4261,7 @@ static void gh_trigger_primary(ZCGHAuthState *st, HWND hwnd) {
             start[--slen] = '\0';
         }
         if (!start[0]) {
+            st->mode = GH_UI_TOKEN_INPUT;
             snprintf(st->status_line, sizeof(st->status_line), "Token Required");
             snprintf(st->detail_line, sizeof(st->detail_line),
                      "Paste a %s Personal Access Token (%s scope) into the field below before clicking Verify & Connect.",
@@ -4182,26 +4303,9 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
     const char *tok_page_url = (prov == ZC_PROVIDER_GITLAB)
         ? "https://gitlab.com/-/user_settings/personal_access_tokens?name=ZuCompleluxe-Updater&scopes=read_api"
         : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo";
-    char code[32] = {0}, uri[256] = {0};
-    snprintf(code, sizeof(code), "%s", st->user_code);
-    snprintf(uri, sizeof(uri), "%s", st->verification_uri);
-    if (m == GH_UI_IDLE) {
-        st->mode = GH_UI_TOKEN_INPUT;
-        SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
-        st->token_cursor = 0;
-        st->token_select_all = false;
-        snprintf(st->status_line, sizeof(st->status_line), "Enter %s Personal Access Token", prov_name);
-        snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
-                 req_scope);
+    if (m == GH_UI_TOKEN_INPUT || m == GH_UI_IDLE) {
         LeaveCriticalSection(&st->lock);
-        gh_sync_ui(st);
-    } else if (m == GH_UI_DEVICE_WAIT) {
-        LeaveCriticalSection(&st->lock);
-        gh_copy_to_clipboard(hwnd, code);
-    } else if (m == GH_UI_TOKEN_INPUT) {
-        LeaveCriticalSection(&st->lock);
-        ShellExecuteA(hwnd, "open", uri[0] ? uri : tok_page_url, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(hwnd, "open", tok_page_url, NULL, NULL, SW_SHOWNORMAL);
     } else if (m == GH_UI_CONNECTED) {
         if (prov == ZC_PROVIDER_GITLAB) {
             zc_config_clear_gitlab_session();
@@ -4213,10 +4317,14 @@ static void gh_trigger_secondary(ZCGHAuthState *st, HWND hwnd) {
         st->repo_checked = false;
         st->repo_accessible = false;
         st->username[0] = '\0';
-        st->mode = GH_UI_IDLE;
+        SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+        st->token_cursor = 0;
+        st->token_select_all = false;
+        st->mode = GH_UI_TOKEN_INPUT;
         snprintf(st->status_line, sizeof(st->status_line), "Not connected");
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Cached %s session removed. Full updates require an authorized beta-tester account.", prov_name);
+                 "Cached %s session removed. Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                 prov_name, req_scope);
         LeaveCriticalSection(&st->lock);
         if (g_ui_state.hwnd && IsWindow(g_ui_state.hwnd)) {
             zc_update_menu_checks(g_ui_state.hwnd);
@@ -4234,16 +4342,20 @@ static void gh_trigger_close(ZCGHAuthState *st, HWND hwnd) {
     }
     EnterCriticalSection(&st->lock);
     zc_gh_ui_mode_t m = st->mode;
-    if (m == GH_UI_DEVICE_WAIT || m == GH_UI_BUSY || m == GH_UI_TOKEN_INPUT) {
+    zc_update_provider_t prov = st->provider;
+    const char *prov_name = (prov == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (prov == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
+    if (m == GH_UI_BUSY) {
         InterlockedIncrement(&st->worker_id);
         SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
         st->token_cursor = 0;
         st->token_select_all = false;
-        st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_IDLE;
+        st->mode = st->authenticated ? GH_UI_CONNECTED : GH_UI_TOKEN_INPUT;
         if (!st->authenticated) {
-            snprintf(st->status_line, sizeof(st->status_line), "Not connected");
+            snprintf(st->status_line, sizeof(st->status_line), "Enter %s Personal Access Token", prov_name);
             snprintf(st->detail_line, sizeof(st->detail_line),
-                     "Choose Sign in via Browser or Enter Access Token to connect.");
+                     "Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                     req_scope);
         } else {
             snprintf(st->status_line, sizeof(st->status_line), "Connected as @%s", st->username);
             snprintf(st->detail_line, sizeof(st->detail_line),
@@ -4253,6 +4365,9 @@ static void gh_trigger_close(ZCGHAuthState *st, HWND hwnd) {
         gh_sync_ui(st);
         return;
     }
+    SecureZeroMemory(st->pending_token, sizeof(st->pending_token));
+    st->token_cursor = 0;
+    st->token_select_all = false;
     LeaveCriticalSection(&st->lock);
     st->is_done = true;
     zc_modal_close_and_restore_owner(hwnd);
@@ -4748,6 +4863,7 @@ static bool show_repo_connect_dialog(HWND parent_hwnd, zc_update_provider_t prov
     InitializeCriticalSection(&st->lock);
 
     const char *prov_name = (provider == ZC_PROVIDER_GITLAB) ? "GitLab" : "GitHub";
+    const char *req_scope = (provider == ZC_PROVIDER_GITLAB) ? "read_api" : "repo";
     char user[64] = {0};
     bool has_sess = (provider == ZC_PROVIDER_GITLAB)
         ? zc_config_get_gitlab_session(user, sizeof(user), NULL, 0)
@@ -4762,15 +4878,17 @@ static bool show_repo_connect_dialog(HWND parent_hwnd, zc_update_provider_t prov
                  "Session is saved in Windows Credential Manager. Click 'Verify Access' to confirm private repository permissions.");
     } else {
         st->authenticated = false;
-        st->mode = GH_UI_IDLE;
-        snprintf(st->status_line, sizeof(st->status_line), "Not connected");
+        st->mode = GH_UI_TOKEN_INPUT;
+        snprintf(st->status_line, sizeof(st->status_line), "Enter %s Personal Access Token", prov_name);
         snprintf(st->detail_line, sizeof(st->detail_line),
-                 "Connect a %s account to access private beta-tester releases for ZuCompleluxe Full Edition. Non-beta-testers can use ZuCompleluxe Lite without logging in.",
-                 prov_name);
+                 "Click 'Open Token Page' to generate a token with %s access, paste it below, and click 'Verify & Connect'.",
+                 req_scope);
     }
 
     ZCClayGitHubConnectLayout clay;
-    zc_clay_layout_github_connect(ZC_GH_CLIENT_W, ZC_GH_CLIENT_H, ZC_GH_CLAY_MODE_TEXT, &clay);
+    zc_clay_layout_github_connect(ZC_GH_CLIENT_W, ZC_GH_CLIENT_H,
+                                  st->authenticated ? ZC_GH_CLAY_MODE_TEXT : ZC_GH_CLAY_MODE_TOKEN_INPUT,
+                                  &clay);
     int client_w = clay.dialog_width > 0 ? clay.dialog_width : ZC_GH_CLIENT_W;
     int client_h = clay.dialog_height > 0 ? clay.dialog_height : ZC_GH_CLIENT_H;
     RECT rc_dlg = { 0, 0, client_w, client_h };

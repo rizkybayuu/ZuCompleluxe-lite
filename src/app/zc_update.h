@@ -26,7 +26,7 @@ extern "C" {
 #define ZC_GITLAB_API_LITE_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe-lite/releases?per_page=1"
 #define ZC_GITLAB_PROJ_FULL_URL "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe"
 
-#define ZC_APP_VERSION_STR "v0.7.4"
+#define ZC_APP_VERSION_STR "v0.8"
 #define ZC_GITHUB_OAUTH_CLIENT_ID ""
 #define ZC_GITLAB_OAUTH_CLIENT_ID ""
 
@@ -40,6 +40,7 @@ typedef struct {
     zc_update_provider_t provider;
     bool is_manual;
     bool network_ok;
+    bool tls_unsupported;
     bool has_release;
     bool update_available;
     DWORD http_status;

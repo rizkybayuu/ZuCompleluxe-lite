@@ -1,0 +1,3 @@
+/* Embedded monospace fonts matching DIAGNOSTIC CONSOLE (JetBrains Mono); outer Checker UI uses Segoe UI */
+105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
+106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"

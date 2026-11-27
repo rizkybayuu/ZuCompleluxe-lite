@@ -9,28 +9,12 @@ on:
 
 jobs:
   build-and-verify:
-    name: Build CMake (MinGW32) & Verify Python Package
+    name: Build CMake (MinGW32)
     runs-on: windows-latest
-
-    defaults:
-      run:
-        shell: pwsh
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install and verify Python builder package
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-          python -c "import builder; print('builder version:', builder.__version__)"
-          python -m py_compile (Get-ChildItem builder -Filter *.py).FullName
 
       - name: Set up MSYS2 (MinGW 32-bit CMake toolchain)
         uses: msys2/setup-msys2@v2

@@ -1,8 +1,8 @@
-# ZuCompleluxe Lite (v0.7.4)
+# ZuCompleluxe Lite (v0.8)
 
-> **Version:** 0.7.4 (Lite Edition)  
+> **Version:** 0.8 (Lite Edition)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 (GameHouse / PopCap / Steam / RealArcade / UPX PE Builds)  
-> **Architecture:** 32-bit x86 Pure-C Dynamic PE Binary Patching + Modular Sidecar DLLs  
+> **Architecture:** 32-bit x86 Pure-C Dynamic PE Binary Patching + Modular Sidecar DLLs + Native Linux `x86_64` & Android (`arm64-v8a` / `x86_64`) Patch-Time AOT ELF64 Runtime  
 > **Project Scope:** Lightweight Core Engine Framework for Zuma Deluxe Modding  
 > **Developer:** [Rizky Bayuu](https://github.com/rizkybayuu)  
 > **Full Edition:** [ZuCompleluxe (Full Edition)](https://github.com/rizkybayuu/ZuCompleluxe)  
@@ -10,13 +10,26 @@
 > **License:** [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md) [GPLv3 License (with Interoperability Exception)](LICENSE.md)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
-**ZuCompleluxe Lite** is the official lightweight edition of the ZuCompleluxe reverse-engineering and modding framework for *Zuma Deluxe* (v1.0.0.1). It delivers the core engine enhancements—the pre-launch integrity gatekeeper (`zumadllchecker.dll`), Gauntlet custom map subsystem (`zumacustommap.dll`), developer credits mod (`zumacplxcredit.dll`), developer testing kit (`zumatestingkit.dll`), display driver with F11 borderless fullscreen (`zumadisplay.dll`), arbitrary custom resolution engine (`zumareshandler.dll`), unified Priority `0..20` layer & Earthquake Bake engine (`zumapriority.dll`), standalone 33 Affinity blend modes engine (`zumablends.dll`), curve engine & portal teleportation driver (`zumapathattr.dll`), extended in-game Options dialog sidecar (`zumaextraoption.dll`), and high-contrast glowing colorblind symbol overlay sidecar (`zumacolorblind.dll`)—while omitting WebP loading/playback, stacked companion overlays, hybrid WebP screen transitions, multi-path `4..10`, and 12-ball color extensions (`zumawebploader.dll`, `zumawebpplayer.dll`, `zumaoverlay.dll`, `zumatransition.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`).
+**ZuCompleluxe Lite** is the official lightweight edition of the ZuCompleluxe reverse-engineering and modding framework for *Zuma Deluxe* (v1.0.0.1). Across **Windows (`XP SP3+`, x86/x64)**, **Linux (`x86_64` `.AppImage` / `.tar.gz`)**, and **Android (`8.0+`, API 26+, `arm64-v8a` + `x86_64` Unified Single-APK)**, it delivers **14 active modular sidecar DLLs**—the pre-launch integrity gatekeeper (`zumadllchecker.dll`), 12-ball color expansion (`zumaextracolor.dll`), multi-path curve engine `4..10` (`zumaextrapath.dll`), Gauntlet custom map subsystem (`zumacustommap.dll`), developer credits mod (`zumacplxcredit.dll`), developer testing kit (`zumatestingkit.dll`), display driver with F11 & Options fullscreen (`zumadisplay.dll`), arbitrary custom resolution engine (`zumareshandler.dll`), unified Priority `0..20` layer & Earthquake Bake engine (`zumapriority.dll`), standalone 33 Affinity blend modes engine (`zumablends.dll`), curve engine & portal teleportation driver (`zumapathattr.dll`), extended in-game Options dialog sidecar (`zumaextraoption.dll`), high-contrast glowing colorblind symbol overlay sidecar (`zumacolorblind.dll`), and cross-platform crash/error reporter (`zumaerrorreport.dll`)—while keeping WebP loading/playback, stacked companion overlays, and hybrid WebP screen transitions (`zumawebploader.dll`, `zumawebpplayer.dll`, `zumaoverlay.dll`, `zumatransition.dll`) exclusive to the Full Edition so Lite remains lightweight with zero `libwebp` dependencies.
 
-This framework represents the foundational engine layer (**v0.7.4**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
+This framework represents the foundational engine layer (**v0.8**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
 
 > [!NOTE]
 > **Full Edition Status & Availability:**  
-> The complete framework with full capabilities—including multi-path (up to 10 curves), 12-ball colors, universal `.webp -> .png -> .jpg -> .gif` resolution, animated WebP playback, stacked companion overlays, and hybrid WebP screen transitions—is hosted at [ZuCompleluxe](https://github.com/rizkybayuu/ZuCompleluxe). The Full Edition is currently in private development and will be made **public** simultaneously with the official release of the **Zuma Compleluxe** mod.
+> The complete framework with WebP capabilities—including universal `.webp -> .png -> .jpg -> .gif` resolution, animated WebP playback, stacked companion overlays, hybrid WebP screen transitions, and animated WebP Full-Game assets—is hosted at [ZuCompleluxe](https://github.com/rizkybayuu/ZuCompleluxe). The Full Edition is currently in private development and will be made **public** simultaneously with the official release of the **Zuma Compleluxe** mod.
+
+---
+
+## Supported Operating Systems & Platform Compatibility
+
+| Platform | Supported OS Versions | CPU / ABI & Binary Packaging | Runtime Engine & Key Requirements |
+| :--- | :--- | :--- | :--- |
+| **Windows** | **Windows XP SP3+** (XP SP3 and newer, 32-bit & 64-bit editions) | **32-bit x86** native (`x64` supported via WoW64); `ZuCompleluxe-lite.exe` + 14 `modules\*.dll` (`PE Subsystem 5.1`, `-march=i686 -mno-sse -mno-sse2 -mstackrealign`) | Native Win32 PE execution with CPUID-dispatched SSE2 + pre-SSE2 scalar fallback, zero Vista+ static imports, zero `libwebp`, on-demand UAC (`asInvoker`), and zero Windows Registry writes (`properties/zucomplexconf.ini`). |
+| **Linux** | Modern **`x86_64` glibc distributions** (Ubuntu, Debian, Fedora, Arch, Void Linux, SteamOS, etc.) | **`x86_64`** (`ZuCompleluxe-lite.AppImage` or `ZuCompleluxe-lite-v0.8-linux-x86_64.tar.gz`) | Native **Patch-Time AOT ELF64** (`libzuma_aot.so`) + SDL2 / OpenGL ES 2.0 / GL 2.1 (`0` Wine, `0` Box64, `0` runtime JIT, `0 libwebp`), OpenMPT audio, and on-demand Auto-Root (`pkexec` / `kdesu`). |
+| **Android** | **Android 8.0+** (Oreo and newer, `API 26+`, `targetSdk 35`) | Multi-ABI **`arm64-v8a` + `x86_64`** **Unified Single-APK** (`ZuCompleluxe-lite.apk` inside `ZuCompleluxe-lite-v0.8-android.zip`), **`16 KB` ELF page-aligned** (Android 15+ compliant) | Native **Patch-Time AOT ELF64** + OpenGL ES 2.0 + OpenMPT/AAudio (`0` nested APKs, `0 REQUEST_INSTALL_PACKAGES`, `0` Wine/Box64, `0` RWX, `0 libwebp`). Requires `MANAGE_EXTERNAL_STORAGE` to patch user-owned external game folders. |
+| **macOS & iOS** | *Scaffolding Only* | `compat/macos/`, `compat/ios/` | Architecture layout & build scaffolding for planned future native Apple targets. |
+
+> **Supported Retail *Zuma Deluxe* Builds:** *Zuma Deluxe* v1.0.0.1 across **GameHouse** (with or without `zumares.dll`), **PopCap Retail**, **Steam**, **RealArcade**, and **UPX-packed** executables.
 
 ---
 
@@ -26,15 +39,15 @@ The Lite framework is built upon four core reverse-engineering pillars:
 
 ### 1. `Zuma.exe`-Exclusive Binary Patching & `modules\` Isolation
 Modifications are isolated cleanly from vanilla game files:
-- **Exclusive Executable Modifications**: All engine modifications, hook stubs, and feature extensions are concentrated 100% within `Zuma.exe` through native PE section injection (`.zdata`, `.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`, plus `.png -> .jpg -> .gif` ImageLib hierarchy swap).
-- **Dedicated `modules\` Subdirectory**: All 11 active modular sidecar DLLs (`zumadllchecker.dll`, `zumapriority.dll`, `zumablends.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapathattr.dll`, `zumaextraoption.dll`, `zumacolorblind.dll`) are housed inside `modules\` to keep the root game directory clean, while original vanilla files are backed up automatically to `bak\` (`modules\bak\` for legacy CLI scripts).
+- **Exclusive Executable Modifications**: All engine modifications, hook stubs, and feature extensions are concentrated 100% within `Zuma.exe` through native PE section injection (`.zdata`, `.zldr`, `.zcol`, `.zep`, `.zep2`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`, plus `.png -> .jpg -> .gif` ImageLib hierarchy swap).
+- **Dedicated `modules\` Subdirectory**: All 14 active modular sidecar DLLs (`zumadllchecker.dll`, `zumaextracolor.dll`, `zumaextrapath.dll`, `zumapriority.dll`, `zumablends.dll`, `zumacustommap.dll`, `zumacplxcredit.dll`, `zumatestingkit.dll`, `zumadisplay.dll`, `zumareshandler.dll`, `zumapathattr.dll`, `zumaextraoption.dll`, `zumacolorblind.dll`, `zumaerrorreport.dll`) are housed inside `modules\` to keep the root game directory clean, while original vanilla files are backed up automatically to `bak\`.
 - **Untouched Commercial Dependencies**: Third-party commercial retail dependencies—including `bass.dll` (Un4seen audio engine) and optional `zumares.dll` (GameHouse DRM handshake, when present)—remain 100% untouched vanilla. When `zumares.dll` is absent (PopCap retail, Steam, RealArcade, or standalone GameHouse executables), `ZuCompleluxe Lite` automatically strips `zumares.dll` + `GARR`-scoped thunks and adapts the GameHouse wrapper directly to `OEP_CRT` so `zumares.dll` is never required at launch.
 
 ### 2. Mandatory Gatekeeper (`zumadllchecker.dll`) & Pre-Launch Diagnostics
-Unlike the optional feature sidecars, `modules\zumadllchecker.dll` is a **strictly binding dependency**:
+Unlike the 13 optional feature and diagnostic sidecars, `modules\zumadllchecker.dll` is a **strictly binding dependency**:
 - **Hard Gatekeeper Enforcement in `.zldr` (`0x0058C000`)**: Before loading any optional feature modules or executing game code, `.zldr` enforces `modules\zumadllchecker.dll`. If `zumadllchecker.dll` is missing or fails to load, `Zuma.exe` displays a modal error dialog and immediately terminates via `ExitProcess(1)`.
 - **Dynamic PE Version Metadata Extraction**: Reads `ProductName`, `CompanyName`, `FileVersion`, `SpecialBuild`, and `FileName` dynamically from `Zuma.exe`'s Win32 PE Version Resource (`VS_FIXEDFILEINFO` and `\VarFileInfo\Translation`) with zero hardcoded game strings.
-- **Classic Adaptive Diagnostic Dialog**: Displays game metadata, patch version (`ZuCompleluxe v0.7.4 Lite`), developer link (**Rizky Bayuu** -> `https://github.com/rizkybayuu`), license (`GPLv3 License`), aspect ratio, resolution, and real-time presence checks for all 11 active sidecars (and `[OMITTED]` status for the 6 Full-only sidecars across 17 rows) in `modules\`, synced 3-way with `ZuCompleluxe-lite.exe` & `zumaextraoption.dll` in `properties/zucomplexconf.inf` and adapting automatically to Windows Light/Dark mode (`AppsUseLightTheme` + DWM Immersive Dark Mode).
+- **Classic Adaptive Diagnostic Dialog**: Displays game metadata, patch version (`ZuCompleluxe v0.8 Lite`), developer link (**Rizky Bayuu** + clickable GitHub & GitLab vector icons), license (`GPLv3 License`), aspect ratio, resolution, and real-time presence checks for all 14 active sidecars (and `[OMITTED]` status for the 4 WebP/overlay/transition modules across 18 rows) in `modules\`, synced 3-way with `ZuCompleluxe-lite` & `zumaextraoption.dll` in `properties/zucomplexconf.ini` across Windows, Linux, and Android.
 
 ### 3. 100% Independent & Optional Feature Sidecars (Zero-Dependency Graceful Degradation)
 Every feature sidecar DLL in ZuCompleluxe Lite is completely optional and independent:
@@ -44,8 +57,9 @@ Every feature sidecar DLL in ZuCompleluxe Lite is completely optional and indepe
   - **Missing `zumacplxcredit.dll`**: Credits roll falls back to the vanilla credit table (`0x00503A08` / `0x0054948C`) and standard fonts.
   - **Missing `zumatestingkit.dll`**: User profile dialog, stage unlocking, Gauntlet defaults, Help screen, and button rendering run as pure vanilla.
   - **Missing `zumareshandler.dll`**: Asset loading automatically falls back to standard `images/`.
-  - **Omitted/unchecked `zumawebpplayer.dll` or `zumacolorblind.dll` (`zumaextraoption.dll`)**: Because `zumawebpplayer.dll` is omitted in Lite Edition (or if `zumacolorblind.dll` is unchecked in `zumadllchecker.dll`), that row's checkbox in the in-game `Options` dialog locks non-clickable (`mMouseVisible=0`, `mDisabled=1`), preserves its stored `true`/`false` state in `properties/zucomplexconf.inf` (`[ExtraOptions]`), and renders dynamically in stone-gray opacity matching `DialogButtonLocked.jpg`. Meanwhile `3-D Visual Acceleration` remains active and powered locally by `zumaextraoption.dll`.
+  - **Omitted/unchecked `zumawebpplayer.dll` or `zumacolorblind.dll` (`zumaextraoption.dll`)**: Because `zumawebpplayer.dll` is omitted in Lite Edition (or if `zumacolorblind.dll` is unchecked in `zumadllchecker.dll`), that row's checkbox in the in-game `Options` dialog locks non-clickable (`mMouseVisible=0`, `mDisabled=1`), preserves its stored `true`/`false` state in `properties/zucomplexconf.ini` (`[ExtraOptions]`), and renders dynamically in stone-gray opacity matching `DialogButtonLocked.jpg`. Meanwhile `3-D Visual Acceleration` remains active and powered locally by `zumaextraoption.dll`.
   - **Missing `zumaextraoption.dll` / `zumacolorblind.dll`**: `OptionsDialog` reverts to vanilla `"3-D Hardware Acceleration"` + 3 checkboxes cleanly, and balls/dots render without high-contrast glowing symbol overlays.
+  - **Missing `zumaerrorreport.dll`**: Fatal runtime exceptions fall back to PopCap's standard Win32 crash handler without generating the interactive Hybrid Clay report or `<game_dir>/crash.txt` dump.
 
 ### 4. Semantic Unique Attributes over Rigid Hardcoded Addresses (AOB Signature Scanning)
 ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes) & Capstone Structural Scanning**:
@@ -63,12 +77,12 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Typographic integration: embedded Atkinson Hyperlegible (regular/bold) for interface text and JetBrains Mono (regular/bold) for numeric inputs and diagnostic logs.
   - Native Windows DWM theming: automatic light/dark mode adaptation with Windows 11 rounded window corners (`DWMWCP_ROUNDSMALL`), border color synchronization, and owner-drawn menus matching ZuPather styling with 0px discrepancy.
   - Dual segmented operational modes:
-    - **Full-Game Mode**: Turnkey 1200x675 HD (16:9) modded experience featuring 18 reconstructed levels (`spiral`..`tunnellevel`, Stages 1–12), Stage 1-6 signature level (`tzompantli`), `assets/full-game/imagescustomres/` UI & Main Menu overrides (`loadingscreen.png` & `mmscreen.png` static PNG fallbacks resolved via native `.png -> .jpg -> .gif` order without `zumawebploader.dll`, `mmbutton.png`, `mmbutton_trigger.jpg`, `mmmoregamesbutton.png` (`ABOUT`), `mmquitbutton.png`, `loaderbar.jpg`, `_loaderbar.jpg`), `assets/full-game/properties/layout.xml`, adaptive **Option-A + 2-domain** non-destructive conflict & native-alpha underscore mask backups (`bak/<domain>/`, `bak/images/`, `bak/.fullgame_deployed`), and locked Lite core dependencies.
-    - **Patch-Only Mode**: Customizable modding mode defaulting to 640x480 vanilla with selectable resolution presets, custom W x H inputs, and granular Lite component toggles.
-  - **Preferences, Patch Presets & Dual-Provider Auto-Updater**: Independent **Preferences** (theme, auto-update, console behavior, safeguards) and **Patch Presets** dialogs, dual-provider public GitHub & GitLab Releases failover (`rizkybayuu/ZuCompleluxe-lite`), one-click game folder restoration, and full CLI headless automation (`--cli`, `--patch-only`, `--full-game`, `--dir`, `--exe`, `--comp-mask`, `--log-file`, `-y`, `--restore`, `--screenshot`).
+    - **Full-Game Mode**: Turnkey `1200x675` HD (16:9) modded experience featuring 19 reconstructed levels (`spiral`..`serpents` across Stages 1–12, including *Celestial Serpent* in Slots `3-5`, `6-5`, `9-5`, `12-5`), Stage 1-6 signature level (`tzompantli`), `assets/full-game/imagescustomres/` UI & Main Menu overrides (`loadingscreen.png` & `mmscreen.png` static PNG fallbacks resolved via native `.png -> .jpg -> .gif` order without `zumawebploader.dll`, `mmbutton.png`, `mmbutton_trigger.jpg`, `mmmoregamesbutton.png` (`ABOUT`), `mmquitbutton.png`, `loaderbar.jpg`, `_loaderbar.jpg`), `assets/full-game/properties/layout.xml`, adaptive **Option-A + 2-domain** non-destructive conflict & native-alpha underscore mask backups (`bak/<domain>/`, `bak/images/`, `bak/.fullgame_deployed`), and locked Lite core dependencies.
+    - **Patch-Only Mode**: Customizable modding mode defaulting to `640x480` vanilla with selectable resolution presets, custom `W x H` inputs, and granular Lite component toggles.
+  - **Resizable Adaptive Clay UI, Preferences, Presets & Token-Auth Auto-Updater**: Free window resizing down to `640x560` with automatic single-column / two-column card reflow, adaptive inline-below submenu expansion (`View -> Theme`, `Help -> Auto-Update`) when narrow/portrait menus would clip right flyouts, `DIAGNOSTIC CONSOLE` 2D scrolling + `Copy` / `Clear` actions, independent **Preferences** & **Patch Presets** dialogs, dual-provider public GitHub & GitLab Releases failover (`rizkybayuu/ZuCompleluxe-lite` via direct Personal Access Token auth), one-click game folder restoration, and full CLI headless automation (`--cli`, `--patch-only`, `--full-game`, `--dir`, `--exe`, `--comp-mask`, `--log-file`, `-y`, `--restore`, `--screenshot`).
   - **Live Diagnostic Console, Active Game Safeguards & On-Demand UAC Elevation**: Starts normally as standard user (`asInvoker`, zero automatic UAC at startup); inspects folder/executable write permissions on protected paths (such as `C:\Program Files (x86)\...`), logs an `[ADMIN]` prompt in the Diagnostic Console and requests Windows UAC on demand when clicking **Patch**, **Restore**, or **Launch Game** (streaming elevated output live if approved, or reporting `Administrator privileges were not granted` if cancelled), plus real-time running `Zuma.exe` detection with a **`Quit Game`** control.
 - **Arbitrary Custom Resolution Engine (`zumareshandler.dll` & `.zres`)** *(New in v0.5.1)*:
-  - Scales all UI coordinates, fonts, and gameplay viewports uniformly to any target resolution $\ge 480 \times 320$ (e.g. 800×600 SVGA, 1080p, 1440p, 4K, 21:9 Ultrawide).
+  - Scales all UI coordinates, fonts, and gameplay viewports uniformly to any target resolution `>= 480x320` (e.g. `800x600` SVGA, 1080p, 1440p, 4K, 21:9 Ultrawide).
   - Letterboxed aspect-ratio fit: `scale = min(W/640, H/480)` with symmetric `X_offset`/`Y_offset` pillarbox margins.
   - Repositions 20+ screens with zero hardcoded virtual addresses (with `EnsureGraphicsFns()` guards for Gauntlet thumbnails and `zhu_find_pattern_on_disk` fallback).
   - Generates scaled visual assets into `imagescustomres/` via Bicubic interpolation with `.png -> .jpg -> .gif` ImageLib resolution precedence and automatic fallback to `images/`.
@@ -82,28 +96,29 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Silenced `DDInterface::SetCursorPos` to eliminate DirectDraw critical section contention.
   - Completely eliminates cursor movement lag and top-right ghost cursor artifacts in fullscreen.
 - **Pre-Launch Module & Dependency Checker (`zumadllchecker.dll`)**:
-  - Mandatory gatekeeper dialog executed prior to engine initialization, powered by `nicbarker/clay` (`src/app/clay.h` v0.14) declarative flexbox auto-layout (`ZDC_BuildClayLayout`, `ZDC_RenderClayCommandsGdi`) with dynamic window height calculation (`656px` width fitting all 17 listed rows — 15 gameplay + 2 `.zres` — cleanly inside their groupboxes with zero bottom-border clipping), uniform `92px` key-value label columns across `Game & Patch Information`, and word-wrapped descriptions and footer tips.
-  - Dynamically queries PE version resources alongside `ZuCompleluxe v0.7.4 Lite` metadata, `GPLv3 License` notice, and an interactive hyperlink to [Rizky Bayuu](https://github.com/rizkybayuu).
-  - Verifies presence and health of all 11 active sidecars (and marks the 6 Full-only sidecars as `[OMITTED]`) in `modules\` with interactive checkbox toggles synced 3-way via `properties/zucomplexconf.inf`.
+  - Mandatory gatekeeper dialog executed prior to engine initialization, powered by `nicbarker/clay` (`src/app/clay.h` v0.14) declarative flexbox auto-layout (`ZDC_BuildClayLayout`, `ZDC_RenderClayCommandsGdi`) with dynamic window height calculation (`656px` width fitting all 18 listed rows — 16 gameplay/diagnostic + 2 `.zres` — cleanly inside their groupboxes with zero bottom-border clipping), uniform `92px` key-value label columns across `Game & Patch Information`, and word-wrapped descriptions and footer tips.
+  - Official handcrafted 6 extra sphere sprite sheets selector (**Official** vs **Legacy**) for 12-ball color expansion (`zumaextracolor.dll`) + dynamic curve 4..10 track expansion (`zumaextrapath.dll`) and Official `OfficialSpheres` preset selection.
+  - Dynamically queries PE version resources alongside `ZuCompleluxe v0.8 Lite` metadata, `GPLv3 License` notice, and clickable GitHub/GitLab vector icons beside [Rizky Bayuu](https://github.com/rizkybayuu).
+  - Verifies presence and health of all 14 active sidecars (and marks only the 4 WebP/overlay/transition modules as `[OMITTED]`) in `modules\` with interactive checkbox toggles synced 3-way via `properties/zucomplexconf.ini`.
+- **Cross-Platform Crash & Error Reporter (`zumaerrorreport.dll`, `zuma_linux_error_ui.c`, `ZumaRunnerActivity.java`)**:
+  - Replaces legacy PopCap Win32 SEH / `MessageBoxA` fatal crash popups with an adaptive Light/Dark Hybrid dialog sharing `zumadllchecker.dll`'s outer chrome (GroupBoxes, Checker buttons, balanced `Crash & Fault Summary`) and a 1:1 `DIAGNOSTIC CONSOLE` inner viewport (`JetBrains Mono` 12px, syntax-colored lines, 6px vertical right & horizontal bottom scrollbars with mouse-wheel and 2D click/touch-drag panning).
+  - Automatically writes diagnostics to `<game_dir>/crash.txt` and provides **Copy Report**, **Report on GitHub**, **Report on GitLab**, and **Close** buttons across Windows, Linux, and Android.
 - **Adaptive 3-D Visual Acceleration & Extended In-Game Options (`zumaextraoption.dll`, `src/zuma_rotator.h`)**:
   - Upgrades PopCap's legacy `"3-D Hardware Acceleration"` option (ID 4) to adaptive **`"3-D Visual Acceleration"`** (`[ExtraOptions] Visual3D=1` default ON): keeps DirectDraw safely in fast 32-bit/16-bit system RAM canvas (`mIs3D=0`) — eliminating Direct3D 7 `Test3D` >4 GB VRAM overflows, single-pixel alpha errors, `HKLM` permission failures, and WDDM lock stalls — while hooking `DDImage::BltRotated`, `MemoryImage::BltRotated`, `SexyAppBase::Is3DAccelerated` (caller-scoped), and `Gun::DrawScaled` with a CPUID-dispatched **SSE2 + pre-SSE2 scalar fixed-point 2x2 bilinear renderer** (supporting RGBA colorize tinting, `DRAWMODE_ADDITIVE` glow, rolling 50-frame balls, ball/coin shadows, powerup glow, bomb float coords, explosion rotation, skull rotation, floating text filtering, spinning menu sunbursts, and scaled+rotated frog zoom).
-  - Extends `Zuma.exe`'s in-game `Options` dialog directly below `3-D Visual Acceleration` with **`Animated WebP`** and **`Colorblind Mode`** synced to `[ExtraOptions]` in `properties/zucomplexconf.inf`.
-  - Since `zumawebpplayer.dll` is omitted in Lite Edition (and whenever `zumacolorblind.dll` is unchecked in `zumadllchecker.dll`), its Options checkbox is non-clickable, strictly preserves its saved `true`/`false` state in `zucomplexconf.inf`, and renders a dynamic in-memory stone-gray clone of `checkbutton` / `checkboxsliver` / `checkboxcap` matching `DialogButtonLocked.jpg` (zero baked assets in `assets/`).
+  - Extends `Zuma.exe`'s in-game `Options` dialog directly below `3-D Visual Acceleration` with **`Animated WebP`** and **`Colorblind Mode`** synced to `[ExtraOptions]` in `properties/zucomplexconf.ini`.
+  - Since `zumawebpplayer.dll` is omitted in Lite Edition (and whenever `zumacolorblind.dll` is unchecked in `zumadllchecker.dll`), its Options checkbox is non-clickable, strictly preserves its saved `true`/`false` state in `zucomplexconf.ini`, and renders a dynamic in-memory stone-gray clone of `checkbutton` / `checkboxsliver` / `checkboxcap` matching `DialogButtonLocked.jpg` (zero baked assets in `assets/`).
 - **High-Contrast Glowing Colorblind Symbol Overlay Sidecar (`zumacolorblind.dll`, `_baSymbol.jpg`, `_baDotSymbol.jpg`)**:
   - Preserves original full PopCap ball and frog `baDotz` colors untouched while loading PopCap alpha-image resources `images/_baSymbol.jpg` (`384x32`, 12x `32x32`) and `images/_baDotSymbol.jpg` (`180x15`, 12x `15x15`) once in-memory and pre-baking 6 uncolorized 32-bit ARGB sheets: natural un-thickened linear alpha cores framed by a tight pure-black outline (`0,0,0`) + color-matched soft outer shadow (`DRAWMODE_NORMAL`), dual-scale 2D Gaussian color-matched additive neon glow (`DRAWMODE_ADDITIVE`), radial center-faded powerup sheets so Bomb/Slow/Backwards/Accuracy icons stay sharp alongside the outlined glowing emblem, and crisp `15x15` `baDotz` sheets. Draws symbols over track balls, flying shot bullets, powerup balls, the frog mouth ball (rendered above `FrogBodyTop` in `Gun::Draw`), and back-dot indicators (rotated in 3D HW mode, upright in 2D software mode).
-- **Legacy 1-Click Batch Patcher (`build_lite.bat`) — *Deprecated***:
-  - *(Scheduled for removal in the next major release in favor of standalone **`ZuCompleluxe-lite.exe`** built via `build_app_lite.bat`.)*
-  - Opens a modern Windows Explorer folder selection dialog (`builder/select_folder.ps1`) or accepts CLI arguments (`build_lite.bat /yes -d "<path>" -w 800 -h 600`).
-  - Automatic UPX decompression (`builder/ensure_unpacked.py`) to create clean baseline PE.
-  - Single-Backup Architecture (`modules\bak\Zuma.exe`) guaranteeing strict idempotency.
+- **Native Linux & Android Compatibility Ports (`ZuCompleluxe-lite.AppImage` & Unified Single-APK `ZuCompleluxe-lite.apk`)**:
+  - **Patch-Time AOT ELF64 Binary Translator, Unique-Attribute Resolver & Pure-C Native Runtime (`compat/native_runtime/`)**: Executes retail `Zuma.exe` from any retail/publisher release alongside all 14 Lite sidecars natively on **Linux `x86_64`** (`.AppImage` / `.tar.gz` with desktop `nicbarker/clay` GUI, adaptive inline-below submenus, 2D console/Error Reporter scrolling, Windows-matched Pre-Launch Checker, standalone `<App Name>.AppImage` & `.desktop` export, Options/F11 fullscreen switching, and on-demand Auto-Root `pkexec`/`kdesu` escalation) and **Android 8.0+ (`arm64-v8a` + `x86_64`, API 26+, `16 KB` page-aligned Unified Single-APK)** (`0` nested APKs, `0 REQUEST_INSTALL_PACKAGES`) with zero Wine, Box64, external emulators, runtime JIT (`0 RWX`), or `libwebp` linkage.
 - **Gauntlet Custom Map Subsystem (`zumacustommap.dll` & `.zcm`)**:
   - Automatically discovers custom maps defined in `levels/levels.xml` outside of Adventure `StageProgression` (up to 256 custom maps) and adds them to the Gauntlet carousel.
-  - Enforces a 3-tier Gauntlet thumbnail lookup priority (`levels/perm_thumbnails/` -> `levels/zupather_thumbnails/` -> `levels/cached_thumbnails/`) via `hk_GetLevelThumbnail` in `zumareshandler.dll`, enhances `hk_cached_thumbnail_scale` with priority-aware `<Sprite>` / `<Cutout>` (`pri=0..9`) and rotated skull compositing, and bundles 19 pre-rendered `320x240` full-composite `.jpg` thumbnails under `assets/full-game/levels/perm_thumbnails/`.
+  - Enforces a 3-tier Gauntlet thumbnail lookup priority (`levels/perm_thumbnails/` -> `levels/zupather_thumbnails/` -> `levels/cached_thumbnails/`) via `hk_GetLevelThumbnail` in `zumareshandler.dll`, enhances `hk_cached_thumbnail_scale` with priority-aware `<Sprite>` / `<Cutout>` (`pri=0..9`) and rotated skull compositing, and bundles 20 pre-rendered `320x240` full-composite `.jpg` thumbnails under `assets/full-game/levels/perm_thumbnails/`.
 - **Developer Testing Kit (`zumatestingkit.dll` & `.ztk`)**:
   - Activated exclusively when `zumatest.log` exists in the game folder; completely inert during normal play.
   - Injects virtual user profile **`DevTester`**, unlocks all 12 Adventure stages, all Gauntlet maps at **Sun God** rank, Secret Temple 5 & Door 5 ("The Void"), Middle Mouse Button instant win cheat, and custom DevTester Guide.
 - **Standalone Interactive Developer Credits (`zumacplxcredit.dll` & `.zcc`)**:
-  - Extended developer credits roll (`46` entries total: `ZuCompleluxe Project`, `Developer` / `Rizky Bayuu "Lamp?x"`, `6 Extra Spheres Mod` / `Jacob "JCB Game Studios"`, `Art Designer` / `RizyDr "OrbSlingers"`) with an interactive `GitHub` button opening [ZuCompleluxe-lite](https://github.com/rizkybayuu/ZuCompleluxe-lite) via `ShellExecuteA` in Lite Edition.
+  - Extended developer credits roll (`69` total entries: `ZuCompleluxe Project`, `zumacompleluxelogo.png` banner, `Rizky Bayuu "Lamp?x"`, `RizyDr "OrbSlingers/MUZ"` / Mr Update Zuma for 2D Concept Art, UI Art, Music & Sound Design, `JCB Game Studios`, tutorial author `exavity` + interactive `Tutorial` button, Beta Testers, and Special Thanks) with side-by-side interactive **`GitHub`** & **`GitLab`** buttons opening [ZuCompleluxe-lite](https://github.com/rizkybayuu/ZuCompleluxe-lite) / GitLab via `ShellExecuteA` in Lite Edition.
 
 - **Priority `0..20` Layer, Earthquake Bake & 33 Affinity Blend Modes (`zumapriority.dll`, `zumablends.dll` & `.zprio`)**:
   - Split monolithic `zumapriolayer.dll` into two standalone hybrid DLLs using shared `src/zuma_hook_util.h`:
@@ -114,7 +129,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Dynamic aspect-ratio adaptation engine: all elements defined in canonical PopCap 640x480 space and mapped with sub-pixel precision across ANY aspect ratio (4:3, 3:2, 16:9, 16:10, 21:9).
   - Configurable UI modules include Adventure Map Temples (Temple 1..5, Middle), Doors (0..12 with separate `doorX/doorY` and `frogX/frogY`), navigation buttons, labels & stats, practice/survival carousel, score banner, lives banner, HUD menubar margins, dialogs, and DevHelpScreen.
   - Supports `visible="true|false"` per-element toggling across `40` layout elements (`12` MainMenu, `13` Adventure, `10` Gauntlet, `5` MoreGames), `<MainMenu space="1200x675">` canvas-space projection, `<CompositeButton>` + pixel trigger-mask hit testing (`MM_BUTTON` / `MM_BUTTON_TRIGGER` in `properties/resources_extra.xml`), and adaptive native-alpha legacy mask suppression (`zumareshandler.dll`).
-  - Automated self-generating template fallback via `ensure_layout_xml()` in `builder/patch_assets.py`.
+  - Automated self-generating `layout.xml` template fallback built into the native C99 asset patcher.
 - **Granular Extended Layout & Unmapped UI Engine (`docs/UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`, `docs/layout_specification.md`)**:
   - Full granular control over previously hardcoded UI elements: `<LivesPos>`, `<StageName>`, `<ScoreText>`, `<ProgressBar>`, `<MenuBtn>`, `<LevelBanner>`, `<WelcomeText>`, `<UserSwitchText>`, `<Hat>`, `<Sun>`, `<MMSun>`, `<EyeRay1>`, `<EyeRay2>`, `<DontShowCheckbox>`, `<DoneBtn>`, `<GauntletTitle>`, `<HighscoreRow>`, `<HighscoreTitle>`.
 
@@ -131,48 +146,22 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
 
 ```text
 ZuCompleluxe-lite/
-├── builder/                     # Byte-level PE patchers, code cave generators, and asset tools
-│   ├── __init__.py              # PEP 517 package marker for the builder toolkit
-│   ├── bootstrap.bat            # Multi-tier zero-dependency toolchain bootstrap engine
-│   ├── customres_sigs.json      # Dynamic AOB signature definitions for custom resolution
-│   ├── ensure_unpacked.py       # Ephemeral UPX decompression baseline tool
-│   ├── find_target_exe.py       # Adaptive Zuma Deluxe executable discovery
-│   ├── gen_color_tables_h.py    # Header generator from color_tables.json
-│   ├── bundle_levels.py         # Full-Game custom levels & thumbnails bundler
-│   ├── color_tables.json        # Exact RGB palette lookup tables
-│   ├── patch_anim_hook.py       # ImageLib .png -> .jpg -> .gif resolution order hook (.anim)
-│   ├── patch_assets.py          # Asset patcher (Temple 5 & Dev Help media, --lite mode)
-│   ├── patch_custommap.py       # Gauntlet Custom Map hooks (.zcm RX section)
-│   ├── patch_customres.py        # .zres RX section injection, .zdata ZTable setup & resolution AOB patching
-│   ├── patch_customres_assets.py # Bicubic-scaled high-res UI asset generator (imagescustomres/)
-│   ├── patch_imports.py         # Mandatory gatekeeper + dynamic loader (.zldr) with --lite support
-│   ├── patch_menubar.py         # Smart menubar synthesizer for arbitrary target widths
-│   ├── patch_priolayer.py       # High-priority sprite/cutout layer, earthquake bake & blend modes (.zprio RX section)
-│   ├── patch_testingkit.py      # Developer Testing Kit hooks (.ztk RX section)
-│   ├── patch_zccredit.py        # Developer Credits & GitHub button hooks (.zcc RX section)
-│   ├── pe_util.py               # Pure-Python PE parser and section manipulator
-│   ├── prepare_embed.py         # Isolated-mode .pth patcher for embedded Python
-│   ├── probe_compiler.py        # 32-bit compiler detector and runtime GUI dialog suppressor
-│   ├── requirements.txt         # Pinned Python package dependencies for automated bootstrap
-│   ├── select_folder.ps1        # Modern Windows Explorer IFileOpenDialog folder picker
-│   ├── select_folder.py         # Tkinter folder picker fallback
-│   ├── site_resolver.py         # Dynamic AOB & Capstone structural site resolver
-│   ├── toolchain_util.py        # Universal toolchain manager & DLL compile helper
-│   ├── update_level_resources.py # Wrapper invoking zc_fullgame_gen for adaptive resource regeneration
-│   ├── verify_pe.py             # Automated PE security, section, and export audit (--lite)
+├── builder/                     # Pure-C asset/sidecar build helpers (zero libwebp / zero Python)
 │   ├── zc_fullgame_gen.c        # Adaptive pure-C assets/full-game/ scanner & Lite WebP->PNG converter
 │   └── zc_zdll_pack.c           # Deflate .zdll sidecar bundler & PE timestamp/checksum stamper
 ├── assets/
 │   ├── patch-only/              # Engine & UI assets used by Patch-Only and as base layer
-│   │   ├── images/              # Colorblind symbol alpha sprite sheets (_baSymbol.jpg 384x32 & _baDotSymbol.jpg 180x15)
-│   │   ├── media/               # Menubar tile assets, outscreen.jpg, and Secret Temple 5 / DevTester media
+│   │   ├── images/              # Handcrafted spheres, colorblind sheets (_baSymbol.jpg / _baDotSymbol.jpg), menubar tiles, outscreen.jpg & Temple 5 / DevTester media
 │   │   └── properties/          # User-editable UI layout configuration
 │   │       └── layout.xml       # Universal XML layout specification for all aspect ratios
 │   └── full-game/               # Adaptive Turnkey Full-Game content (auto-scanned by domain)
 │       ├── imagescustomres/     # loadingscreen.png, mmscreen.png (PNG fallbacks), mmbutton.png, mmbutton_trigger.jpg, mmmoregamesbutton.png, mmquitbutton.png, loaderbar.jpg, _loaderbar.jpg
-│       ├── levels/              # 18 reconstructed levels + tzompantli + dummy, 19 perm_thumbnails & levels.xml
+│       ├── levels/              # 19 reconstructed levels (incl. serpents) + tzompantli + dummy, 20 perm_thumbnails & levels.xml
 │       └── properties/          # Full-Game layout.xml overrides (visible="false" for 2D elements & <CompositeButton>)
-├── docs/                        # Reverse engineering audits, memory maps, and struct notes
+├── docs/                        # Reverse engineering audits, memory maps, signing & porting specs
+│   ├── ANDROID_COMPAT_BLUEPRINT_AND_HANDOFF.md # Android native runtime blueprint & Multi-ABI roadmap
+│   ├── LINUX_COMPAT_BLUEPRINT_AND_HANDOFF.md   # Linux x86_64 AppImage GUI, CLI, Runner & Auto-Root blueprint
+│   ├── SIGNING_AND_TRUST.md     # GitLab CI code signing, OS trust & binary verification guide
 │   ├── achievement_system_roadmap.md # Achievement, reward & story integration roadmap (zumaachievement.dll)
 │   ├── blend_modes_specification.md # Complete mathematical & technical specification for 33 Affinity blend modes
 │   ├── cached_thumbnail_and_skull_rotation.md
@@ -197,16 +186,20 @@ ZuCompleluxe-lite/
 ├── cmake/                       # CMake module helpers
 │   └── sources.cmake            # Explicit C99 source and header manifest
 ├── res/                         # Lite icon, manifest, embedded fonts & zucompleluxe_lite.rc
-├── src/                         # C source files for the 11 Lite sidecar DLLs & standalone GUI app
+├── src/                         # C source files for the 14 active Lite sidecar DLLs & standalone GUI app
 │   ├── app/                     # Standalone C99 Win32 / Clay UI patcher frontend sources
-│   ├── zuma_conf_path.h         # Shared protected-folder zucomplexconf.inf resolver (%LOCALAPPDATA% fallback)
+│   ├── zuma_conf_path.h         # Shared protected-folder zucomplexconf.ini resolver (%LOCALAPPDATA% / POSIX fallback)
 │   ├── zuma_hook_util.h         # Shared AOB scanner, on-disk baseline fallback & trampoline utilities
+│   ├── zuma_portable_reg.h      # Early ADVAPI32 Registry IAT hook persisting PopCap keys in zucomplexconf.ini
 │   ├── zuma_rotator.h           # CPUID-dispatched SSE2 + fixed-point 2x2 bilinear rotated+scaled blitter
 │   ├── zumadllchecker.dll.c     # Mandatory pre-launch gatekeeper, PE metadata reader & dependency UI
-│   ├── zumaextraoption.c / .h / .def # Adaptive 3-D Visual Acceleration, OptionsDialog extension, locked checkboxes & INF sync
+│   ├── zumaerrorreport.c / .h / .def # Cross-platform Hybrid Clay Crash & Error Reporter + crash.txt writer
+│   ├── zumaextracolor.dll.c     # 12-ball color progression & PopCap resource tree walker
+│   ├── zumaextrapath.dll.c      # Dynamic curve 4..10, 10-hole HoleMgr & skull priority
+│   ├── zumaextraoption.c / .h / .def # Adaptive 3-D Visual Acceleration, OptionsDialog extension, locked checkboxes & INI sync
 │   ├── zumacolorblind.c / .h / .def  # Un-thickened alpha + pure-black outline + color-matched glow/shadow symbol engine
 │   ├── zumapriority.c / .h / .def # Unified Priority 0..20 layer, curve/ball/sparkle pools & Earthquake Bake
-│   ├── zumablends.c / .h / .def # Standalone 33 Affinity blend modes engine (D3D7 GPU + SSE2 SIMD)
+│   ├── zumablends.c / .h / .def # Standalone 33 Affinity blend modes engine (D3D7 GPU + SSE2 SIMD + global alpha)
 │   ├── zrh_layout.c / .h        # XML layout parser and coordinate mapping subsystem for zumareshandler
 │   ├── zumacplxcredit.dll.c     # Standalone Developer Credits, zumacompleluxelogo.png banner & Tutorial/GitHub buttons
 │   ├── zumacustommap.dll.c      # Gauntlet Custom Map discovery, carousel & progression
@@ -215,10 +208,10 @@ ZuCompleluxe-lite/
 │   ├── zumareshandler.dll.c     # Resolution & viewport handler, screen repositioning, asset redirection
 │   ├── zumapathattr.dll.c / .def # Curve Version 1 float32, ZPV1 trailer, portal teleport & clump-aware rolling driver
 │   └── outscreen_data.h         # Embedded 160x160 brick texture for pillarbox/letterbox fill
+├── compat/                      # Cross-platform native compatibility core (AOT ELF64 runtime, Linux AppImage & Android APK)
 ├── build_app_lite.bat           # Standalone Native GUI App Builder (ZuCompleluxe-lite.exe)
-├── build_lite.bat               # [DEPRECATED] Legacy CLI/Batch Patcher & Builder (Lite Edition)
-├── CMakeLists.txt               # CMake >= 3.20 build configuration (standalone app & Lite sidecar DLLs)
-├── pyproject.toml               # PEP 621 / setuptools Python packaging & dependency manifest
+├── CMakeLists.txt               # CMake >= 3.20 build configuration (standalone app & 14 Lite sidecar DLLs)
+├── SECURITY.md                  # Code signing policy, clean-room provenance & security disclosure
 ├── .gitattributes               # Line ending normalizations (*.bat eol=crlf)
 ├── .gitignore                   # Git exclusion rules
 ├── LICENSE.md                   # Legal notices, GPLv3 license & interop exception
@@ -231,97 +224,92 @@ ZuCompleluxe-lite/
 ## Build & Installation Instructions
 
 ### Prerequisites
-1. **Windows OS**: Windows 7, 8, 10, or 11 (32-bit or 64-bit).
-2. **Authentic Zuma Deluxe Game**: A working installation of *Zuma Deluxe* v1.0.0.1 (GameHouse, PopCap retail, Steam, or compatible regional build).
-3. **Zero Manual Toolchain Setup**:
-   - The patcher runs out-of-the-box with zero prior development setup.
-   - If Python or a C compiler is not installed on your system, the automated bootstrap engine (`builder/bootstrap.bat`) transparently provisions portable embedded Python 3.11.9 and a 32-bit Zig cross-compiler (`ziglang cc -target x86-windows-gnu`) with SHA-256 integrity verification inside `.build\tools\`.
+1. **Supported Operating Systems**:
+   - **Windows**: **Windows XP SP3+** (Windows XP SP3 and newer, `32-bit x86` or `64-bit x64` via WoW64).
+   - **Linux**: Modern `x86_64` distributions (`.AppImage` / `.tar.gz`, SDL2 + OpenGL ES 2.0 / GL 2.1).
+   - **Android**: **Android 8.0+** (Oreo and newer, `API 26+`, `arm64-v8a` + `x86_64`).
+2. **Authentic *Zuma Deluxe* Game**: A legally owned working installation of *Zuma Deluxe* v1.0.0.1 (GameHouse, PopCap retail, Steam, RealArcade, or UPX-packed retail build).
+3. **Zero Runtime Toolchain Setup**:
+   - Standalone `ZuCompleluxe-lite.exe`, `ZuCompleluxe-lite.AppImage`, and `ZuCompleluxe-lite.apk` run out-of-the-box with zero Python, Wine, Box64, or compiler setup.
 
 ---
 
-### Step-by-Step Installation Guide (Quick Start)
+### Windows Installation & Patching (`Windows XP SP3+`)
 
-> [!IMPORTANT]
-> **Do NOT extract the patcher files directly into your Zuma Deluxe folder!**  
-> Extract the downloaded release archive (`ZuCompleluxe-lite-v0.7.4-windows.zip`) into its own separate folder (e.g. `Downloads\ZuCompleluxe-lite\` or `Desktop\ZuCompleluxe-lite\`). The patcher will safely inject the necessary modules, assets, and code caves into your target game directory.
+> [!TIP]
+> **Separate Folder or Directly Inside Your *Zuma Deluxe* Folder — Both Work!**  
+> You can extract `ZuCompleluxe-lite-v0.8-windows.zip` into its own separate folder (e.g. `Downloads\ZuCompleluxe-lite\`) **or directly into your *Zuma Deluxe* folder** alongside `Zuma.exe`. Placing `ZuCompleluxe-lite.exe` inside the game folder is completely safe and lets the patcher auto-detect and pre-select that folder immediately on startup!
 
-#### Step 1: Close the Game
-Ensure *Zuma Deluxe* (`Zuma.exe`) is completely closed and not running in the background.
-
-#### Step 2: Run the Patcher
-Navigate to your extracted patcher folder and launch:
-- **`ZuCompleluxe-lite.exe`** for the **Lite Edition** standalone native GUI/CLI patcher (or build from source via `build_app_lite.bat`).
-
-> [!WARNING]
-> **Deprecation Notice (`build_lite.bat`):**  
-> The legacy Python/batch patcher script **`build_lite.bat`** is now **Deprecated** and will likely be **removed in the next release**. Please use **`ZuCompleluxe-lite.exe`** instead.
-
-*(Tip: `ZuCompleluxe-lite.exe` starts without forcing UAC at startup (`asInvoker`). If your Zuma Deluxe is installed under protected system paths like `C:\Program Files (x86)\...`, you can either right-click and choose **"Run as administrator"** from the start, or run normally and click **Patch** / **Restore** / **Launch Game** — the Diagnostic Console will automatically prompt Windows UAC elevation on demand.)*
-
-#### Step 3: Select Your Zuma Deluxe Folder
-1. A Windows Explorer folder selection window will appear automatically.
-2. Browse to and select your *Zuma Deluxe* installation directory (the folder containing `Zuma.exe`).
-3. Click the **"Patch Folder"** (or **"Select Folder"**) button.
-
-*(Note: If the graphical folder picker is closed or unavailable, the console will safely prompt you to paste your game path manually).*
-
-#### Step 4: Choose Display Resolution
-The console will ask you to select your preferred display resolution:
-- **Option 1 (Default):** `640x480` — Authentic vanilla 4:3 resolution.
-- **Option 2:** `800x600` — High-definition SVGA 4:3 with automatically synthesized high-res UI textures (`imagescustomres/`).
-- **Option 3:** `Custom Resolution` — Enter any custom width and height $\ge 480 \times 320$ (e.g., `1280x720`, `1920x1080` FHD, `2560x1440` QHD, `3840x2160` 4K, or 21:9 Ultrawide).
-
-#### Step 5: Automated Build & PE Injection
-The builder pipeline automatically handles the entire installation process:
-1. **Safety Backup**: Creates an untouched, byte-exact backup of your original executable at `<ZumaDir>\modules\bak\Zuma.exe` and archives vanilla manifests (`resources.xml`, `levels.xml`, `baDotz.gif`).
-2. **Decompression**: Transparently decompresses UPX-packed executables to a clean baseline PE.
-3. **Module Compilation**: Compiles the 11 Lite sidecar DLLs into `<ZumaDir>\modules\`:
+1. **Close the Game**: Ensure *Zuma Deluxe* (`Zuma.exe`) is completely closed (or use the built-in **`Quit Game`** button inside ZuCompleluxe Lite).
+2. **Run `ZuCompleluxe-lite.exe`**:
+   - Starts as standard user (`asInvoker`). If your game resides in a protected folder such as `C:\Program Files (x86)\...`, Windows UAC is prompted automatically on demand when clicking **Patch**, **Restore**, **Quit Game**, or **Launch Game**.
+3. **Select Your Zuma Deluxe Folder**: Click **Browse...** (defaulting to the current directory or auto-detected folder) and choose the directory containing `Zuma.exe`.
+4. **Choose Mode, Resolution & Spheres**:
+   - **Full-Game**: Turnkey `1200x675` HD (16:9) deployment with 19 reconstructed levels and static PNG overrides (zero `libwebp`).
+   - **Patch-Only**: Custom resolution (`640x480` vanilla, `1200x675`, or any custom `W x H >= 480x320`), **Official** vs **Legacy** 6 extra spheres, and granular Lite component toggles.
+5. **Automated Pure-C PE Injection**: Click **Patch Zuma Deluxe**. The patcher backs up your vanilla `Zuma.exe` + manifests (`resources.xml`, `levels.xml`, `baDotz.gif`) into `<ZumaDir>\bak\`, unpacks UPX in-RAM if packed, deploys all **14 active Lite sidecar DLLs** into `<ZumaDir>\modules\`:
    - `modules\zumadllchecker.dll` *(Mandatory Gatekeeper)*
+   - `modules\zumaextracolor.dll` *(Optional — 12-Ball Color Pipeline)*
+   - `modules\zumaextrapath.dll` *(Optional — Multi-Path Curve Engine `4..10`)*
    - `modules\zumacustommap.dll` *(Optional — Gauntlet Custom Maps)*
    - `modules\zumacplxcredit.dll` *(Optional — Developer Credits)*
    - `modules\zumatestingkit.dll` *(Optional — DevTester & Temple 5)*
-   - `modules\zumadisplay.dll` *(Optional — Display Driver, F11 Fullscreen, Hardware Cursors)*
+   - `modules\zumadisplay.dll` *(Optional — Display Driver, F11/Options Fullscreen, Hardware Cursors)*
    - `modules\zumareshandler.dll` *(Optional — Resolution Engine & Asset Router)*
    - `modules\zumapriority.dll` *(Optional — Priority 0..20 Layer, Curve Pools & Earthquake Bake)*
    - `modules\zumablends.dll` *(Optional — Standalone 33 Affinity Blend Modes Engine)*
    - `modules\zumapathattr.dll` *(Optional — Curve Engine & Portal Teleportation Driver)*
    - `modules\zumaextraoption.dll` *(Optional — Extended In-Game Options Dialog & Locked Checkbox Renderer)*
    - `modules\zumacolorblind.dll` *(Optional — High-Contrast Glowing Colorblind Symbol Overlay Sidecar)*
-4. **PE Injection**: Injects native code cave sections (`.zdata`, `.zldr`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`, plus `.png -> .jpg -> .gif` ImageLib swap) directly into `Zuma.exe`.
-5. **Asset Synthesis**: Generates locked button sprites, Secret Temple 5 media, DevTester HelpScreen assets, colorblind `_baSymbol.jpg` / `_baDotSymbol.jpg` alpha sheets, and high-res UI graphics (`imagescustomres/`).
-6. **Integrity Audit**: Runs `verify_pe.py --lite` to ensure 100% clean PE header compliance and export validity.
-
-#### Step 6: Launch & Play!
-1. Open your *Zuma Deluxe* game folder.
-2. Launch **`Zuma.exe`**.
-3. The **ZuCompleluxe Pre-Launch Gatekeeper** (`zumadllchecker.dll`) dialog will appear:
-   - It displays detected game metadata, patch version (`ZuCompleluxe v0.7.4 Lite`), and the real-time presence of all 11 active modules (`[OMITTED]` for the 6 Full-only modules) in `modules\`.
-   - Click **Run** to start the game!
+   - `modules\zumaerrorreport.dll` *(Optional — Cross-Platform Hybrid Clay Crash & Error Reporter + `crash.txt`)*
+   It then syncs `properties\zucomplexconf.ini` (zero Windows Registry writes), injects RX PE code caves (`.zdata`, `.zldr`, `.zcol`, `.zep`, `.zep2`, `.zcm`, `.zcc`, `.ztk`, `.zprio`, `.zres`, plus `.png -> .jpg -> .gif` ImageLib swap), and synthesizes Lite graphics (`imagescustomres/`, spheres, powerups, colorblind sheets, Temple 5 / DevTester media).
+6. **Launch & Play**: Click **Launch Game** (or run `Zuma.exe`). In the **ZuCompleluxe Pre-Launch Gatekeeper** (`zumadllchecker.dll`), verify all 14 active modules show `[OK]` (and the 4 Full-only WebP/transition modules show `[OMITTED]`), then click **Run**. Press **`F11`** or **`Alt+Enter`** at any time for borderless fullscreen.
+7. **Restore Vanilla**: Click **Restore Original** inside `ZuCompleluxe-lite.exe` (or copy `<ZumaDir>\bak\Zuma.exe` back to root and remove `modules\` / `imagescustomres\`).
 
 ---
 
-### Restoring Vanilla Game (Unpatching)
+### Linux Installation & Patching (`Linux x86_64`)
 
-ZuCompleluxe Lite uses a strictly non-destructive **Single-Backup Architecture**. If you ever wish to revert your game to 100% vanilla:
-1. Navigate to your Zuma Deluxe folder: `<ZumaDir>\modules\bak\`.
-2. Copy `Zuma.exe` from `modules\bak\` back into your root Zuma Deluxe folder, replacing the patched `Zuma.exe`.
-3. *(Optional)* Delete the `modules\` and `imagescustomres\` folders.
-4. Your game is now restored to its authentic vanilla state.
-
-*(Inside `ZuCompleluxe-lite.exe`, clicking **Restore Original** performs this safely—dimming to 50% opacity and prompting **`Active Game Process`** with **`Restore Anyway`** / **`Go Back`** if `Zuma.exe` is still running.)*
+1. **Extract & Make Executable**:
+   ```bash
+   tar -xzf ZuCompleluxe-lite-v0.8-linux-x86_64.tar.gz
+   chmod +x ZuCompleluxe-lite.AppImage
+   ./ZuCompleluxe-lite.AppImage
+   ```
+2. **Patch Your Retail *Zuma Deluxe* Folder**:
+   - Select your retail *Zuma Deluxe* v1.0.0.1 Windows folder inside `ZuCompleluxe-lite.AppImage` (or place `ZuCompleluxe-lite.AppImage` directly inside that folder alongside `Zuma.exe`).
+   - Choose **Full-Game** (`1200x675` PNG fallbacks) or **Patch-Only** (`>= 480x320`, Official/Legacy spheres, Lite module toggles). *(Note: headless Linux CLI `./ZuCompleluxe-lite.AppImage patch ...` runs in `--patch-only` mode on Lite.)*
+   - Click **Patch**. On root-owned paths, accept the on-demand **Auto-Root (`pkexec` / `kdesu`)** prompt. The patcher backs up to `bak/`, deploys the 14 Lite DLLs, and builds the native **Patch-Time AOT ELF64** binary (`libzuma_aot.so`, `0` Wine / `0` Box64 / `0 libwebp`).
+   - *(Optional)* Export a standalone **`<App Name>.AppImage`** and desktop launcher (`.desktop`) directly from the GUI.
+3. **Launch & Gameplay**:
+   - Click **Launch Game** (or run your exported `<App Name>.AppImage`) -> verify the Linux **Pre-Launch Checker** -> click **Run**.
+   - Toggle fullscreen via **Options -> Fullscreen** or **`F11`** / **`Alt+Enter`**. On narrow windows, submenus (`View -> Theme`, `Help -> Auto-Update`) expand inline below; `DIAGNOSTIC CONSOLE` and the native Error Reporter support 2D vertical + horizontal scroll/drag panning and write `<game_dir>/crash.txt` on fatal errors.
+4. **Restore Vanilla**: Click **Restore Original** in the GUI or run `./ZuCompleluxe-lite.AppImage restore "/path/to/Zuma Deluxe"`.
 
 ---
 
-### Building from Source (CMake & Python Packaging)
+### Android Installation & Patching (`Android 8.0+ / API 26+`, Unified Single-APK)
 
-#### 1. Native MinGW Batch Build (Recommended Quick Build)
+1. **Copy Retail Game Files**: Copy your legally owned *Zuma Deluxe* v1.0.0.1 folder (containing `Zuma.exe` and retail assets) onto Android storage (e.g. `/sdcard/Games/Zuma Deluxe`).
+2. **Install the Single APK**: Extract `ZuCompleluxe-lite-v0.8-android.zip` and install **`ZuCompleluxe-lite.apk`** (one unified Multi-ABI APK supporting `arm64-v8a` + `x86_64` with `16 KB` page alignment and zero `libwebp` — **no separate Runner APK install required**).
+3. **Grant Storage Permission & Select Folder**: Open **ZuCompleluxe Lite**, grant All Files Access (`MANAGE_EXTERNAL_STORAGE`) when prompted so the patcher can manage backups and modules in your external game folder, and pick your *Zuma Deluxe* directory.
+4. **Configure & Patch**: Choose **Patch-Only** or **Full-Game**, configure resolution/spheres/toggles, and tap **Patch**. On-device C99 patching backs up vanilla files (`bak/`), unpacks UPX, injects PE caves, prepares native Patch-Time AOT ELF64 (`0` runtime JIT / `0` RWX), scales textures, and deploys all 14 Lite DLLs into `modules/`.
+   - *(UI Tip: In portrait mode, submenus such as `View -> Theme` and `Help -> Auto-Update` automatically expand inline below; `DIAGNOSTIC CONSOLE` and Error Reporter support 2D vertical + horizontal touch-drag scrolling.)*
+5. **Launch Directly Inside Unified Runner**: Tap **Launch Game** directly inside the app — the integrated native Runner opens the Android **Pre-Launch Dependency Checker** (8-field `Game & Patch Information`, clickable GitHub/GitLab icons, `zucomplexconf.ini` sync), then tap **Run** to play with simultaneous **touchscreen** (aim-on-press/shoot-on-release + 3-button pause on Back/Home/Recents) and **hardware OTG mouse** (32-bit ARGB cursors) support.
+6. **Restore Vanilla**: Tap **Restore Original** inside **ZuCompleluxe Lite** at any time to restore untouched vanilla files from `bak/`.
+
+---
+
+### Building from Source (Windows, Linux & Android)
+
+#### 1. Native MinGW Batch Build (Windows)
 Ensure a 32-bit MinGW toolchain is available in `tools\w64devkit\bin\` (or `PATH`), then run:
 ```bat
 build_app_lite.bat
 ```
 
-#### 2. Standard CMake Build (C99 + Win32 Resources)
-Uses [CMakeLists.txt](CMakeLists.txt) and [cmake/sources.cmake](cmake/sources.cmake) to run `zc_fullgame_gen lite` (generating `.build/fullgame_lite.rc` & `.build/zc_fullgame_lite.inc`), pack zlib-compressed `.zdll` sidecar bundles, build the 11 32-bit x86 Lite sidecar DLLs and the standalone `ZuCompleluxe-lite.exe`, and stamp valid PE timestamps/checksums:
+#### 2. Standard CMake Build (Windows C99 + Win32 Resources)
+Uses [CMakeLists.txt](CMakeLists.txt) and [cmake/sources.cmake](cmake/sources.cmake) to run `zc_fullgame_gen lite` (generating `.build/fullgame_lite.rc` & `.build/zc_fullgame_lite.inc`), pack zlib-compressed `.zdll` sidecar bundles, build the 14 32-bit x86 Lite sidecar DLLs (`-march=i686 -mno-sse -mno-sse2 -mstackrealign`, PE Subsystem `5.1`) and standalone `ZuCompleluxe-lite.exe`, and stamp valid PE timestamps/checksums:
 ```bat
 :: Configure with 32-bit MinGW Makefiles and build
 cmake -S . -B build -G "MinGW Makefiles"
@@ -329,72 +317,83 @@ cmake --build build --parallel
 ```
 *(Pass `-DZUCOMPLELUXE_BUILD_SIDECARS=OFF` if you only want to recompile `ZuCompleluxe-lite.exe` against existing sidecar DLLs.)*
 
-#### 3. Python Builder Package (`pyproject.toml`)
-The `builder/` PE-patching and asset toolkit includes PEP 621 / PEP 517 metadata ([pyproject.toml](pyproject.toml)) aligned with [builder/requirements.txt](builder/requirements.txt) (Python `>= 3.11`):
-```bat
-pip install -e .
+#### 3. Linux `.AppImage` & Android Multi-ABI Unified Single-APK Builds
+```bash
+# Linux x86_64 AppImage & tarball (14 active Lite DLLs, zero libwebp)
+bash compat/linux/build_linux.sh --lite --appimage --tarball
+
+# Android Multi-ABI Unified Single-APK (arm64-v8a + x86_64, 16 KB aligned) via NDK r27c + SDK 35 on Linux/WSL
+bash compat/android/build_android_pc.sh --lite
+
+# Or on-device Android Termux build
+bash compat/android/build_android.sh --lite
 ```
-Direct script execution (`python builder/verify_pe.py --lite ...`, etc.) remains fully supported.
+
+### Code Signing, Digital Signatures & Binary Verification
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Full policy and trust portal submission steps are documented in [SECURITY.md](SECURITY.md) and [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md).
+
+| Platform | Artifact / Package ID | Signature Authority & Scheme | Fingerprint / Verification Command |
+| :--- | :--- | :--- | :--- |
+| **Windows** (`x86`/`x64`) | `ZuCompleluxe-lite.exe` (14 embedded clean-room DLLs, zero WebP) | **SignPath Foundation** HSM Authenticode (GitLab CI) | `Get-AuthenticodeSignature .\ZuCompleluxe-lite.exe` |
+| **Linux** (`x86_64`) | `ZuCompleluxe-lite.AppImage`, `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`), keyless **Sigstore `cosign`** (`.sigstore.json`) | `sha256sum -c SHA256SUMS.txt`<br>`gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuCompleluxe-lite.AppImage.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuCompleluxe-lite//" ZuCompleluxe-lite.AppImage` |
+| **Android** (`arm64-v8a` + `x86_64`) | `ZuCompleluxe-lite.apk` (`com.rizkybayuu.zucompleluxe.lite`) | **APK Signature Scheme v2 + v3** (`v1` JAR disabled) | **Signer DN:** `CN=Rizky Bayuu, OU=ZuCompleluxe, O=ZuCompleluxe, C=ID`<br>**SHA-256:** `2B:00:87:AF:6A:84:59:F2:CE:94:DB:34:8B:87:3E:05:BA:10:B5:E6:AE:AD:B2:CB:5F:A9:57:D3:61:85:41:73`<br>`apksigner verify --print-certs ZuCompleluxe-lite.apk` |
+
+**Security & Anti-Dropper Properties:**
+- **Unified Single-APK (`0` Nested APKs):** Bundles all Patcher and Runner ABIs directly inside `lib/<abi>/` with **zero embedded `.apk` files** and **zero `REQUEST_INSTALL_PACKAGES` permission**.
+- **Strict W^X AOT Execution (`0` RWX):** Linux and Android native execution uses Patch-Time AOT ELF64 translation (`libzuma_aot.so`) with zero runtime JIT RWX pages.
+- **Hardened Mobile Manifest & Zero Telemetry:** `usesCleartextTraffic="false"`, `allowBackup="false"`, `ZumaRunnerActivity exported="false"`, zero analytics/ad SDKs, and zero external Windows Credential Manager reads.
 
 ---
 
 ### Command-Line & Automation Interface (CLI)
 
-#### Official Project Build Command (1200x675 Widescreen Standard)
-
-> [!IMPORTANT]
-> The canonical resolution standard for ZuCompleluxe widescreen UI layout is **1200x675** (16:9).
-> In non-interactive mode (`--non-interactive` / `/yes` / `-y`), resolution flags (`-w 1200 -h 675` or `--res 1200x675`) are **strictly enforced** by the builder script to prevent silent regressions to vanilla 640x480.
-
 ```cmd
-:: Official Lite Edition Build Command
-build_lite.bat --dir "<ZumaDir>" --non-interactive -w 1200 -h 675
+:: Windows: Patch Full-Game (1200x675) non-interactively
+ZuCompleluxe-lite.exe --cli --dir "C:\Games\Zuma Deluxe" --full-game --width 1200 --height 675
+
+:: Windows: Patch Patch-Only Custom Resolution (1080p)
+ZuCompleluxe-lite.exe --cli --dir "C:\Games\Zuma Deluxe" --patch-only --res 1920x1080
 ```
 
-For custom resolutions, headless deployments, batch modding, or automated testing, you can pass parameters directly:
-
-```cmd
-:: Patch Lite Edition with 1080p resolution in non-interactive mode
-build_lite.bat -d "C:\Games\Zuma Deluxe" -w 1920 -h 1080 /yes
-
-:: Patch Lite Edition at 800x600 SVGA
-build_lite.bat -d "C:\Games\Zuma Deluxe" --res 800x600 -y
+```bash
+# Linux AppImage: Headless CLI patch / restore
+./ZuCompleluxe-lite.AppImage patch "/path/to/Zuma Deluxe" --patch-only --res 1200x675
+./ZuCompleluxe-lite.AppImage restore "/path/to/Zuma Deluxe"
 ```
 
-#### Supported CLI Options:
+#### Supported Windows CLI Options (`ZuCompleluxe-lite.exe --cli`):
 
 | Option | Shorthand | Description | Default |
 | :--- | :--- | :--- | :--- |
 | `--dir <path>` | `-d <path>` | Path to the target Zuma Deluxe installation folder | Interactive Picker |
-| `--width <w>` | `-w <w>` | Target game width in pixels (minimum: `480`) | Required in non-interactive mode |
-| `--height <h>`| `-h <h>` | Target game height in pixels (minimum: `320`) | Required in non-interactive mode |
-| `--res <WxH>`  | | Combined resolution shortcut (e.g. `--res 1200x675`) | Required in non-interactive mode |
-| `--non-interactive` | `/yes`, `-y` | Run silently without any interactive prompts | Disabled |
-| `--cli` | `-c` | Enable headless CLI mode in standalone `ZuCompleluxe-lite.exe` | GUI Mode |
+| `--width <w>` | `-w <w>` | Target game width in pixels (minimum: `480`) | Configured default |
+| `--height <h>`| `-h <h>` | Target game height in pixels (minimum: `320`) | Configured default |
+| `--res <WxH>`  | | Combined resolution shortcut (e.g. `--res 1200x675`) | Configured default |
+| `--cli` | `-c` | Enable headless CLI mode in standalone `ZuCompleluxe-lite.exe` (`-y` / `--non-interactive` also accepted) | GUI Mode |
 | `--restore` | | Restore original vanilla game executable and files (supports custom exe names) | Disabled |
 | `--full-game` | | Select Full-Game deployment mode (`ZuCompleluxe-lite.exe`) | Configured default |
 | `--patch-only` | | Select Patch-Only deployment mode (`ZuCompleluxe-lite.exe`) | Configured default |
+| `--spheres=<mode>` | | Choose 6 extra ball spheres pipeline (`--spheres=official` or `--spheres=legacy`) | Configured default |
 | `--exe <name>` | | Explicit target executable filename inside `--dir` | Auto-detected |
-| `--comp-mask <hex>` | | Hexadecimal 140-bit component toggle bitmask for Patch-Only automation | Lite defaults |
+| `--comp-mask <hex>` | | Hexadecimal 141-bit component toggle bitmask for Patch-Only automation | Lite defaults |
 | `--log-file <path>` | | Append clean diagnostic log output to a file (also used for live UAC streaming) | Console only |
 
 ---
 
 ### Troubleshooting & FAQ
 
-- **Error: "Target executable is already patched with ZuCompleluxe sections"**:
-  - The patcher prevents double-patching an already-modified executable to protect binary integrity.
-  - *Solution:* If you want to change resolutions or re-patch, copy the clean backup from `modules\bak\Zuma.exe` back to the root folder first, or delete the patched `Zuma.exe` and restore it from `modules\bak\`.
-- **Antivirus warning on `upx.exe`**:
-  - `builder/.tools/upx.exe` is fetched directly from the official UPX GitHub repository with SHA-256 verification solely to decompress retail Zuma executables. Some antivirus software flags UPX with heuristic false positives. It is completely safe.
+- **Error: "Target executable is already patched with ZuCompleluxe sections, and no backup was found in bak\Zuma.exe!"**:
+  - Re-patching an already-patched folder works automatically whenever `bak\Zuma.exe` is present. This error only appears if `bak\Zuma.exe` was manually deleted, preventing safe baseline recovery.
+  - *Solution:* Copy back your original vanilla `Zuma.exe` (or run **Restore Original** if another backup copy exists) before re-patching.
 - **Permission Denied / Access Denied when patching, restoring, or launching**:
-  - If your game is in `C:\Program Files`, `C:\Program Files (x86)`, or another NTFS-protected directory, Windows restricts write access for standard users.
+  - If your game is in `C:\Program Files`, `C:\Program Files (x86)`, or a root-owned Linux directory, standard users lack write access.
   - *Solutions:*
-    1. When clicking **Patch**, **Restore**, or **Launch Game** in `ZuCompleluxe-lite.exe`, accept the on-demand Windows Administrator (UAC) prompt triggered by the Diagnostic Console (cancelling UAC aborts safely with an error).
-    2. Right-click `ZuCompleluxe-lite.exe` (or legacy `build_lite.bat`) and choose **"Run as administrator"** from the start.
-    3. Move your Zuma Deluxe folder outside `Program Files` to a user-writable folder (e.g., `D:\Games\Zuma Deluxe`).
-- **Can I run `build_lite.bat` multiple times?**
-  - Yes! Because the original vanilla executable is safely archived in `modules\bak\Zuma.exe`, the patcher always uses the clean backup as its source baseline whenever re-patching.
+    1. When clicking **Patch**, **Restore**, **Quit Game**, or **Launch Game** in `ZuCompleluxe Lite`, accept the on-demand Windows Administrator (UAC) or Linux `pkexec`/`kdesu` authentication prompt triggered automatically.
+    2. Start `ZuCompleluxe-lite.exe` as Administrator (or run via `sudo` on Linux) manually.
+    3. Move your Zuma Deluxe folder to a user-writable directory.
+- **Can I re-patch a folder multiple times?**
+  - Yes! Because the original vanilla executable is safely archived in `bak\`, the patcher always uses the clean backup as its source baseline whenever re-patching.
 
 ---
 
@@ -406,14 +405,25 @@ To enable the built-in **`DevTester`** profile (unlocking all 12 Adventure stage
 
 ---
 
+## Credits & Acknowledgments
+
+All contributors credited inside **ZuCompleluxe** (`zumacplxcredit.dll`):
+
+- **Project Lead, Software Developer, Reverse Engineer, Concept Designer, Level Designer & 3D Artist**: **Rizky Bayuu (`Lamp?x`)** — [GitHub](https://github.com/rizkybayuu) | [GitLab](https://gitlab.com/rizkybayuu)
+- **2D Concept Artist, UI Art Designer, Music Composer & Sound Designer**: **RizyDr (`OrbSlingers/MUZ` / Mr Update Zuma)** — [YouTube](https://www.youtube.com/channel/UCXkXqOU5R7Ft1_x9Vjd5X3A)
+- **Sphere Set Designer & Colorblind Symbol Designer**: **Jacob / JCB** — [JCB Game Studios (YouTube)](https://www.youtube.com/channel/UCBM_XH5JYb8zZi8RMLl6ysg)
+- **Sphere Set Tutorial Author**: **exavity** — [Sphere Set Tutorial](https://docs.google.com/document/d/1r_KdqZQQsUdAmtNl4gLhT8th3Cg8yfGYHp8cUhTfJVI/)
+- **Beta Testers**: Alex Zuma, JCB Game Studios, Scavanger `"Hostile"`, RizyDr `"OrbSlingers/MUZ"`, Baldi145, Aizad Md Saleh
+- **Special Thanks To**: Teal `"Blitz"`, IMCurseDC
+
+---
+
 ## License & Legal Disclaimer
 
 - **Trademarks & Copyrights**: *Zuma* and *Zuma Deluxe* are registered trademarks and copyrights of **PopCap Games, Inc.** (a subsidiary of **Electronic Arts Inc.**). The retail edition analyzed in this project originates from the **GameHouse, Inc.** distribution channel.
 - **Non-Commercial Research**: This repository is an independent reverse engineering and software preservation project conducted strictly for educational and interoperability purposes under statutory exemptions (e.g., 17 U.S.C. Section 1201(f)). It is not affiliated with or endorsed by PopCap Games, Electronic Arts, or GameHouse.
 - **No Assets Distributed**: This repository does not distribute any proprietary game assets (such as `.pak` archives, audio tracks, or retail executables). Users must legally own an authentic retail copy of *Zuma Deluxe* (v1.0.0.1) to apply the patches.
 - **Source License**: All original code, scripts in `builder/`, and sidecar libraries in this repository are authored by [Rizky Bayuu](https://github.com/rizkybayuu) and contributors and licensed under the **GNU General Public License Version 3 (GPLv3)** with an **Additional Permission under GPLv3 Section 7 for Non-Commercial Runtime Interoperability** (automatically revoked upon commercial or closed-source bundling); see [LICENSE.md](LICENSE.md) for full terms and third-party notices.
-- **Official Collaboration & Extra Spheres Credits**:
-  - **Collaborator**: Special thanks to **JCB** (also known as **Jacob** / [JCB Game Studios](https://www.youtube.com/channel/UCBM_XH5JYb8zZi8RMLl6ysg) on YouTube, [JCBGameStudios](https://github.com/JCBGameStudios) on GitHub) for collaborating with the project and creating the official handcrafted 5 extra sphere assets (Black, Cream, Cyan, Navy, Orange) specifically designed for *Zuma Compleluxe*.
-  - *Note on GitHub availability*: The developer's GitHub profile may return HTTP 404 for public visitors due to regional/sanctions restrictions affecting developers in the Russian Federation, but Jacob actively collaborates on project repositories and accepts private repository collaboration invitations.
-  - *Asset Licensing*: By mutual agreement between Jacob and Rizky Bayuu, the extra sphere assets remain contributor IP and follow the project's strict non-commercial community license and Third-Party IP Disclaimer in [LICENSE.md](LICENSE.md).
+- **Community Assets & Collaborator Licensing**:
+  - Handcrafted 6 extra sphere assets (Black, Cream, Cyan, Navy, Orange, Brown) and colorblind symbol designs by **Jacob / JCB** ([JCB Game Studios](https://www.youtube.com/channel/UCBM_XH5JYb8zZi8RMLl6ysg)), along with 2D Concept Art, UI Art, Music, and Sound Design by **RizyDr (`OrbSlingers/MUZ` / [Mr Update Zuma](https://www.youtube.com/channel/UCXkXqOU5R7Ft1_x9Vjd5X3A))**, remain contributor IP contributed strictly under mutual agreement for free, non-commercial community distribution (see [LICENSE.md](LICENSE.md)).
 

@@ -36,6 +36,7 @@ thumbs.af
 !.gitignore
 !.gitattributes
 !.github/
+!.gitlab-ci.yml
 
 # Per-subdirectory dot-prefixed local notes (Ghidra dumps, decompiled output, internal analysis)
 src/.*
@@ -73,6 +74,11 @@ err.txt
 # Build intermediate objects and debug symbols
 *.zip
 *.exe
+*.AppImage
+*.apk
+*.tar.gz
+*.keystore
+*.jks
 *.obj
 *.lib
 *.exp

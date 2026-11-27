@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "zuma_hook_util.h"
+#include "zuma_conf_path.h"
 
 #ifndef TARGET_W
 #define TARGET_W 800
@@ -1161,6 +1162,7 @@ static int InstallCodeCave5(void *site, void *cave, const char *name) {
     *(BYTE *)site = 0xE9;
     *(DWORD *)((char *)site + 1) = (DWORD)((char *)cave - ((char *)site + 5));
     VirtualProtect(site, 5, old_prot, &old_prot);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
     LogF("[ZRES] Hooked %s (5-byte) @ %p -> cave %p", name, site, cave);
     return 1;
 }
@@ -1173,6 +1175,7 @@ static int InstallCodeCave7(void *site, void *cave, const char *name) {
     *(BYTE *)((char *)site + 5) = 0x90;
     *(BYTE *)((char *)site + 6) = 0x90;
     VirtualProtect(site, 7, old_prot, &old_prot);
+    FlushInstructionCache(GetCurrentProcess(), site, 7);
     LogF("[ZRES] Hooked %s (7-byte) @ %p -> cave %p", name, site, cave);
     return 1;
 }
@@ -4694,13 +4697,100 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char*)pFloatingTextClamp + 32, 440, TARGET_H - 40, "FloatingTextClampMaxY_2");
     }
 
-    /* 9h. Floating Text Particle Movement Boundary Clamp */
-    void *pFloatingTextUpdate = FindPattern("81 F9 76 02 00 00 7C 10 8B 56 0C");
-    if (pFloatingTextUpdate) {
-        VerifyAndPatchDword((char*)pFloatingTextUpdate + 2,  630, TARGET_W - 10, "FloatingTextBoundX_1");
-        VerifyAndPatchDword((char*)pFloatingTextUpdate + 15, 640, TARGET_W,      "FloatingTextBoundX_2");
-        VerifyAndPatchDword((char*)pFloatingTextUpdate + 46, 470, TARGET_H - 10, "FloatingTextBoundY_1");
-        VerifyAndPatchDword((char*)pFloatingTextUpdate + 59, 480, TARGET_H,      "FloatingTextBoundY_2");
+    /* 9h. Earthquake BackgroundAlpha Update Boundary Clamp (HoleMgr::UpdateEarthquake @ FUN_00405b30) */
+    void *pEarthquakeUpdate = FindPattern("81 F9 76 02 00 00 7C 10 8B 56 0C");
+    if (pEarthquakeUpdate) {
+        VerifyAndPatchDword((char*)pEarthquakeUpdate + 2,  630, TARGET_W - 10, "EarthquakeBoundX_1");
+        VerifyAndPatchDword((char*)pEarthquakeUpdate + 15, 640, TARGET_W,      "EarthquakeBoundX_2");
+        VerifyAndPatchDword((char*)pEarthquakeUpdate + 46, 470, TARGET_H - 10, "EarthquakeBoundY_1");
+        VerifyAndPatchDword((char*)pEarthquakeUpdate + 59, 480, TARGET_H,      "EarthquakeBoundY_2");
+
+        /* Unclamp slide phase (frame > 100 / 0x64) so non-edge BackgroundAlpha pieces slide off-screen cleanly */
+        unsigned char *site       = (unsigned char *)pEarthquakeUpdate - 0x17;
+        unsigned char *resume_tgt = (unsigned char *)pEarthquakeUpdate - 0x12;
+        unsigned char *skip_tgt   = (unsigned char *)pEarthquakeUpdate + 0x44;
+        if (site[0] == 0x85 && site[1] == 0xFF && site[2] == 0x89 && site[3] == 0x46 && site[4] == 0x10 &&
+            skip_tgt[0] == 0x8B && skip_tgt[1] == 0x45 && skip_tgt[2] == 0xF4) {
+            void *pEqCave = AllocCodeCave(32);
+            if (pEqCave) {
+                BYTE *c = (BYTE *)pEqCave;
+                c[0] = 0x89; c[1] = 0x46; c[2] = 0x10;                         /* mov [esi+0x10], eax */
+                c[3] = 0x83; c[4] = 0x7D; c[5] = 0x08; c[6] = 0x64;            /* cmp dword ptr [ebp+8], 0x64 */
+                c[7] = 0x0F; c[8] = 0x8F;                                      /* jg skip_tgt */
+                *(DWORD *)(c + 9) = (DWORD)((char *)skip_tgt - ((char *)c + 13));
+                c[13] = 0x85; c[14] = 0xFF;                                    /* test edi, edi */
+                c[15] = 0xE9;                                                  /* jmp resume_tgt */
+                *(DWORD *)(c + 16) = (DWORD)((char *)resume_tgt - ((char *)c + 20));
+                FlushInstructionCache(GetCurrentProcess(), c, 20);
+                InstallCodeCave5(site, pEqCave, "EarthquakeSlideUnclampCave");
+            }
+        } else {
+            LogF("[ZRES] WARNING: EarthquakeSlideUnclampCave guard mismatch @ %p", pEarthquakeUpdate);
+        }
+    }
+
+    /* 9h-2. Fix MemoryImage::SlowStretchBlt (FUN_0044a750) Stacked Sprite-Sheet Row Over-Read (0x0044B86C)
+       PopCap compared 0-based src row against (srcRect.y + srcRect.h - 1.0), failing on stacked sprites like
+       30-frame IMAGE_COIN (srcRect.y >= 36) and indexing piVar9[allocated_rows] (+800 bytes past heap).
+       Replace the FPU check on both 8-bit and 32-bit vertical stretch loops with an integer clamp against [ebp-4]. */
+    void *pSlowStretch8 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 10 8D 47 01");
+    if (pSlowStretch8) {
+        static const BYTE pat8[14] = {
+            0x8D, 0x47, 0x01,       /* lea eax, [edi+1] */
+            0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
+            0x72, 0x06,             /* jb  +6 (-> imul eax, [ebp+8]) */
+            0x8B, 0xC1,             /* mov eax, ecx */
+            0xEB, 0x0F,             /* jmp +15 (-> 0x44B835) */
+            0x90, 0x90              /* nop; nop */
+        };
+        DWORD old_p = 0;
+        if (VirtualProtect(pSlowStretch8, sizeof(pat8), PAGE_EXECUTE_READWRITE, &old_p)) {
+            memcpy(pSlowStretch8, pat8, sizeof(pat8));
+            VirtualProtect(pSlowStretch8, sizeof(pat8), old_p, &old_p);
+            FlushInstructionCache(GetCurrentProcess(), pSlowStretch8, sizeof(pat8));
+            LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (8-bit vertical clamp) @ %p", pSlowStretch8);
+        }
+    }
+    void *pSlowStretch32 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 11 8B 45 E4 8B 75 F8 40");
+    if (pSlowStretch32) {
+        /* 0x0044AE47 (pSlowStretch32 - 0x7A) clobbers [ebp-4] with stride_bytes and 0x0044AF69 (+0xA8) reloads it.
+           Redirect both operands from [ebp-4] (0xFC) to dead stack slot [ebp-0x20] (0xE0) so [ebp-4] keeps
+           allocated_rows intact for the vertical clamp below. */
+        BYTE *pStrideWr = (BYTE *)pSlowStretch32 - 0x7A;
+        BYTE *pStrideRd = (BYTE *)pSlowStretch32 + 0xA8;
+        if (pStrideWr[0] == 0x89 && pStrideWr[1] == 0x5D && pStrideWr[2] == 0xFC &&
+            pStrideRd[0] == 0x8B && pStrideRd[1] == 0x5D && pStrideRd[2] == 0xFC) {
+            static const BYTE pat32[18] = {
+                0x8B, 0x45, 0xE4,       /* mov eax, [ebp-0x1c] */
+                0x40,                   /* inc eax */
+                0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
+                0x72, 0x04,             /* jb  +4 (-> mov esi, [ebp-8]) */
+                0x8B, 0xC1,             /* mov eax, ecx */
+                0xEB, 0x0F,             /* jmp +15 (-> 0x44AEDD) */
+                0x8B, 0x75, 0xF8,       /* mov esi, [ebp-8] */
+                0x90, 0x90              /* nop; nop */
+            };
+            DWORD old_p = 0;
+            if (VirtualProtect(pStrideWr, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
+                pStrideWr[2] = 0xE0;
+                VirtualProtect(pStrideWr, 3, old_p, &old_p);
+                FlushInstructionCache(GetCurrentProcess(), pStrideWr, 3);
+            }
+            if (VirtualProtect(pStrideRd, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
+                pStrideRd[2] = 0xE0;
+                VirtualProtect(pStrideRd, 3, old_p, &old_p);
+                FlushInstructionCache(GetCurrentProcess(), pStrideRd, 3);
+            }
+            if (VirtualProtect(pSlowStretch32, sizeof(pat32), PAGE_EXECUTE_READWRITE, &old_p)) {
+                memcpy(pSlowStretch32, pat32, sizeof(pat32));
+                VirtualProtect(pSlowStretch32, sizeof(pat32), old_p, &old_p);
+                FlushInstructionCache(GetCurrentProcess(), pSlowStretch32, sizeof(pat32));
+                LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (32-bit vertical clamp + [ebp-0x20] stride) @ %p", pSlowStretch32);
+            }
+        } else {
+            LogF("[ZRES] WARNING: SlowStretchBlt32 stride slot guard mismatch @ %p (%02X %02X %02X / %02X %02X %02X)",
+                 pSlowStretch32, pStrideWr[0], pStrideWr[1], pStrideWr[2], pStrideRd[0], pStrideRd[1], pStrideRd[2]);
+        }
     }
 
     /* 9i. Board::Draw Graphics Clip Rects (Expanding in-game drawing bounds) */
@@ -5914,6 +6004,12 @@ static void InstallFileHook(void)
     LogF("[ZRES] Warning: CreateFileA not found in IAT");
 }
 
+/* =========================================================================
+ * Portable Registry IAT Hook (shared header zuma_portable_reg.h)
+ * Redirects HKLM/HKCU\...\PopCap\Zuma -> properties\zucomplexconf.ini
+ * ========================================================================= */
+#include "zuma_portable_reg.h"
+
 static LONG CALLBACK ZRES_VehHandler(PEXCEPTION_POINTERS ep)
 {
     if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
@@ -6051,6 +6147,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         ResolveTargetFromPE();
         LogF("zumareshandler.dll loaded (Master Resolution Engine active: %dx%d)", TARGET_W, TARGET_H);
         InitResolutionState();
+        zuma_install_portable_registry_hook("ZRES", LogF);
         if (TARGET_W != 640 || TARGET_H != 480) {
             InstallFileHook();
         }

@@ -471,6 +471,7 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         "zumacplxcredit.dll", "zumatestingkit.dll", "zumadisplay.dll",
         "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
         "zumaextraoption.dll", "zumacolorblind.dll", "zumablindcolor.dll",
+        "zumaerrorreport.dll",
         "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll"
     };
     for (size_t i = 0; i < sizeof(sidecar_dlls) / sizeof(sidecar_dlls[0]); ++i) {

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ZuCompleluxeLite
-    VERSION 0.7.4
+    VERSION 0.8
     DESCRIPTION "ZuCompleluxe Lite - Lightweight Core Engine Framework & Standalone Patcher for Zuma Deluxe"
     LANGUAGES C RC
 )
@@ -17,7 +17,7 @@ endif()
 option(ZUCOMPLELUXE_BUILD_SIDECARS "Build 32-bit Lite sidecar DLL modules" ON)
 set(ZUCOMPLELUXE_TARGET_W "1200" CACHE STRING "Default custom viewport width")
 set(ZUCOMPLELUXE_TARGET_H "675" CACHE STRING "Default custom viewport height")
-set(ZUCOMPLELUXE_VERSION_STR "v0.7.4" CACHE STRING "Embedded sidecar version string")
+set(ZUCOMPLELUXE_VERSION_STR "v0.8" CACHE STRING "Embedded sidecar version string")
 
 include(cmake/sources.cmake)
 
@@ -40,7 +40,7 @@ function(zc_add_sidecar_dll TARGET_NAME OUT_DIR)
     )
     target_compile_definitions(${TARGET_NAME} PRIVATE ${ARG_DEFS})
     if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -s -Wall -Werror=int-conversion)
+        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -mstackrealign -s -Wall -Werror=int-conversion)
         target_link_options(${TARGET_NAME} PRIVATE
             -m32 -static -s
             -Wl,--kill-at
@@ -107,60 +107,89 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
         LIBS m
     )
     target_include_directories(zumacolorblind PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    zc_add_sidecar_dll(zumaerrorreport "${ZC_LITE_MODULES_OUT}"
+        SOURCES src/zumaerrorreport.c src/zumaerrorreport.def res/zumaerrorreport.rc
+        DEFS ZUCOMPLELUXE_LITE=1 "ZUCOMPLELUXE_VERSION=\"${ZUCOMPLELUXE_VERSION_STR}\""
+        LIBS user32 gdi32 shell32 advapi32 kernel32
+    )
+    target_include_directories(zumaerrorreport PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    zc_add_sidecar_dll(zumaextrapath "${ZC_MODULES_OUT}"
+        SOURCES src/zumaextrapath.dll.c
+    )
+    zc_add_sidecar_dll(zumaextracolor "${ZC_MODULES_OUT}"
+        SOURCES src/zumaextracolor.dll.c
+    )
 
     list(APPEND ZC_CORE_SIDECAR_TARGETS
-        zumadllchecker zumacustommap zumacplxcredit zumatestingkit
+        zumadllchecker zumaextrapath zumaextracolor zumacustommap zumacplxcredit zumatestingkit
         zumadisplay zumareshandler zumapriority zumablends zumapathattr
-        zumaextraoption zumacolorblind
+        zumaextraoption zumacolorblind zumaerrorreport
     )
 endif()
 
-add_executable(zc_fullgame_gen builder/zc_fullgame_gen.c)
-set_target_properties(zc_fullgame_gen PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-)
-if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(zc_fullgame_gen PRIVATE -O2 -s -Wall -Wextra -Werror)
-    target_link_options(zc_fullgame_gen PRIVATE -s)
+set(ZC_HOST_FULLGAME_GEN "" CACHE FILEPATH "Optional prebuilt host zc_fullgame_gen executable for cross-compilation")
+set(ZC_HOST_ZDLL_PACK "" CACHE FILEPATH "Optional prebuilt host zc_zdll_pack executable for cross-compilation")
+
+if(ZC_HOST_FULLGAME_GEN)
+    set(_ZC_FULLGAME_GEN_CMD "${ZC_HOST_FULLGAME_GEN}")
+    set(_ZC_FULLGAME_GEN_DEP "")
+else()
+    add_executable(zc_fullgame_gen builder/zc_fullgame_gen.c)
+    set_target_properties(zc_fullgame_gen PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(zc_fullgame_gen PRIVATE -O2 -s -Wall -Wextra -Werror)
+        target_link_options(zc_fullgame_gen PRIVATE -s)
+    endif()
+    target_link_libraries(zc_fullgame_gen PRIVATE z)
+    set(_ZC_FULLGAME_GEN_CMD "$<TARGET_FILE:zc_fullgame_gen>")
+    set(_ZC_FULLGAME_GEN_DEP zc_fullgame_gen)
 endif()
-target_link_libraries(zc_fullgame_gen PRIVATE z)
 
 set(ZC_FULLGAME_RC "${CMAKE_CURRENT_SOURCE_DIR}/.build/fullgame_lite.rc")
 set(ZC_FULLGAME_INC "${CMAKE_CURRENT_SOURCE_DIR}/.build/zc_fullgame_lite.inc")
 file(GLOB_RECURSE ZC_FULLGAME_ASSET_INPUTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/full-game/*")
 add_custom_command(
     OUTPUT "${ZC_FULLGAME_RC}" "${ZC_FULLGAME_INC}"
-    COMMAND $<TARGET_FILE:zc_fullgame_gen> lite
+    COMMAND ${_ZC_FULLGAME_GEN_CMD} lite
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    DEPENDS zc_fullgame_gen ${ZC_FULLGAME_ASSET_INPUTS}
+    DEPENDS ${_ZC_FULLGAME_GEN_DEP} ${ZC_FULLGAME_ASSET_INPUTS}
     COMMENT "Generating adaptive Lite Full-Game manifest (.build/fullgame_lite.rc, .build/zc_fullgame_lite.inc)"
     VERBATIM
 )
 add_custom_target(ZcFullGameGen DEPENDS "${ZC_FULLGAME_RC}" "${ZC_FULLGAME_INC}")
 
-add_executable(zc_zdll_pack builder/zc_zdll_pack.c)
-set_target_properties(zc_zdll_pack PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
-)
-if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(zc_zdll_pack PRIVATE -O2 -s -Wall -Wextra -Werror)
-    target_link_options(zc_zdll_pack PRIVATE -s)
+if(ZC_HOST_ZDLL_PACK)
+    set(_ZC_ZDLL_PACK_CMD "${ZC_HOST_ZDLL_PACK}")
+    set(_ZC_ZDLL_PACK_DEP "")
+else()
+    add_executable(zc_zdll_pack builder/zc_zdll_pack.c)
+    set_target_properties(zc_zdll_pack PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    )
+    if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(zc_zdll_pack PRIVATE -O2 -s -Wall -Wextra -Werror)
+        target_link_options(zc_zdll_pack PRIVATE -s)
+    endif()
+    target_link_libraries(zc_zdll_pack PRIVATE z)
+    set(_ZC_ZDLL_PACK_CMD "$<TARGET_FILE:zc_zdll_pack>")
+    set(_ZC_ZDLL_PACK_DEP zc_zdll_pack)
 endif()
-target_link_libraries(zc_zdll_pack PRIVATE z)
 
 set(ZC_PACKED_LITE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.build/packed_lite_modules")
 set(ZC_LITE_SPECIFIC_MODULES
-    zumadllchecker zumacplxcredit zumatestingkit zumareshandler
+    zumadllchecker zumacplxcredit zumatestingkit zumareshandler zumaerrorreport
 )
 set(ZC_LITE_SHARED_MODULES
-    zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind
+    zumaextrapath zumaextracolor zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind
 )
 set(ZC_PACKED_ZDLL_OUTPUTS "")
 
 foreach(_mod IN LISTS ZC_LITE_SPECIFIC_MODULES)
     set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/.build/lite_modules/${_mod}.dll")
     set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
-    set(_cmd_deps zc_zdll_pack)
+    set(_cmd_deps ${_ZC_ZDLL_PACK_DEP})
     if(TARGET ${_mod})
         set(_in_dll "$<TARGET_FILE:${_mod}>")
         list(APPEND _cmd_deps ${_mod})
@@ -170,7 +199,7 @@ foreach(_mod IN LISTS ZC_LITE_SPECIFIC_MODULES)
     add_custom_command(
         OUTPUT "${_out_zdll}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
-        COMMAND $<TARGET_FILE:zc_zdll_pack> pack "${_in_dll}" "${_out_zdll}"
+        COMMAND ${_ZC_ZDLL_PACK_CMD} pack "${_in_dll}" "${_out_zdll}"
         DEPENDS ${_cmd_deps}
         COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
         VERBATIM
@@ -181,7 +210,7 @@ endforeach()
 foreach(_mod IN LISTS ZC_LITE_SHARED_MODULES)
     set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/bin/modules/${_mod}.dll")
     set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
-    set(_cmd_deps zc_zdll_pack)
+    set(_cmd_deps ${_ZC_ZDLL_PACK_DEP})
     if(TARGET ${_mod})
         set(_in_dll "$<TARGET_FILE:${_mod}>")
         list(APPEND _cmd_deps ${_mod})
@@ -191,7 +220,7 @@ foreach(_mod IN LISTS ZC_LITE_SHARED_MODULES)
     add_custom_command(
         OUTPUT "${_out_zdll}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
-        COMMAND $<TARGET_FILE:zc_zdll_pack> pack "${_in_dll}" "${_out_zdll}"
+        COMMAND ${_ZC_ZDLL_PACK_CMD} pack "${_in_dll}" "${_out_zdll}"
         DEPENDS ${_cmd_deps}
         COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
         VERBATIM
@@ -247,7 +276,7 @@ target_link_libraries(ZuCompleluxeLite PRIVATE
 add_dependencies(ZuCompleluxeLite ZcPackZdlls ZcFullGameGen ${ZC_CORE_SIDECAR_TARGETS})
 
 add_custom_command(TARGET ZuCompleluxeLite POST_BUILD
-    COMMAND $<TARGET_FILE:zc_zdll_pack> stamp $<TARGET_FILE:ZuCompleluxeLite>
+    COMMAND ${_ZC_ZDLL_PACK_CMD} stamp $<TARGET_FILE:ZuCompleluxeLite>
     COMMENT "Stamping PE TimeDateStamp and CheckSum on $<TARGET_FILE_NAME:ZuCompleluxeLite>"
     VERBATIM
 )

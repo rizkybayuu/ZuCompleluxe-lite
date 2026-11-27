@@ -30,6 +30,12 @@
 #include <emmintrin.h>
 #include "zuma_hook_util.h"
 
+#if defined(__GNUC__) && defined(__i386__)
+#define ZC_ALIGN_STACK __attribute__((force_align_arg_pointer))
+#else
+#define ZC_ALIGN_STACK
+#endif
+
 #pragma pack(push, 4)
 typedef struct {
     DWORD dwSize;
@@ -411,7 +417,7 @@ static void zr_scanline_interior_scalar(
 }
 
 /* Modern CPU SSE2 Fast Interior Kernel (zero bounds checks, 128-bit parallel RGBA) */
-static __attribute__((target("sse2"))) void zr_scanline_interior_sse2_32(
+static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_sse2_32(
     const ZR_SrcView *sv, uint8_t *dst_row, int dst_has_alpha,
     int x_s, int x_e, int32_t u_fp, int32_t v_fp, int32_t du, int32_t dv_step,
     const ZR_ColorPrep *cp)
@@ -539,7 +545,7 @@ static __attribute__((target("sse2"))) void zr_scanline_interior_sse2_32(
     }
 }
 
-static __attribute__((target("sse2"))) void zr_scanline_interior_sse2_16(
+static __attribute__((target("sse2"))) ZC_ALIGN_STACK void zr_scanline_interior_sse2_16(
     const ZR_SrcView *sv, uint8_t *dst_row, int is_565,
     int x_s, int x_e, int32_t u_fp, int32_t v_fp, int32_t du, int32_t dv_step,
     const ZR_ColorPrep *cp)

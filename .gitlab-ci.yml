@@ -1,0 +1,182 @@
+stages:
+  - build
+  - sign
+  - verify
+
+# Official SignPath Foundation code-signing component (activates once SIGNPATH_ORGANIZATION_ID and SIGNPATH_API_TOKEN are set)
+include:
+  - component: gitlab.com/signpath/components/submit-signing-request@1.0.0
+    rules:
+      - if: '$SIGNPATH_ORGANIZATION_ID && $SIGNPATH_API_TOKEN'
+    inputs:
+      stage: sign
+      job_name: sign_windows_signpath
+      organization_id: '$SIGNPATH_ORGANIZATION_ID'
+      project_slug: 'zucompleluxe-lite'
+      signing_policy_slug: 'release-signing'
+      gitlab_artifact_job_name: 'build_windows'
+      gitlab_artifact_path: 'dist/windows/ZuCompleluxe-lite.exe'
+      output_artifact_path: 'dist/windows-signed/ZuCompleluxe-lite.exe'
+      api_token_var_name: 'SIGNPATH_API_TOKEN'
+
+build_windows:
+  stage: build
+  image: fedora:41
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - |
+      dnf install -y --setopt=install_weak_deps=False \
+        gcc cmake make zlib-devel \
+        mingw32-gcc mingw32-zlib-static mingw32-winpthreads-static
+    - mkdir -p .ci_host dist/windows bin/modules
+    - gcc -O2 -s -Wall -Wextra -Werror builder/zc_zdll_pack.c -lz -o .ci_host/zc_zdll_pack
+    - gcc -O2 -s -Wall -Wextra -Werror builder/zc_fullgame_gen.c -lz -o .ci_host/zc_fullgame_gen
+    - |
+      cmake -S . -B .ci_build_win32 \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw32.cmake \
+        -DZC_HOST_FULLGAME_GEN="$PWD/.ci_host/zc_fullgame_gen" \
+        -DZC_HOST_ZDLL_PACK="$PWD/.ci_host/zc_zdll_pack"
+    - cmake --build .ci_build_win32 --parallel
+    - test -f ZuCompleluxe-lite.exe
+    - |
+      if [ -d .build/lite_modules ]; then
+        cp -f .build/lite_modules/*.dll bin/modules/
+      fi
+    - cp -f ZuCompleluxe-lite.exe dist/windows/ZuCompleluxe-lite.exe
+    - sha256sum dist/windows/ZuCompleluxe-lite.exe > dist/windows/SHA256SUMS-windows.txt
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - dist/windows/
+      - bin/modules/
+
+build_linux:
+  stage: build
+  image: ubuntu:24.04
+  needs:
+    - job: build_windows
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - |
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake pkg-config ca-certificates curl squashfs-tools file \
+        libsdl2-dev libgles2-mesa-dev libfreetype6-dev libjpeg-dev libpng-dev \
+        zlib1g-dev libgif-dev python3 python3-pil
+    - bash compat/linux/build_linux.sh --lite --appimage
+    - mkdir -p dist/linux
+    - cp -f compat/linux/build/ZuCompleluxe-lite.AppImage dist/linux/ZuCompleluxe-lite.AppImage
+    - chmod 0755 dist/linux/ZuCompleluxe-lite.AppImage
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - dist/linux/
+
+sign_linux:
+  stage: sign
+  image: alpine:3.20
+  needs:
+    - job: build_linux
+      artifacts: true
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - apk add --no-cache bash coreutils gnupg cosign
+    - |
+      if [ -n "${GPG_PRIVATE_KEY:-}" ]; then
+        printf '%s' "$GPG_PRIVATE_KEY" | base64 -d | gpg --batch --import
+      fi
+    - bash compat/linux/sign_linux_artifacts.sh dist/linux
+  artifacts:
+    expire_in: 30 days
+    paths:
+      - dist/linux/
+
+build_android:
+  stage: build
+  image: ubuntu:24.04
+  needs:
+    - job: build_windows
+      artifacts: true
+  rules:
+    - if: '$ANDROID_KEYSTORE_B64 && $ANDROID_PREBUILT_BUNDLE_URL'
+  script:
+    - |
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update && apt-get install -y --no-install-recommends \
+        bash ca-certificates clang curl binutils openjdk-17-jdk-headless \
+        python3 python3-pil unzip
+    - mkdir -p /opt/android-cross/cmdline-tools /opt/android-cross/prebuilt /opt/android-cross/ndk
+    - |
+      curl -fsSL "$ANDROID_PREBUILT_BUNDLE_URL" -o /tmp/android-prebuilt.tar.gz
+      tar -xzf /tmp/android-prebuilt.tar.gz -C /opt/android-cross/prebuilt
+    - |
+      curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+      unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_unpack
+      mv /tmp/cmdtools_unpack/cmdline-tools /opt/android-cross/cmdline-tools/latest
+      yes | /opt/android-cross/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-cross \
+        "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" >/dev/null
+      ln -sfn /opt/android-cross/build-tools/35.0.0 /opt/android-cross/build-tools/android-15
+      ln -sfn /opt/android-cross/ndk/27.2.12479018 /opt/android-cross/ndk/android-ndk-r27c
+    - printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /opt/android-cross/zucompleluxe-release.keystore
+    - |
+      ANDROID_CROSS_ROOT=/opt/android-cross \
+      ANDROID_JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+      ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}" \
+      ANDROID_KEY_PASS="${ANDROID_KEY_PASS:-zucompleluxe_rel_2026}" \
+      bash compat/android/build_android_pc.sh --lite --no-zip
+    - mkdir -p dist/android
+    - cp -f compat/android/build/ZuCompleluxe-lite.apk dist/android/ZuCompleluxe-lite.apk
+    - /opt/android-cross/build-tools/android-15/apksigner verify --print-certs --verbose dist/android/ZuCompleluxe-lite.apk
+    - (cd dist/android && sha256sum ZuCompleluxe-lite.apk > SHA256SUMS-android.txt)
+  artifacts:
+    expire_in: 30 days
+    paths:
+      - dist/android/
+
+verify_artifacts:
+  stage: verify
+  image: alpine:3.20
+  needs:
+    - job: build_windows
+      artifacts: true
+    - job: sign_linux
+      artifacts: true
+    - job: sign_windows_signpath
+      artifacts: true
+      optional: true
+    - job: build_android
+      artifacts: true
+      optional: true
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - apk add --no-cache bash coreutils cosign
+    - (cd dist/windows && sha256sum -c SHA256SUMS-windows.txt)
+    - (cd dist/linux && sha256sum -c SHA256SUMS.txt)
+    - |
+      if [ -f dist/windows-signed/ZuCompleluxe-lite.exe ]; then
+        echo "[OK] Signed Windows binary present: $(stat -c%s dist/windows-signed/ZuCompleluxe-lite.exe) bytes"
+      else
+        echo "[INFO] Unsigned Windows build only (configure SIGNPATH_ORGANIZATION_ID + SIGNPATH_API_TOKEN to activate SignPath signing)."
+      fi
+    - |
+      if [ -f dist/android/SHA256SUMS-android.txt ]; then
+        (cd dist/android && sha256sum -c SHA256SUMS-android.txt)
+      fi

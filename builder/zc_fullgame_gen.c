@@ -1,7 +1,18 @@
 /* Build-time adaptive assets/full-game/ scanner, manifest generator, and WebP->PNG converter.
  * Zero Python runtime required; compiles cleanly with MinGW gcc + zlib (+ libwebp when available).
  */
+#ifdef _WIN32
 #include <windows.h>
+typedef FILETIME FGMtime;
+#else
+#include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#define _stricmp strcasecmp
+typedef time_t FGMtime;
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -19,14 +30,14 @@
 #define FULLGAME_RES_BASE   2400
 
 typedef struct {
-    char rel_path[512];   /* Normalized relative path inside assets/full-game (forward slashes) */
-    char disk_path[512];  /* Path relative to repo root for windres */
+    char rel_path[768];   /* Normalized relative path inside assets/full-game (forward slashes) */
+    char disk_path[1024]; /* Path relative to repo root for windres */
     char domain[128];     /* First path component (e.g. "levels", "imagescustomres") */
     char sub_dir[128];    /* Second component if path has >= 2 slashes, else "" */
     char stem[128];       /* Lowercased base filename without extension */
     bool is_image;
     bool is_webp;
-    FILETIME mtime;
+    FGMtime mtime;
 } FGEntry;
 
 static FGEntry *g_entries = NULL;
@@ -67,6 +78,7 @@ static bool ensure_dir_recursive(const char *dir_path) {
     if (!dir_path || !*dir_path) return false;
     char tmp[512];
     snprintf(tmp, sizeof(tmp), "%s", dir_path);
+#ifdef _WIN32
     for (char *p = tmp; *p; ++p) {
         if (*p == '/') *p = '\\';
     }
@@ -80,21 +92,44 @@ static bool ensure_dir_recursive(const char *dir_path) {
     CreateDirectoryA(tmp, NULL);
     DWORD attr = GetFileAttributesA(tmp);
     return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY));
+#else
+    for (char *p = tmp; *p; ++p) {
+        if (*p == '\\') *p = '/';
+    }
+    for (char *p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0755);
+            *p = '/';
+        }
+    }
+    mkdir(tmp, 0755);
+    struct stat st;
+    return (stat(tmp, &st) == 0 && S_ISDIR(st.st_mode));
+#endif
 }
 
 static void ensure_parent_dir(const char *file_path) {
     char tmp[512];
     snprintf(tmp, sizeof(tmp), "%s", file_path);
+#ifdef _WIN32
     for (char *p = tmp; *p; ++p) {
         if (*p == '/') *p = '\\';
     }
     char *sl = strrchr(tmp, '\\');
+#else
+    for (char *p = tmp; *p; ++p) {
+        if (*p == '\\') *p = '/';
+    }
+    char *sl = strrchr(tmp, '/');
+#endif
     if (sl) {
         *sl = '\0';
         ensure_dir_recursive(tmp);
     }
 }
 
+#ifdef ZC_HAS_WEBP
 /* ------------------------------ Pure-C RGBA PNG Encoder (-lz) ------------------------------ */
 
 static void wr_be32(uint8_t *p, uint32_t v) {
@@ -169,9 +204,14 @@ static bool write_rgba_png_from_bgra(const char *out_path, int w, int h, const u
 
     fclose(fp);
     free(comp);
+#ifdef _WIN32
     if (!ok) DeleteFileA(out_path);
+#else
+    if (!ok) unlink(out_path);
+#endif
     return ok;
 }
+#endif /* ZC_HAS_WEBP */
 
 static bool convert_webp_to_png(const char *in_webp, const char *out_png) {
 #ifdef ZC_HAS_WEBP
@@ -191,9 +231,15 @@ static bool convert_webp_to_png(const char *in_webp, const char *out_png) {
     ensure_parent_dir(out_png);
     char cmd[1200];
     snprintf(cmd, sizeof(cmd), "ffmpeg -y -loglevel error -i \"%s\" -vframes 1 \"%s\"", in_webp, out_png);
+#ifdef _WIN32
     if (system(cmd) == 0 && GetFileAttributesA(out_png) != INVALID_FILE_ATTRIBUTES) {
         return true;
     }
+#else
+    if (system(cmd) == 0 && access(out_png, F_OK) == 0) {
+        return true;
+    }
+#endif
     fprintf(stderr, "[ERROR] WebP conversion unavailable (built without libwebp) for: %s\n", in_webp);
     return false;
 #endif
@@ -202,7 +248,7 @@ static bool convert_webp_to_png(const char *in_webp, const char *out_png) {
 /* ------------------------------ Recursive Directory Scanner ------------------------------ */
 
 static void parse_entry_metadata(FGEntry *e) {
-    char norm[512];
+    char norm[768];
     snprintf(norm, sizeof(norm), "%s", e->rel_path);
     const char *sl1 = strchr(norm, '/');
     if (sl1) {
@@ -240,7 +286,7 @@ static void parse_entry_metadata(FGEntry *e) {
     e->is_webp = has_ext_ci(e->rel_path, ".webp");
 }
 
-static void add_entry(const char *rel_path, const char *disk_path, FILETIME mtime) {
+static void add_entry(const char *rel_path, const char *disk_path, FGMtime mtime) {
     if (g_entry_count >= g_entry_cap) {
         size_t new_cap = g_entry_cap ? g_entry_cap * 2 : 256;
         FGEntry *tmp = (FGEntry *)realloc(g_entries, new_cap * sizeof(FGEntry));
@@ -257,6 +303,7 @@ static void add_entry(const char *rel_path, const char *disk_path, FILETIME mtim
 }
 
 static void scan_dir_recursive(const char *fs_root, const char *rel_prefix) {
+#ifdef _WIN32
     char pattern[512];
     if (rel_prefix[0]) snprintf(pattern, sizeof(pattern), "%s/%s/*", fs_root, rel_prefix);
     else snprintf(pattern, sizeof(pattern), "%s/*", fs_root);
@@ -269,20 +316,50 @@ static void scan_dir_recursive(const char *fs_root, const char *rel_prefix) {
         if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
         if (is_ignored_file(fd.cFileName)) continue;
 
-        char rel[512];
+        char rel[768];
         if (rel_prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, fd.cFileName);
         else snprintf(rel, sizeof(rel), "%s", fd.cFileName);
 
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             scan_dir_recursive(fs_root, rel);
         } else {
-            char disk[512];
+            char disk[1024];
             snprintf(disk, sizeof(disk), "%s/%s", fs_root, rel);
             add_entry(rel, disk, fd.ftLastWriteTime);
         }
     } while (FindNextFileA(h, &fd));
 
     FindClose(h);
+#else
+    char dir_path[768];
+    if (rel_prefix[0]) snprintf(dir_path, sizeof(dir_path), "%s/%s", fs_root, rel_prefix);
+    else snprintf(dir_path, sizeof(dir_path), "%s", fs_root);
+
+    DIR *d = opendir(dir_path);
+    if (!d) return;
+
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+        if (is_ignored_file(ent->d_name)) continue;
+
+        char rel[768];
+        if (rel_prefix[0]) snprintf(rel, sizeof(rel), "%s/%s", rel_prefix, ent->d_name);
+        else snprintf(rel, sizeof(rel), "%s", ent->d_name);
+
+        char disk[1024];
+        snprintf(disk, sizeof(disk), "%s/%s", fs_root, rel);
+
+        struct stat st;
+        if (stat(disk, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            scan_dir_recursive(fs_root, rel);
+        } else {
+            add_entry(rel, disk, st.st_mtime);
+        }
+    }
+    closedir(d);
+#endif
 }
 
 static int cmp_entries_ci(const void *a, const void *b) {
@@ -298,10 +375,16 @@ static bool rel_path_exists(const char *rel_path) {
     return false;
 }
 
-static bool file_is_up_to_date(const char *dst_path, FILETIME src_mtime) {
+static bool file_is_up_to_date(const char *dst_path, FGMtime src_mtime) {
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (!GetFileAttributesExA(dst_path, GetFileExInfoStandard, &fad)) return false;
     return (CompareFileTime(&fad.ftLastWriteTime, &src_mtime) >= 0);
+#else
+    struct stat st;
+    if (stat(dst_path, &st) != 0) return false;
+    return (st.st_mtime >= src_mtime);
+#endif
 }
 
 static void write_c_escaped(FILE *fp, const char *s) {
@@ -333,7 +416,7 @@ static int generate_manifest(bool is_lite) {
 
         if (is_lite && cur.is_webp) {
             /* Compute matching .png relative path */
-            char png_rel[512];
+            char png_rel[768];
             size_t len = strlen(cur.rel_path);
             snprintf(png_rel, sizeof(png_rel), "%.*s.png", (int)(len - 5), cur.rel_path);
 
@@ -343,7 +426,7 @@ static int generate_manifest(bool is_lite) {
             }
 
             /* Automatically convert .webp frame 0 -> .build/lite_fullgame/...png */
-            char out_png[512];
+            char out_png[1024];
             snprintf(out_png, sizeof(out_png), "%s/%s", LITE_CONVERT_ROOT, png_rel);
             if (!file_is_up_to_date(out_png, cur.mtime)) {
                 if (!convert_webp_to_png(cur.disk_path, out_png)) {
@@ -353,7 +436,7 @@ static int generate_manifest(bool is_lite) {
                 converted_cnt++;
             }
             snprintf(cur.rel_path, sizeof(cur.rel_path), "%s", png_rel);
-            snprintf(cur.disk_path, sizeof(cur.disk_path), "%s", out_png);
+            snprintf(cur.disk_path, sizeof(cur.disk_path), "%.*s", (int)(sizeof(cur.disk_path) - 1), out_png);
             cur.is_webp = false;
             parse_entry_metadata(&cur);
         }

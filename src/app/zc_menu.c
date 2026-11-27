@@ -1,8 +1,6 @@
 #include "zc_menu.h"
 #include "zc_clay_ui.h"
 #include "zc_config.h"
-#include <dwmapi.h>
-#include <uxtheme.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -14,11 +12,13 @@ typedef struct {
     HMENU hsubmenu;
     bool is_separator;
     bool is_bold;
+    bool is_top_bar;
 } MenuItemVisual;
 
 #define MAX_STATIC_MENU_ITEMS 128
 static MenuItemVisual s_static_menu_items[MAX_STATIC_MENU_ITEMS];
 static int s_static_menu_item_count = 0;
+static HBRUSH s_menu_bar_brush = NULL;
 
 static MenuItemVisual* alloc_static_menu_visual(const char *raw_text, UINT id, HMENU hsub, bool is_sep) {
     if (s_static_menu_item_count >= MAX_STATIC_MENU_ITEMS) return NULL;
@@ -28,6 +28,7 @@ static MenuItemVisual* alloc_static_menu_visual(const char *raw_text, UINT id, H
     v->hsubmenu = hsub;
     v->is_separator = is_sep;
     v->is_bold = false;
+    v->is_top_bar = false;
     if (raw_text) {
         const char *tab = strchr(raw_text, '\t');
         if (tab) {
@@ -52,6 +53,16 @@ static void add_custom_menu_item(HMENU hmenu, UINT flags, UINT_PTR id_or_sub, co
     AppendMenuA(hmenu, final_flags, id_or_sub, (LPCSTR)v);
 }
 
+static void add_top_bar_menu_item(HMENU hmenu, HMENU hsub, const char *raw_text) {
+    if (zc_is_win10_dark_mode_supported()) {
+        AppendMenuA(hmenu, MF_POPUP, (UINT_PTR)hsub, raw_text);
+        return;
+    }
+    MenuItemVisual *v = alloc_static_menu_visual(raw_text, 0, hsub, false);
+    if (v) v->is_top_bar = true;
+    AppendMenuA(hmenu, MF_POPUP | MF_OWNERDRAW, (UINT_PTR)hsub, (LPCSTR)v);
+}
+
 static void strip_menu_mnemonics(const char *src, char *dst, size_t dst_sz) {
     if (!src || !dst || dst_sz == 0) return;
     size_t di = 0;
@@ -73,25 +84,29 @@ static LRESULT CALLBACK MenuSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
 void zc_apply_menu_dark_mode_to_hwnd(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return;
 
-    bool is_dark = (g_ui_state.theme == ZC_THEME_DARK);
-    BOOL dwm_dark = is_dark ? TRUE : FALSE;
+    if (zc_is_win10_dark_mode_supported()) {
+        bool is_dark = (g_ui_state.theme == ZC_THEME_DARK);
+        BOOL dwm_dark = is_dark ? TRUE : FALSE;
 
-    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dwm_dark, sizeof(dwm_dark));
-    DwmSetWindowAttribute(hwnd, 19 /* DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 */, &dwm_dark, sizeof(dwm_dark));
+        zc_dwm_set_window_attribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dwm_dark, sizeof(dwm_dark));
+        zc_dwm_set_window_attribute(hwnd, 19 /* DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 */, &dwm_dark, sizeof(dwm_dark));
 
-    COLORREF border_col = is_dark ? RGB(55, 65, 82) : RGB(180, 190, 205);
-    DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border_col, sizeof(border_col));
+        if (zc_is_win11_or_later()) {
+            COLORREF border_col = is_dark ? RGB(55, 65, 82) : RGB(180, 190, 205);
+            zc_dwm_set_window_attribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border_col, sizeof(border_col));
 
-    DWORD corner_pref = 3; /* DWMWCP_ROUNDSMALL */
-    DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner_pref, sizeof(corner_pref));
+            DWORD corner_pref = 3; /* DWMWCP_ROUNDSMALL */
+            zc_dwm_set_window_attribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner_pref, sizeof(corner_pref));
+        }
 
-    HMODULE hUxTheme = GetModuleHandleA("uxtheme.dll");
-    if (!hUxTheme) hUxTheme = LoadLibraryA("uxtheme.dll");
-    if (hUxTheme) {
-        typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
-        pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
-        if (pAllowDarkModeForWindow) {
-            pAllowDarkModeForWindow(hwnd, dwm_dark);
+        HMODULE hUxTheme = GetModuleHandleA("uxtheme.dll");
+        if (!hUxTheme) hUxTheme = LoadLibraryA("uxtheme.dll");
+        if (hUxTheme) {
+            typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
+            pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
+            if (pAllowDarkModeForWindow) {
+                pAllowDarkModeForWindow(hwnd, dwm_dark);
+            }
         }
     }
 
@@ -238,6 +253,29 @@ void zc_measure_custom_menu_item(LPMEASUREITEMSTRUCT mis, HWND hwnd) {
     MenuItemVisual *v = (MenuItemVisual*)mis->itemData;
     if (!v) return;
 
+    if (v->is_top_bar) {
+        int cy_menu = GetSystemMetrics(SM_CYMENU);
+        int base_h = (cy_menu > 18) ? cy_menu : 20;
+        HDC hdc = GetDC(hwnd);
+        if (!hdc) {
+            mis->itemWidth = 48;
+            mis->itemHeight = (UINT)base_h;
+            return;
+        }
+        HFONT font_to_use = g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HFONT old_f = (HFONT)SelectObject(hdc, font_to_use);
+        char clean_name[128];
+        strip_menu_mnemonics(v->name, clean_name, sizeof(clean_name));
+        SIZE sz_name = { 0, 0 };
+        GetTextExtentPoint32A(hdc, clean_name, (int)strlen(clean_name), &sz_name);
+        SelectObject(hdc, old_f);
+        ReleaseDC(hwnd, hdc);
+
+        mis->itemWidth = (UINT)(sz_name.cx + 8);
+        mis->itemHeight = (UINT)base_h;
+        return;
+    }
+
     if (v->is_separator) {
         mis->itemWidth = 50;
         mis->itemHeight = 5;
@@ -291,6 +329,41 @@ void zc_draw_custom_menu_item(LPDRAWITEMSTRUCT dis) {
 
     HDC hdc = dis->hDC;
     RECT rc = dis->rcItem;
+
+    if (v->is_top_bar) {
+        bool is_hot = (dis->itemState & ODS_HOTLIGHT) != 0;
+        bool is_selected = (dis->itemState & ODS_SELECTED) != 0;
+        const zc_theme_colors_t *th = zc_get_theme();
+        bool is_dark = (g_ui_state.theme == ZC_THEME_DARK);
+        COLORREF bg_col;
+        COLORREF text_col;
+        if (is_dark) {
+            if (is_selected)      bg_col = RGB(55, 62, 76);
+            else if (is_hot)      bg_col = RGB(45, 50, 60);
+            else                  bg_col = th->bar_bg;
+        } else {
+            if (is_selected)      bg_col = RGB(200, 210, 225);
+            else if (is_hot)      bg_col = RGB(218, 222, 230);
+            else                  bg_col = th->bar_bg;
+        }
+        text_col = (is_hot || is_selected) ? th->text_accent_blue : th->text_primary;
+
+        HBRUSH br = CreateSolidBrush(bg_col);
+        FillRect(hdc, &rc, br);
+        DeleteObject(br);
+
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, text_col);
+        HFONT font_to_use = g_ui_state.font_primary_regular ? g_ui_state.font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HFONT old_f = (HFONT)SelectObject(hdc, font_to_use);
+        DWORD draw_flags = DT_CENTER | DT_SINGLELINE | DT_VCENTER;
+        if (dis->itemState & ODS_NOACCEL) {
+            draw_flags |= DT_HIDEPREFIX;
+        }
+        DrawTextA(hdc, v->name, -1, &rc, draw_flags);
+        SelectObject(hdc, old_f);
+        return;
+    }
 
     bool is_selected = (dis->itemState & ODS_SELECTED) != 0;
     bool is_disabled = (dis->itemState & (ODS_GRAYED | ODS_DISABLED)) != 0;
@@ -467,6 +540,103 @@ void zc_draw_menu_nc_bottom_line(HWND hWnd, COLORREF bg_color) {
     }
 }
 
+void zc_apply_menu_bar_theme(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    HMENU hmenu = GetMenu(hwnd);
+    if (!hmenu) return;
+
+    const zc_theme_colors_t *th = zc_get_theme();
+    HBRUSH new_br = CreateSolidBrush(th->bar_bg);
+    if (new_br) {
+        MENUINFO mi;
+        memset(&mi, 0, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        mi.fMask = MIM_BACKGROUND;
+        mi.hbrBack = new_br;
+        SetMenuInfo(hmenu, &mi);
+        if (s_menu_bar_brush) {
+            DeleteObject(s_menu_bar_brush);
+        }
+        s_menu_bar_brush = new_br;
+    }
+
+    DrawMenuBar(hwnd);
+    RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE);
+}
+
+void zc_draw_menu_bar_nc_fill(HWND hWnd, COLORREF bg_color) {
+    if (!hWnd || !IsWindow(hWnd)) return;
+    MENUBARINFO mbi;
+    memset(&mbi, 0, sizeof(mbi));
+    mbi.cbSize = sizeof(mbi);
+    if (!GetMenuBarInfo(hWnd, OBJID_MENU, 0, &mbi)) return;
+    if (IsRectEmpty(&mbi.rcBar)) return;
+
+    RECT rcWindow = { 0 };
+    GetWindowRect(hWnd, &rcWindow);
+
+    RECT rcClient = { 0 };
+    GetClientRect(hWnd, &rcClient);
+    MapWindowPoints(hWnd, NULL, (POINT*)&rcClient, 2);
+
+    RECT rcBar = mbi.rcBar;
+    OffsetRect(&rcBar, -rcWindow.left, -rcWindow.top);
+    OffsetRect(&rcClient, -rcWindow.left, -rcWindow.top);
+
+    HMENU hmenu = GetMenu(hWnd);
+    int count = hmenu ? GetMenuItemCount(hmenu) : 0;
+
+    HDC hdc = GetWindowDC(hWnd);
+    if (!hdc) return;
+
+    HBRUSH br = CreateSolidBrush(bg_color);
+    if (br) {
+        if (count > 0) {
+            MENUBARINFO mbi_first;
+            memset(&mbi_first, 0, sizeof(mbi_first));
+            mbi_first.cbSize = sizeof(mbi_first);
+            if (GetMenuBarInfo(hWnd, OBJID_MENU, 1, &mbi_first)) {
+                RECT rcFirst = mbi_first.rcBar;
+                OffsetRect(&rcFirst, -rcWindow.left, -rcWindow.top);
+                if (rcFirst.left > rcBar.left) {
+                    RECT rcLeft = { rcBar.left, rcBar.top, rcFirst.left, rcBar.bottom };
+                    FillRect(hdc, &rcLeft, br);
+                }
+            }
+
+            MENUBARINFO mbi_last;
+            memset(&mbi_last, 0, sizeof(mbi_last));
+            mbi_last.cbSize = sizeof(mbi_last);
+            if (GetMenuBarInfo(hWnd, OBJID_MENU, count, &mbi_last)) {
+                RECT rcLast = mbi_last.rcBar;
+                OffsetRect(&rcLast, -rcWindow.left, -rcWindow.top);
+                if (rcLast.right < rcBar.right) {
+                    RECT rcRight = { rcLast.right, rcBar.top, rcBar.right, rcBar.bottom };
+                    FillRect(hdc, &rcRight, br);
+                }
+            }
+        }
+
+        if (rcClient.top > rcBar.top) {
+            RECT rcBottom = { rcClient.left, rcClient.top - 1, rcClient.right, rcClient.top };
+            if (rcBar.bottom < rcClient.top) {
+                rcBottom.top = rcBar.bottom;
+            }
+            FillRect(hdc, &rcBottom, br);
+        }
+        DeleteObject(br);
+    }
+
+    ReleaseDC(hWnd, hdc);
+}
+
+void zc_cleanup_menu_resources(void) {
+    if (s_menu_bar_brush) {
+        DeleteObject(s_menu_bar_brush);
+        s_menu_bar_brush = NULL;
+    }
+}
+
 void zc_create_main_menu(HWND hwnd, bool is_lite) {
     s_static_menu_item_count = 0;
     HMENU hmenu = CreateMenu();
@@ -479,7 +649,7 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
     add_custom_menu_item(hfile, MF_STRING, ID_MENU_FILE_LAUNCH,     "&Launch Game\tCtrl+L");
     add_custom_menu_item(hfile, MF_SEPARATOR, 0, NULL);
     add_custom_menu_item(hfile, MF_STRING, ID_MENU_FILE_EXIT,       "E&xit\tAlt+F4");
-    AppendMenuA(hmenu, MF_POPUP, (UINT_PTR)hfile, "&File");
+    add_top_bar_menu_item(hmenu, hfile, "&File");
 
     // 2. View Menu (Theme)
     HMENU hview = CreatePopupMenu();
@@ -490,13 +660,13 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
     add_custom_menu_item(htheme, MF_SEPARATOR, 0, NULL);
     add_custom_menu_item(htheme, MF_STRING, ID_MENU_THEME_TOGGLE, "&Toggle Theme\tCtrl+T");
     add_custom_menu_item(hview, MF_POPUP, (UINT_PTR)htheme, "&Theme");
-    AppendMenuA(hmenu, MF_POPUP, (UINT_PTR)hview, "&View");
+    add_top_bar_menu_item(hmenu, hview, "&View");
 
     // 3. Settings Menu (Preferences & Patch Presets)
     HMENU hsettings = CreatePopupMenu();
     add_custom_menu_item(hsettings, MF_STRING, ID_MENU_SETTINGS_PREFERENCES, "&Preferences...\tCtrl+,");
     add_custom_menu_item(hsettings, MF_STRING, ID_MENU_SETTINGS_PRESETS,     "Patch &Presets...\tCtrl+Shift+P");
-    AppendMenuA(hmenu, MF_POPUP, (UINT_PTR)hsettings, "&Settings");
+    add_top_bar_menu_item(hmenu, hsettings, "&Settings");
 
     // 4. Help Menu
     HMENU hhelp = CreatePopupMenu();
@@ -521,9 +691,10 @@ void zc_create_main_menu(HWND hwnd, bool is_lite) {
     add_custom_menu_item(hhelp, MF_SEPARATOR, 0, NULL);
     const char *about_label = is_lite ? "&About ZuCompleluxe Lite..." : "&About ZuCompleluxe...";
     add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_ABOUT, about_label);
-    AppendMenuA(hmenu, MF_POPUP, (UINT_PTR)hhelp, "&Help");
+    add_top_bar_menu_item(hmenu, hhelp, "&Help");
 
     SetMenu(hwnd, hmenu);
+    zc_apply_menu_bar_theme(hwnd);
     zc_update_menu_checks(hwnd);
     zc_install_menu_cbt_hook();
 }

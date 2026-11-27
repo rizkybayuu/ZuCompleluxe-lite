@@ -1,6 +1,6 @@
 #include "zc_image_scaler.h"
 #include "zc_resource.h"
-#include <shlwapi.h>
+#include <objbase.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,23 +33,7 @@ typedef void GpImage;
 typedef void GpBitmap;
 typedef void GpGraphics;
 
-int __stdcall GdiplusStartup(ULONG_PTR *token, const GdiplusStartupInput *input, void *output);
-void __stdcall GdiplusShutdown(ULONG_PTR token);
-int __stdcall GdipLoadImageFromFile(const WCHAR *filename, GpImage **image);
-int __stdcall GdipSaveImageToFile(GpImage *image, const WCHAR *filename, const CLSID *clsidEncoder, const EncoderParameters *encoderParams);
-int __stdcall GdipGetImageWidth(GpImage *image, UINT *width);
-int __stdcall GdipGetImageHeight(GpImage *image, UINT *height);
-int __stdcall GdipDisposeImage(GpImage *image);
-int __stdcall GdipCreateBitmapFromScan0(INT width, INT height, INT stride, INT format, BYTE *scan0, GpBitmap **bitmap);
-int __stdcall GdipCreateBitmapFromStream(IStream *stream, GpBitmap **bitmap);
-int __stdcall GdipGetImageGraphicsContext(GpImage *image, GpGraphics **graphics);
-int __stdcall GdipDeleteGraphics(GpGraphics *graphics);
-int __stdcall GdipSetInterpolationMode(GpGraphics *graphics, INT interpolationMode);
-int __stdcall GdipSetPixelOffsetMode(GpGraphics *graphics, INT pixelOffsetMode);
 typedef DWORD ARGB;
-int __stdcall GdipBitmapGetPixel(GpBitmap *bitmap, INT x, INT y, ARGB *color);
-int __stdcall GdipBitmapSetPixel(GpBitmap *bitmap, INT x, INT y, ARGB color);
-
 typedef struct {
     UINT Width;
     UINT Height;
@@ -66,13 +50,120 @@ typedef struct {
     INT Height;
 } GpRect;
 
-int __stdcall GdipBitmapLockBits(GpBitmap *bitmap, const GpRect *rect, UINT flags, INT format, GpBitmapData *lockedBitmapData);
-int __stdcall GdipBitmapUnlockBits(GpBitmap *bitmap, GpBitmapData *lockedBitmapData);
+typedef int (__stdcall *pfn_GdiplusStartup)(ULONG_PTR *, const GdiplusStartupInput *, void *);
+typedef void (__stdcall *pfn_GdiplusShutdown)(ULONG_PTR);
+typedef int (__stdcall *pfn_GdipLoadImageFromFile)(const WCHAR *, GpImage **);
+typedef int (__stdcall *pfn_GdipSaveImageToFile)(GpImage *, const WCHAR *, const CLSID *, const EncoderParameters *);
+typedef int (__stdcall *pfn_GdipGetImageWidth)(GpImage *, UINT *);
+typedef int (__stdcall *pfn_GdipGetImageHeight)(GpImage *, UINT *);
+typedef int (__stdcall *pfn_GdipDisposeImage)(GpImage *);
+typedef int (__stdcall *pfn_GdipCreateBitmapFromScan0)(INT, INT, INT, INT, BYTE *, GpBitmap **);
+typedef int (__stdcall *pfn_GdipCreateBitmapFromStream)(IStream *, GpBitmap **);
+typedef int (__stdcall *pfn_GdipGetImageGraphicsContext)(GpImage *, GpGraphics **);
+typedef int (__stdcall *pfn_GdipDeleteGraphics)(GpGraphics *);
+typedef int (__stdcall *pfn_GdipSetInterpolationMode)(GpGraphics *, INT);
+typedef int (__stdcall *pfn_GdipSetPixelOffsetMode)(GpGraphics *, INT);
+typedef int (__stdcall *pfn_GdipBitmapGetPixel)(GpBitmap *, INT, INT, ARGB *);
+typedef int (__stdcall *pfn_GdipBitmapSetPixel)(GpBitmap *, INT, INT, ARGB);
+typedef int (__stdcall *pfn_GdipBitmapLockBits)(GpBitmap *, const GpRect *, UINT, INT, GpBitmapData *);
+typedef int (__stdcall *pfn_GdipBitmapUnlockBits)(GpBitmap *, GpBitmapData *);
+typedef int (__stdcall *pfn_GdipDrawImageRectRectI)(GpGraphics *, GpImage *, INT, INT, INT, INT, INT, INT, INT, INT, INT, void *, void *, void *);
 
-int __stdcall GdipDrawImageRectRectI(GpGraphics *graphics, GpImage *image,
-                                    INT dstx, INT dsty, INT dstwidth, INT dstheight,
-                                    INT srcx, INT srcy, INT srcwidth, INT srcheight,
-                                    INT srcUnit, void *imageAttributes, void *callback, void *callbackData);
+static HMODULE s_hGdiPlus = NULL;
+static pfn_GdiplusStartup p_GdiplusStartup = NULL;
+static pfn_GdiplusShutdown p_GdiplusShutdown = NULL;
+static pfn_GdipLoadImageFromFile p_GdipLoadImageFromFile = NULL;
+static pfn_GdipSaveImageToFile p_GdipSaveImageToFile = NULL;
+static pfn_GdipGetImageWidth p_GdipGetImageWidth = NULL;
+static pfn_GdipGetImageHeight p_GdipGetImageHeight = NULL;
+static pfn_GdipDisposeImage p_GdipDisposeImage = NULL;
+static pfn_GdipCreateBitmapFromScan0 p_GdipCreateBitmapFromScan0 = NULL;
+static pfn_GdipCreateBitmapFromStream p_GdipCreateBitmapFromStream = NULL;
+static pfn_GdipGetImageGraphicsContext p_GdipGetImageGraphicsContext = NULL;
+static pfn_GdipDeleteGraphics p_GdipDeleteGraphics = NULL;
+static pfn_GdipSetInterpolationMode p_GdipSetInterpolationMode = NULL;
+static pfn_GdipSetPixelOffsetMode p_GdipSetPixelOffsetMode = NULL;
+static pfn_GdipBitmapGetPixel p_GdipBitmapGetPixel = NULL;
+static pfn_GdipBitmapSetPixel p_GdipBitmapSetPixel = NULL;
+static pfn_GdipBitmapLockBits p_GdipBitmapLockBits = NULL;
+static pfn_GdipBitmapUnlockBits p_GdipBitmapUnlockBits = NULL;
+static pfn_GdipDrawImageRectRectI p_GdipDrawImageRectRectI = NULL;
+
+#define GdiplusStartup               p_GdiplusStartup
+#define GdiplusShutdown              p_GdiplusShutdown
+#define GdipLoadImageFromFile        p_GdipLoadImageFromFile
+#define GdipSaveImageToFile          p_GdipSaveImageToFile
+#define GdipGetImageWidth            p_GdipGetImageWidth
+#define GdipGetImageHeight           p_GdipGetImageHeight
+#define GdipDisposeImage             p_GdipDisposeImage
+#define GdipCreateBitmapFromScan0    p_GdipCreateBitmapFromScan0
+#define GdipCreateBitmapFromStream   p_GdipCreateBitmapFromStream
+#define GdipGetImageGraphicsContext  p_GdipGetImageGraphicsContext
+#define GdipDeleteGraphics           p_GdipDeleteGraphics
+#define GdipSetInterpolationMode     p_GdipSetInterpolationMode
+#define GdipSetPixelOffsetMode       p_GdipSetPixelOffsetMode
+#define GdipBitmapGetPixel           p_GdipBitmapGetPixel
+#define GdipBitmapSetPixel           p_GdipBitmapSetPixel
+#define GdipBitmapLockBits           p_GdipBitmapLockBits
+#define GdipBitmapUnlockBits         p_GdipBitmapUnlockBits
+#define GdipDrawImageRectRectI       p_GdipDrawImageRectRectI
+
+static bool zc_load_gdiplus_runtime(void) {
+    if (p_GdiplusStartup && p_GdipDrawImageRectRectI) return true;
+    HMODULE h = GetModuleHandleA("gdiplus.dll");
+    if (!h) h = LoadLibraryA("gdiplus.dll");
+    if (!h) {
+        char windir[MAX_PATH] = {0};
+        if (GetWindowsDirectoryA(windir, sizeof(windir)) > 0) {
+            char pattern[MAX_PATH];
+            snprintf(pattern, sizeof(pattern), "%s\\WinSxS\\x86_Microsoft.Windows.GdiPlus_*", windir);
+            WIN32_FIND_DATAA fd;
+            HANDLE hFind = FindFirstFileA(pattern, &fd);
+            if (hFind != INVALID_HANDLE_VALUE) {
+                char best_dir[MAX_PATH] = {0};
+                do {
+                    if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                        strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
+                        if (!best_dir[0] || _stricmp(fd.cFileName, best_dir) > 0) {
+                            snprintf(best_dir, sizeof(best_dir), "%s", fd.cFileName);
+                        }
+                    }
+                } while (FindNextFileA(hFind, &fd));
+                FindClose(hFind);
+                if (best_dir[0]) {
+                    char full_dll[MAX_PATH];
+                    snprintf(full_dll, sizeof(full_dll), "%s\\WinSxS\\%s\\gdiplus.dll", windir, best_dir);
+                    h = LoadLibraryA(full_dll);
+                }
+            }
+        }
+    }
+    if (!h) return false;
+    s_hGdiPlus = h;
+
+#define ZC_LOAD_GDIP_FN(name) \
+    do { p_##name = (pfn_##name)(void *)GetProcAddress(h, #name); if (!p_##name) return false; } while (0)
+    ZC_LOAD_GDIP_FN(GdiplusStartup);
+    ZC_LOAD_GDIP_FN(GdiplusShutdown);
+    ZC_LOAD_GDIP_FN(GdipLoadImageFromFile);
+    ZC_LOAD_GDIP_FN(GdipSaveImageToFile);
+    ZC_LOAD_GDIP_FN(GdipGetImageWidth);
+    ZC_LOAD_GDIP_FN(GdipGetImageHeight);
+    ZC_LOAD_GDIP_FN(GdipDisposeImage);
+    ZC_LOAD_GDIP_FN(GdipCreateBitmapFromScan0);
+    ZC_LOAD_GDIP_FN(GdipCreateBitmapFromStream);
+    ZC_LOAD_GDIP_FN(GdipGetImageGraphicsContext);
+    ZC_LOAD_GDIP_FN(GdipDeleteGraphics);
+    ZC_LOAD_GDIP_FN(GdipSetInterpolationMode);
+    ZC_LOAD_GDIP_FN(GdipSetPixelOffsetMode);
+    ZC_LOAD_GDIP_FN(GdipBitmapGetPixel);
+    ZC_LOAD_GDIP_FN(GdipBitmapSetPixel);
+    ZC_LOAD_GDIP_FN(GdipBitmapLockBits);
+    ZC_LOAD_GDIP_FN(GdipBitmapUnlockBits);
+    ZC_LOAD_GDIP_FN(GdipDrawImageRectRectI);
+#undef ZC_LOAD_GDIP_FN
+    return true;
+}
 
 static const CLSID CLSID_JPEG = { 0x557cf401, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
 static const CLSID CLSID_PNG  = { 0x557cf406, 0x1a04, 0x11d3, { 0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e } };
@@ -525,6 +616,7 @@ static bool save_gif_from_bitmap(GpBitmap *bmp, const char *out_path, bool is_ma
 
 bool zc_image_scaler_init(void) {
     if (g_gdip_initialized) return true;
+    if (!zc_load_gdiplus_runtime()) return false;
     GdiplusStartupInput input = { 1, NULL, FALSE, FALSE };
     if (GdiplusStartup(&g_gdip_token, &input, NULL) == 0) {
         g_gdip_initialized = true;
@@ -574,9 +666,23 @@ static GpBitmap *load_bitmap_from_resource(int res_id) {
     size_t sz = 0;
     const void *bytes = zc_resource_get_bytes(res_id, &sz);
     if (!bytes || sz == 0) return NULL;
+    if (!zc_load_gdiplus_runtime()) return NULL;
 
-    IStream *stream = SHCreateMemStream((const BYTE *)bytes, (UINT)sz);
-    if (!stream) return NULL;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, sz);
+    if (!hMem) return NULL;
+    void *dst = GlobalLock(hMem);
+    if (!dst) {
+        GlobalFree(hMem);
+        return NULL;
+    }
+    memcpy(dst, bytes, sz);
+    GlobalUnlock(hMem);
+
+    IStream *stream = NULL;
+    if (FAILED(CreateStreamOnHGlobal(hMem, TRUE, &stream)) || !stream) {
+        GlobalFree(hMem);
+        return NULL;
+    }
 
     GpBitmap *bmp = NULL;
     GdipCreateBitmapFromStream(stream, &bmp);

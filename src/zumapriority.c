@@ -28,6 +28,7 @@ typedef void (THISCALL *DrawBallLayerFn)(void *self, void *g, int prio);
 typedef void (THISCALL *BallDrawShadowFn)(void *this_ball, void *graphics);
 typedef void (THISCALL *BallDrawFn)(void *this_ball, void *graphics);
 typedef void (THISCALL *GraphicsDrawImageCelFn)(void *g, void *img, int x, int y, int cel);
+typedef void (THISCALL *TransitionDrawGunFn)(void *tr, void *g);
 typedef void (__stdcall *ZBLResetCacheFn)(void);
 
 typedef struct Slot {
@@ -269,6 +270,14 @@ static unsigned char s_orig_sparkleupdate[6];
 static unsigned char s_orig_loop_byte = 0;
 static unsigned char s_orig_s1_loop_byte = 0;
 static bool s_curve_hooks_installed = false;
+
+static void                *s_state5_revealed_hm     = NULL;
+static TransitionDrawGunFn  s_fnState2OrigDrawGun    = NULL;
+static TransitionDrawGunFn  s_fnState5OrigDrawGun    = NULL;
+static unsigned char       *s_pState2Call            = NULL;
+static unsigned char       *s_pState5Call            = NULL;
+static unsigned char        s_orig_state2_call[5];
+static unsigned char        s_orig_state5_call[5];
 
 static void ClearExtSparkles(void) {
     memset(g_ext_sparkle_counts, 0, sizeof(g_ext_sparkle_counts));
@@ -659,6 +668,98 @@ __attribute__((naked)) static void Hook_SparkleUpdate(void) {
     );
 }
 
+static int zpr_smoothstep_u8(int cur, int total, int fade_in) {
+    if (total <= 0) return fade_in ? 255 : 0;
+    if (cur <= 0)   return fade_in ? 0 : 255;
+    if (cur >= total) return fade_in ? 255 : 0;
+    float t = (float)cur / (float)total;
+    float s = t * t * (3.0f - 2.0f * t);
+    float v = fade_in ? s : (1.0f - s);
+    int a = (int)(255.0f * v + 0.5f);
+    if (a < 0) a = 0;
+    if (a > 255) a = 255;
+    return a;
+}
+
+static void draw_high_xml_overlays_alpha(void *hm, void *graphics, int alpha) {
+    if (!hm || !graphics || alpha <= 0) return;
+    if (alpha > 255) alpha = 255;
+    ensure_sites_resolved();
+    Set *s = find_set(hm, 0);
+    DrawXmlFn fn = (DrawXmlFn)(uintptr_t)g_sites.xml_draw;
+    if (!s || !fn) return;
+
+    int saved_c[4] = {255, 255, 255, 255};
+    uint8_t saved_col = 0;
+    int can_tint = (alpha < 255 && !IsBadWritePtr(graphics, 0x4C));
+    if (can_tint) {
+        saved_c[0] = *(int *)((uint8_t *)graphics + 0x20);
+        saved_c[1] = *(int *)((uint8_t *)graphics + 0x24);
+        saved_c[2] = *(int *)((uint8_t *)graphics + 0x28);
+        saved_c[3] = *(int *)((uint8_t *)graphics + 0x2C);
+        saved_col  = *(uint8_t *)((uint8_t *)graphics + 0x48);
+
+        *(int *)((uint8_t *)graphics + 0x20) = 255;
+        *(int *)((uint8_t *)graphics + 0x24) = 255;
+        *(int *)((uint8_t *)graphics + 0x28) = 255;
+        *(int *)((uint8_t *)graphics + 0x2C) = alpha;
+        *(uint8_t *)((uint8_t *)graphics + 0x48) = 1;
+    }
+
+    for (int pri = 10; pri <= ZPR_PRI_MAX; pri++) {
+        int idx = pri - ZPR_PRI_MIN;
+        if (idx >= 0 && idx < ZPR_NSLOTS && s->slot[idx].size > 0) {
+            fn(hm, graphics, pri);
+        }
+    }
+
+    if (can_tint) {
+        *(int *)((uint8_t *)graphics + 0x20) = saved_c[0];
+        *(int *)((uint8_t *)graphics + 0x24) = saved_c[1];
+        *(int *)((uint8_t *)graphics + 0x28) = saved_c[2];
+        *(int *)((uint8_t *)graphics + 0x2C) = saved_c[3];
+        *(uint8_t *)((uint8_t *)graphics + 0x48) = saved_col;
+    }
+}
+
+static void THISCALL hk_State2DrawGun(void *tr, void *g) {
+    if (s_fnState2OrigDrawGun) {
+        s_fnState2OrigDrawGun(tr, g);
+    }
+    if (tr && !IsBadReadPtr(tr, 0x64) && *(int *)((uint8_t *)tr + 0x60) == 2) {
+        s_state5_revealed_hm = NULL;
+        void *board = *(void **)((uint8_t *)tr + 4);
+        void *hm = (board && !IsBadReadPtr(board, 0x78)) ? *(void **)((uint8_t *)board + 0x74) : NULL;
+        int count = *(int *)((uint8_t *)tr + 0x44);
+        int wait_max = *(int *)((uint8_t *)tr + 0x40);
+        int fade_dur = (wait_max > 0 && wait_max < 90) ? wait_max : 90;
+        if (hm && count < fade_dur) {
+            draw_high_xml_overlays_alpha(hm, g, zpr_smoothstep_u8(count, fade_dur, 0));
+        }
+    }
+}
+
+static void THISCALL hk_State5DrawGun(void *tr, void *g) {
+    if (s_fnState5OrigDrawGun) {
+        s_fnState5OrigDrawGun(tr, g);
+    }
+    if (tr && !IsBadReadPtr(tr, 0x64) && *(int *)((uint8_t *)tr + 0x60) == 5 &&
+        *(uint8_t *)((uint8_t *)tr + 0x5D) == 0) {
+        void *board = *(void **)((uint8_t *)tr + 4);
+        if (board && !IsBadReadPtr(board, 0x1A4) && *(int *)((uint8_t *)board + 0x1A0) != 1) {
+            void *next_hm = *(void **)((uint8_t *)board + 0x78);
+            if (next_hm) {
+                s_state5_revealed_hm = next_hm;
+                int count = *(int *)((uint8_t *)tr + 0x44);
+                if (count > 85) {
+                    int alpha = (count >= 235) ? 255 : zpr_smoothstep_u8(count - 85, 150, 1);
+                    draw_high_xml_overlays_alpha(next_hm, g, alpha);
+                }
+            }
+        }
+    }
+}
+
 static unsigned char *ZPR_ResolveBallDrawerTuple(unsigned char **pReset, unsigned char **pPushBall, unsigned char **pPushShadow) {
     if (*pPushBall == NULL) {
         *pPushBall = (unsigned char *)zhu_find_unique_pattern(
@@ -829,6 +930,42 @@ static void InstallCurvePriorityHooks(void) {
         }
     }
 
+    unsigned char *pState2Draw = (unsigned char *)zhu_find_unique_pattern(
+        "55 8B EC 56 8B F1 8B 46 04 8B 48 74 57 8B 7D 08 57 E8 ?? ?? ?? ?? 57 8B CE E8 ?? ?? ?? ?? 57 8B CE E8 ?? ?? ?? ?? 8B 4E 04 8B 49 7C 6A 00 57 E8 ?? ?? ?? ?? 57 8B CE E8",
+        "Transition::DrawState2", logf_);
+    if (pState2Draw && pState2Draw[0x37] == 0xE8) {
+        unsigned char *callSite = pState2Draw + 0x37;
+        if (VirtualProtect(callSite, 5, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(s_orig_state2_call, callSite, 5);
+            int32_t orig_rel = *(int32_t *)(callSite + 1);
+            s_fnState2OrigDrawGun = (TransitionDrawGunFn)(callSite + 5 + orig_rel);
+            int32_t new_rel = (int32_t)((uintptr_t)hk_State2DrawGun - ((uintptr_t)callSite + 5));
+            *(int32_t *)(callSite + 1) = new_rel;
+            VirtualProtect(callSite, 5, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), callSite, 5);
+            s_pState2Call = callSite;
+            logf_("Hooked State 2 Overlay Fade-Out (after DrawGun) @ %p -> %p (orig=%p)", callSite, hk_State2DrawGun, s_fnState2OrigDrawGun);
+        }
+    }
+
+    unsigned char *pState5Draw = (unsigned char *)zhu_find_unique_pattern(
+        "56 8B CF E8 ?? ?? ?? ?? 8B 57 04 8B 4A 7C 6A 00 56 E8 ?? ?? ?? ?? 56 8B CF E8 ?? ?? ?? ?? 8B 47 04 8B 48 7C 6A 04 56 E8",
+        "Transition::DrawState5DrawGun", logf_);
+    if (pState5Draw && pState5Draw[0x19] == 0xE8) {
+        unsigned char *callSite = pState5Draw + 0x19;
+        if (VirtualProtect(callSite, 5, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(s_orig_state5_call, callSite, 5);
+            int32_t orig_rel = *(int32_t *)(callSite + 1);
+            s_fnState5OrigDrawGun = (TransitionDrawGunFn)(callSite + 5 + orig_rel);
+            int32_t new_rel = (int32_t)((uintptr_t)hk_State5DrawGun - ((uintptr_t)callSite + 5));
+            *(int32_t *)(callSite + 1) = new_rel;
+            VirtualProtect(callSite, 5, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), callSite, 5);
+            s_pState5Call = callSite;
+            logf_("Hooked State 5 Overlay Fade-In (after DrawGun) @ %p -> %p (orig=%p)", callSite, hk_State5DrawGun, s_fnState5OrigDrawGun);
+        }
+    }
+
     s_curve_hooks_installed = true;
     logf_("Priority 0..20 (Images + Curves/Balls/Sparkles) initialized.");
 }
@@ -846,6 +983,8 @@ static void UninstallCurvePriorityHooks(void) {
     if (s_pDrawHoles && VirtualProtect(s_pDrawHoles, 6, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pDrawHoles, s_orig_drawholes, 6); VirtualProtect(s_pDrawHoles, 6, old, &old); }
     if (s_pSparkleUpdate && VirtualProtect(s_pSparkleUpdate, 6, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pSparkleUpdate, s_orig_sparkleupdate, 6); VirtualProtect(s_pSparkleUpdate, 6, old, &old); }
     if (s_pS1LoopByte && VirtualProtect(s_pS1LoopByte, 1, PAGE_EXECUTE_READWRITE, &old)) { *s_pS1LoopByte = s_orig_s1_loop_byte; VirtualProtect(s_pS1LoopByte, 1, old, &old); }
+    if (s_pState2Call && VirtualProtect(s_pState2Call, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pState2Call, s_orig_state2_call, 5); VirtualProtect(s_pState2Call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), s_pState2Call, 5); }
+    if (s_pState5Call && VirtualProtect(s_pState5Call, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pState5Call, s_orig_state5_call, 5); VirtualProtect(s_pState5Call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), s_pState5Call, 5); }
     s_curve_hooks_installed = false;
 }
 
@@ -900,6 +1039,7 @@ static void check_log_state(void *level)
 
 void ZPR_API ZPR_OnLoadBegin(void *holemgr)
 {
+    if (s_state5_revealed_hm == holemgr) s_state5_revealed_hm = NULL;
     s_level_log_count = 0;
     s_logged_state_s1 = 0;
     s_logged_state_s3 = 0;
@@ -926,6 +1066,7 @@ void ZPR_API ZPR_OnLoadBegin(void *holemgr)
 
 void ZPR_API ZPR_OnHoleMgrDestroy(void *holemgr)
 {
+    if (s_state5_revealed_hm == holemgr) s_state5_revealed_hm = NULL;
     Set *s = find_set(holemgr, 0);
     if (s) {
         logf_("OnHoleMgrDestroy: hm=%p", holemgr);
@@ -961,10 +1102,50 @@ void ZPR_API ZPR_DrawHigh(void *level, void *graphics)
     DrawXmlFn fn = (DrawXmlFn)(uintptr_t)g_sites.xml_draw;
     void *sm = *(void **)((uint8_t *)level + 0x7C);
 
+    int overlay_alpha = 255;
+    if (st == 0) {
+        if (s_state5_revealed_hm == hm) s_state5_revealed_hm = NULL;
+    } else if (st == 1) {
+        if (hm == s_state5_revealed_hm) {
+            overlay_alpha = 255;
+        } else {
+            void *tr = *(void **)((uint8_t *)level + 0x84);
+            if (tr && !IsBadReadPtr(tr, 0x48)) {
+                int count = *(int *)((uint8_t *)tr + 0x44);
+                overlay_alpha = (count >= 75) ? 255 : zpr_smoothstep_u8(count, 75, 1);
+            }
+        }
+    }
+
+    int saved_c[4] = {255, 255, 255, 255};
+    uint8_t saved_col = 0;
+    int can_tint = (overlay_alpha > 0 && overlay_alpha < 255 && !IsBadWritePtr(graphics, 0x4C));
+    if (can_tint) {
+        saved_c[0] = *(int *)((uint8_t *)graphics + 0x20);
+        saved_c[1] = *(int *)((uint8_t *)graphics + 0x24);
+        saved_c[2] = *(int *)((uint8_t *)graphics + 0x28);
+        saved_c[3] = *(int *)((uint8_t *)graphics + 0x2C);
+        saved_col  = *(uint8_t *)((uint8_t *)graphics + 0x48);
+    }
+
     for (int pri = 10; pri <= ZPR_PRI_MAX; pri++) {
         int idx = pri - ZPR_PRI_MIN;
-        if (s && idx >= 0 && idx < ZPR_NSLOTS && s->slot[idx].size > 0 && fn) {
+        if (overlay_alpha > 0 && s && idx >= 0 && idx < ZPR_NSLOTS && s->slot[idx].size > 0 && fn) {
+            if (can_tint) {
+                *(int *)((uint8_t *)graphics + 0x20) = 255;
+                *(int *)((uint8_t *)graphics + 0x24) = 255;
+                *(int *)((uint8_t *)graphics + 0x28) = 255;
+                *(int *)((uint8_t *)graphics + 0x2C) = overlay_alpha;
+                *(uint8_t *)((uint8_t *)graphics + 0x48) = 1;
+            }
             fn(hm, graphics, pri);
+            if (can_tint) {
+                *(int *)((uint8_t *)graphics + 0x20) = saved_c[0];
+                *(int *)((uint8_t *)graphics + 0x24) = saved_c[1];
+                *(int *)((uint8_t *)graphics + 0x28) = saved_c[2];
+                *(int *)((uint8_t *)graphics + 0x2C) = saved_c[3];
+                *(uint8_t *)((uint8_t *)graphics + 0x48) = saved_col;
+            }
         }
         draw_layer_balls_internal(graphics, sm, pri);
     }

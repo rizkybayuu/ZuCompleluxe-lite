@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity
-      version="0.7.4.0"
-      processorArchitecture="*"
+      version="0.8.0.0"
+      processorArchitecture="x86"
       name="ZuCompleluxe-lite"
       type="win32"
   />
@@ -13,7 +13,7 @@
           type="win32"
           name="Microsoft.Windows.Common-Controls"
           version="6.0.0.0"
-          processorArchitecture="*"
+          processorArchitecture="x86"
           publicKeyToken="6595b64144ccf1df"
           language="*"
       />
@@ -35,6 +35,8 @@
       <supportedOS Id="{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}"/>
       <!-- Windows 7 -->
       <supportedOS Id="{35138b9a-5d96-4fbd-8e2d-a2440225f93a}"/>
+      <!-- Windows Vista -->
+      <supportedOS Id="{e2011457-1546-43c5-a5fe-008deee3d3f0}"/>
     </application>
   </compatibility>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">

@@ -1,0 +1,417 @@
+#include "zc_aot_loader.h"
+#include "zc_elf_emit.h"
+#include "../common/zc_platform.h"
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#define TAG "ZC_AOT"
+
+#define ZC_AOT_MAX_MODULES 32u
+
+typedef struct ZcAotMapRegion {
+    void  *addr;
+    size_t len;
+} ZcAotMapRegion;
+
+static pthread_mutex_t  g_aot_mtx = PTHREAD_MUTEX_INITIALIZER;
+static void            *g_aot_dls[ZC_AOT_MAX_MODULES] = {0};
+static uint32_t         g_aot_dl_count = 0u;
+static ZcAotMapRegion   g_aot_maps[ZC_AOT_MAX_MODULES] = {{0}};
+static uint32_t         g_aot_map_count = 0u;
+static char             g_aot_cache_dir[1024] = {0};
+static ZcAotLoopFn      g_aot_loop_fn = NULL;
+static const uint8_t   *g_aot_code_base = NULL;
+static uint32_t         g_aot_block_count = 0u;
+static int              g_aot_active = 0;
+
+/* 2-level O(1) dispatch directory passed to native loop trampoline */
+static void           **g_zc_aot_block_pages[ZC_NUM_PAGES] = {0};
+/* Guest block length per compiled VA for exact-overlap invalidation */
+static uint16_t        *g_zc_aot_len_pages[ZC_NUM_PAGES] = {0};
+
+static uint32_t expected_host_arch(void) {
+#if defined(__aarch64__)
+    return ZC_AOT_ARCH_ARM64;
+#elif defined(__x86_64__)
+    return ZC_AOT_ARCH_X86_64;
+#else
+    return 0u;
+#endif
+}
+
+void zc_aot_loader_reset(void) {
+    pthread_mutex_lock(&g_aot_mtx);
+    for (uint32_t i = 0u; i < ZC_NUM_PAGES; ++i) {
+        if (g_zc_aot_block_pages[i]) {
+            free(g_zc_aot_block_pages[i]);
+            g_zc_aot_block_pages[i] = NULL;
+        }
+        if (g_zc_aot_len_pages[i]) {
+            free(g_zc_aot_len_pages[i]);
+            g_zc_aot_len_pages[i] = NULL;
+        }
+    }
+    for (uint32_t i = 0u; i < g_aot_dl_count; ++i) {
+        if (g_aot_dls[i]) {
+            dlclose(g_aot_dls[i]);
+            g_aot_dls[i] = NULL;
+        }
+    }
+    g_aot_dl_count = 0u;
+    for (uint32_t i = 0u; i < g_aot_map_count; ++i) {
+        if (g_aot_maps[i].addr && g_aot_maps[i].len > 0u) {
+            munmap(g_aot_maps[i].addr, g_aot_maps[i].len);
+            g_aot_maps[i].addr = NULL;
+            g_aot_maps[i].len = 0u;
+        }
+    }
+    g_aot_map_count = 0u;
+    g_aot_loop_fn = NULL;
+    g_aot_code_base = NULL;
+    g_aot_block_count = 0u;
+    g_aot_active = 0;
+    pthread_mutex_unlock(&g_aot_mtx);
+}
+
+void zc_aot_loader_set_cache_dir(const char *cache_dir) {
+    pthread_mutex_lock(&g_aot_mtx);
+    snprintf(g_aot_cache_dir, sizeof(g_aot_cache_dir), "%s", cache_dir ? cache_dir : "");
+    pthread_mutex_unlock(&g_aot_mtx);
+}
+
+void zc_aot_loader_invalidate_range(uint32_t va, uint32_t size) {
+    if (!__atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE)) return;
+    if (va >= 0x80000000u || size == 0u) return;
+    uint64_t end64 = (uint64_t)va + (uint64_t)size;
+    if (end64 > 0x80000000ULL) end64 = 0x80000000ULL;
+    uint32_t end = (uint32_t)end64;
+
+    /* Blocks are contained within a single 4 KB page, so only pages [va>>12 .. (end-1)>>12]
+     * can have overlapping blocks (each block <= 15*64 bytes inside its page).
+     */
+    uint32_t p0 = va >> 12;
+    uint32_t p1 = (end - 1u) >> 12;
+    for (uint32_t pg = p0; pg <= p1; ++pg) {
+        void **ptrs = g_zc_aot_block_pages[pg];
+        uint16_t *lens = g_zc_aot_len_pages[pg];
+        if (!ptrs) continue;
+        uint32_t base_va = pg << 12;
+        uint32_t rel_end = (pg < p1) ? 4096u : (end - base_va);
+        for (uint32_t off = 0u; off < rel_end; ++off) {
+            void *fn = __atomic_load_n(&ptrs[off], __ATOMIC_RELAXED);
+            if (!fn) continue;
+            uint32_t blk_s = base_va + off;
+            uint32_t blk_len = lens ? (uint32_t)lens[off] : 1u;
+            if (blk_len == 0u) blk_len = 1u;
+            if (blk_s < end && blk_s + blk_len > va) {
+                __atomic_store_n(&ptrs[off], NULL, __ATOMIC_RELEASE);
+            }
+        }
+    }
+}
+
+static int register_aot_tables(const ZcAotBundleHeader *hdr,
+                               const ZcAotModuleHash *mods,
+                               const ZcAotBlockEntry *blks,
+                               const uint8_t *code_base,
+                               void *dl_handle,
+                               void *map_addr,
+                               size_t map_len,
+                               uint32_t host_arch,
+                               int set_primary) {
+    pthread_mutex_lock(&g_aot_mtx);
+    if ((dl_handle && g_aot_dl_count >= ZC_AOT_MAX_MODULES) ||
+        (map_addr && g_aot_map_count >= ZC_AOT_MAX_MODULES)) {
+        pthread_mutex_unlock(&g_aot_mtx);
+        return -11;
+    }
+    uint32_t registered = 0u;
+    for (uint32_t i = 0u; i < hdr->block_count; ++i) {
+        uint32_t va = blks[i].guest_va;
+        uint32_t off = blks[i].code_offset;
+        if (va >= 0x80000000u || off >= hdr->code_size) continue;
+        if (zc_aot_is_native_hook(va)) continue;
+        uint32_t pg = va >> 12;
+        if (!g_zc_aot_block_pages[pg]) {
+            g_zc_aot_block_pages[pg] = (void **)calloc(4096u, sizeof(void *));
+            g_zc_aot_len_pages[pg]   = (uint16_t *)calloc(4096u, sizeof(uint16_t));
+            if (!g_zc_aot_block_pages[pg] || !g_zc_aot_len_pages[pg]) continue;
+        }
+        g_zc_aot_block_pages[pg][va & 0xFFFu] = (void *)(uintptr_t)(code_base + off);
+        g_zc_aot_len_pages[pg][va & 0xFFFu]   = blks[i].guest_bytes;
+        registered++;
+    }
+
+    if (dl_handle) g_aot_dls[g_aot_dl_count++] = dl_handle;
+    if (map_addr) {
+        g_aot_maps[g_aot_map_count].addr = map_addr;
+        g_aot_maps[g_aot_map_count].len = map_len;
+        g_aot_map_count++;
+    }
+    if (set_primary) {
+        g_aot_code_base = code_base;
+        g_aot_loop_fn = (ZcAotLoopFn)(uintptr_t)(code_base + hdr->trampoline_off);
+        g_aot_block_count = registered;
+        __atomic_store_n(&g_aot_active, 1, __ATOMIC_RELEASE);
+    } else {
+        g_aot_block_count += registered;
+    }
+    pthread_mutex_unlock(&g_aot_mtx);
+
+    ZC_LOGI(TAG, "Loaded %s AOT module (%s, arch=%s, blocks=%u/%u, code=%u KB)",
+            mods[0].name[0] ? mods[0].name : "module",
+            map_addr ? "wx-bundle" : "elf",
+            (host_arch == ZC_AOT_ARCH_ARM64) ? "arm64-v8a" : "x86_64",
+            registered, hdr->block_count, (hdr->code_size + 1023u) / 1024u);
+    return 0;
+}
+
+static int validate_and_register_aot_bundle(void *dl, const char *pe_path, uint32_t expected_base,
+                                            uint32_t host_arch, int set_primary) {
+    ZcAotGetBundleFn get_bundle = (ZcAotGetBundleFn)dlsym(dl, "zc_aot_get_bundle");
+    if (!get_bundle) {
+        ZC_LOGE(TAG, "zc_aot_get_bundle symbol missing in AOT module");
+        return -3;
+    }
+
+    const uint8_t *code_base = NULL;
+    const ZcAotBundleHeader *hdr = get_bundle(&code_base);
+    if (!hdr || !code_base) {
+        ZC_LOGE(TAG, "zc_aot_get_bundle returned NULL");
+        return -4;
+    }
+    if (hdr->magic != ZC_AOT_BUNDLE_MAGIC || hdr->version != ZC_AOT_BUNDLE_VERSION) {
+        ZC_LOGE(TAG, "Invalid AOT header magic=0x%08x ver=%u", hdr->magic, hdr->version);
+        return -5;
+    }
+    if (hdr->arch != host_arch) {
+        ZC_LOGE(TAG, "AOT arch mismatch: bundle=%u host=%u", hdr->arch, host_arch);
+        return -6;
+    }
+    if (hdr->module_count == 0u || hdr->trampoline_off >= hdr->code_size) {
+        ZC_LOGE(TAG, "Corrupt AOT header counts");
+        return -7;
+    }
+
+    const ZcAotModuleHash *mods = (const ZcAotModuleHash *)(const void *)(hdr + 1);
+    const ZcAotBlockEntry *blks = (const ZcAotBlockEntry *)(const void *)(mods + hdr->module_count);
+
+    if (pe_path && pe_path[0]) {
+        uint8_t file_sha[32];
+        if (zc_sha256_file(pe_path, file_sha) != 0) {
+            ZC_LOGE(TAG, "Failed hashing %s for AOT validation", pe_path);
+            return -8;
+        }
+        if (memcmp(file_sha, mods[0].sha256, 32u) != 0) {
+            ZC_LOGE(TAG, "AOT SHA-256 mismatch with %s", pe_path);
+            return -9;
+        }
+        if (expected_base != 0u && mods[0].image_base != expected_base) {
+            ZC_LOGE(TAG, "AOT ImageBase mismatch: aot=0x%08x loaded=0x%08x",
+                    mods[0].image_base, expected_base);
+            return -10;
+        }
+    }
+
+    return register_aot_tables(hdr, mods, blks, code_base, dl, NULL, 0u, host_arch, set_primary);
+}
+
+static int load_raw_aot_bundle_file(const char *bundle_path, const char *pe_path, uint32_t expected_base,
+                                    uint32_t host_arch, int set_primary) {
+    FILE *fp = fopen(bundle_path, "rb");
+    if (!fp) return -2;
+
+    ZcAotBundleHeader hdr;
+    if (fread(&hdr, 1u, sizeof(hdr), fp) != sizeof(hdr)) {
+        fclose(fp);
+        return -4;
+    }
+    if (hdr.magic != ZC_AOT_BUNDLE_MAGIC || hdr.version != ZC_AOT_BUNDLE_VERSION ||
+        hdr.arch != host_arch || hdr.module_count == 0u || hdr.module_count > 16u ||
+        hdr.code_size == 0u || hdr.code_size > 64u * 1024u * 1024u ||
+        hdr.trampoline_off >= hdr.code_size || hdr.block_count > 2000000u) {
+        fclose(fp);
+        ZC_LOGW(TAG, "Invalid raw AOT bundle header in %s", bundle_path);
+        return -5;
+    }
+
+    size_t mod_sz = (size_t)hdr.module_count * sizeof(ZcAotModuleHash);
+    size_t blk_sz = (size_t)hdr.block_count * sizeof(ZcAotBlockEntry);
+    ZcAotModuleHash *mods = (ZcAotModuleHash *)malloc(mod_sz);
+    ZcAotBlockEntry *blks = blk_sz ? (ZcAotBlockEntry *)malloc(blk_sz) : NULL;
+    if (!mods || (blk_sz && !blks)) {
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -11;
+    }
+    if (fread(mods, 1u, mod_sz, fp) != mod_sz ||
+        (blk_sz && fread(blks, 1u, blk_sz, fp) != blk_sz)) {
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -5;
+    }
+
+    if (pe_path && pe_path[0]) {
+        uint8_t file_sha[32];
+        if (zc_sha256_file(pe_path, file_sha) != 0 ||
+            memcmp(file_sha, mods[0].sha256, 32u) != 0 ||
+            (expected_base != 0u && mods[0].image_base != expected_base)) {
+            free(mods);
+            free(blks);
+            fclose(fp);
+            ZC_LOGW(TAG, "Raw AOT bundle hash/base mismatch for %s", pe_path);
+            return -9;
+        }
+    }
+
+    /* Strict W^X anonymous allocation: allocate RW, load machine code, flip RX (never RWX). */
+    long sys_pg = sysconf(_SC_PAGESIZE);
+    size_t page_sz = (sys_pg > 0) ? (size_t)sys_pg : 4096u;
+    size_t map_sz = ((size_t)hdr.code_size + page_sz - 1u) & ~(page_sz - 1u);
+    void *code_mem = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (code_mem == MAP_FAILED) {
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -12;
+    }
+    if (fread(code_mem, 1u, hdr.code_size, fp) != hdr.code_size) {
+        munmap(code_mem, map_sz);
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -5;
+    }
+    fclose(fp);
+
+    __builtin___clear_cache((char *)code_mem, (char *)code_mem + hdr.code_size);
+    if (mprotect(code_mem, map_sz, PROT_READ | PROT_EXEC) != 0) {
+        ZC_LOGE(TAG, "mprotect(PROT_READ|PROT_EXEC) failed for AOT bundle");
+        munmap(code_mem, map_sz);
+        free(mods);
+        free(blks);
+        return -13;
+    }
+
+    int rc = register_aot_tables(&hdr, mods, blks, (const uint8_t *)code_mem,
+                                 NULL, code_mem, map_sz, host_arch, set_primary);
+    free(mods);
+    free(blks);
+    if (rc != 0) {
+        munmap(code_mem, map_sz);
+    }
+    return rc;
+}
+
+int zc_aot_loader_init(const char *native_lib_dir, const char *exe_path, uint32_t exe_image_base) {
+    char cache_dir_copy[1024];
+    pthread_mutex_lock(&g_aot_mtx);
+    snprintf(cache_dir_copy, sizeof(cache_dir_copy), "%s", g_aot_cache_dir);
+    pthread_mutex_unlock(&g_aot_mtx);
+
+    zc_aot_loader_reset();
+
+    uint32_t host_arch = expected_host_arch();
+    if (host_arch == 0u) {
+        ZC_LOGW(TAG, "Unsupported host arch for AOT ELF");
+        return -1;
+    }
+
+    if (cache_dir_copy[0] && exe_path && exe_path[0]) {
+        uint8_t file_sha[32];
+        if (zc_sha256_file(exe_path, file_sha) == 0) {
+            char sha16[17];
+            for (int i = 0; i < 8; ++i) {
+                snprintf(sha16 + i * 2, 3, "%02x", (unsigned)file_sha[i]);
+            }
+            sha16[16] = '\0';
+            char bundle_path[1200];
+            snprintf(bundle_path, sizeof(bundle_path), "%s/zuma_%s_%s.zcaot",
+                     cache_dir_copy,
+                     (host_arch == ZC_AOT_ARCH_ARM64) ? "arm64-v8a" : "x86_64",
+                     sha16);
+            int brc = load_raw_aot_bundle_file(bundle_path, exe_path, exe_image_base, host_arch, 1);
+            if (brc == 0) {
+                return 0;
+            }
+        }
+    }
+
+    void *dl = NULL;
+    if (native_lib_dir && native_lib_dir[0]) {
+        char path[1200];
+        snprintf(path, sizeof(path), "%s/libzuma_aot.so", native_lib_dir);
+        dl = dlopen(path, RTLD_NOW);
+        if (!dl) {
+            ZC_LOGW(TAG, "dlopen(%s) failed: %s", path, dlerror());
+        }
+    }
+    if (!dl) {
+        dl = dlopen("libzuma_aot.so", RTLD_NOW);
+    }
+    if (!dl) {
+        ZC_LOGW(TAG, "libzuma_aot.so not available (%s)", dlerror());
+        return -2;
+    }
+
+    int rc = validate_and_register_aot_bundle(dl, exe_path, exe_image_base, host_arch, 1);
+    if (rc != 0) {
+        dlclose(dl);
+        return rc;
+    }
+    return 0;
+}
+
+int zc_aot_loader_add_module(const char *so_path, const char *pe_path, uint32_t loaded_image_base) {
+    if (!so_path || !so_path[0] || !__atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE)) {
+        return -1;
+    }
+    uint32_t host_arch = expected_host_arch();
+    if (host_arch == 0u) return -2;
+
+    void *dl = dlopen(so_path, RTLD_NOW);
+    if (!dl) {
+        return -3;
+    }
+    int rc = validate_and_register_aot_bundle(dl, pe_path, loaded_image_base, host_arch, 0);
+    if (rc != 0) {
+        dlclose(dl);
+        return rc;
+    }
+    return 0;
+}
+
+int zc_aot_loader_is_active(void) {
+    return __atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE);
+}
+
+uint32_t zc_aot_loader_block_count(void) {
+    return g_aot_block_count;
+}
+
+int zc_aot_run(ZcCpu *c, uint64_t max_insns,
+               uint32_t expected_ret_va, uint32_t min_unwind_esp) {
+    if (!c || !__atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE) || !g_aot_loop_fn) {
+        return 0;
+    }
+    uint32_t va = c->eip;
+    if (va < 0x1000u || va >= ZC_GUEST_EXIT_SENTINEL || zc_aot_is_native_hook(va)) {
+        return 0;
+    }
+    void **pg = g_zc_aot_block_pages[va >> 12];
+    if (!pg || !__atomic_load_n(&pg[va & 0xFFFu], __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+
+    uint64_t ins0 = c->insns_executed;
+    g_aot_loop_fn(c, max_insns, expected_ret_va, min_unwind_esp, g_zc_aot_block_pages);
+    return (c->insns_executed > ins0) ? 1 : 0;
+}

@@ -109,12 +109,13 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_PATHATTR,    "zumapathattr.dll",    false, 9   },
         { IDR_DLL_EXTRAOPTION, "zumaextraoption.dll", false, 135 },
         { IDR_DLL_COLORBLIND,  "zumacolorblind.dll",  false, 136 },
+        { IDR_DLL_ERRORREPORT, "zumaerrorreport.dll", false, 140 },
         { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
         { IDR_DLL_TRANSITION, "zumatransition.dll",  true,  133 },
-        { IDR_DLL_EXTRAPATH,  "zumaextrapath.dll",   true,  2 },
-        { IDR_DLL_EXTRACOLOR, "zumaextracolor.dll",  true,  1 },
+        { IDR_DLL_EXTRAPATH,  "zumaextrapath.dll",   false, 2 },
+        { IDR_DLL_EXTRACOLOR, "zumaextracolor.dll",  false, 1 },
     };
 
     /* Also clean legacy split/merged DLL names if upgrading an older patch directory */
@@ -240,36 +241,34 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
         }
     }
 
-    /* 3. Full Edition: 5 extra color spheres (Official Handcrafted vs Legacy Algorithmic) */
-    if (!is_lite) {
-        if (official_spheres) {
-            struct {
-                int id;
-                const char *name;
-                int comp_idx;
-            } balls[] = {
-                { IDR_ASSET_BALL_BLACK,  "baBallBlack.gif",  14 },
-                { IDR_ASSET_BALL_CREAM,  "baBallCream.gif",  15 },
-                { IDR_ASSET_BALL_CYAN,   "baBallCyan.gif",   16 },
-                { IDR_ASSET_BALL_NAVY,   "baBallNavy.gif",   17 },
-                { IDR_ASSET_BALL_ORANGE, "baBallOrange.gif", 18 },
-                { IDR_ASSET_BALL_BROWN,  "baBallBrown.gif",  124 },
-            };
+    /* 3. 6 extra color spheres (Official Handcrafted vs Legacy Algorithmic) */
+    if (official_spheres) {
+        struct {
+            int id;
+            const char *name;
+            int comp_idx;
+        } balls[] = {
+            { IDR_ASSET_BALL_BLACK,  "baBallBlack.gif",  14 },
+            { IDR_ASSET_BALL_CREAM,  "baBallCream.gif",  15 },
+            { IDR_ASSET_BALL_CYAN,   "baBallCyan.gif",   16 },
+            { IDR_ASSET_BALL_NAVY,   "baBallNavy.gif",   17 },
+            { IDR_ASSET_BALL_ORANGE, "baBallOrange.gif", 18 },
+            { IDR_ASSET_BALL_BROWN,  "baBallBrown.gif",  124 },
+        };
 
-            for (size_t i = 0; i < sizeof(balls) / sizeof(balls[0]); ++i) {
-                if (balls[i].comp_idx >= 0 && comp_checked && !comp_checked[balls[i].comp_idx]) continue;
-                char dst[MAX_PATH];
-                snprintf(dst, sizeof(dst), "%s\\%s", img_dir, balls[i].name);
-                if (zc_resource_extract_to_file(balls[i].id, dst)) {
-                    if (logger) {
-                        snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed images\\%s", balls[i].name);
-                        logger(log_buf);
-                    }
+        for (size_t i = 0; i < sizeof(balls) / sizeof(balls[0]); ++i) {
+            if (balls[i].comp_idx >= 0 && comp_checked && !comp_checked[balls[i].comp_idx]) continue;
+            char dst[MAX_PATH];
+            snprintf(dst, sizeof(dst), "%s\\%s", img_dir, balls[i].name);
+            if (zc_resource_extract_to_file(balls[i].id, dst)) {
+                if (logger) {
+                    snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed images\\%s", balls[i].name);
+                    logger(log_buf);
                 }
             }
-        } else {
-            zc_generate_legacy_balls(target_zuma_dir, comp_checked, logger);
         }
+    } else {
+        zc_generate_legacy_balls(target_zuma_dir, comp_checked, logger);
     }
 
     return true;

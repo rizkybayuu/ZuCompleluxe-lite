@@ -172,7 +172,7 @@ typedef struct {
 
 static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumadllchecker.dll", false, 1, { "ZDC_RunChecker" } },
-    { "zumaextrapath.dll", true, 7, {
+    { "zumaextrapath.dll", false, 7, {
         "ZEP_BindExtras", "ZEP_AddHole", "ZEP_SetHolePercent",
         "ZEP_SetHoleSomething", "ZEP_ExtraCount", "ZEP_GetCurveDesc",
         "ZEP_CheckHolePriority"
@@ -181,7 +181,7 @@ static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumawebpplayer.dll", true, 2, { "ZWP_PreDraw", "ZWP_AnimateSprites" } },
     { "zumaoverlay.dll", true, 1, { "ZOV_IsActive" } },
     { "zumatransition.dll", true, 1, { "ZTR_IsActive" } },
-    { "zumaextracolor.dll", true, 6, {
+    { "zumaextracolor.dll", false, 6, {
         "ZEC_ExtractAll", "ZEC_GetBallImage", "ZEC_GetBombImage",
         "ZEC_GetLightImage", "ZEC_GetPowerupImage", "ZEC_ApplyColors"
     } },
@@ -212,6 +212,7 @@ static const zc_dll_import_def_t g_new_dlls[] = {
     } },
     { "zumaextraoption.dll", false, 1, { "ZEO_IsActive" } },
     { "zumacolorblind.dll",  false, 1, { "ZCB_IsActive" } },
+    { "zumaerrorreport.dll", false, 1, { "ZER_IsActive" } },
 };
 
 static bool desc_is_dll_name(const zc_pe_t *pe, uint32_t name_rva, const char *target_dll) {
@@ -1819,12 +1820,12 @@ bool zc_pe_apply_all_stages(
 
     bool ok = zc_stage_imports(pe, sites, is_lite, target_has_zumares_file, logger, err, sizeof(err));
     if (ok) ok = zc_stage_image_hierarchy(pe, sites, logger, err, sizeof(err));
+    if (ok) ok = zc_stage_extracolor(pe, sites, logger, err, sizeof(err));
     if (ok && !is_lite) {
-        ok = zc_stage_extracolor(pe, sites, logger, err, sizeof(err));
-        if (ok) ok = zc_stage_anim_hook(pe, sites, logger, err, sizeof(err));
-        if (ok) ok = zc_stage_extrapath(pe, sites, logger, err, sizeof(err));
-        if (ok) ok = zc_stage_extrapath_stage2(pe, sites, logger, err, sizeof(err));
+        ok = zc_stage_anim_hook(pe, sites, logger, err, sizeof(err));
     }
+    if (ok) ok = zc_stage_extrapath(pe, sites, logger, err, sizeof(err));
+    if (ok) ok = zc_stage_extrapath_stage2(pe, sites, logger, err, sizeof(err));
     if (ok) ok = zc_stage_custommap(pe, sites, logger, err, sizeof(err));
     if (ok) ok = zc_stage_zccredit(pe, sites, logger, err, sizeof(err));
     if (ok) ok = zc_stage_testingkit(pe, sites, logger, err, sizeof(err));

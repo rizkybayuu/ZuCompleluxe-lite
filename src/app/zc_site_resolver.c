@@ -1726,8 +1726,8 @@ bool zc_resolve_all_sites(
     if (!resolve_pe_metadata(pe, &v, out, err_buf, err_buf_sz)) return false;
     if (!resolve_baseline_81(pe, &v, out, err_buf, err_buf_sz)) return false;
     if (!resolve_img_hierarchy_sites(&v, out, err_buf, err_buf_sz)) return false;
+    if (!resolve_extracolor_sites(pe, &v, out, err_buf, err_buf_sz)) return false;
     if (!is_lite) {
-        if (!resolve_extracolor_sites(pe, &v, out, err_buf, err_buf_sz)) return false;
         if (!resolve_animhook_sites(pe, &v, out, err_buf, err_buf_sz)) return false;
     }
     if (!resolve_custommap_sites(&v, out, err_buf, err_buf_sz)) return false;

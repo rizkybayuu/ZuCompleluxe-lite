@@ -9,18 +9,18 @@
  * zumacplxcredit.dll - Exclusive Developer Credits & Interactive Link Sidecar for Zuma Deluxe v1.0.0.1
  *
  * Implements:
- * - Extended Credits table (68 entries total) terminating with:
+ * - Extended Credits table (69 entries total) terminating with:
  *     38: "ZuCompleluxe Project" (scaled Native Alien font, 66.67% scale)
  *     39: images/zumacompleluxelogo.png (centered logo banner)
  *     40..46: Project Lead / Software Developer / Reverse Engineer / Concept Designer /
  *             Level Designer / 3D Artist -> Rizky Bayuu "Lamp?x"
- *     47..49: 2D Concept Artist / UI Art Designer -> RizyDr "OrbSlingers/MUZ"
- *     50..52: Sphere Set Designer / Colorblind Symbol Designer -> JCB Game Studios
- *     53..55: Sphere Set Tutorial Author -> exavity + interactive "Tutorial" button (Google Docs)
- *     56..62: Beta Testers (ordered by testing contribution: Alex Zuma, JCB Game Studios,
+ *     47..51: 2D Concept Artist / UI Art Designer / Music Composer / Sound Designer -> RizyDr "OrbSlingers/MUZ"
+ *     52..54: Sphere Set Designer / Colorblind Symbol Designer -> JCB Game Studios
+ *     55..57: Sphere Set Tutorial Author -> exavity + interactive "Tutorial" button (Google Docs)
+ *     58..64: Beta Testers (ordered by testing contribution: Alex Zuma, JCB Game Studios,
  *             Scavanger "Hostile", RizyDr "OrbSlingers/MUZ", Baldi145, Aizad Md Saleh)
- *     63..66: Special Thanks To (Teal "Blitz", IMCurseDC, Nash)
- *     67: Interactive "GitHub" + "GitLab" side-by-side dialog buttons (IMAGE_DIALOG_BUTTON, 120x48)
+ *     65..67: Special Thanks To (Teal "Blitz", IMCurseDC)
+ *     68: Interactive "GitHub" + "GitLab" side-by-side dialog buttons (IMAGE_DIALOG_BUTTON, 120x48)
  * - Interactive Buttons: normal (cel 0), hover with IDC_HAND cursor (cel 1), pressed (cel 2)
  * - Dynamic symbol resolution via .zdata configuration (zero hardcoded addresses)
  */
@@ -246,7 +246,8 @@ typedef struct {
     int spacing;       /* +0x08 */
 } ZccCreditEntry;
 
-#define ZCC_CREDITS_TOTAL 68
+#define ZCC_CREDITS_TOTAL 69
+#define ZCC_GITHUB_ENTRY_IDX (ZCC_CREDITS_TOTAL - 1)
 static ZccCreditEntry g_extended_credits[ZCC_CREDITS_TOTAL];
 static int g_credits_inited = 0;
 
@@ -527,38 +528,39 @@ EXPORT void * __cdecl ZCC_GetCreditsTable(void)
         g_extended_credits[45] = (ZccCreditEntry){ f_header, "3D Artist",                    2 };
         g_extended_credits[46] = (ZccCreditEntry){ f_name,   "Rizky Bayuu \"Lamp?x\"",      28 };
 
-        /* 47..49: 2D Concept & UI Art */
+        /* 47..51: 2D Concept, UI Art, Music & Sound */
         g_extended_credits[47] = (ZccCreditEntry){ f_header, "2D Concept Artist",           -4 };
-        g_extended_credits[48] = (ZccCreditEntry){ f_header, "UI Art Designer",              2 };
-        g_extended_credits[49] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",  28 };
+        g_extended_credits[48] = (ZccCreditEntry){ f_header, "UI Art Designer",             -4 };
+        g_extended_credits[49] = (ZccCreditEntry){ f_header, "Music Composer",              -4 };
+        g_extended_credits[50] = (ZccCreditEntry){ f_header, "Sound Designer",               2 };
+        g_extended_credits[51] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",  28 };
 
-        /* 50..52: Sphere Set & Colorblind Symbol Design */
-        g_extended_credits[50] = (ZccCreditEntry){ f_header, "Sphere Set Designer",         -4 };
-        g_extended_credits[51] = (ZccCreditEntry){ f_header, "Colorblind Symbol Designer",   2 };
-        g_extended_credits[52] = (ZccCreditEntry){ f_name,   "JCB Game Studios",            28 };
+        /* 52..54: Sphere Set & Colorblind Symbol Design */
+        g_extended_credits[52] = (ZccCreditEntry){ f_header, "Sphere Set Designer",         -4 };
+        g_extended_credits[53] = (ZccCreditEntry){ f_header, "Colorblind Symbol Designer",   2 };
+        g_extended_credits[54] = (ZccCreditEntry){ f_name,   "JCB Game Studios",            28 };
 
-        /* 53..55: Sphere Set Tutorial Author & Interactive Button */
-        g_extended_credits[53] = (ZccCreditEntry){ f_header, "Sphere Set Tutorial Author",   2 };
-        g_extended_credits[54] = (ZccCreditEntry){ f_name,   "exavity",                     16 };
-        g_extended_credits[55] = (ZccCreditEntry){ f_dialog, "Tutorial",                    42 };
+        /* 55..57: Sphere Set Tutorial Author & Interactive Button */
+        g_extended_credits[55] = (ZccCreditEntry){ f_header, "Sphere Set Tutorial Author",   2 };
+        g_extended_credits[56] = (ZccCreditEntry){ f_name,   "exavity",                     16 };
+        g_extended_credits[57] = (ZccCreditEntry){ f_dialog, "Tutorial",                    42 };
 
-        /* 56..62: Beta Testers (ordered by testing contribution) */
-        g_extended_credits[56] = (ZccCreditEntry){ f_header, "Beta Testers",                 2 };
-        g_extended_credits[57] = (ZccCreditEntry){ f_name,   "Alex Zuma",                    0 };
-        g_extended_credits[58] = (ZccCreditEntry){ f_name,   "JCB Game Studios",             0 };
-        g_extended_credits[59] = (ZccCreditEntry){ f_name,   "Scavanger \"Hostile\"",        0 };
-        g_extended_credits[60] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",   0 };
-        g_extended_credits[61] = (ZccCreditEntry){ f_name,   "Baldi145",                     0 };
-        g_extended_credits[62] = (ZccCreditEntry){ f_name,   "Aizad Md Saleh",              28 };
+        /* 58..64: Beta Testers (ordered by testing contribution) */
+        g_extended_credits[58] = (ZccCreditEntry){ f_header, "Beta Testers",                 2 };
+        g_extended_credits[59] = (ZccCreditEntry){ f_name,   "Alex Zuma",                    0 };
+        g_extended_credits[60] = (ZccCreditEntry){ f_name,   "JCB Game Studios",             0 };
+        g_extended_credits[61] = (ZccCreditEntry){ f_name,   "Scavanger \"Hostile\"",        0 };
+        g_extended_credits[62] = (ZccCreditEntry){ f_name,   "RizyDr \"OrbSlingers/MUZ\"",   0 };
+        g_extended_credits[63] = (ZccCreditEntry){ f_name,   "Baldi145",                     0 };
+        g_extended_credits[64] = (ZccCreditEntry){ f_name,   "Aizad Md Saleh",              28 };
 
-        /* 63..66: Special Thanks To */
-        g_extended_credits[63] = (ZccCreditEntry){ f_header, "Special Thanks To",            2 };
-        g_extended_credits[64] = (ZccCreditEntry){ f_name,   "Teal \"Blitz\"",               0 };
-        g_extended_credits[65] = (ZccCreditEntry){ f_name,   "IMCurseDC",                    0 };
-        g_extended_credits[66] = (ZccCreditEntry){ f_name,   "Nash",                        35 };
+        /* 65..67: Special Thanks To */
+        g_extended_credits[65] = (ZccCreditEntry){ f_header, "Special Thanks To",            2 };
+        g_extended_credits[66] = (ZccCreditEntry){ f_name,   "Teal \"Blitz\"",               0 };
+        g_extended_credits[67] = (ZccCreditEntry){ f_name,   "IMCurseDC",                   35 };
 
-        /* 67: GitHub Repository Button */
-        g_extended_credits[67] = (ZccCreditEntry){ f_dialog, "GitHub",                      60 };
+        /* 68: GitHub + GitLab Repository Buttons */
+        g_extended_credits[ZCC_GITHUB_ENTRY_IDX] = (ZccCreditEntry){ f_dialog, "GitHub",    60 };
 
         g_credits_inited = 1;
         logf_("Extended credits table initialized (total entries: %d)", ZCC_CREDITS_TOTAL);
@@ -836,10 +838,10 @@ EXPORT void __cdecl ZCC_PreDrawCreditLine(void *creditsScreen, void *g, void *fo
 
     if (text == s_pair_suppressed_str || strcmp(text, "GitHub") == 0) {
         handle_repo_pair_buttons_(g, font, lineY);
-        g_extended_credits[67].text = s_pair_suppressed_str;
+        g_extended_credits[ZCC_GITHUB_ENTRY_IDX].text = s_pair_suppressed_str;
         return;
-    } else if (g_extended_credits[67].text == s_pair_suppressed_str) {
-        g_extended_credits[67].text = "GitHub";
+    } else if (g_extended_credits[ZCC_GITHUB_ENTRY_IDX].text == s_pair_suppressed_str) {
+        g_extended_credits[ZCC_GITHUB_ENTRY_IDX].text = "GitHub";
     }
 
     if (strcmp(text, g_link_buttons[0].label) == 0) {

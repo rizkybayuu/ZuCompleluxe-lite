@@ -193,6 +193,17 @@
         <TreasurePoint x="1103" y="82" dist1="35" />
         <TreasurePoint x="120" y="142" dist1="35" />
     </Graphics>
+<Graphics id="serpents" image="serpents" curve="serpents-1" curve2="serpents-2" dispname="Celestial Serpent" gx="627" gy="341" skullrot="0">
+        <Sprite pri="3" image="sprite1" x="0" y="0" />
+        <Cutout pri="2" image="tunnel1" x="0" y="0" />
+        <Cutout pri="1" image="tunnel2" x="0" y="0" />
+        <Sprite pri="1" image="sprite2" x="0" y="0" />
+        <Sprite pri="2" image="sprite3" x="0" y="0" />
+        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <TreasurePoint x="129" y="626" dist1="35" />
+        <TreasurePoint x="1063" y="86" dist1="35" />
+        <TreasurePoint x="241" y="94" dist1="35" />
+    </Graphics>
 
 <Settings 
 	id="level1" 
@@ -441,35 +452,36 @@
 <Level graphics="coaster" progression="zupath1-medium" />
 <Level graphics="squaresville" progression="zupath1-medium" />
 <Level graphics="tunnellevel" progression="zupath1-medium" />
+<Level graphics="serpents" progression="zupath2-medium" />
 
 <StageProgression
     stage1 = "spiral,claw,riverbed,targetglyph,blackswirley,tzompantli"
     diffi1 = "lvl11,lvl12,lvl13,lvl14,lvl15,lvl16"
 	stage2 = "tiltspiral,underover,warshak,loopy,snakepit"
 	diffi2 = "lvl21,lvl22,lvl23,lvl24,lvl25"
-	stage3 = "triangle,coaster,squaresville,tunnellevel"
-	diffi3 = "lvl31,lvl32,lvl33,lvl34"
+	stage3 = "triangle,coaster,squaresville,tunnellevel,serpents"
+	diffi3 = "lvl31,lvl32,lvl33,lvl34,lvl35"
 
 	stage4 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround"
 	diffi4 = "lvl41,lvl42,lvl43,lvl44,lvl45,lvl46"
 	stage5 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest"
 	diffi5 = "lvl51,lvl52,lvl53,lvl54,lvl55,lvl56"
-	stage6 = "triangle,coaster,squaresville,tunnellevel"
-	diffi6 = "lvl61,lvl62,lvl63,lvl64"
+	stage6 = "triangle,coaster,squaresville,tunnellevel,serpents"
+	diffi6 = "lvl61,lvl62,lvl63,lvl64,lvl65"
 
 	stage7 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi7 = "lvl71,lvl72,lvl73,lvl74,lvl75,lvl76,lvl77"
 	stage8 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
 	diffi8 = "lvl81,lvl82,lvl83,lvl84,lvl85,lvl86,lvl87"
-	stage9 = "triangle,coaster,squaresville,tunnellevel"
-	diffi9 = "lvl91,lvl92,lvl93,lvl94"
+	stage9 = "triangle,coaster,squaresville,tunnellevel,serpents"
+	diffi9 = "lvl91,lvl92,lvl93,lvl94,lvl95"
 
 	stage10 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi10 = "lvl101,lvl102,lvl103,lvl104,lvl105,lvl106,lvl107"
 	stage11 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
 	diffi11 = "lvl111,lvl112,lvl113,lvl114,lvl115,lvl116,lvl117"
-	stage12 = "triangle,coaster,squaresville,tunnellevel"
-	diffi12 = "lvl121,lvl122,lvl123,lvl124"
+	stage12 = "triangle,coaster,squaresville,tunnellevel,serpents"
+	diffi12 = "lvl121,lvl122,lvl123,lvl124,lvl125"
 
 	stage13 = "dummy"
 	diffi13 = "dmylvl"	
