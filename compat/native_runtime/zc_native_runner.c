@@ -176,6 +176,11 @@ void zc_native_runner_push_key(ZcNativeRunner *runner, uint32_t vk, int down) {
     zc_win32_native_push_key(&runner->shim, vk, down);
 }
 
+void zc_native_runner_push_char(ZcNativeRunner *runner, uint32_t ch) {
+    if (!runner || !runner->initialized) return;
+    zc_win32_native_push_char(&runner->shim, ch);
+}
+
 int zc_native_runner_is_in_gameplay(const ZcNativeRunner *runner) {
     if (!runner || !runner->initialized) return 0;
     return zc_win32_native_is_in_gameplay(&runner->shim);

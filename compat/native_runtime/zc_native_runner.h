@@ -35,6 +35,7 @@ void zc_native_runner_request_stop(ZcNativeRunner *runner);
 void zc_native_runner_push_mouse(ZcNativeRunner *runner, int32_t x, int32_t y,
                                  uint32_t message, uint32_t wparam);
 void zc_native_runner_push_key(ZcNativeRunner *runner, uint32_t vk, int down);
+void zc_native_runner_push_char(ZcNativeRunner *runner, uint32_t ch);
 int  zc_native_runner_is_in_gameplay(const ZcNativeRunner *runner);
 int  zc_native_runner_is_gameplay_paused(const ZcNativeRunner *runner);
 void zc_native_runner_request_gameplay_pause(ZcNativeRunner *runner);

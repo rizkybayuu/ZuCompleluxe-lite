@@ -29,7 +29,7 @@ if command -v gpg >/dev/null 2>&1; then
         GPG_KEY="$(gpg --list-secret-keys --with-colons 2>/dev/null | awk -F: '/^sec:/ { print $5; exit }' || true)"
     fi
 
-    if [ -n "$GPG_KEY" ]; then
+    if [ -n "$GPG_KEY" ] && gpg --list-secret-keys "$GPG_KEY" >/dev/null 2>&1; then
         echo "=== [LINUX SIGN] Signing with GPG key: $GPG_KEY ==="
         GPG_PASSPHRASE_ARGS=()
         if [ -n "${GPG_PASSPHRASE:-}" ]; then

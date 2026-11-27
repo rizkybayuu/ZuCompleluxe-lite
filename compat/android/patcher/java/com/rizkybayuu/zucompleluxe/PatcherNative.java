@@ -35,6 +35,7 @@ public final class PatcherNative {
     public static native String nativeGetLastPatchedExePath();
     public static native boolean nativeCompileAotElf(String exePath, String abi, String outElfPath);
     public static native boolean nativeCompileAotBundle(String exePath, String abi, String cacheDir);
+    public static native boolean nativeEnsureAotBundleSilent(String exePath, String abi, String cacheDir);
     public static native void nativeFinishBusy(int ledKind, String statusText);
     public static native boolean nativeRunRestore();
 

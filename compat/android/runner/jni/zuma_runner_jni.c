@@ -652,6 +652,16 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeKeyEvent(
 }
 
 JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeCharEvent(
+    JNIEnv *env, jclass cls, jint ch) {
+    (void)env; (void)cls;
+    if (!__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) return;
+    if (ch >= 0x20 && ch <= 0x7E) {
+        zc_native_runner_push_char(&g_runner, (uint32_t)ch);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeSetAppActive(
     JNIEnv *env, jclass cls, jboolean active) {
     (void)env; (void)cls;

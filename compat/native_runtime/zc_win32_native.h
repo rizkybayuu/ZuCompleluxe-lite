@@ -213,6 +213,7 @@ struct ZcWin32Native {
     uint32_t static_cursor;
     uint32_t next_tls_slot;
     uint32_t cmdline_va;
+    uint32_t cmdline_wide_va;
     uint32_t modpath_va;
     uint32_t env_ansi_va;
     uint32_t env_wide_va;
@@ -350,6 +351,7 @@ int  zc_win32_native_handle_stub(ZcWin32Native *shim, ZcCpu *cpu, uint32_t stub_
 void zc_win32_native_push_mouse(ZcWin32Native *shim, int32_t x, int32_t y,
                                 uint32_t message, uint32_t wparam);
 void zc_win32_native_push_key(ZcWin32Native *shim, uint32_t vk, int down);
+void zc_win32_native_push_char(ZcWin32Native *shim, uint32_t ch);
 int  zc_win32_native_is_in_gameplay(const ZcWin32Native *shim);
 int  zc_win32_native_is_gameplay_paused(const ZcWin32Native *shim);
 void zc_win32_native_request_gameplay_pause(ZcWin32Native *shim);

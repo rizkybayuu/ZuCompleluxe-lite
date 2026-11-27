@@ -21,6 +21,7 @@ public final class ZumaNativeBridge {
     public static native void nativePointerEvent(int action, float x, float y);
     public static native void nativePointerEventEx(int action, float x, float y, int buttonMask);
     public static native void nativeKeyEvent(int keyCode, boolean down);
+    public static native void nativeCharEvent(int ch);
     public static native void nativeSetAppActive(boolean active);
     public static native boolean nativeIsInGameplay();
     public static native String nativeGetStatus();

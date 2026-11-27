@@ -13,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ZcPatcherJni", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "ZcPatcherJni", __VA_ARGS__)
 
 static JavaVM *s_jvm = NULL;
@@ -563,6 +565,53 @@ Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeCompileAotBundle(
             zc_patcher_app_log(emsg);
             zc_patcher_app_set_status(3, "AOT compile failed");
             zc_patcher_app_set_busy(false, NULL);
+        }
+    }
+
+    if (exe_path)  (*env)->ReleaseStringUTFChars(env, j_exe_path, exe_path);
+    if (abi)       (*env)->ReleaseStringUTFChars(env, j_abi, abi);
+    if (cache_dir) (*env)->ReleaseStringUTFChars(env, j_cache_dir, cache_dir);
+    return ok;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeEnsureAotBundleSilent(
+    JNIEnv *env, jclass cls, jstring j_exe_path, jstring j_abi, jstring j_cache_dir) {
+    (void)cls;
+    const char *exe_path  = j_exe_path  ? (*env)->GetStringUTFChars(env, j_exe_path, NULL)  : NULL;
+    const char *abi       = j_abi       ? (*env)->GetStringUTFChars(env, j_abi, NULL)       : NULL;
+    const char *cache_dir = j_cache_dir ? (*env)->GetStringUTFChars(env, j_cache_dir, NULL) : NULL;
+
+    uint32_t arch = 0u;
+    if (abi && strcmp(abi, "arm64-v8a") == 0) arch = ZC_AOT_ARCH_ARM64;
+    else if (abi && strcmp(abi, "x86_64") == 0) arch = ZC_AOT_ARCH_X86_64;
+
+    jboolean ok = JNI_FALSE;
+    uint8_t file_sha[32] = {0};
+    if (exe_path && exe_path[0] && cache_dir && cache_dir[0] && arch != 0u &&
+        zc_sha256_file(exe_path, file_sha) == 0) {
+        char sha16[17];
+        for (int i = 0; i < 8; ++i) {
+            snprintf(sha16 + i * 2, 3, "%02x", (unsigned)file_sha[i]);
+        }
+        sha16[16] = '\0';
+        char out_bundle[1200];
+        snprintf(out_bundle, sizeof(out_bundle), "%s/zuma_%s_%s.zcaot", cache_dir, abi, sha16);
+
+        struct stat st_buf;
+        if (stat(out_bundle, &st_buf) == 0 && st_buf.st_size > 0) {
+            ok = JNI_TRUE;
+        } else {
+            ZcAotCompileStats cst = {0};
+            char err[256] = {0};
+            if (zc_aot_compile_pe_to_bundle(exe_path, arch, out_bundle, &cst, err, sizeof(err)) == 0) {
+                LOGI("Silent on-demand AOT bundle ready: %s (%u blocks, %u insns, %u KB in %u ms)",
+                     out_bundle, cst.block_count, cst.insn_count,
+                     (cst.elf_bytes + 1023u) / 1024u, cst.elapsed_ms);
+                ok = JNI_TRUE;
+            } else {
+                LOGE("Silent on-demand AOT compile failed: %s", err[0] ? err : "unknown error");
+            }
         }
     }
 
