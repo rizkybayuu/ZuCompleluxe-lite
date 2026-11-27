@@ -47,7 +47,7 @@ build_windows:
         cp -f .build/lite_modules/*.dll bin/modules/
       fi
     - cp -f ZuCompleluxe-lite.exe dist/windows/ZuCompleluxe-lite.exe
-    - sha256sum dist/windows/ZuCompleluxe-lite.exe > dist/windows/SHA256SUMS-windows.txt
+    - (cd dist/windows && sha256sum ZuCompleluxe-lite.exe > SHA256SUMS-windows.txt)
   artifacts:
     expire_in: 14 days
     paths:
@@ -71,7 +71,7 @@ build_linux:
       apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake pkg-config ca-certificates curl squashfs-tools file \
         libsdl2-dev libgles2-mesa-dev libfreetype6-dev libjpeg-dev libpng-dev \
-        zlib1g-dev libgif-dev python3 python3-pil
+        zlib1g-dev libgif-dev libopenmpt0 python3 python3-pil
     - bash compat/linux/build_linux.sh --lite --appimage
     - mkdir -p dist/linux
     - cp -f compat/linux/build/ZuCompleluxe-lite.AppImage dist/linux/ZuCompleluxe-lite.AppImage
