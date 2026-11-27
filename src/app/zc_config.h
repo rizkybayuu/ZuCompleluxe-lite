@@ -110,9 +110,10 @@ int  zc_safeguard_count_muted(void);
 const char *zc_safeguard_get_name(int idx);
 void zc_safeguard_beep(UINT beep_type);
 
-/* Settings & Preferences and Patch Presets Modals */
+/* Settings & Preferences, Patch Presets, and Game Folder Path Modals */
 void zc_show_preferences_dialog(HWND parent_hwnd);
 void zc_show_presets_dialog(HWND parent_hwnd);
+bool zc_show_dir_path_dialog(HWND parent_hwnd, const char *cur_dir, char *out_dir, size_t out_sz);
 
 #ifdef __cplusplus
 }

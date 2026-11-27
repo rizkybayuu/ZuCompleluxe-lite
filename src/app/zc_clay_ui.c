@@ -2528,6 +2528,21 @@ void zc_ui_handle_click(int x, int y) {
         return;
     }
 
+    if (pt_in_rc(&s_rc_input_dir, x, y)) {
+        char new_dir[MAX_PATH] = {0};
+        if (zc_show_dir_path_dialog(g_ui_state.hwnd, g_ui_state.zuma_dir, new_dir, sizeof(new_dir))) {
+            if (new_dir[0]) {
+                zc_ui_set_zuma_dir(new_dir);
+            } else {
+                g_ui_state.zuma_dir[0] = '\0';
+                refresh_zuma_status();
+                save_zc_config(g_ui_state.is_lite);
+                if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            }
+        }
+        return;
+    }
+
     if (pt_in_rc(&s_rc_btn_browse, x, y)) {
         zc_ui_browse_folder();
         return;
@@ -3308,8 +3323,9 @@ void zc_ui_render(HDC hdc) {
     SetTextColor(mem, th->text_secondary);
     DrawTextA(mem, "Game Folder:", -1, &rc_lbl_folder, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
+    bool dir_hov = pt_in_rc(&s_rc_input_dir, g_ui_state.mouse_x, g_ui_state.mouse_y);
     HBRUSH br_dbox = CreateSolidBrush(is_dark ? RGB(20, 22, 27) : RGB(244, 247, 252));
-    HPEN pen_dbox = CreatePen(PS_SOLID, 1, th->btn_border);
+    HPEN pen_dbox = CreatePen(PS_SOLID, 1, dir_hov ? th->text_accent_blue : th->btn_border);
     old_br = (HBRUSH)SelectObject(mem, br_dbox);
     old_pen = (HPEN)SelectObject(mem, pen_dbox);
     RoundRect(mem, s_rc_input_dir.left, s_rc_input_dir.top, s_rc_input_dir.right, s_rc_input_dir.bottom, 4, 4);
@@ -3320,8 +3336,8 @@ void zc_ui_render(HDC hdc) {
 
     RECT rc_dir_text = { s_rc_input_dir.left + 8, s_rc_input_dir.top, s_rc_input_dir.right - 8, s_rc_input_dir.bottom };
     SelectObject(mem, g_ui_state.font_mono_regular);
-    SetTextColor(mem, th->text_primary);
-    DrawTextA(mem, g_ui_state.zuma_dir, -1, &rc_dir_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS);
+    SetTextColor(mem, g_ui_state.zuma_dir[0] ? th->text_primary : th->text_dim);
+    DrawTextA(mem, g_ui_state.zuma_dir[0] ? g_ui_state.zuma_dir : "(Click to enter path or click Browse...)", -1, &rc_dir_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS);
 
     draw_zupather_button(mem, &s_rc_btn_browse, "Browse...", false,
                          pt_in_rc(&s_rc_btn_browse, g_ui_state.mouse_x, g_ui_state.mouse_y) && g_ui_state.mouse_down,

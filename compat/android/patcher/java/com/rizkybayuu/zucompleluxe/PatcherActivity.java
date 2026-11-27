@@ -493,7 +493,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                     et.setHint(targetId == 8 ? "glpat-... (read_api scope)" : "ghp_... / github_pat_... (repo scope)");
                 }
                 et.setSelection(et.getText().length());
-                new AlertDialog.Builder(PatcherActivity.this)
+                final AlertDialog dlg = new AlertDialog.Builder(PatcherActivity.this)
                         .setTitle(title)
                         .setView(et)
                         .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
@@ -502,8 +502,25 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                                 PatcherNative.nativeApplyTextEdit(targetId, et.getText().toString().trim());
                             }
                         })
+                        .setNeutralButton("Clear", null)
                         .setNegativeButton("Cancel", null)
-                        .show();
+                        .create();
+                dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+                    @Override
+                    public void onShow(DialogInterface dialog) {
+                        Button clearBtn = dlg.getButton(DialogInterface.BUTTON_NEUTRAL);
+                        if (clearBtn != null) {
+                            clearBtn.setOnClickListener(new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    et.setText("");
+                                    et.requestFocus();
+                                }
+                            });
+                        }
+                    }
+                });
+                dlg.show();
             }
         });
     }
