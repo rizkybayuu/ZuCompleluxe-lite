@@ -11,7 +11,7 @@ fi
 
 cd "$TARGET_DIR"
 
-mapfile -t ARTIFACTS < <(find . -maxdepth 1 -type f \( -name "*.AppImage" -o -name "*.tar.gz" \) -printf "%f\n" | LC_ALL=C sort)
+mapfile -t ARTIFACTS < <(find . -maxdepth 1 -type f \( -name "*.AppImage" -o -name "*.tar.gz" \) | sed 's|^\./||' | LC_ALL=C sort)
 if [ "${#ARTIFACTS[@]}" -eq 0 ]; then
     echo "[ERROR] No .AppImage or .tar.gz artifacts found in $TARGET_DIR" >&2
     exit 1
@@ -53,6 +53,7 @@ if command -v cosign >/dev/null 2>&1; then
     if [ "${COSIGN_KEYLESS:-0}" = "1" ] || [ -n "${SIGSTORE_ID_TOKEN:-}" ]; then
         echo "=== [LINUX SIGN] Signing blobs with Sigstore cosign ==="
         export COSIGN_EXPERIMENTAL=1
+        export COSIGN_YES=true
         for item in "${SIGN_TARGETS[@]}"; do
             rm -f "${item}.sigstore.json"
             cosign sign-blob --yes --bundle "${item}.sigstore.json" "$item"

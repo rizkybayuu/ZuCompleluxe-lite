@@ -518,5 +518,5 @@ fi
 
 echo ""
 echo "Linux build complete:"
-[ "$DO_FULL" -eq 1 ] && echo "  Full stage: $BUILD_BASE/dist_full"
-[ "$DO_LITE" -eq 1 ] && echo "  Lite stage: $BUILD_BASE/dist_lite"
+if [ "$DO_FULL" -eq 1 ]; then echo "  Full stage: $BUILD_BASE/dist_full"; fi
+if [ "$DO_LITE" -eq 1 ]; then echo "  Lite stage: $BUILD_BASE/dist_lite"; fi
