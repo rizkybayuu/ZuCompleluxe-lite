@@ -85,6 +85,13 @@ void zc_aot_loader_set_cache_dir(const char *cache_dir) {
     pthread_mutex_unlock(&g_aot_mtx);
 }
 
+void zc_aot_loader_get_cache_dir(char *out, size_t cap) {
+    if (!out || cap == 0u) return;
+    pthread_mutex_lock(&g_aot_mtx);
+    snprintf(out, cap, "%s", g_aot_cache_dir);
+    pthread_mutex_unlock(&g_aot_mtx);
+}
+
 void zc_aot_loader_invalidate_range(uint32_t va, uint32_t size) {
     if (!__atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE)) return;
     if (va >= 0x80000000u || size == 0u) return;
@@ -387,6 +394,15 @@ int zc_aot_loader_add_module(const char *so_path, const char *pe_path, uint32_t 
         return rc;
     }
     return 0;
+}
+
+int zc_aot_loader_add_bundle(const char *bundle_path, const char *pe_path, uint32_t loaded_image_base) {
+    if (!bundle_path || !bundle_path[0] || !__atomic_load_n(&g_aot_active, __ATOMIC_ACQUIRE)) {
+        return -1;
+    }
+    uint32_t host_arch = expected_host_arch();
+    if (host_arch == 0u) return -2;
+    return load_raw_aot_bundle_file(bundle_path, pe_path, loaded_image_base, host_arch, 0);
 }
 
 int zc_aot_loader_is_active(void) {

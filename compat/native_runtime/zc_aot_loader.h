@@ -16,8 +16,10 @@ extern "C" {
  * Returns 0 on success (active), negative if unavailable/mismatch (falls back safely).
  */
 void zc_aot_loader_set_cache_dir(const char *cache_dir);
+void zc_aot_loader_get_cache_dir(char *out, size_t cap);
 int  zc_aot_loader_init(const char *native_lib_dir, const char *exe_path, uint32_t exe_image_base);
 int  zc_aot_loader_add_module(const char *so_path, const char *pe_path, uint32_t loaded_image_base);
+int  zc_aot_loader_add_bundle(const char *bundle_path, const char *pe_path, uint32_t loaded_image_base);
 
 void zc_aot_loader_reset(void);
 void zc_aot_loader_invalidate_range(uint32_t va, uint32_t size);

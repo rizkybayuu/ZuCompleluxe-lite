@@ -8,7 +8,7 @@
 #include "zc_x86_patch_exec.h"
 #include "../common/zc_platform.h"
 
-#if !defined(__ANDROID__) && defined(__x86_64__)
+#if (defined(__ANDROID__) && (defined(__aarch64__) || defined(__x86_64__))) || (!defined(__ANDROID__) && defined(__x86_64__))
 #include "zc_aot_compiler.h"
 #include "zc_elf_emit.h"
 #include <stdlib.h>
@@ -72,6 +72,54 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
         }
     } else {
         unlink(tmp_so);
+    }
+#elif defined(__ANDROID__) && (defined(__aarch64__) || defined(__x86_64__))
+    if (!img || !img->is_dll || !img->path[0]) return;
+    if (!zc_aot_loader_is_active()) return;
+    if (img->image_base == 0u || img->image_base != img->preferred_base) return;
+
+    char cache_dir[1024] = {0};
+    zc_aot_loader_get_cache_dir(cache_dir, sizeof(cache_dir));
+    if (!cache_dir[0]) return;
+    mkdir(cache_dir, 0755);
+
+    uint8_t sha[32];
+    if (zc_sha256_file(img->path, sha) != 0) return;
+
+    char hex16[17];
+    for (int k = 0; k < 8; ++k) {
+        snprintf(hex16 + k * 2, 3, "%02x", sha[k]);
+    }
+    hex16[16] = '\0';
+
+#if defined(__aarch64__)
+    const uint32_t arch = ZC_AOT_ARCH_ARM64;
+    const char *arch_str = "arm64-v8a";
+#else
+    const uint32_t arch = ZC_AOT_ARCH_X86_64;
+    const char *arch_str = "x86_64";
+#endif
+
+    char cache_bundle[1152], tmp_bundle[1200];
+    snprintf(cache_bundle, sizeof(cache_bundle), "%s/dll_%s_%s.zcaot", cache_dir, arch_str, hex16);
+    if (zc_aot_loader_add_bundle(cache_bundle, img->path, img->image_base) == 0) {
+        return;
+    }
+
+    snprintf(tmp_bundle, sizeof(tmp_bundle), "%s.tmp.%ld", cache_bundle, (long)getpid());
+    ZcAotCompileStats st = {0};
+    char err[256] = {0};
+    if (zc_aot_compile_pe_to_bundle(img->path, arch, tmp_bundle, &st, err, sizeof(err)) == 0) {
+        if (rename(tmp_bundle, cache_bundle) == 0) {
+            if (zc_aot_loader_add_bundle(cache_bundle, img->path, img->image_base) == 0) {
+                ZC_LOGI(TAG, "Cached Android sidecar AOT %s -> %s (%u blocks, %u ms)",
+                        img->module_name, cache_bundle, st.block_count, st.elapsed_ms);
+            }
+        } else {
+            unlink(tmp_bundle);
+        }
+    } else {
+        unlink(tmp_bundle);
     }
 #endif
 }
