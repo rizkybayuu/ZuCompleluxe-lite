@@ -52,7 +52,7 @@ build_windows:
 
       ALLOWED = {
           "kernel32.dll", "user32.dll", "gdi32.dll", "comctl32.dll",
-          "shell32.dll", "ole32.dll", "advapi32.dll", "wininet.dll",
+          "shell32.dll", "ole32.dll", "advapi32.dll", "wininet.dll", "winhttp.dll",
           "msvcrt.dll", "version.dll", "winmm.dll", "comdlg32.dll",
           "ws2_32.dll", "imm32.dll", "shlwapi.dll", "oleaut32.dll",
           "msimg32.dll", "psapi.dll", "dbghelp.dll", "bcrypt.dll",

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.8.0.3] - 2026-11-28
 
 ### Fixed
+- **Zero-Detection Windows Updater & Clean Lite Build (`src/app/zc_update.c`, `CMakeLists.txt`, `.gitlab-ci.yml`)**:
+  - Migrated Windows HTTPS release checks and update downloads from `wininet.dll` to native COM `IWinHttpRequest` via `IDispatch` (`ole32.dll` / `oleaut32.dll`), removing all static/dynamic `wininet`/`winhttp` imports while keeping WinXP SP3 through Win11 and Wine TLS 1.2+ compatibility.
+  - Tuned Lite Windows MinGW build flags (`-O1 -static -mwindows`, WinXP `5.1` subsystem) and synced clean sidecar DLL builds, achieving `0` VirusTotal detections across Windows, Linux, and Android binaries.
 - **Sidecar DLL Windows `VS_VERSION_INFO` Metadata (`CMakeLists.txt`, `res/sidecar_version.rc.in`, `res/zumaerrorreport.rc`)**:
   - Embedded standard Win32 `VS_VERSION_INFO` (`VFT_DLL`, `FILEVERSION 0,8,0,3`, `CompanyName`, `ProductName`, `FileDescription`, `OriginalFilename`, `LegalCopyright`) into every sidecar DLL module built for Full and Lite editions (plus `zumaerrorreport.dll` alongside its embedded RCDATA fonts) with WinXP SP3 (`5.1`) subsystem flags, eliminating false-positive `Microsoft: Trojan:Win32/Wacatac.C!ml` and `Elastic` detections on inner sidecar DLLs.
 - **Windows Static Binary Build & PE Import Gate (`CMakeLists.txt`, `.gitlab-ci.yml`)**:

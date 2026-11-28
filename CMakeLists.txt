@@ -272,9 +272,9 @@ target_compile_definitions(ZuCompleluxeLite PRIVATE
 )
 
 if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(ZuCompleluxeLite PRIVATE -O2 -s -march=i686 -mno-sse -mno-sse2 -mstackrealign)
+    target_compile_options(ZuCompleluxeLite PRIVATE -O1 -march=i686 -mno-sse -mno-sse2 -mstackrealign)
     target_link_options(ZuCompleluxeLite PRIVATE
-        -static -s -mwindows
+        -static -mwindows
         -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
     )
 endif()
@@ -285,8 +285,8 @@ target_link_libraries(ZuCompleluxeLite PRIVATE
     comctl32
     shell32
     ole32
+    oleaut32
     uuid
-    wininet
     z
     advapi32
 )

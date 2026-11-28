@@ -3,7 +3,9 @@
 #include "zc_config.h"
 #include "zc_menu.h"
 #include "../../compat/common/zc_brand_icons.h"
-#include <wininet.h>
+#include <objbase.h>
+#include <oleauto.h>
+#include <httprequestid.h>
 #include <zlib.h>
 #include <shellapi.h>
 #include <stdio.h>
@@ -11,6 +13,348 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <ctype.h>
+
+#define ZC_HTTP_FLAG_NO_AUTO_REDIRECT 0x00200000u
+
+static const GUID ZC_CLSID_HTTP_REQ = {0x2087C2F4u, 0x2CEFu, 0x4953u, {0xA8u, 0xABu, 0x66u, 0x77u, 0x9Bu, 0x67u, 0x04u, 0x95u}};
+static const GUID ZC_IID_IDISPATCH  = {0x00020400u, 0x0000u, 0x0000u, {0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u}};
+static const GUID ZC_IID_ISTREAM    = {0x0000000Cu, 0x0000u, 0x0000u, {0xC0u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u}};
+
+static BSTR zc_utf8_to_bstr(const char *s) {
+    if (!s) return NULL;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (wlen <= 0) return NULL;
+    WCHAR *wbuf = (WCHAR *)malloc((size_t)wlen * sizeof(WCHAR));
+    if (!wbuf) return NULL;
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, wbuf, wlen);
+    BSTR b = SysAllocString(wbuf);
+    SecureZeroMemory(wbuf, (size_t)wlen * sizeof(WCHAR));
+    free(wbuf);
+    return b;
+}
+
+static HRESULT zc_disp_invoke(
+    IDispatch *pDisp,
+    DISPID dispid,
+    WORD wFlags,
+    VARIANTARG *rgvarg,
+    UINT cArgs,
+    VARIANT *pRes
+) {
+    if (!pDisp) return E_POINTER;
+    DISPPARAMS dp;
+    memset(&dp, 0, sizeof(dp));
+    dp.rgvarg = rgvarg;
+    dp.cArgs = cArgs;
+    DISPID putid = DISPID_PROPERTYPUT;
+    if (wFlags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
+        dp.cNamedArgs = 1;
+        dp.rgdispidNamedArgs = &putid;
+    }
+    EXCEPINFO excep;
+    memset(&excep, 0, sizeof(excep));
+    UINT arg_err = 0;
+    if (pRes) VariantInit(pRes);
+    HRESULT hr = pDisp->lpVtbl->Invoke(pDisp, dispid, &IID_NULL, LOCALE_USER_DEFAULT, wFlags, &dp, pRes, &excep, &arg_err);
+    if (hr == DISP_E_EXCEPTION) {
+        if (excep.pfnDeferredFillIn) excep.pfnDeferredFillIn(&excep);
+        if (excep.scode != 0) hr = (HRESULT)excep.scode;
+        if (excep.bstrSource) SysFreeString(excep.bstrSource);
+        if (excep.bstrDescription) SysFreeString(excep.bstrDescription);
+        if (excep.bstrHelpFile) SysFreeString(excep.bstrHelpFile);
+    }
+    return hr;
+}
+
+static bool zc_com_http_create(IDispatch **out_disp, bool *out_did_coinit) {
+    if (out_disp) *out_disp = NULL;
+    if (out_did_coinit) *out_did_coinit = false;
+    if (!out_disp) return false;
+
+    HRESULT hr_init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    bool did_init = SUCCEEDED(hr_init);
+    if (hr_init == RPC_E_CHANGED_MODE) {
+        did_init = false;
+    } else if (FAILED(hr_init)) {
+        return false;
+    }
+
+    IDispatch *pDisp = NULL;
+    HRESULT hr = CoCreateInstance(&ZC_CLSID_HTTP_REQ, NULL, CLSCTX_INPROC_SERVER, &ZC_IID_IDISPATCH, (void **)&pDisp);
+    if (FAILED(hr) || !pDisp) {
+        if (did_init) CoUninitialize();
+        return false;
+    }
+    *out_disp = pDisp;
+    if (out_did_coinit) *out_did_coinit = did_init;
+    return true;
+}
+
+static void zc_com_http_destroy(IDispatch *pDisp, bool did_coinit) {
+    if (pDisp) pDisp->lpVtbl->Release(pDisp);
+    if (did_coinit) CoUninitialize();
+}
+
+static HRESULT zc_com_http_set_timeouts(IDispatch *pDisp, long res_ms, long conn_ms, long send_ms, long recv_ms) {
+    VARIANT args[4];
+    for (int i = 0; i < 4; ++i) VariantInit(&args[i]);
+    args[3].vt = VT_I4; args[3].lVal = res_ms;
+    args[2].vt = VT_I4; args[2].lVal = conn_ms;
+    args[1].vt = VT_I4; args[1].lVal = send_ms;
+    args[0].vt = VT_I4; args[0].lVal = recv_ms;
+    return zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_SETTIMEOUTS, DISPATCH_METHOD, args, 4, NULL);
+}
+
+static HRESULT zc_com_http_set_proxy(IDispatch *pDisp, bool no_proxy) {
+    VARIANT arg;
+    VariantInit(&arg);
+    arg.vt = VT_I4;
+    arg.lVal = no_proxy ? 1L : 0L;
+    return zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_SETPROXY, DISPATCH_METHOD, &arg, 1, NULL);
+}
+
+static HRESULT zc_com_http_put_option(IDispatch *pDisp, long opt_id, VARIANT *val) {
+    if (!val) return E_INVALIDARG;
+    VARIANT args[2];
+    VariantInit(&args[0]);
+    VariantInit(&args[1]);
+    HRESULT hr_cp = VariantCopy(&args[0], val);
+    if (FAILED(hr_cp)) return hr_cp;
+    args[1].vt = VT_I4;
+    args[1].lVal = opt_id;
+    HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_OPTION, DISPATCH_PROPERTYPUT, args, 2, NULL);
+    VariantClear(&args[0]);
+    return hr;
+}
+
+static void zc_com_http_configure(IDispatch *pDisp, bool is_https, bool no_auto_redirect, bool no_proxy, long conn_ms, long recv_ms) {
+    zc_com_http_set_timeouts(pDisp, conn_ms, conn_ms, conn_ms, recv_ms);
+    zc_com_http_set_proxy(pDisp, no_proxy);
+
+    VARIANT ua;
+    VariantInit(&ua);
+    ua.vt = VT_BSTR;
+    ua.bstrVal = zc_utf8_to_bstr("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR);
+    if (ua.bstrVal) {
+        zc_com_http_put_option(pDisp, 0 /* UserAgentString */, &ua);
+        VariantClear(&ua);
+    }
+
+    VARIANT redir;
+    VariantInit(&redir);
+    redir.vt = VT_BOOL;
+    redir.boolVal = no_auto_redirect ? VARIANT_FALSE : VARIANT_TRUE;
+    zc_com_http_put_option(pDisp, 6 /* EnableRedirects */, &redir);
+
+    if (is_https) {
+        VARIANT protos;
+        VariantInit(&protos);
+        protos.vt = VT_I4;
+        protos.lVal = 0x00000A80L; /* TLS 1.2 | TLS 1.1 | TLS 1.0 */
+        zc_com_http_put_option(pDisp, 9 /* SecureProtocols */, &protos);
+    }
+}
+
+static HRESULT zc_com_http_open(IDispatch *pDisp, const char *method, const char *url, bool async_mode) {
+    VARIANT args[3];
+    for (int i = 0; i < 3; ++i) VariantInit(&args[i]);
+    args[2].vt = VT_BSTR; args[2].bstrVal = zc_utf8_to_bstr((method && method[0]) ? method : "GET");
+    args[1].vt = VT_BSTR; args[1].bstrVal = zc_utf8_to_bstr(url);
+    args[0].vt = VT_BOOL; args[0].boolVal = async_mode ? VARIANT_TRUE : VARIANT_FALSE;
+    HRESULT hr = E_OUTOFMEMORY;
+    if (args[2].bstrVal && args[1].bstrVal) {
+        hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_OPEN, DISPATCH_METHOD, args, 3, NULL);
+    }
+    VariantClear(&args[2]);
+    VariantClear(&args[1]);
+    return hr;
+}
+
+static void zc_com_http_apply_headers(IDispatch *pDisp, const char *headers) {
+    if (!pDisp || !headers || !headers[0]) return;
+    size_t slen = strlen(headers);
+    char *copy = (char *)malloc(slen + 1);
+    if (!copy) return;
+    memcpy(copy, headers, slen + 1);
+
+    char *cursor = copy;
+    while (cursor && *cursor) {
+        char *eol = strpbrk(cursor, "\r\n");
+        if (eol) {
+            *eol = '\0';
+            eol++;
+            while (*eol == '\r' || *eol == '\n') eol++;
+        }
+        char *colon = strchr(cursor, ':');
+        if (colon && colon > cursor) {
+            *colon = '\0';
+            char *name = cursor;
+            char *val = colon + 1;
+            while (*name == ' ' || *name == '\t') name++;
+            char *nend = name + strlen(name);
+            while (nend > name && (nend[-1] == ' ' || nend[-1] == '\t')) *--nend = '\0';
+            while (*val == ' ' || *val == '\t') val++;
+            char *vend = val + strlen(val);
+            while (vend > val && (vend[-1] == ' ' || vend[-1] == '\t')) *--vend = '\0';
+
+            if (name[0]) {
+                VARIANT args[2];
+                VariantInit(&args[0]);
+                VariantInit(&args[1]);
+                args[1].vt = VT_BSTR; args[1].bstrVal = zc_utf8_to_bstr(name);
+                args[0].vt = VT_BSTR; args[0].bstrVal = zc_utf8_to_bstr(val);
+                if (args[1].bstrVal && args[0].bstrVal) {
+                    zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_SETREQUESTHEADER, DISPATCH_METHOD, args, 2, NULL);
+                }
+                VariantClear(&args[1]);
+                VariantClear(&args[0]);
+            }
+        }
+        cursor = eol;
+    }
+
+    SecureZeroMemory(copy, slen + 1);
+    free(copy);
+}
+
+static HRESULT zc_com_http_send(IDispatch *pDisp, const char *post_body) {
+    if (post_body && post_body[0]) {
+        VARIANT arg;
+        VariantInit(&arg);
+        arg.vt = VT_BSTR;
+        arg.bstrVal = zc_utf8_to_bstr(post_body);
+        if (!arg.bstrVal) return E_OUTOFMEMORY;
+        HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_SEND, DISPATCH_METHOD, &arg, 1, NULL);
+        VariantClear(&arg);
+        return hr;
+    }
+    return zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_SEND, DISPATCH_METHOD, NULL, 0, NULL);
+}
+
+static bool zc_com_http_get_status(IDispatch *pDisp, DWORD *out_status) {
+    if (out_status) *out_status = 0;
+    VARIANT res;
+    VariantInit(&res);
+    HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_STATUS, DISPATCH_PROPERTYGET, NULL, 0, &res);
+    bool ok = false;
+    if (SUCCEEDED(hr) && (res.vt == VT_I4 || res.vt == VT_UI4 || res.vt == VT_I2)) {
+        VARIANT tmp;
+        VariantInit(&tmp);
+        if (SUCCEEDED(VariantChangeType(&tmp, &res, 0, VT_UI4))) {
+            if (out_status) *out_status = (DWORD)tmp.ulVal;
+            ok = true;
+        }
+        VariantClear(&tmp);
+    }
+    VariantClear(&res);
+    return ok;
+}
+
+static bool zc_com_http_get_header(IDispatch *pDisp, const WCHAR *hdr_name, char *out_buf, size_t cap) {
+    if (!out_buf || cap == 0) return false;
+    out_buf[0] = '\0';
+    if (!pDisp || !hdr_name) return false;
+
+    VARIANT arg, res;
+    VariantInit(&arg);
+    VariantInit(&res);
+    arg.vt = VT_BSTR;
+    arg.bstrVal = SysAllocString(hdr_name);
+    if (!arg.bstrVal) return false;
+
+    HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_GETRESPONSEHEADER, DISPATCH_METHOD, &arg, 1, &res);
+    VariantClear(&arg);
+
+    bool ok = false;
+    if (SUCCEEDED(hr) && res.vt == VT_BSTR && res.bstrVal && res.bstrVal[0]) {
+        WideCharToMultiByte(CP_UTF8, 0, res.bstrVal, -1, out_buf, (int)cap, NULL, NULL);
+        out_buf[cap - 1] = '\0';
+        ok = (out_buf[0] != '\0');
+    }
+    VariantClear(&res);
+    return ok;
+}
+
+static IStream *zc_com_http_get_stream(IDispatch *pDisp) {
+    VARIANT res;
+    VariantInit(&res);
+    HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_RESPONSESTREAM, DISPATCH_PROPERTYGET, NULL, 0, &res);
+    IStream *pStream = NULL;
+    if (SUCCEEDED(hr) && (res.vt == VT_UNKNOWN || res.vt == VT_DISPATCH) && res.punkVal) {
+        res.punkVal->lpVtbl->QueryInterface(res.punkVal, &ZC_IID_ISTREAM, (void **)&pStream);
+    }
+    VariantClear(&res);
+    return pStream;
+}
+
+static bool zc_com_http_read_bytes_to_mem(IDispatch *pDisp, char **out_buf, size_t *out_len, size_t max_bytes) {
+    if (out_buf) *out_buf = NULL;
+    if (out_len) *out_len = 0;
+    if (!pDisp || !out_buf) return false;
+
+    IStream *pStream = zc_com_http_get_stream(pDisp);
+    if (pStream) {
+        size_t cap = 4096;
+        size_t len = 0;
+        char *buf = (char *)malloc(cap);
+        if (buf) {
+            char chunk[16384];
+            ULONG br = 0;
+            while (true) {
+                br = 0;
+                HRESULT hr = pStream->lpVtbl->Read(pStream, chunk, (ULONG)sizeof(chunk), &br);
+                if (FAILED(hr) || br == 0) break;
+                if (len + (size_t)br + 1 > max_bytes) break;
+                if (len + (size_t)br + 1 > cap) {
+                    size_t next_cap = cap * 2;
+                    while (next_cap < len + (size_t)br + 1) next_cap *= 2;
+                    if (next_cap > max_bytes) next_cap = max_bytes;
+                    char *nb = (char *)realloc(buf, next_cap);
+                    if (!nb) break;
+                    buf = nb;
+                    cap = next_cap;
+                }
+                memcpy(buf + len, chunk, br);
+                len += (size_t)br;
+            }
+            buf[len] = '\0';
+            *out_buf = buf;
+            if (out_len) *out_len = len;
+            pStream->lpVtbl->Release(pStream);
+            return true;
+        }
+        pStream->lpVtbl->Release(pStream);
+        return false;
+    }
+
+    /* Fallback to ResponseBody SAFEARRAY if ResponseStream is unavailable */
+    VARIANT body_var;
+    VariantInit(&body_var);
+    HRESULT hr = zc_disp_invoke(pDisp, DISPID_HTTPREQUEST_RESPONSEBODY, DISPATCH_PROPERTYGET, NULL, 0, &body_var);
+    bool ok = false;
+    if (SUCCEEDED(hr) && (body_var.vt == (VT_ARRAY | VT_UI1)) && body_var.parray) {
+        SAFEARRAY *psa = body_var.parray;
+        LONG lbound = 0, ubound = -1;
+        if (SafeArrayGetLBound(psa, 1, &lbound) == S_OK && SafeArrayGetUBound(psa, 1, &ubound) == S_OK && ubound >= lbound) {
+            size_t len = (size_t)(ubound - lbound + 1);
+            if (len >= max_bytes) len = max_bytes - 1;
+            const void *raw = NULL;
+            if (SafeArrayAccessData(psa, (void **)&raw) == S_OK && raw) {
+                char *buf = (char *)malloc(len + 1);
+                if (buf) {
+                    memcpy(buf, raw, len);
+                    buf[len] = '\0';
+                    *out_buf = buf;
+                    if (out_len) *out_len = len;
+                    ok = true;
+                }
+                SafeArrayUnaccessData(psa);
+            }
+        }
+    }
+    VariantClear(&body_var);
+    return ok;
+}
 
 #define ID_UPDATE_BTN_NOW     4001
 #define ID_UPDATE_BTN_GITHUB  4002
@@ -502,119 +846,44 @@ static bool zc_http_exchange(
     if (out_resp_len) *out_resp_len = 0;
     if (!url || !url[0]) return false;
 
-    bool is_https = true;
-    const char *p = url;
-    if (_strnicmp(p, "https://", 8) == 0) {
-        is_https = true;
-        p += 8;
-    } else if (_strnicmp(p, "http://", 7) == 0) {
-        is_https = false;
-        p += 7;
-    } else {
+    bool is_https = (_strnicmp(url, "https://", 8) == 0);
+    if (!is_https && _strnicmp(url, "http://", 7) != 0) {
         return false;
     }
 
-    const char *slash = strchr(p, '/');
-    size_t host_len = slash ? (size_t)(slash - p) : strlen(p);
-    if (host_len == 0 || host_len >= 255) return false;
-
-    char host[256] = {0};
-    memcpy(host, p, host_len);
-    host[host_len] = '\0';
-
-    INTERNET_PORT port = is_https ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
-    char *colon = strchr(host, ':');
-    if (colon) {
-        *colon = '\0';
-        int custom_port = atoi(colon + 1);
-        if (custom_port > 0 && custom_port <= 65535) port = (INTERNET_PORT)custom_port;
-    }
-
-    const char *path = slash ? slash : "/";
-
-    HINTERNET hNet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
-    if (!hNet) {
-        hNet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, INTERNET_OPEN_TYPE_DIRECT, NULL, NULL, 0);
-        if (!hNet) return false;
-    }
-
-    DWORD timeout_conn = 10000;
-    DWORD timeout_recv = 15000;
-    DWORD retries = 1;
-    InternetSetOptionA(hNet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_conn, sizeof(timeout_conn));
-    InternetSetOptionA(hNet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_conn, sizeof(timeout_conn));
-    InternetSetOptionA(hNet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_recv, sizeof(timeout_recv));
-    InternetSetOptionA(hNet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
-
-    HINTERNET hConn = InternetConnectA(hNet, host, port, NULL, NULL, INTERNET_SERVICE_HTTP, 0, 0);
-    if (!hConn) {
-        InternetCloseHandle(hNet);
+    IDispatch *pDisp = NULL;
+    bool did_coinit = false;
+    if (!zc_com_http_create(&pDisp, &did_coinit)) {
         return false;
     }
 
-    DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION | extra_flags;
-    if (is_https) flags |= INTERNET_FLAG_SECURE;
-
-    HINTERNET hReq = HttpOpenRequestA(hConn, method ? method : "GET", path, NULL, NULL, NULL, flags, 0);
-    if (!hReq) {
-        InternetCloseHandle(hConn);
-        InternetCloseHandle(hNet);
-        return false;
-    }
-
-    DWORD hdr_len = headers ? (DWORD)strlen(headers) : 0;
-    DWORD body_len = post_body ? (DWORD)strlen(post_body) : 0;
-    BOOL sent = HttpSendRequestA(hReq, headers, hdr_len, (LPVOID)post_body, body_len);
-    if (!sent) {
-        InternetCloseHandle(hReq);
-        InternetCloseHandle(hConn);
-        InternetCloseHandle(hNet);
-        return false;
-    }
-
-    DWORD status_code = 0;
-    DWORD status_sz = sizeof(status_code);
-    if (HttpQueryInfoA(hReq, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_sz, NULL)) {
-        if (out_status) *out_status = status_code;
-    }
-
-    if (out_location && loc_sz > 0) {
-        DWORD q_len = (DWORD)(loc_sz - 1);
-        if (HttpQueryInfoA(hReq, HTTP_QUERY_LOCATION, out_location, &q_len, NULL)) {
-            out_location[q_len] = '\0';
-        }
-    }
-
-    if (out_resp) {
-        size_t cap = 4096;
-        size_t len = 0;
-        char *buf = (char*)malloc(cap);
-        if (buf) {
-            char chunk[2048];
-            DWORD br = 0;
-            while (InternetReadFile(hReq, chunk, sizeof(chunk), &br) && br > 0) {
-                if (len + br + 1 > cap) {
-                    size_t next_cap = cap * 2;
-                    while (next_cap < len + br + 1) next_cap *= 2;
-                    if (next_cap > 4 * 1024 * 1024) break;
-                    char *nb = (char*)realloc(buf, next_cap);
-                    if (!nb) break;
-                    buf = nb;
-                    cap = next_cap;
-                }
-                memcpy(buf + len, chunk, br);
-                len += br;
+    bool ok = false;
+    bool no_redir = ((extra_flags & ZC_HTTP_FLAG_NO_AUTO_REDIRECT) != 0);
+    if (SUCCEEDED(zc_com_http_open(pDisp, method ? method : "GET", url, false))) {
+        zc_com_http_configure(pDisp, is_https, no_redir, false, 10000, 15000);
+        zc_com_http_apply_headers(pDisp, headers);
+        if (SUCCEEDED(zc_com_http_send(pDisp, post_body))) {
+            DWORD status_code = 0;
+            if (zc_com_http_get_status(pDisp, &status_code)) {
+                if (out_status) *out_status = status_code;
             }
-            buf[len] = '\0';
-            *out_resp = buf;
-            if (out_resp_len) *out_resp_len = len;
+            if (out_location && loc_sz > 0) {
+                zc_com_http_get_header(pDisp, L"Location", out_location, loc_sz);
+            }
+            if (out_resp) {
+                char *buf = NULL;
+                size_t len = 0;
+                if (zc_com_http_read_bytes_to_mem(pDisp, &buf, &len, 4u * 1024u * 1024u)) {
+                    *out_resp = buf;
+                    if (out_resp_len) *out_resp_len = len;
+                }
+            }
+            ok = true;
         }
     }
 
-    InternetCloseHandle(hReq);
-    InternetCloseHandle(hConn);
-    InternetCloseHandle(hNet);
-    return true;
+    zc_com_http_destroy(pDisp, did_coinit);
+    return ok;
 }
 
 static volatile LONG s_gl_refresh_busy = 0;
@@ -1737,7 +2006,7 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
 
                 DWORD redir_status = 0;
                 char loc_url[1024] = {0};
-                zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, INTERNET_FLAG_NO_AUTO_REDIRECT,
+                zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, ZC_HTTP_FLAG_NO_AUTO_REDIRECT,
                                  &redir_status, loc_url, sizeof(loc_url), NULL, NULL);
 
                 if (redir_status == 401 && !gl_refreshed) {
@@ -1749,7 +2018,7 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
                                  gl_token);
                         redir_status = 0;
                         loc_url[0] = '\0';
-                        zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, INTERNET_FLAG_NO_AUTO_REDIRECT,
+                        zc_http_exchange("GET", resolved_url, auth_hdrs, NULL, ZC_HTTP_FLAG_NO_AUTO_REDIRECT,
                                          &redir_status, loc_url, sizeof(loc_url), NULL, NULL);
                     }
                 }
@@ -1786,7 +2055,7 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
 
                 DWORD redir_status = 0;
                 char loc_url[1024] = {0};
-                bool ok_ex = zc_http_exchange("GET", api_asset_url, auth_hdrs, NULL, INTERNET_FLAG_NO_AUTO_REDIRECT,
+                bool ok_ex = zc_http_exchange("GET", api_asset_url, auth_hdrs, NULL, ZC_HTTP_FLAG_NO_AUTO_REDIRECT,
                                               &redir_status, loc_url, sizeof(loc_url), NULL, NULL);
                 SecureZeroMemory(auth_hdrs, sizeof(auth_hdrs));
 
@@ -1812,89 +2081,106 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
             continue;
         }
 
-        DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
-        HINTERNET hInternet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, access_type, NULL, NULL, 0);
-        if (!hInternet) {
+        bool no_proxy = (attempt != 2);
+        IDispatch *pDisp = NULL;
+        bool did_coinit = false;
+        if (!zc_com_http_create(&pDisp, &did_coinit)) {
             SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
             continue;
         }
 
-        DWORD timeout_connect = 15000;
-        DWORD timeout_receive = 20000;
-        DWORD retries = 1;
-        InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
-        InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
-        InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
-        InternetSetOptionA(hInternet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
+        bool open_sent = false;
+        if (SUCCEEDED(zc_com_http_open(pDisp, "GET", resolved_url, false))) {
+            zc_com_http_configure(pDisp, true, false, no_proxy, 15000, 120000);
+            zc_com_http_apply_headers(pDisp, dl_hdrs);
+            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
+            if (SUCCEEDED(zc_com_http_send(pDisp, NULL))) {
+                open_sent = true;
+            }
+        } else {
+            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
+        }
 
-        DWORD dl_hdrs_len = dl_hdrs[0] ? (DWORD)strlen(dl_hdrs) : 0;
-        HINTERNET hUrl = InternetOpenUrlA(hInternet, resolved_url, dl_hdrs[0] ? dl_hdrs : NULL, dl_hdrs_len,
-                                          INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
-        SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
-        if (!hUrl) {
-            InternetCloseHandle(hInternet);
+        if (!open_sent) {
+            zc_com_http_destroy(pDisp, did_coinit);
             continue;
         }
 
         DWORD status_code = 0;
-        DWORD status_len = sizeof(status_code);
-        if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
-            if (status_code != 200) {
-                InternetCloseHandle(hUrl);
-                InternetCloseHandle(hInternet);
-                continue;
-            }
+        if (zc_com_http_get_status(pDisp, &status_code) && status_code != 200) {
+            zc_com_http_destroy(pDisp, did_coinit);
+            continue;
         }
 
+        char cl_buf[64] = {0};
         DWORD content_len = 0;
-        DWORD cl_size = sizeof(content_len);
-        bool has_content_len = (HttpQueryInfoA(hUrl, HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER, &content_len, &cl_size, NULL) && content_len > 0);
+        if (zc_com_http_get_header(pDisp, L"Content-Length", cl_buf, sizeof(cl_buf))) {
+            unsigned long parsed_cl = strtoul(cl_buf, NULL, 10);
+            if (parsed_cl > 0 && parsed_cl <= 512UL * 1024UL * 1024UL) {
+                content_len = (DWORD)parsed_cl;
+            }
+        }
+        bool has_content_len = (content_len > 0);
 
         FILE *fp = fopen(target_dl_path, "wb");
         if (!fp) {
-            InternetCloseHandle(hUrl);
-            InternetCloseHandle(hInternet);
+            zc_com_http_destroy(pDisp, did_coinit);
             break;
         }
 
-        char chunk[16384];
-        DWORD bytes_read = 0;
         DWORD total_downloaded = 0;
         bool chunk_ok = true;
+        IStream *pStream = zc_com_http_get_stream(pDisp);
+        if (pStream) {
+            char chunk[16384];
+            ULONG bytes_read = 0;
+            while (SUCCEEDED(pStream->lpVtbl->Read(pStream, chunk, (ULONG)sizeof(chunk), &bytes_read)) && bytes_read > 0) {
+                if ((uint64_t)total_downloaded + (uint64_t)bytes_read > 512ULL * 1024ULL * 1024ULL) {
+                    chunk_ok = false;
+                    break;
+                }
+                if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
+                    chunk_ok = false;
+                    break;
+                }
+                total_downloaded += bytes_read;
 
-        while (InternetReadFile(hUrl, chunk, sizeof(chunk), &bytes_read) && bytes_read > 0) {
-            if ((uint64_t)total_downloaded + (uint64_t)bytes_read > 512ULL * 1024ULL * 1024ULL) {
-                chunk_ok = false;
-                break;
-            }
-            if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
-                chunk_ok = false;
-                break;
-            }
-            total_downloaded += bytes_read;
+                char prog_msg[128];
+                if (has_content_len) {
+                    int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
+                    snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
+                             total_downloaded / 1024, content_len / 1024);
+                    update_status_modal_set_progress(pct);
+                } else {
+                    snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);
+                    update_status_modal_set_progress(-1);
+                }
+                update_status_modal_set_text(prog_msg);
 
-            char prog_msg[128];
-            if (has_content_len) {
-                int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
-                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
-                         total_downloaded / 1024, content_len / 1024);
-                update_status_modal_set_progress(pct);
+                MSG msg;
+                while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+                    TranslateMessage(&msg);
+                    DispatchMessageA(&msg);
+                }
+            }
+            pStream->lpVtbl->Release(pStream);
+        } else {
+            char *mem_body = NULL;
+            size_t mem_len = 0;
+            if (zc_com_http_read_bytes_to_mem(pDisp, &mem_body, &mem_len, 512u * 1024u * 1024u) && mem_body) {
+                if (fwrite(mem_body, 1, mem_len, fp) == mem_len) {
+                    total_downloaded = (DWORD)mem_len;
+                } else {
+                    chunk_ok = false;
+                }
+                free(mem_body);
             } else {
-                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);
-                update_status_modal_set_progress(-1);
-            }
-            update_status_modal_set_text(prog_msg);
-
-            MSG msg;
-            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageA(&msg);
+                chunk_ok = false;
             }
         }
 
         fclose(fp);
-        InternetCloseHandle(hUrl);
-        InternetCloseHandle(hInternet);
+        zc_com_http_destroy(pDisp, did_coinit);
 
         if (chunk_ok && total_downloaded > 200000) {
             download_ok = true;
@@ -2287,113 +2573,63 @@ static void show_update_available_dialog(HWND parent_hwnd, const ZCUpdateCheckRe
 }
 
 /* ========================================================================= */
-/* WinHTTP TLS 1.2 Fallback Helper (Dynamic, Win7 SP1 / Win8 Safe)           */
+/* COM HTTPS TLS 1.2 Helper (WinXP SP3+ / Vista+ / Win7..11 Safe)            */
 /* ========================================================================= */
-static bool zc_winhttp_get_tls12(
+static bool zc_com_http_get_tls12(
     const char *url,
     const char *headers,
+    bool no_proxy,
     DWORD *out_status,
     char *out_buf,
     size_t buf_cap,
-    DWORD *out_len
+    DWORD *out_len,
+    DWORD *out_last_err
 ) {
     if (out_status) *out_status = 0;
     if (out_len) *out_len = 0;
+    if (out_last_err) *out_last_err = 0;
     if (!url || !url[0] || !out_buf || buf_cap < 2) return false;
+    if (_strnicmp(url, "https://", 8) != 0) return false;
 
-    const char *p = url;
-    if (_strnicmp(p, "https://", 8) != 0) return false;
-    p += 8;
-
-    const char *slash = strchr(p, '/');
-    size_t host_len = slash ? (size_t)(slash - p) : strlen(p);
-    if (host_len == 0 || host_len >= 255) return false;
-
-    char host_a[256] = {0};
-    memcpy(host_a, p, host_len);
-    host_a[host_len] = '\0';
-    INTERNET_PORT port = 443;
-    char *colon = strchr(host_a, ':');
-    if (colon) {
-        *colon = '\0';
-        int cp = atoi(colon + 1);
-        if (cp > 0 && cp <= 65535) port = (INTERNET_PORT)cp;
-    }
-    const char *path_a = slash ? slash : "/";
-
-    HMODULE hWH = GetModuleHandleA("winhttp.dll");
-    if (!hWH) hWH = LoadLibraryA("winhttp.dll");
-    if (!hWH) return false;
-
-    typedef HINTERNET (WINAPI *pfnWinHttpOpen)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
-    typedef BOOL (WINAPI *pfnWinHttpSetTimeouts)(HINTERNET, int, int, int, int);
-    typedef BOOL (WINAPI *pfnWinHttpSetOption)(HINTERNET, DWORD, LPVOID, DWORD);
-    typedef HINTERNET (WINAPI *pfnWinHttpConnect)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
-    typedef HINTERNET (WINAPI *pfnWinHttpOpenRequest)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD);
-    typedef BOOL (WINAPI *pfnWinHttpSendRequest)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
-    typedef BOOL (WINAPI *pfnWinHttpReceiveResponse)(HINTERNET, LPVOID);
-    typedef BOOL (WINAPI *pfnWinHttpQueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
-    typedef BOOL (WINAPI *pfnWinHttpReadData)(HINTERNET, LPVOID, DWORD, LPDWORD);
-    typedef BOOL (WINAPI *pfnWinHttpCloseHandle)(HINTERNET);
-
-    pfnWinHttpOpen fnOpen = (pfnWinHttpOpen)(void*)GetProcAddress(hWH, "WinHttpOpen");
-    pfnWinHttpSetTimeouts fnTimeouts = (pfnWinHttpSetTimeouts)(void*)GetProcAddress(hWH, "WinHttpSetTimeouts");
-    pfnWinHttpSetOption fnSetOpt = (pfnWinHttpSetOption)(void*)GetProcAddress(hWH, "WinHttpSetOption");
-    pfnWinHttpConnect fnConnect = (pfnWinHttpConnect)(void*)GetProcAddress(hWH, "WinHttpConnect");
-    pfnWinHttpOpenRequest fnOpenReq = (pfnWinHttpOpenRequest)(void*)GetProcAddress(hWH, "WinHttpOpenRequest");
-    pfnWinHttpSendRequest fnSend = (pfnWinHttpSendRequest)(void*)GetProcAddress(hWH, "WinHttpSendRequest");
-    pfnWinHttpReceiveResponse fnRecv = (pfnWinHttpReceiveResponse)(void*)GetProcAddress(hWH, "WinHttpReceiveResponse");
-    pfnWinHttpQueryHeaders fnQuery = (pfnWinHttpQueryHeaders)(void*)GetProcAddress(hWH, "WinHttpQueryHeaders");
-    pfnWinHttpReadData fnRead = (pfnWinHttpReadData)(void*)GetProcAddress(hWH, "WinHttpReadData");
-    pfnWinHttpCloseHandle fnClose = (pfnWinHttpCloseHandle)(void*)GetProcAddress(hWH, "WinHttpCloseHandle");
-    if (!fnOpen || !fnConnect || !fnOpenReq || !fnSend || !fnRecv || !fnQuery || !fnRead || !fnClose) {
+    IDispatch *pDisp = NULL;
+    bool did_coinit = false;
+    if (!zc_com_http_create(&pDisp, &did_coinit)) {
+        if (out_last_err) *out_last_err = GetLastError();
         return false;
     }
 
-    WCHAR host_w[256] = {0};
-    WCHAR path_w[1024] = {0};
-    WCHAR hdrs_w[1024] = {0};
-    MultiByteToWideChar(CP_UTF8, 0, host_a, -1, host_w, 256);
-    MultiByteToWideChar(CP_UTF8, 0, path_a, -1, path_w, 1024);
-    if (headers && headers[0]) {
-        MultiByteToWideChar(CP_UTF8, 0, headers, -1, hdrs_w, 1024);
-    }
-
-    HINTERNET hSes = fnOpen(L"ZuCompleluxe-Updater/" L"v0.8.0.3", 0 /* WINHTTP_ACCESS_TYPE_DEFAULT_PROXY */, NULL, NULL, 0);
-    if (!hSes) return false;
-
-    if (fnTimeouts) fnTimeouts(hSes, 5000, 5000, 5000, 7000);
-    if (fnSetOpt) {
-        DWORD protos = 0x00000A80; /* TLS 1.2 | TLS 1.1 | TLS 1.0 */
-        fnSetOpt(hSes, 84 /* WINHTTP_OPTION_SECURE_PROTOCOLS */, &protos, sizeof(protos));
-    }
-
     bool ok = false;
-    HINTERNET hConn = fnConnect(hSes, host_w, port, 0);
-    if (hConn) {
-        HINTERNET hReq = fnOpenReq(hConn, L"GET", path_w, NULL, NULL, NULL, 0x00800100 /* WINHTTP_FLAG_SECURE | WINHTTP_FLAG_REFRESH */);
-        if (hReq) {
-            LPCWSTR h_ptr = hdrs_w[0] ? hdrs_w : NULL;
-            DWORD h_len = hdrs_w[0] ? (DWORD)wcslen(hdrs_w) : 0;
-            if (fnSend(hReq, h_ptr, h_len, NULL, 0, 0, 0) && fnRecv(hReq, NULL)) {
-                DWORD status = 0, slen = sizeof(status);
-                if (fnQuery(hReq, 0x20000000 | 19 /* WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_STATUS_CODE */, NULL, &status, &slen, NULL)) {
-                    if (out_status) *out_status = status;
-                }
-                DWORD tot = 0, avail = 0;
-                while (tot + 1024 < (DWORD)(buf_cap - 1) && fnRead(hReq, out_buf + tot, 1024, &avail) && avail > 0) {
-                    tot += avail;
-                }
-                out_buf[tot] = '\0';
-                if (out_len) *out_len = tot;
-                ok = true;
+    DWORD last_err = 0;
+    HRESULT hr = zc_com_http_open(pDisp, "GET", url, false);
+    if (SUCCEEDED(hr)) {
+        zc_com_http_configure(pDisp, true, false, no_proxy, 5000, 7000);
+        zc_com_http_apply_headers(pDisp, headers);
+        hr = zc_com_http_send(pDisp, NULL);
+        if (SUCCEEDED(hr)) {
+            DWORD status = 0;
+            if (zc_com_http_get_status(pDisp, &status) && out_status) {
+                *out_status = status;
             }
-            fnClose(hReq);
+            char *tmp_buf = NULL;
+            size_t tmp_len = 0;
+            if (zc_com_http_read_bytes_to_mem(pDisp, &tmp_buf, &tmp_len, buf_cap - 1) && tmp_buf) {
+                memcpy(out_buf, tmp_buf, tmp_len);
+                out_buf[tmp_len] = '\0';
+                if (out_len) *out_len = (DWORD)tmp_len;
+                free(tmp_buf);
+                ok = true;
+            } else {
+                last_err = (DWORD)(hr & 0xFFFFu);
+            }
+        } else {
+            last_err = (DWORD)(hr & 0xFFFFu);
         }
-        fnClose(hConn);
+    } else {
+        last_err = (DWORD)(hr & 0xFFFFu);
     }
-    SecureZeroMemory(hdrs_w, sizeof(hdrs_w));
-    fnClose(hSes);
+
+    zc_com_http_destroy(pDisp, did_coinit);
+    if (out_last_err) *out_last_err = last_err;
     return ok;
 }
 
@@ -2417,8 +2653,9 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
         : zc_get_github_api_url(is_lite);
 
     bool fetch_success = false;
+#ifndef ZC_BUILD_LITE
     bool gl_refreshed = false;
-    bool wh_used = false;
+#endif
     for (int attempt = 1; attempt <= 2; attempt++) {
         if (is_manual) {
             char status_txt[128];
@@ -2430,20 +2667,7 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
             update_status_modal_set_text(status_txt);
         }
 
-        DWORD access_type = (attempt == 1) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
-        HINTERNET hInternet = InternetOpenA("ZuCompleluxe-Updater/" ZC_APP_VERSION_STR, access_type, NULL, NULL, 0);
-        if (!hInternet) {
-            if (attempt < 2) { Sleep(300); continue; }
-            break;
-        }
-
-        DWORD timeout_connect = 5000;
-        DWORD timeout_receive = 7000;
-        DWORD retries = 1;
-        InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
-        InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
-        InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
-        InternetSetOptionA(hInternet, 63 /* INTERNET_OPTION_CONNECT_RETRIES */, &retries, sizeof(retries));
+        bool no_proxy = (attempt != 1);
 
         char headers[640];
         char used_gl_token[512] = {0};
@@ -2490,117 +2714,54 @@ static bool fetch_release_from_provider(zc_update_provider_t provider, bool is_l
 #endif
         }
 
-        HINTERNET hUrl = InternetOpenUrlA(hInternet, api_url, headers, (DWORD)strlen(headers),
-                                          INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
-        if (!hUrl) {
-            DWORD inet_err = GetLastError();
-            InternetCloseHandle(hInternet);
+        DWORD status_code = 0;
+        DWORD total_read = 0;
+        DWORD wh_err = 0;
+        bool wh_ok = zc_com_http_get_tls12(api_url, headers, no_proxy, &status_code, json_buf, 65536, &total_read, &wh_err);
+        SecureZeroMemory(headers, sizeof(headers));
 
-            if ((inet_err == 12157 /* ERROR_INTERNET_SECURITY_CHANNEL_ERROR */ ||
-                 inet_err == 12175 /* ERROR_INTERNET_SECURE_FAILURE */) && !wh_used) {
-                wh_used = true;
-                DWORD wh_status = 0, wh_len = 0;
-                bool wh_ok = zc_winhttp_get_tls12(api_url, headers, &wh_status, json_buf, 65536, &wh_len);
-                SecureZeroMemory(headers, sizeof(headers));
-                if (wh_ok) {
-                    out_res->http_status = wh_status;
-#ifndef ZC_BUILD_LITE
-                    if (provider == ZC_PROVIDER_GITLAB && !is_lite && wh_status == 401 && !gl_refreshed && used_gl_token[0]) {
-                        bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
-                        SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-                        if (ref_ok) {
-                            gl_refreshed = true;
-                            wh_used = false;
-                            attempt = 0;
-                            continue;
-                        }
-                        out_res->network_ok = true;
-                        out_res->has_release = false;
-                        out_res->update_available = false;
-                        free(json_buf);
-                        return false;
-                    }
-#endif
-                    SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-                    if (wh_status == 404 || wh_status == 401 || wh_status == 403) {
-                        out_res->network_ok = true;
-                        out_res->has_release = false;
-                        out_res->update_available = false;
-                        free(json_buf);
-                        return false;
-                    } else if (wh_status == 200 && wh_len > 0) {
-                        fetch_success = true;
-                        break;
-                    }
-                    break;
-                }
-                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+        if (!wh_ok) {
+            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+            if (wh_err == 12157 || wh_err == 12175) {
                 out_res->tls_unsupported = true;
                 break;
             }
-
-            SecureZeroMemory(headers, sizeof(headers));
-            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-            if (inet_err == 12007 /* NAME_NOT_RESOLVED */ ||
-                inet_err == 12029 /* CANNOT_CONNECT */ ||
-                inet_err == 12157 || inet_err == 12175) {
-                if (inet_err == 12157 || inet_err == 12175) out_res->tls_unsupported = true;
+            if (wh_err == 12007 /* NAME_NOT_RESOLVED */ ||
+                wh_err == 12029 /* CANNOT_CONNECT */) {
                 break;
             }
             if (attempt < 2) { Sleep(300); continue; }
             break;
         }
-        SecureZeroMemory(headers, sizeof(headers));
 
-        DWORD status_code = 0;
-        DWORD status_len = sizeof(status_code);
-        if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
-            out_res->http_status = status_code;
+        out_res->http_status = status_code;
 #ifndef ZC_BUILD_LITE
-            if (provider == ZC_PROVIDER_GITLAB && !is_lite && status_code == 401 && !gl_refreshed && used_gl_token[0]) {
-                InternetCloseHandle(hUrl);
-                InternetCloseHandle(hInternet);
-                bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
-                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-                if (ref_ok) {
-                    gl_refreshed = true;
-                    attempt = 0;
-                    continue;
-                }
-                out_res->network_ok = true;
-                out_res->has_release = false;
-                out_res->update_available = false;
-                free(json_buf);
-                return false;
+        if (provider == ZC_PROVIDER_GITLAB && !is_lite && status_code == 401 && !gl_refreshed && used_gl_token[0]) {
+            bool ref_ok = zc_try_refresh_gitlab_session(used_gl_token, NULL, 0);
+            SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
+            if (ref_ok) {
+                gl_refreshed = true;
+                attempt = 0;
+                continue;
             }
+            out_res->network_ok = true;
+            out_res->has_release = false;
+            out_res->update_available = false;
+            free(json_buf);
+            return false;
+        }
 #endif
-            if (status_code == 404 || status_code == 401 || status_code == 403) {
-                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-                out_res->network_ok = true;
-                out_res->has_release = false;
-                out_res->update_available = false;
-                InternetCloseHandle(hUrl);
-                InternetCloseHandle(hInternet);
-                free(json_buf);
-                return false;
-            } else if (status_code != 200) {
-                SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-                InternetCloseHandle(hUrl);
-                InternetCloseHandle(hInternet);
-                if (attempt < 2) { Sleep(300); continue; }
-                break;
-            }
-        }
         SecureZeroMemory(used_gl_token, sizeof(used_gl_token));
-
-        DWORD total_read = 0;
-        DWORD bytes_read = 0;
-        while (total_read + 1024 < 65535 && InternetReadFile(hUrl, json_buf + total_read, 1024, &bytes_read) && bytes_read > 0) {
-            total_read += bytes_read;
+        if (status_code == 404 || status_code == 401 || status_code == 403) {
+            out_res->network_ok = true;
+            out_res->has_release = false;
+            out_res->update_available = false;
+            free(json_buf);
+            return false;
+        } else if (status_code != 200) {
+            if (attempt < 2) { Sleep(300); continue; }
+            break;
         }
-        json_buf[total_read] = '\0';
-        InternetCloseHandle(hUrl);
-        InternetCloseHandle(hInternet);
 
         if (total_read > 0) {
             fetch_success = true;
