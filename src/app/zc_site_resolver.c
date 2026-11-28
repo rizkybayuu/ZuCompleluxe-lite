@@ -201,7 +201,7 @@ static bool resolve_pe_metadata(
                 v->text_data, v->text_size, v->text_va,
                 "55 8B EC 6A FF 68 ?? ?? ?? ?? 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC ?? 53 56 57 89 65 E8",
                 &va)) {
-            set_err(err, err_sz, "Failed to resolve OEP WinMainCRTStartup signature");
+            set_err(err, err_sz, "Failed to resolve OEP WinMainCRTStartup signature (DRM-wrapped or unsupported Zuma.exe; use unwrapped GameHouse/RealArcade 1.0.0.1)");
             return false;
         }
     }

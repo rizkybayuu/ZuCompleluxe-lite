@@ -3920,6 +3920,9 @@ static void InitEngineDefaultsFromMemory(void) {
     }
 }
 
+static uintptr_t g_slow_stretch8_addr  = 0;
+static uintptr_t g_slow_stretch32_addr = 0;
+
 static void ApplyUIPatches(void) {
     InitEngineDefaultsFromMemory();
 
@@ -4735,6 +4738,7 @@ static void ApplyUIPatches(void) {
        Replace the FPU check on both 8-bit and 32-bit vertical stretch loops with an integer clamp against [ebp-4]. */
     void *pSlowStretch8 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 10 8D 47 01");
     if (pSlowStretch8) {
+        g_slow_stretch8_addr = (uintptr_t)pSlowStretch8;
         static const BYTE pat8[14] = {
             0x8D, 0x47, 0x01,       /* lea eax, [edi+1] */
             0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
@@ -4753,6 +4757,7 @@ static void ApplyUIPatches(void) {
     }
     void *pSlowStretch32 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 11 8B 45 E4 8B 75 F8 40");
     if (pSlowStretch32) {
+        g_slow_stretch32_addr = (uintptr_t)pSlowStretch32;
         /* 0x0044AE47 (pSlowStretch32 - 0x7A) clobbers [ebp-4] with stride_bytes and 0x0044AF69 (+0xA8) reloads it.
            Redirect both operands from [ebp-4] (0xFC) to dead stack slot [ebp-0x20] (0xE0) so [ebp-4] keeps
            allocated_rows intact for the vertical clamp below. */
@@ -6132,6 +6137,27 @@ static LONG CALLBACK ZRES_VehHandler(PEXCEPTION_POINTERS ep)
         ep->ContextRecord->Esp = (DWORD)(ebp - 0x64);
         ep->ContextRecord->Eip = (DWORD)(base + 0x47747);
         return EXCEPTION_CONTINUE_EXECUTION;
+    }
+
+    /* 8. MemoryImage::SlowStretchBlt vertical row y+1 OOB clamp (32-bit + 8-bit safety net) */
+    {
+        uintptr_t s32 = g_slow_stretch32_addr ? g_slow_stretch32_addr : (base + 0x4AEC1);
+        uintptr_t s8  = g_slow_stretch8_addr  ? g_slow_stretch8_addr  : (base + 0x4B81A);
+        int is_slow_stretch_oob =
+            (addr == s32 + 0x34 || addr == s32 + 0x44 || addr == s32 + 0x58 || addr == s32 + 0x73 ||
+             addr == s8  + 0x2E || addr == s8  + 0x3E || addr == s8  + 0x52 || addr == s8  + 0x6D);
+        if (is_slow_stretch_oob &&
+            ep->ContextRecord->Eax != ep->ContextRecord->Ecx &&
+            !IsBadReadPtr((const void *)(uintptr_t)ep->ContextRecord->Ecx, 8)) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted MemoryImage::SlowStretchBlt row y+1 OOB read at %p (Zuma.exe+0x%lX, eax=%p -> clamped to ecx=%p).",
+                     (void *)addr, (unsigned long)(addr - base),
+                     (void *)ep->ContextRecord->Eax, (void *)ep->ContextRecord->Ecx);
+            }
+            ep->ContextRecord->Eax = ep->ContextRecord->Ecx;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
     }
 
     return EXCEPTION_CONTINUE_SEARCH;

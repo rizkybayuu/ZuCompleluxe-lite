@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated the double-Back exit prompt text to English (`"Press Back again to exit"`).
 
 ### Fixed
+- **`MemoryImage::SlowStretchBlt` 32-Bit Vertical Clamp & VEH Guard (`src/zumareshandler.dll.c`)**:
+  - Rebuilt and synchronized the `[ebp-0x20]` stride-slot redirect across both Full and Lite `zumareshandler.dll` sidecars and added a `ZRES_VehHandler` row-clamp fallback guard (`0x0044AEF5` / `0x0044B848` loops), resolving level-transition floating-banner Access Violations (`LEVEL 1-2` / `LEVEL 1-3` / `SUNGOD 1`).
+- **Windows Crash Capture Reliability (`src/zumaerrorreport.c`)**:
+  - Registered a dynamic `AddVectoredContinueHandler` fallback alongside `SetUnhandledExceptionFilter` with immediate `crash.txt` flushing so unhandled crashes inside Windows 10/11 WOW64 callbacks always generate `crash.txt` and display the Clay crash dialog instead of the native OS error popup.
+- **Unsupported / DRM-Wrapped `Zuma.exe` OEP Diagnostic (`src/app/zc_site_resolver.c`)**:
+  - Clarified the OEP signature failure diagnostic to explicitly indicate DRM-wrapped or unsupported executables and guide users to unwrapped GameHouse/RealArcade `1.0.0.1` builds.
 - **GameHouse / MSVC 2005+ Retail Executable Compatibility (`compat/native_runtime/zc_win32_native.{h,c}`)**:
   - Implemented 30+ missing MSVC CRT Win32 APIs (`EncodePointer`/`DecodePointer`, `Fls*`, `InitializeSListHead`, `Interlocked*`, `Heap*Information`, `GetModuleHandleExA/W`, `GetCommandLineW`, `GetStartupInfoW`, `GetVersionExW`, `GetTickCount64`, Console/ActCtx/FilePointerEx/VerifyVersionInfo) and returned `NULL` (`ERROR_PROC_NOT_FOUND`) on unregistered virtual DLL `GetProcAddress` probes so MSVC 2005+ `Zuma.exe` builds boot cleanly on Linux and Android.
 - **Unblocked Stuck `"Opening Browser"` Modal Dialog (`compat/native_runtime/zc_win32_native.c`)**:
