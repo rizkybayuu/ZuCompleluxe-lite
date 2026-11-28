@@ -598,16 +598,17 @@ static uint32_t scan_zuma_aob_impl(ZcWin32Native *shim, const char *pat_str,
         if (g_disk_zuma_buf) {
             uint32_t d_hit = 0u;
             int d_total = 0;
+            int d_max = require_unique ? 2 : 1;
             for (uint32_t i = 0; i < g_disk_sec_count; ++i) {
                 uint32_t first = 0u;
                 int n = scan_buf_aob(g_disk_zuma_buf + g_disk_secs[i].raw_off,
                                      g_disk_secs[i].raw_sz,
                                      g_disk_image_base + g_disk_secs[i].va,
-                                     &pat, 2 - d_total, &first);
+                                     &pat, d_max - d_total, &first);
                 if (n > 0) {
                     if (d_total == 0) d_hit = first;
                     d_total += n;
-                    if (d_total >= 2) return 0u;
+                    if (d_total >= d_max) return require_unique ? 0u : d_hit;
                 }
             }
             if (d_total == 1) return d_hit;
@@ -630,7 +631,7 @@ static void hook_zrh_find_pattern(ZcCpu *c) {
             pat_buf[n++] = (char)ch;
         }
         pat_buf[n] = '\0';
-        res = scan_zuma_aob_impl(c->shim, pat_buf, 0, 0);
+        res = scan_zuma_aob_impl(c->shim, pat_buf, 0, 1);
     }
     c->eax = res;
     uint32_t ret = zc_rd32(c->mem, c->esp);

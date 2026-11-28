@@ -3690,12 +3690,29 @@ static int ensure_libjpeg_loaded(void) {
     if (!g_jpeg.attempted) {
         g_jpeg.attempted = 1;
         void *h = NULL;
-        if (g_blitter_native_lib_dir[0]) {
-            char path[1200];
-            snprintf(path, sizeof(path), "%s/libjpeg.so", g_blitter_native_lib_dir);
-            h = dlopen(path, RTLD_NOW);
+        const char *src_desc = "unknown";
+        void *self_h = dlopen(NULL, RTLD_NOW);
+        if (self_h && dlsym(self_h, "jpeg_CreateDecompress")) {
+            h = self_h;
+            src_desc = "process global (RTLD_DEFAULT)";
         }
-        if (!h) h = dlopen("libjpeg.so", RTLD_NOW);
+#if defined(JPEG_LIB_VERSION) && (JPEG_LIB_VERSION >= 80)
+        static const char *const jpeg_sonames[] = { "libjpeg.so.8", "libjpeg.so" };
+#else
+        static const char *const jpeg_sonames[] = { "libjpeg.so.62", "libjpeg.so" };
+#endif
+        for (size_t i = 0; !h && i < sizeof(jpeg_sonames) / sizeof(jpeg_sonames[0]); ++i) {
+            if (g_blitter_native_lib_dir[0]) {
+                char path[1200];
+                snprintf(path, sizeof(path), "%s/%s", g_blitter_native_lib_dir, jpeg_sonames[i]);
+                h = dlopen(path, RTLD_NOW);
+                if (h) src_desc = jpeg_sonames[i];
+            }
+            if (!h) {
+                h = dlopen(jpeg_sonames[i], RTLD_NOW);
+                if (h) src_desc = jpeg_sonames[i];
+            }
+        }
         if (h) {
             g_jpeg.p_std_error         = (struct jpeg_error_mgr *(*)(struct jpeg_error_mgr *))dlsym(h, "jpeg_std_error");
             g_jpeg.p_CreateDecompress  = (void (*)(j_decompress_ptr, int, size_t))dlsym(h, "jpeg_CreateDecompress");
@@ -3709,9 +3726,9 @@ static int ensure_libjpeg_loaded(void) {
                             g_jpeg.p_mem_src && g_jpeg.p_read_header &&
                             g_jpeg.p_start_decompress && g_jpeg.p_read_scanlines &&
                             g_jpeg.p_finish_decompress && g_jpeg.p_destroy_decompress);
-            ZC_LOGI(TAG, "libjpeg.so native acceleration ready=%d", g_jpeg.ready);
+            ZC_LOGI(TAG, "libjpeg native acceleration ready=%d (via %s)", g_jpeg.ready, src_desc);
         } else {
-            ZC_LOGE(TAG, "libjpeg.so unavailable (%s); falling back to x86 GetJPEGImage", dlerror());
+            ZC_LOGE(TAG, "libjpeg unavailable (%s); falling back to x86 GetJPEGImage", dlerror());
         }
     }
     pthread_mutex_unlock(&g_jpeg_init_mtx);
@@ -4309,12 +4326,25 @@ static int ensure_libpng_loaded(void) {
     if (!g_png.attempted) {
         g_png.attempted = 1;
         void *h = NULL;
-        if (g_blitter_native_lib_dir[0]) {
-            char path[1200];
-            snprintf(path, sizeof(path), "%s/libpng16.so", g_blitter_native_lib_dir);
-            h = dlopen(path, RTLD_NOW);
+        const char *src_desc = "unknown";
+        void *self_h = dlopen(NULL, RTLD_NOW);
+        if (self_h && dlsym(self_h, "png_create_read_struct")) {
+            h = self_h;
+            src_desc = "process global (RTLD_DEFAULT)";
         }
-        if (!h) h = dlopen("libpng16.so", RTLD_NOW);
+        static const char *const png_sonames[] = { "libpng16.so.16", "libpng16.so" };
+        for (size_t i = 0; !h && i < sizeof(png_sonames) / sizeof(png_sonames[0]); ++i) {
+            if (g_blitter_native_lib_dir[0]) {
+                char path[1200];
+                snprintf(path, sizeof(path), "%s/%s", g_blitter_native_lib_dir, png_sonames[i]);
+                h = dlopen(path, RTLD_NOW);
+                if (h) src_desc = png_sonames[i];
+            }
+            if (!h) {
+                h = dlopen(png_sonames[i], RTLD_NOW);
+                if (h) src_desc = png_sonames[i];
+            }
+        }
         if (h) {
             g_png.p_create_read_struct  = dlsym(h, "png_create_read_struct");
             g_png.p_create_info_struct  = dlsym(h, "png_create_info_struct");
@@ -4346,9 +4376,9 @@ static int ensure_libpng_loaded(void) {
                            g_png.p_set_bgr && g_png.p_set_filler &&
                            g_png.p_set_interlace && g_png.p_read_update_info &&
                            g_png.p_read_image && g_png.p_read_end);
-            ZC_LOGI(TAG, "libpng16.so native acceleration ready=%d", g_png.ready);
+            ZC_LOGI(TAG, "libpng16 native acceleration ready=%d (via %s)", g_png.ready, src_desc);
         } else {
-            ZC_LOGE(TAG, "libpng16.so unavailable (%s); using x86 GetPNGImage", dlerror());
+            ZC_LOGE(TAG, "libpng16 unavailable (%s); using x86 GetPNGImage", dlerror());
         }
     }
     pthread_mutex_unlock(&g_png_init_mtx);
