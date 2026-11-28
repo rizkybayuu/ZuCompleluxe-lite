@@ -47,6 +47,7 @@ static inline void emit(A64Buf *b, uint32_t insn) {
 static inline uint32_t em_nop(void) { return 0xD503201Fu; }
 static inline uint32_t em_ret(void) { return 0xD65F03C0u; }
 static inline uint32_t em_blr(int rn) { return 0xD63F0000u | (((uint32_t)rn & 31u) << 5); }
+static inline uint32_t em_br(int rn) { return 0xD61F0000u | (((uint32_t)rn & 31u) << 5); }
 static inline uint32_t em_b_words(int32_t woff) {
     return 0x14000000u | ((uint32_t)woff & 0x03FFFFFFu);
 }
@@ -1627,6 +1628,58 @@ static int zc_flags_dead_after(const ZcAotImageView *view, uint32_t scan_va, uin
     return 0;
 }
 
+static void emit_tail_chain_va(A64Buf *b, uint32_t tgt_va, uint32_t total_insns, int check_stop) {
+    if (tgt_va >= 0x7EFF0000u || total_insns == 0u || total_insns > 4095u) {
+        emit_mov32(b, R_T0, tgt_va);
+        emit_mov32(b, R_T1, total_insns);
+        emit(b, em_ret());
+        return;
+    }
+
+    emit_mov32(b, R_T0, tgt_va);
+    uint32_t fix_bud = b->len; emit(b, 0); /* cbnz w12, idx_bud */
+    emit(b, em_add_imm(1, R_ICNT, R_ICNT, total_insns, 0));
+
+    emit(b, em_subs_reg(0, 31, R_T0, R_RET, 0));
+    uint32_t fix_retva = b->len; emit(b, 0); /* b.eq idx_zero */
+
+    uint32_t fix_stop = 0u;
+    if (check_stop) {
+        emit(b, em_ldr32_imm(R_T1, R_CPU, (uint32_t)offsetof(ZcCpu, stop_flag)));
+        fix_stop = b->len; emit(b, 0); /* cbnz w1, idx_zero */
+    }
+
+    emit_mov32(b, R_T1, tgt_va >> 12);
+    emit(b, em_ldr64_uxtw3(R_T2, R_PG, R_T1));
+    uint32_t fix_pg = b->len; emit(b, 0); /* cbz x2, idx_zero */
+    emit(b, em_ldr64_imm(R_T3, R_T2, (tgt_va & 0xFFFu) * 8u));
+    uint32_t fix_fn = b->len; emit(b, 0); /* cbz x3, idx_zero */
+    emit(b, em_br(R_T3));
+
+    uint32_t idx_zero = b->len;
+    b->w[fix_retva] = em_bcond_words(0 /* EQ */, (int32_t)(idx_zero - fix_retva));
+    if (check_stop) b->w[fix_stop] = em_cbnz_words(0, R_T1, (int32_t)(idx_zero - fix_stop));
+    b->w[fix_pg] = em_cbz_words(1, R_T2, (int32_t)(idx_zero - fix_pg));
+    b->w[fix_fn] = em_cbz_words(1, R_T3, (int32_t)(idx_zero - fix_fn));
+    emit(b, em_movz(0, R_T1, 0u, 0));
+    emit(b, em_ret());
+
+    uint32_t idx_bud = b->len;
+    b->w[fix_bud] = em_cbnz_words(0, R_HBUD, (int32_t)(idx_bud - fix_bud));
+    emit_mov32(b, R_T1, total_insns);
+    emit(b, em_ret());
+}
+
+static void emit_cond_branch_chain(A64Buf *b, int cc, uint32_t taken_va, uint32_t fall_va,
+                                   uint32_t total_insns, int check_stop_taken) {
+    emit_eval_cc(b, R_T1, cc);
+    uint32_t fix_nt = b->len; emit(b, 0); /* cbz w1, fall_path */
+    emit_tail_chain_va(b, taken_va, total_insns, check_stop_taken);
+    uint32_t idx_fall = b->len;
+    b->w[fix_nt] = em_cbz_words(0, R_T1, (int32_t)(idx_fall - fix_nt));
+    emit_tail_chain_va(b, fall_va, total_insns, 0);
+}
+
 uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                                   uint8_t *out_bytes, uint32_t cap_bytes,
                                   ZcAotCompiledBlock *out_info) {
@@ -1641,6 +1694,7 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
     uint32_t va = start_va;
     uint32_t insn_cnt = 0u;
     int term = 0;
+    int chained = 0;
     uint32_t succ[2] = { 0u, 0u };
     uint8_t n_succ = 0u;
 
@@ -2161,51 +2215,43 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
         } else if (op == 0xEBu && pos < avail) {
             int32_t rel = (int8_t)p[pos++];
             uint32_t tgt = (uint32_t)((int32_t)(va + pos) + rel);
-            emit_mov32(&b, R_T0, tgt);
+            emit_tail_chain_va(&b, tgt, insn_cnt + 1u, tgt <= va);
             succ[n_succ++] = tgt;
-            handled = 1; term = 1;
+            chained = 1; handled = 1; term = 1;
         } else if (op == 0xE9u && pos + 4u <= avail) {
             int32_t rel = (int32_t)zc_emit_rd32(p, pos); pos += 4u;
             uint32_t tgt = (uint32_t)((int32_t)(va + pos) + rel);
-            emit_mov32(&b, R_T0, tgt);
+            emit_tail_chain_va(&b, tgt, insn_cnt + 1u, tgt <= va);
             succ[n_succ++] = tgt;
-            handled = 1; term = 1;
+            chained = 1; handled = 1; term = 1;
         } else if (op == 0xE8u && pos + 4u <= avail) {
             int32_t rel = (int32_t)zc_emit_rd32(p, pos); pos += 4u;
             uint32_t next_va = va + pos;
             uint32_t tgt_va = (uint32_t)((int32_t)next_va + rel);
             emit_mov32(&b, R_VAL, next_va);
             emit_push32_reg(&b, R_VAL);
-            emit_mov32(&b, R_T0, tgt_va);
+            emit_tail_chain_va(&b, tgt_va, insn_cnt + 1u, 1);
             succ[n_succ++] = tgt_va;
             succ[n_succ++] = next_va;
-            handled = 1; term = 1;
+            chained = 1; handled = 1; term = 1;
         } else if (op >= 0x70u && op <= 0x7Fu && pos < avail) {
             int32_t rel = (int8_t)p[pos++];
             uint32_t fall_va = va + pos;
             uint32_t taken_va = (uint32_t)((int32_t)fall_va + rel);
-            emit_eval_cc(&b, R_T1, op & 15);
-            emit_mov32(&b, R_T2, taken_va);
-            emit_mov32(&b, R_T3, fall_va);
-            emit(&b, em_subs_imm(0, 31, R_T1, 0u, 0));
-            emit(&b, em_csel(0, R_T0, R_T2, R_T3, 1));
+            emit_cond_branch_chain(&b, op & 15, taken_va, fall_va, insn_cnt + 1u, taken_va <= va);
             succ[n_succ++] = taken_va;
             succ[n_succ++] = fall_va;
-            handled = 1; term = 1;
+            chained = 1; handled = 1; term = 1;
         } else if (op == 0x0Fu && pos < avail) {
             uint8_t op2 = p[pos++];
             if (op2 >= 0x80u && op2 <= 0x8Fu && pos + 4u <= avail) {
                 int32_t rel = (int32_t)zc_emit_rd32(p, pos); pos += 4u;
                 uint32_t fall_va = va + pos;
                 uint32_t taken_va = (uint32_t)((int32_t)fall_va + rel);
-                emit_eval_cc(&b, R_T1, op2 & 15);
-                emit_mov32(&b, R_T2, taken_va);
-                emit_mov32(&b, R_T3, fall_va);
-                emit(&b, em_subs_imm(0, 31, R_T1, 0u, 0));
-                emit(&b, em_csel(0, R_T0, R_T2, R_T3, 1));
+                emit_cond_branch_chain(&b, op2 & 15, taken_va, fall_va, insn_cnt + 1u, taken_va <= va);
                 succ[n_succ++] = taken_va;
                 succ[n_succ++] = fall_va;
-                handled = 1; term = 1;
+                chained = 1; handled = 1; term = 1;
             } else if (op2 >= 0x90u && op2 <= 0x9Fu && zc_parse_modrm(p + pos, avail - pos, &m)) {
                 pos += m.len;
                 emit_eval_cc(&b, R_VAL, op2 & 15);
@@ -2254,12 +2300,15 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
     }
 
     if (insn_cnt == 0u || b.overflow) return 0u;
-    if (!term) {
-        emit_mov32(&b, R_T0, va);
-        if (n_succ < 2u) succ[n_succ++] = va;
+    if (!chained) {
+        if (!term) {
+            if (n_succ < 2u) succ[n_succ++] = va;
+            emit_tail_chain_va(&b, va, insn_cnt, 0);
+        } else {
+            emit_mov32(&b, R_T1, insn_cnt);
+            emit(&b, em_ret());
+        }
     }
-    emit_mov32(&b, R_T1, insn_cnt);
-    emit(&b, em_ret());
     if (b.overflow) return 0u;
 
     if (out_info) {

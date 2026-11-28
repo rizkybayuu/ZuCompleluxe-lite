@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define ZC_AOT_BUNDLE_MAGIC    0x544F4143u /* 'CAOT' */
-#define ZC_AOT_BUNDLE_VERSION  4u
+#define ZC_AOT_BUNDLE_VERSION  5u
 
 #define ZC_AOT_ARCH_ARM64      1u
 #define ZC_AOT_ARCH_X86_64     2u
