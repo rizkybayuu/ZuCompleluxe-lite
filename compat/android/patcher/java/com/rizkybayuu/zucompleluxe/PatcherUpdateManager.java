@@ -1011,6 +1011,9 @@ public final class PatcherUpdateManager {
         if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
             SigningInfo si = pi.signingInfo;
             sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+            if (sigs == null || sigs.length == 0) {
+                sigs = si.getApkContentsSigners();
+            }
         }
         if ((sigs == null || sigs.length == 0) && pi.signatures != null) {
             sigs = pi.signatures;
