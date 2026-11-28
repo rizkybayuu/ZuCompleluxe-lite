@@ -79,7 +79,7 @@ done
 
 BUILD_BASE="$SCRIPT_DIR/build"
 WORK_BASE="${ANDROID_WORK_BASE:-/tmp/zc_android_pc_work}"
-APP_VERSION="${APP_VERSION:-v0.8.0.1}"
+APP_VERSION="${APP_VERSION:-v0.8.0.2}"
 TOOLS_DIR="$WORK_BASE/tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$CROSS_ROOT/zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"

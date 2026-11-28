@@ -201,6 +201,7 @@ struct ZcWin32Native {
     ZcNativePeImage main_image;
     uint32_t        zuma_app_ptr_va;
     uint32_t        board_pause_off;
+    uint32_t        edit_widget_vtable_va;
     char            game_root[512];
 
     pthread_mutex_t api_mtx;
@@ -353,6 +354,7 @@ void zc_win32_native_push_mouse(ZcWin32Native *shim, int32_t x, int32_t y,
 void zc_win32_native_push_key(ZcWin32Native *shim, uint32_t vk, int down);
 void zc_win32_native_push_char(ZcWin32Native *shim, uint32_t ch);
 int  zc_win32_native_is_in_gameplay(const ZcWin32Native *shim);
+int  zc_win32_native_is_text_input_active(const ZcWin32Native *shim);
 int  zc_win32_native_is_gameplay_paused(const ZcWin32Native *shim);
 void zc_win32_native_request_gameplay_pause(ZcWin32Native *shim);
 

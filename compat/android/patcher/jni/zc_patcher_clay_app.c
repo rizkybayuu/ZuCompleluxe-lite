@@ -1207,8 +1207,8 @@ void zc_patcher_app_init(bool is_lite, const char *config_dir, const char *defau
     sanitize_omitted_components();
 
     log_unlocked(is_lite
-                 ? "ZuCompleluxe Lite v0.8.0.1 initialized."
-                 : "ZuCompleluxe v0.8.0.1 initialized.");
+                 ? "ZuCompleluxe Lite v0.8.0.2 initialized."
+                 : "ZuCompleluxe v0.8.0.2 initialized.");
     emit_folder_inspection_logs_unlocked(true);
     s_ui.initialized = true;
     pthread_mutex_unlock(&s_lock);
@@ -6045,7 +6045,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                   { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                         CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                   { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                        CLAY_TEXT(CLAY_STRING("Version v0.8.0.1"),
+                        CLAY_TEXT(CLAY_STRING("Version v0.8.0.2"),
                                   { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                         CLAY_TEXT(cs(a_desc), { .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_WORDS });
                         CLAY(CLAY_ID("ZCAboutCard"), {
@@ -6148,7 +6148,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                           { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                                 CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                           { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                                CLAY_TEXT(CLAY_STRING("Version v0.8.0.1"),
+                                CLAY_TEXT(CLAY_STRING("Version v0.8.0.2"),
                                           { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                             }
                         }
@@ -6447,7 +6447,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Update Available: %s",
                                      s_ui.upd_tag[0] ? s_ui.upd_tag : "New Release");
                         } else if (s_ui.upd_state == 2) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.0.1)");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.0.2)");
                         } else if (s_ui.upd_state == 1) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Checking for Updates...");
                         } else if (s_ui.upd_state == 5) {
@@ -7004,7 +7004,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
                 }) {
-                    CLAY_TEXT(CLAY_STRING("v0.8.0.1"), {
+                    CLAY_TEXT(CLAY_STRING("v0.8.0.2"), {
                         .textColor = th->text_accent_blue, .fontSize = 12, .fontId = ZC_FONT_MONO_BOLD
                     });
                 }

@@ -2709,7 +2709,7 @@ static uint32_t sh_DDraw_QueryInterface(ZcWin32Shim *s, const uint32_t *a, uint3
     }
     /* Reject IDirect3D* / unknown interfaces so Zuma stays on 2D software pipeline */
     if (a[2]) guest_write_u32(s->uc, a[2], 0);
-    return 0x80004002u; /* E_NOINTERFACE */
+    return 0x80005002u; /* E_NOINTERFACE */
 }
 
 static uint32_t sh_DDraw_CreateClipper(ZcWin32Shim *s, const uint32_t *a, uint32_t r) {
@@ -2838,7 +2838,7 @@ static uint32_t sh_DDSurf_QueryInterface(ZcWin32Shim *s, const uint32_t *a, uint
         return 0;
     }
     if (a[2]) guest_write_u32(s->uc, a[2], 0);
-    return 0x80004002u;
+    return 0x80005002u;
 }
 
 static uint32_t sh_DDSurf_Lock(ZcWin32Shim *s, const uint32_t *a, uint32_t r) {

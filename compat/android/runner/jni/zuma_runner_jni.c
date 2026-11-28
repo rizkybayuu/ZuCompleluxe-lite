@@ -687,6 +687,14 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeIsInGameplay(
     return zc_native_runner_is_in_gameplay(&g_runner) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeIsTextInputActive(
+    JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    if (!__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) return JNI_FALSE;
+    return zc_native_runner_is_text_input_active(&g_runner) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeGetStatus(
     JNIEnv *env, jclass cls) {

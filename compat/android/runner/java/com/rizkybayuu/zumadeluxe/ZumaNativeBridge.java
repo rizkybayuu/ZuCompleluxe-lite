@@ -24,6 +24,7 @@ public final class ZumaNativeBridge {
     public static native void nativeCharEvent(int ch);
     public static native void nativeSetAppActive(boolean active);
     public static native boolean nativeIsInGameplay();
+    public static native boolean nativeIsTextInputActive();
     public static native String nativeGetStatus();
     public static native long nativeGetFramesPresented();
     public static native int nativeGetFrameWidth();

@@ -4504,7 +4504,7 @@ static uint32_t sh_DDraw_QueryInterface(ZcWin32Native *s, ZcCpu *c, const uint32
         return 0;
     }
     if (a[2]) n_wr32(s, a[2], 0);
-    return 0x80004002u;
+    return 0x80005002u;
 }
 static uint32_t sh_DDraw_CreateClipper(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)c; (void)r; if (a[2]) n_wr32(s, a[2], s->dd_clip_obj_va); return 0;
@@ -4591,7 +4591,7 @@ static uint32_t sh_DDSurf_QueryInterface(ZcWin32Native *s, ZcCpu *c, const uint3
         return 0;
     }
     if (a[2]) n_wr32(s, a[2], 0);
-    return 0x80004002u;
+    return 0x80005002u;
 }
 static uint32_t sh_DDSurf_Lock(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)c; (void)r;
@@ -6247,6 +6247,37 @@ static uint32_t get_active_board_va(const ZcWin32Native *s) {
 
 int zc_win32_native_is_in_gameplay(const ZcWin32Native *s) {
     return (get_active_board_va(s) != 0u) ? 1 : 0;
+}
+
+int zc_win32_native_is_text_input_active(const ZcWin32Native *s) {
+    if (!s || !s->arena.base || !s->zuma_app_ptr_va ||
+        !zc_arena_is_va_committed(&s->arena, s->zuma_app_ptr_va + 3u)) {
+        return 0;
+    }
+    uint32_t app_va = zc_rd32(s->arena.base, s->zuma_app_ptr_va);
+    if (app_va < 0x10000u || (uint64_t)app_va + 0x4C4ULL >= ZC_ARENA_SIZE ||
+        !zc_arena_is_va_committed(&s->arena, app_va + 0x4BFu)) {
+        return 0;
+    }
+    if (s->edit_widget_vtable_va != 0u &&
+        zc_arena_is_va_committed(&s->arena, app_va + 0x323u)) {
+        uint32_t wm_va = zc_rd32(s->arena.base, app_va + 0x320u);
+        if (wm_va >= 0x10000u && (uint64_t)wm_va + 0x44ULL < ZC_ARENA_SIZE &&
+            zc_arena_is_va_committed(&s->arena, wm_va + 0x43u)) {
+            uint32_t focus_va = zc_rd32(s->arena.base, wm_va + 0x40u);
+            if (focus_va >= 0x10000u && (uint64_t)focus_va + 4ULL < ZC_ARENA_SIZE &&
+                zc_arena_is_va_committed(&s->arena, focus_va + 3u)) {
+                if (zc_rd32(s->arena.base, focus_va) == s->edit_widget_vtable_va) {
+                    return 1;
+                }
+            }
+        }
+    }
+    /* Secondary fallback: SexyAppBase::mCursorNum == CURSOR_TEXT (3) */
+    if ((int32_t)zc_rd32(s->arena.base, app_va + 0x4BCu) == 3) {
+        return 1;
+    }
+    return 0;
 }
 
 int zc_win32_native_is_gameplay_paused(const ZcWin32Native *s) {

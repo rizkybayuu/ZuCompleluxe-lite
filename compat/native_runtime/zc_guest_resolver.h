@@ -48,6 +48,7 @@ typedef struct ZcResolvedZumaSyms {
     uint32_t va_gun_draw_scaled;
     uint32_t va_dd_draw_cursor_to;
     uint32_t va_dd_set_cursor_img;
+    uint32_t va_edit_widget_vtable;
 } ZcResolvedZumaSyms;
 
 int zc_guest_resolve_zuma(const ZcMemArena *arena, const ZcNativePeImage *img,

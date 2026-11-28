@@ -155,7 +155,8 @@ static void InitResolutionState(void)
     ZRH_LoadLayoutXml();
 }
 
-static void *FindPattern(const char *pattern);
+__declspec(dllexport) __attribute__((noinline, regparm(1))) void *ZRH_FindPattern(const char *pattern);
+#define FindPattern ZRH_FindPattern
 static void **GetAppPtr(void);
 
 static void **GetAppPtr(void) {
@@ -2627,7 +2628,12 @@ static void *get_cached_scaled_gaunt_thumb(void *img, int img_w, int img_h, cons
     return s_pCachedGauntThumb;
 }
 
-static void THISCALL hk_draw_gauntlet_thumbnail(void *g, void *img, int x, int y) {
+__declspec(dllexport) void * const ZRH_GauntletDimsAddrs[2] = {
+    (void *)&g_layout.gaunt_door_frame_w,
+    (void *)&g_layout.gaunt_door_frame_h
+};
+
+__declspec(dllexport) __attribute__((noinline)) void THISCALL ZRH_DrawGauntletThumbnail(void *g, void *img, int x, int y) {
     if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !img) return;
     int img_w = *(int *)((char *)img + 4);
@@ -3379,7 +3385,9 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
 }
 
 static void *FindPatternLiveRam(const char *pattern);
-static void *FindPattern(const char *pattern) {
+#undef FindPattern
+__declspec(dllexport) __attribute__((noinline, regparm(1))) void *ZRH_FindPattern(const char *pattern) {
+#define FindPattern ZRH_FindPattern
     void *hit = FindPatternLiveRam(pattern);
     if (hit) return hit;
     return zhu_find_pattern_on_disk((const char *)GetModuleHandleA(NULL), pattern, NULL, NULL, 0, NULL);
@@ -4394,9 +4402,9 @@ static void ApplyUIPatches(void) {
         if (*call_site == 0xE8) {
             DWORD old_prot;
             VirtualProtect(call_site, 5, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(int *)(call_site + 1) = (int)((uintptr_t)hk_draw_gauntlet_thumbnail - ((uintptr_t)call_site + 5));
+            *(int *)(call_site + 1) = (int)((uintptr_t)ZRH_DrawGauntletThumbnail - ((uintptr_t)call_site + 5));
             VirtualProtect(call_site, 5, old_prot, &old_prot);
-            LogF("[ZRES] Hooked GauntletScreen preview DrawImage @ %p -> %p", call_site, hk_draw_gauntlet_thumbnail);
+            LogF("[ZRES] Hooked GauntletScreen preview DrawImage @ %p -> %p", call_site, ZRH_DrawGauntletThumbnail);
         }
     }
 

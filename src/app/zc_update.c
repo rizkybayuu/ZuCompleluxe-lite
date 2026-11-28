@@ -2209,7 +2209,7 @@ static bool zc_winhttp_get_tls12(
         MultiByteToWideChar(CP_UTF8, 0, headers, -1, hdrs_w, 1024);
     }
 
-    HINTERNET hSes = fnOpen(L"ZuCompleluxe-Updater/" L"v0.8.0.1", 0 /* WINHTTP_ACCESS_TYPE_DEFAULT_PROXY */, NULL, NULL, 0);
+    HINTERNET hSes = fnOpen(L"ZuCompleluxe-Updater/" L"v0.8.0.2", 0 /* WINHTTP_ACCESS_TYPE_DEFAULT_PROXY */, NULL, NULL, 0);
     if (!hSes) return false;
 
     if (fnTimeouts) fnTimeouts(hSes, 5000, 5000, 5000, 7000);

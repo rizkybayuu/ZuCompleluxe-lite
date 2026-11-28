@@ -23,8 +23,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public final class PatcherUpdateManager {
-    public static final String APP_VERSION = "v0.8.0.1";
-    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.0.1";
+    public static final String APP_VERSION = "v0.8.0.2";
+    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.0.2";
     public static final String KOFI_URL = "https://ko-fi.com/rizkybayuu_/tip";
 
     public static final String GITHUB_REPO_FULL = "https://github.com/rizkybayuu/ZuCompleluxe";

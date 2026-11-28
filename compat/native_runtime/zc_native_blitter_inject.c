@@ -4342,6 +4342,19 @@ static void hook_FinishOptionsDialog(ZcCpu *c) {
 void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *img) {
     if (!shim || !img || !img->module_name[0]) return;
     if (strcasecmp(img->module_name, "zumareshandler.dll") == 0) {
+        uint32_t exp_thumb = zc_native_pe_find_export(img, "ZRH_DrawGauntletThumbnail");
+        uint32_t exp_dims  = zc_native_pe_find_export(img, "ZRH_GauntletDimsAddrs");
+        if (exp_thumb != 0u) {
+            if (exp_dims != 0u && zc_arena_is_va_committed(&shim->arena, exp_dims + 7u)) {
+                g_zrh_gaunt_frame_w_va = zc_rd32(shim->arena.base, exp_dims);
+                g_zrh_gaunt_frame_h_va = zc_rd32(shim->arena.base, exp_dims + 4u);
+            }
+            g_zrh_gaunt_thumb_va = exp_thumb;
+            zc_aot_register_native_hook(exp_thumb, hook_zrh_draw_gauntlet_thumbnail);
+            ZC_LOGI(TAG, "Injected native ARM64 GauntletThumbnail bilinear scaler @ 0x%08x (gw=0x%08x, export)",
+                    exp_thumb, g_zrh_gaunt_frame_w_va);
+            return;
+        }
         static const uint8_t sig_thumb[] = {
             0x57, 0x8D, 0x7C, 0x24, 0x08, 0x83, 0xE4, 0xF0,
             0xFF, 0x77, 0xFC, 0x55, 0x89, 0xE5, 0x57, 0x56,
@@ -4383,6 +4396,17 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
             if (g_zrh_gaunt_thumb_va) break;
         }
     } else if (strcasecmp(img->module_name, "zumatransition.dll") == 0) {
+        uint32_t exp_up    = zc_native_pe_find_export(img, "ZT_UploadPlayerToSurface");
+        uint32_t exp_addrs = zc_native_pe_find_export(img, "ZT_HookAddrs");
+        if (exp_up != 0u && exp_addrs != 0u && zc_arena_is_va_committed(&shim->arena, exp_addrs + 7u)) {
+            g_zt_player_ptr_va = zc_rd32(shim->arena.base, exp_addrs);
+            g_zt_surf_ptr_va   = zc_rd32(shim->arena.base, exp_addrs + 4u);
+            g_zt_upload_va     = exp_up;
+            zc_aot_register_native_hook(exp_up, hook_zt_upload_player_to_surface);
+            ZC_LOGI(TAG, "Injected native ARM64 upload_player_to_surface @ 0x%08x (player=0x%08x surf=0x%08x, export)",
+                    exp_up, g_zt_player_ptr_va, g_zt_surf_ptr_va);
+            return;
+        }
         for (uint32_t s = 0; s < img->section_count; ++s) {
             const ZcNativePeSection *sec = &img->sections[s];
             if (!(sec->chars & 0x20000000u) || sec->vsize < 24u || sec->va >= ZC_ARENA_SIZE) continue;
@@ -4443,38 +4467,40 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
         ZC_LOGI(TAG, "Intercepted zumaextraoption.dll blitters: DD=0x%08x Mem=0x%08x Gun=0x%08x V3dFn=0x%08x Var=0x%08x",
                 g_zeo_dd_rot_va, g_zeo_mem_rot_va, g_zeo_gun_scaled_va, g_zeo_is_v3d_fn_va, g_zeo_v3d_var_va);
     } else if (strcasecmp(img->module_name, "zumablends.dll") == 0) {
-        static const uint8_t sig[] = {
-            0x57, 0x8D, 0x7C, 0x24, 0x08, 0x83, 0xE4, 0xF0,
-            0xFF, 0x77, 0xFC, 0x55, 0x89, 0xE5, 0x57, 0x56,
-            0x53, 0x89, 0xFB, 0x81, 0xEC, 0x8C, 0x00, 0x00, 0x00
-        };
-        static const uint8_t sig_gcc15[] = {
-            0x55, 0x57, 0x56, 0x53, 0x83, 0xEC, 0x7C,
-            0x8B, 0x9C, 0x24, 0xD8, 0x00, 0x00, 0x00,
-            0x89, 0x54, 0x24, 0x48, 0x89, 0xDF, 0xC1, 0xFF, 0x08
-        };
-        uint32_t found_va = 0;
-        for (uint32_t s = 0; s < img->section_count && !found_va; ++s) {
-            const ZcNativePeSection *sec = &img->sections[s];
-            if (!(sec->chars & 0x20000000u) || sec->vsize < sizeof(sig) || sec->va >= ZC_ARENA_SIZE) continue;
-            uint32_t lo = sec->va;
-            uint32_t hi = sec->va + sec->vsize;
-            for (uint32_t va = lo; va + sizeof(sig) <= hi; ++va) {
-                if ((va & 0xFFFu) == 0u && !zc_arena_is_va_committed(&shim->arena, va)) {
-                    va += 0xFFFu;
-                    continue;
-                }
-                if (shim->arena.base[va] == sig[0] &&
-                    zc_arena_is_va_committed(&shim->arena, va + sizeof(sig) - 1u) &&
-                    memcmp(shim->arena.base + va, sig, sizeof(sig)) == 0) {
-                    found_va = va;
-                    break;
-                }
-                if (shim->arena.base[va] == sig_gcc15[0] &&
-                    zc_arena_is_va_committed(&shim->arena, va + sizeof(sig_gcc15) - 1u) &&
-                    memcmp(shim->arena.base + va, sig_gcc15, sizeof(sig_gcc15)) == 0) {
-                    found_va = va;
-                    break;
+        uint32_t found_va = zc_native_pe_find_export(img, "ZBL_BlendRectToSurfacePixels");
+        if (found_va == 0u) {
+            static const uint8_t sig[] = {
+                0x57, 0x8D, 0x7C, 0x24, 0x08, 0x83, 0xE4, 0xF0,
+                0xFF, 0x77, 0xFC, 0x55, 0x89, 0xE5, 0x57, 0x56,
+                0x53, 0x89, 0xFB, 0x81, 0xEC, 0x8C, 0x00, 0x00, 0x00
+            };
+            static const uint8_t sig_gcc15[] = {
+                0x55, 0x57, 0x56, 0x53, 0x83, 0xEC, 0x7C,
+                0x8B, 0x9C, 0x24, 0xD8, 0x00, 0x00, 0x00,
+                0x89, 0x54, 0x24, 0x48, 0x89, 0xDF, 0xC1, 0xFF, 0x08
+            };
+            for (uint32_t s = 0; s < img->section_count && !found_va; ++s) {
+                const ZcNativePeSection *sec = &img->sections[s];
+                if (!(sec->chars & 0x20000000u) || sec->vsize < sizeof(sig) || sec->va >= ZC_ARENA_SIZE) continue;
+                uint32_t lo = sec->va;
+                uint32_t hi = sec->va + sec->vsize;
+                for (uint32_t va = lo; va + sizeof(sig) <= hi; ++va) {
+                    if ((va & 0xFFFu) == 0u && !zc_arena_is_va_committed(&shim->arena, va)) {
+                        va += 0xFFFu;
+                        continue;
+                    }
+                    if (shim->arena.base[va] == sig[0] &&
+                        zc_arena_is_va_committed(&shim->arena, va + sizeof(sig) - 1u) &&
+                        memcmp(shim->arena.base + va, sig, sizeof(sig)) == 0) {
+                        found_va = va;
+                        break;
+                    }
+                    if (shim->arena.base[va] == sig_gcc15[0] &&
+                        zc_arena_is_va_committed(&shim->arena, va + sizeof(sig_gcc15) - 1u) &&
+                        memcmp(shim->arena.base + va, sig_gcc15, sizeof(sig_gcc15)) == 0) {
+                        found_va = va;
+                        break;
+                    }
                 }
             }
         }
@@ -4504,8 +4530,9 @@ void zc_native_blitter_install(ZcWin32Native *shim) {
     g_active_fs_cb_va = 0u;
 
     zc_guest_resolve_zuma(&shim->arena, &shim->main_image, &g_syms);
-    shim->zuma_app_ptr_va = g_syms.va_zuma_app_ptr;
-    shim->board_pause_off = g_syms.off_board_paused;
+    shim->zuma_app_ptr_va       = g_syms.va_zuma_app_ptr;
+    shim->board_pause_off       = g_syms.off_board_paused;
+    shim->edit_widget_vtable_va = g_syms.va_edit_widget_vtable;
 
     if (g_syms.va_commit_bits)        zc_aot_register_native_hook(g_syms.va_commit_bits,        hook_MemoryImage_CommitBits);
     if (g_syms.va_normal_blt)         zc_aot_register_native_hook(g_syms.va_normal_blt,         hook_DDImage_NormalBlt);

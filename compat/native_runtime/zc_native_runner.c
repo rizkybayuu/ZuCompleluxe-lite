@@ -234,6 +234,11 @@ int zc_native_runner_is_in_gameplay(const ZcNativeRunner *runner) {
     return zc_win32_native_is_in_gameplay(&runner->shim);
 }
 
+int zc_native_runner_is_text_input_active(const ZcNativeRunner *runner) {
+    if (!runner || !runner->initialized) return 0;
+    return zc_win32_native_is_text_input_active(&runner->shim);
+}
+
 int zc_native_runner_is_gameplay_paused(const ZcNativeRunner *runner) {
     if (!runner || !runner->initialized) return 0;
     return zc_win32_native_is_gameplay_paused(&runner->shim);

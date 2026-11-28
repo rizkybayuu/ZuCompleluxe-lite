@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0.2] - 2026-11-28
+
+### Fixed
+- **Android / Sidecar Native Hook Resilience (`v0.8.0.1 -> v0.8.0.2`)**: Exported explicit symbols (`ZRH_DrawGauntletThumbnail`, `ZRH_GauntletDimsAddrs`, `ZRH_FindPattern`) from `zumareshandler.dll` and updated `zc_native_blitter_inject.c` to resolve sidecar hooks via PE export lookup before prologue signature fallback so compiler upgrades never bypass native ARM64 hooks.
+- **Android Automatic Soft Keyboard Popup**: Replaced manual `"KB"` toggle button and hover-only `IDC_IBEAM` heuristic with direct `EditWidget` focus monitoring (`WidgetManager::mFocusWidget` against dynamically resolved `EditWidget` vtable + `CURSOR_TEXT` fallback), automatically opening the Android soft keyboard when typing dialogs (`RENAME USER`, `NEW USER`, high score entry) receive focus and hiding it on blur or gameplay entry.
+
+### Changed
+- **Linux AppImage Packaging**: Switched AppImage SquashFS compression in `compat/linux/build_linux.sh` from `gzip` to `zstd` (`-Xcompression-level 19 -b 1M`).
+
+---
+
 ## [0.8.0.1] - 2026-11-28
 
 ### Added

@@ -81,7 +81,7 @@ import java.util.Map;
 public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ZRES_MAGIC = 0x53455A52; /* 'RZES' little-endian */
     private static final int GAMEPLAY_MODULE_COUNT = 16;
-    private static final String ZUCOMPLELUXE_VERSION = "v0.8.0.1";
+    private static final String ZUCOMPLELUXE_VERSION = "v0.8.0.2";
     private static final String GITHUB_URL = "https://github.com/rizkybayuu";
     private static final String GITLAB_URL = "https://gitlab.com/rizkybayuu";
 
@@ -130,7 +130,6 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
 
     private FrameLayout rootLayout;
     private SurfaceView surfaceView;
-    private Button kbToggleBtn;
     private TextView statusOverlay;
     private View checkerOverlay;
     private View errorOverlay = null;
@@ -143,7 +142,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
     private boolean checkerCompleted = false;
     private volatile boolean quitting = false;
     private boolean softKeyboardVisible = false;
-    private int lastCursorSysMode = 0;
+    private boolean lastTextInputActive = false;
     private boolean hwPointerActive = false;
     private int lastCursorGen = -1;
     private final int[] cursorMetaBuf = new int[6];
@@ -300,16 +299,37 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         surfaceView.post(new Runnable() {
             @Override
             public void run() {
+                if (quitting || isFinishing() || surfaceView == null) return;
                 try {
+                    surfaceView.requestFocus();
                     InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (imm != null) {
-                        imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT);
+                        boolean ok = imm.showSoftInput(surfaceView, InputMethodManager.SHOW_IMPLICIT);
+                        if (!ok) {
+                            imm.showSoftInput(surfaceView, InputMethodManager.SHOW_FORCED);
+                        }
                         softKeyboardVisible = true;
                     }
                 } catch (Throwable ignored) {
                 }
             }
         });
+        if (uiHandler != null) {
+            uiHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (quitting || isFinishing() || surfaceView == null || !lastTextInputActive) return;
+                    try {
+                        surfaceView.requestFocus();
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null && !imm.isActive(surfaceView)) {
+                            imm.showSoftInput(surfaceView, InputMethodManager.SHOW_FORCED);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, 120);
+        }
     }
 
     private void hideSoftKeyboard() {
@@ -324,14 +344,6 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         }
         if (checkerCompleted) {
             applyImmersiveSystemUi();
-        }
-    }
-
-    private void toggleSoftKeyboard() {
-        if (softKeyboardVisible) {
-            hideSoftKeyboard();
-        } else {
-            showSoftKeyboard();
         }
     }
 
@@ -353,25 +365,6 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         rootLayout.addView(surfaceView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-
-        kbToggleBtn = new Button(this);
-        kbToggleBtn.setText("KB");
-        kbToggleBtn.setFocusable(false);
-        kbToggleBtn.setFocusableInTouchMode(false);
-        styleRoundedButton(kbToggleBtn, 0xA8161B24, 0x806E7B8F, 0xFFE8EAED, true, 11.5f, 10, 44);
-        kbToggleBtn.setVisibility(View.GONE);
-        kbToggleBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleSoftKeyboard();
-            }
-        });
-        FrameLayout.LayoutParams kbLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, dp(this, 30));
-        kbLp.gravity = Gravity.TOP | Gravity.START;
-        kbLp.leftMargin = dp(this, 12);
-        kbLp.topMargin = dp(this, 10);
-        rootLayout.addView(kbToggleBtn, kbLp);
 
         statusOverlay = new TextView(this);
         statusOverlay.setText("Loading Zuma Deluxe...");
@@ -643,6 +636,9 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                         if (hwPointerActive) {
                             hwPointerActive = false;
                             ZumaNativeBridge.nativeSetHwPointerActive(false);
+                        }
+                        if (lastTextInputActive) {
+                            showSoftKeyboard();
                         }
                         for (int i = 0; i < MAX_TRACKED_PTRS; i++) anchorValid[i] = false;
                         int pid = ev.getPointerId(0);
@@ -937,32 +933,17 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                     }
                     if (hwPointerActive) {
                         syncAndroidPointerIcon(false);
-                    } else {
-                        int gen = ZumaNativeBridge.nativeGetCursorGen();
-                        if (gen != lastCursorGen) {
-                            ZumaNativeBridge.nativeGetCursorState(cursorMetaBuf, cursorPixelBuf);
-                            lastCursorGen = cursorMetaBuf[0];
-                        }
                     }
                     boolean inGameplay = ZumaNativeBridge.nativeIsInGameplay();
-                    if (inGameplay && softKeyboardVisible) {
+                    boolean textActive = !inGameplay && !hwPointerActive && ZumaNativeBridge.nativeIsTextInputActive();
+                    if (textActive && !lastTextInputActive) {
+                        showSoftKeyboard();
+                    } else if (!textActive && (lastTextInputActive || softKeyboardVisible)) {
                         hideSoftKeyboard();
                     }
-                    int curSysMode = cursorMetaBuf[1];
-                    if (!inGameplay && !hwPointerActive && curSysMode == 2 && lastCursorSysMode != 2) {
-                        showSoftKeyboard();
-                    }
-                    lastCursorSysMode = curSysMode;
+                    lastTextInputActive = textActive;
 
                     long frames = ZumaNativeBridge.nativeGetFramesPresented();
-                    if (kbToggleBtn != null) {
-                        boolean showKbPill = checkerCompleted && nativeStarted && !inGameplay
-                                && errorOverlay == null && frames > 0;
-                        int targetVis = showKbPill ? View.VISIBLE : View.GONE;
-                        if (kbToggleBtn.getVisibility() != targetVis) {
-                            kbToggleBtn.setVisibility(targetVis);
-                        }
-                    }
                     if (frames > 0) {
                         if (statusOverlay.getVisibility() != View.GONE) {
                             statusOverlay.setVisibility(View.GONE);

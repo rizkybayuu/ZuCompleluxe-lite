@@ -381,6 +381,22 @@ int zc_guest_resolve_zuma(const ZcMemArena *arena, const ZcNativePeImage *img,
     /* 10. Dynamically resolve Board::mPauseCount offset via "PAUSED" draw check */
     out->off_board_paused = resolve_board_pause_offset(arena, img);
 
+    /* 10b. EditWidget vtable for reliable text-input focus detection */
+    uint32_t ew_hit = zc_guest_find_aob_in_image(
+        arena, img,
+        "C7 06 ?? ?? ?? ?? B9 0F 00 00 00 89 4E 74 89 46 70 89 45 FC 88 46 60",
+        1, NULL);
+    if (!ew_hit) {
+        ew_hit = zc_guest_find_aob_in_image(
+            arena, img,
+            "C7 06 ?? ?? ?? ?? 8B 4E 78 33 DB 3B CB C7 45 FC 02 00 00 00 74 06 8B 01 6A 01 FF 10",
+            1, NULL);
+    }
+    if (ew_hit && zc_arena_is_va_committed(arena, ew_hit + 5u)) {
+        uint32_t vt = zc_rd32(arena->base, ew_hit + 2u);
+        if (is_image_data_va(img, vt + 3u)) out->va_edit_widget_vtable = vt;
+    }
+
     /* 11. Optional ZEP_EngineConfig (.zdata) fallback for core pointers */
     read_zep_config_fallbacks(arena, img, out);
 
@@ -394,7 +410,7 @@ int zc_guest_resolve_zuma(const ZcMemArena *arena, const ZcNativePeImage *img,
         out->va_get_jpeg_image, out->va_get_png_image, out->va_png_filter_row,
         out->va_opt_ctor, out->va_opt_cb_checked, out->va_finish_opt, out->va_draw_cb_text,
         out->va_img_sliver_ptr, out->va_img_cap_ptr, out->va_gun_draw_scaled,
-        out->va_dd_draw_cursor_to, out->va_dd_set_cursor_img
+        out->va_dd_draw_cursor_to, out->va_dd_set_cursor_img, out->va_edit_widget_vtable
     };
     const int total = (int)(sizeof(fields) / sizeof(fields[0]));
     for (int i = 0; i < total; ++i) {
