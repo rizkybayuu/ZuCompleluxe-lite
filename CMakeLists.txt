@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ZuCompleluxeLite
-    VERSION 0.8.0.2
+    VERSION 0.8.0.3
     DESCRIPTION "ZuCompleluxe Lite - Lightweight Core Engine Framework & Standalone Patcher for Zuma Deluxe"
     LANGUAGES C RC
 )
@@ -17,7 +17,7 @@ endif()
 option(ZUCOMPLELUXE_BUILD_SIDECARS "Build 32-bit Lite sidecar DLL modules" ON)
 set(ZUCOMPLELUXE_TARGET_W "1200" CACHE STRING "Default custom viewport width")
 set(ZUCOMPLELUXE_TARGET_H "675" CACHE STRING "Default custom viewport height")
-set(ZUCOMPLELUXE_VERSION_STR "v0.8.0.2" CACHE STRING "Embedded sidecar version string")
+set(ZUCOMPLELUXE_VERSION_STR "v0.8.0.3" CACHE STRING "Embedded sidecar version string")
 
 include(cmake/sources.cmake)
 
@@ -59,7 +59,7 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
     zc_add_sidecar_dll(zumadllchecker "${ZC_LITE_MODULES_OUT}"
         SOURCES src/zumadllchecker.dll.c
         DEFS ZUCOMPLELUXE_LITE=1 "ZUCOMPLELUXE_VERSION=\"${ZUCOMPLELUXE_VERSION_STR}\"" TARGET_W=${ZUCOMPLELUXE_TARGET_W} TARGET_H=${ZUCOMPLELUXE_TARGET_H}
-        LIBS version uxtheme dwmapi gdi32 user32 advapi32 shell32 kernel32
+        LIBS version gdi32 user32 advapi32 shell32 kernel32
     )
     zc_add_sidecar_dll(zumacustommap "${ZC_MODULES_OUT}"
         SOURCES src/zumacustommap.dll.c
@@ -249,12 +249,16 @@ set_target_properties(ZuCompleluxeLite PROPERTIES
 
 target_compile_definitions(ZuCompleluxeLite PRIVATE
     ZC_BUILD_LITE
-    _WIN32_WINNT=0x0600
+    _WIN32_WINNT=0x0501
+    WINVER=0x0501
 )
 
 if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(ZuCompleluxeLite PRIVATE -O2 -s)
-    target_link_options(ZuCompleluxeLite PRIVATE -s -mwindows)
+    target_compile_options(ZuCompleluxeLite PRIVATE -O2 -s -march=i686 -mno-sse -mno-sse2 -mstackrealign)
+    target_link_options(ZuCompleluxeLite PRIVATE
+        -static -s -mwindows
+        -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
+    )
 endif()
 
 target_link_libraries(ZuCompleluxeLite PRIVATE
@@ -264,12 +268,8 @@ target_link_libraries(ZuCompleluxeLite PRIVATE
     shell32
     ole32
     uuid
-    dwmapi
-    uxtheme
     wininet
     z
-    gdiplus
-    shlwapi
     advapi32
 )
 

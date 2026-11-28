@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0.3] - 2026-11-28
+
+### Fixed
+- **Windows Static Binary Build & PE Import Gate (`CMakeLists.txt`, `.gitlab-ci.yml`)**:
+  - Added `-static` plus WinXP SP3 flags (`_WIN32_WINNT=0x0501`, `WINVER=0x0501`, `-march=i686 -mno-sse -mno-sse2 -mstackrealign`, `--major-os-version=5,--minor-os-version=1`) and trimmed unused non-XP link libraries on `ZuCompleluxeLite` and `zumadllchecker`, eliminating the `zlib1.dll was not found` launch error on MinGW CI builds.
+  - Added a mandatory Python PE Import Table check in `.gitlab-ci.yml` (`build_windows`) that fails CI immediately if `ZuCompleluxe-lite.exe` or any `bin/modules/*.dll` imports a non-system DLL.
+- **Android APK Installation Block & Safe Update Flow (`compat/android/`)**:
+  - Removed `<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />` and `PackageInstaller` self-install code from `compat/android/patcher/AndroidManifest.xml` and `PatcherActivity.java` (restoring the `0 REQUEST_INSTALL_PACKAGES` assertion in `build_android_pc.sh`), resolving Play Protect / MIUI `"App not installed"` installation blocks seen on `v0.8.0.2`.
+  - Replaced Android `PackageInstaller` staging with verified in-app download + SHA-256 certificate pinning + extraction of the signed `.apk` into `Download/ZuCompleluxe/` (`MediaStore.Downloads` API 29+ / `MediaScannerConnection`) before opening system Downloads (`DownloadManager.ACTION_VIEW_DOWNLOADS`).
+- **Bandicam `bdcap32.dll` `0xC0000096` False Crash (`src/zumaerrorreport.c`)**:
+  - Removed `AddVectoredContinueHandler` (`zer_vch_handler`) so already-handled third-party capture hook exceptions (`EXCEPTION_PRIV_INSTRUCTION` / `0xC0000096` in `bdcap32.dll` when starting Bandicam recording) are never intercepted as fatal crashes, while keeping `SetUnhandledExceptionFilter` + `SetProcessUserModeExceptionPolicy` (`PROCESS_CALLBACK_FILTER_ENABLED` cleared) for genuine unhandled exceptions.
+- **Skull Defeat (State 6) Overlay Fade-Out (`src/zumapriority.c`)**:
+  - Hooked `Transition::DrawState6` (`FUN_00426260` -> `DrawFade`) via `hk_State6DrawFade` so high-priority (`pri 10..20`) overlays smoothly fade out (`255 -> 0` over 90 ticks) when balls reach the skull, matching State 2 level-win behavior.
+- **Clipped Top-Left Version Badge in Windows Patcher (`src/app/zc_clay_ui.c`, `compat/android/patcher/jni/zc_patcher_clay_app.c`)**:
+  - Wrapped `ZCHdrTitleRow`, `ZCHdrTitle`, `ZCVerBadge`, and `ZCHdrSubtitle` cleanly inside Nic Barker's Clay layout with dynamic `GetTextExtentPoint32A` badge width measurement + padding so 4-segment versions (`v0.8.0.3`) never clip to `v0.8.0.`, and added `CLAY_TEXT_WRAP_NONE` on `ZCVerBadge` across Linux/Android Clay UI.
+
+---
+
 ## [0.8.0.2] - 2026-11-28
 
 ### Added

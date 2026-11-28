@@ -21,7 +21,7 @@
 #include "zumaerrorreport.h"
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.2"
+#define ZUCOMPLELUXE_VERSION "v0.8.0.3"
 #endif
 
 #if defined(__GNUC__) && defined(__i386__)
@@ -1398,23 +1398,6 @@ static void zer_format_seh_report(EXCEPTION_POINTERS *ep) {
         (int)st.wHour, (int)st.wMinute, (int)st.wSecond);
 }
 
-static bool zer_is_fatal_vch_code(DWORD code) {
-    switch (code) {
-        case EXCEPTION_ACCESS_VIOLATION:
-        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
-        case EXCEPTION_DATATYPE_MISALIGNMENT:
-        case EXCEPTION_FLT_DIVIDE_BY_ZERO:
-        case EXCEPTION_FLT_INVALID_OPERATION:
-        case EXCEPTION_ILLEGAL_INSTRUCTION:
-        case EXCEPTION_INT_DIVIDE_BY_ZERO:
-        case EXCEPTION_PRIV_INSTRUCTION:
-        case EXCEPTION_STACK_OVERFLOW:
-            return true;
-        default:
-            return false;
-    }
-}
-
 static LONG WINAPI ZER_ALIGN_STACK zer_unhandled_filter(EXCEPTION_POINTERS *ep) {
     if (!zer_is_module_enabled() && g_real_SetUEF) {
         return EXCEPTION_CONTINUE_SEARCH;
@@ -1427,22 +1410,6 @@ static LONG WINAPI ZER_ALIGN_STACK zer_unhandled_filter(EXCEPTION_POINTERS *ep) 
     zer_run_modal_dialog();
     ExitProcess(1);
     return EXCEPTION_EXECUTE_HANDLER;
-}
-
-static LONG CALLBACK ZER_ALIGN_STACK zer_vch_handler(PEXCEPTION_POINTERS ep) {
-    if (!ep || !ep->ExceptionRecord ||
-        !zer_is_fatal_vch_code(ep->ExceptionRecord->ExceptionCode) ||
-        !zer_is_module_enabled()) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    if (InterlockedCompareExchange(&g_crash_handled, 1, 0) != 0) {
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
-    zer_format_seh_report(ep);
-    zer_write_crash_file(g_report_buf);
-    zer_run_modal_dialog();
-    ExitProcess(1);
-    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 static LPTOP_LEVEL_EXCEPTION_FILTER WINAPI ZER_ALIGN_STACK hk_SetUnhandledExceptionFilter(
@@ -1554,11 +1521,20 @@ static void zer_install_hooks(void) {
             g_real_SetUEF(zer_unhandled_filter);
         }
         if (hK32) {
-            typedef PVOID (WINAPI *fAddVectoredContinueHandler)(ULONG, PVECTORED_EXCEPTION_HANDLER);
-            fAddVectoredContinueHandler pAddVCH =
-                (fAddVectoredContinueHandler)(uintptr_t)GetProcAddress(hK32, "AddVectoredContinueHandler");
-            if (pAddVCH) {
-                pAddVCH(1, zer_vch_handler);
+            typedef BOOL (WINAPI *fGetProcUserModeExcPolicy)(LPDWORD);
+            typedef BOOL (WINAPI *fSetProcUserModeExcPolicy)(DWORD);
+            fGetProcUserModeExcPolicy pGetPol =
+                (fGetProcUserModeExcPolicy)(uintptr_t)GetProcAddress(hK32, "GetProcessUserModeExceptionPolicy");
+            fSetProcUserModeExcPolicy pSetPol =
+                (fSetProcUserModeExcPolicy)(uintptr_t)GetProcAddress(hK32, "SetProcessUserModeExceptionPolicy");
+            if (pGetPol && pSetPol) {
+                DWORD flags = 0;
+                if (pGetPol(&flags)) {
+                    /* Clear PROCESS_CALLBACK_FILTER_ENABLED (0x1) so unhandled WOW64 WndProc
+                       exceptions reach SetUnhandledExceptionFilter without catching handled
+                       third-party exceptions (Bandicam/OBS/RTSS). */
+                    pSetPol(flags & ~1UL);
+                }
             }
         }
     }

@@ -1,12 +1,18 @@
 package com.rizkybayuu.zucompleluxe;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
+import android.media.MediaScannerConnection;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -33,8 +39,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 public final class PatcherUpdateManager {
-    public static final String APP_VERSION = "v0.8.0.2";
-    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.0.2";
+    public static final String APP_VERSION = "v0.8.0.3";
+    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.0.3";
     public static final String KOFI_URL = "https://ko-fi.com/rizkybayuu_/tip";
 
     public static final String GITHUB_REPO_FULL = "https://github.com/rizkybayuu/ZuCompleluxe";
@@ -1277,5 +1283,84 @@ public final class PatcherUpdateManager {
                 }
             }
         }, "ZcUpdateDownload").start();
+    }
+
+    public static String exportVerifiedApkToDownloads(Context ctx, File verifiedApk, boolean isLite, String versionTag) {
+        if (ctx == null || verifiedApk == null || !verifiedApk.isFile()) return null;
+        String safeTag = (versionTag != null) ? versionTag.replaceAll("[^A-Za-z0-9._-]", "") : "";
+        if (safeTag.isEmpty()) safeTag = "update";
+        String fileName = (isLite ? "ZuCompleluxe-lite-" : "ZuCompleluxe-") + safeTag + ".apk";
+        String relDir = Environment.DIRECTORY_DOWNLOADS + "/ZuCompleluxe";
+        String displayPath = "Download/ZuCompleluxe/" + fileName;
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentResolver cr = ctx.getContentResolver();
+            Uri itemUri = null;
+            try {
+                try {
+                    cr.delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                            new String[] { fileName, relDir + "/" });
+                } catch (Exception ignored) {}
+
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/vnd.android.package-archive");
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, relDir);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                itemUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (itemUri != null) {
+                    try (FileInputStream fis = new FileInputStream(verifiedApk);
+                         OutputStream os = cr.openOutputStream(itemUri, "w")) {
+                        if (os == null) throw new IllegalStateException("MediaStore output stream null");
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) {
+                            os.write(buf, 0, n);
+                        }
+                        os.flush();
+                    }
+                    ContentValues doneCv = new ContentValues();
+                    doneCv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                    cr.update(itemUri, doneCv, null, null);
+                    return displayPath;
+                }
+            } catch (Exception e) {
+                if (itemUri != null) {
+                    try { cr.delete(itemUri, null, null); } catch (Exception ignored) {}
+                }
+            }
+        }
+
+        try {
+            File dlRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File subDir = new File(dlRoot, "ZuCompleluxe");
+            if (!subDir.exists() && !subDir.mkdirs() && !subDir.isDirectory()) {
+                return null;
+            }
+            File dst = new File(subDir, fileName);
+            File tmp = new File(subDir, fileName + ".tmp");
+            if (tmp.exists()) tmp.delete();
+            try (FileInputStream fis = new FileInputStream(verifiedApk);
+                 FileOutputStream fos = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                }
+                fos.getFD().sync();
+            }
+            if (dst.exists()) dst.delete();
+            if (!tmp.renameTo(dst)) {
+                tmp.delete();
+                return null;
+            }
+            MediaScannerConnection.scanFile(ctx, new String[] { dst.getAbsolutePath() },
+                    new String[] { "application/vnd.android.package-archive" }, null);
+            return displayPath;
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

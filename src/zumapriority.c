@@ -274,10 +274,13 @@ static bool s_curve_hooks_installed = false;
 static void                *s_state5_revealed_hm     = NULL;
 static TransitionDrawGunFn  s_fnState2OrigDrawGun    = NULL;
 static TransitionDrawGunFn  s_fnState5OrigDrawGun    = NULL;
+static TransitionDrawGunFn  s_fnState6OrigDrawFade   = NULL;
 static unsigned char       *s_pState2Call            = NULL;
 static unsigned char       *s_pState5Call            = NULL;
+static unsigned char       *s_pState6Call            = NULL;
 static unsigned char        s_orig_state2_call[5];
 static unsigned char        s_orig_state5_call[5];
+static unsigned char        s_orig_state6_call[5];
 
 static void ClearExtSparkles(void) {
     memset(g_ext_sparkle_counts, 0, sizeof(g_ext_sparkle_counts));
@@ -769,6 +772,21 @@ static void THISCALL hk_State5DrawGun(void *tr, void *g) {
     }
 }
 
+static void THISCALL hk_State6DrawFade(void *tr, void *g) {
+    if (tr && !IsBadReadPtr(tr, 0x64) && *(int *)((uint8_t *)tr + 0x60) == 6) {
+        s_state5_revealed_hm = NULL;
+        void *board = *(void **)((uint8_t *)tr + 4);
+        void *hm = (board && !IsBadReadPtr(board, 0x78)) ? *(void **)((uint8_t *)board + 0x74) : NULL;
+        int count = *(int *)((uint8_t *)tr + 0x44);
+        if (hm && count < 90) {
+            draw_high_xml_overlays_alpha(hm, g, zpr_smoothstep_u8(count, 90, 0));
+        }
+    }
+    if (s_fnState6OrigDrawFade) {
+        s_fnState6OrigDrawFade(tr, g);
+    }
+}
+
 static unsigned char *ZPR_ResolveBallDrawerTuple(unsigned char **pReset, unsigned char **pPushBall, unsigned char **pPushShadow) {
     if (*pPushBall == NULL) {
         *pPushBall = (unsigned char *)zhu_find_unique_pattern(
@@ -975,6 +993,24 @@ static void InstallCurvePriorityHooks(void) {
         }
     }
 
+    unsigned char *pState6Draw = (unsigned char *)zhu_find_unique_pattern(
+        "6A 00 8B CF E8 ?? ?? ?? ?? 6A 00 8B CF E8 ?? ?? ?? ?? 57 8B CE E8 ?? ?? ?? ?? 8B 4E 04 8B 49 7C 6A 04 57 E8",
+        "Transition::DrawState6DrawFade", logf_);
+    if (pState6Draw && pState6Draw[0x15] == 0xE8) {
+        unsigned char *callSite = pState6Draw + 0x15;
+        if (VirtualProtect(callSite, 5, PAGE_EXECUTE_READWRITE, &old)) {
+            memcpy(s_orig_state6_call, callSite, 5);
+            int32_t orig_rel = *(int32_t *)(callSite + 1);
+            s_fnState6OrigDrawFade = (TransitionDrawGunFn)(callSite + 5 + orig_rel);
+            int32_t new_rel = (int32_t)((uintptr_t)hk_State6DrawFade - ((uintptr_t)callSite + 5));
+            *(int32_t *)(callSite + 1) = new_rel;
+            VirtualProtect(callSite, 5, old, &old);
+            FlushInstructionCache(GetCurrentProcess(), callSite, 5);
+            s_pState6Call = callSite;
+            logf_("Hooked State 6 Overlay Fade-Out (before DrawFade) @ %p -> %p (orig=%p)", callSite, hk_State6DrawFade, s_fnState6OrigDrawFade);
+        }
+    }
+
     s_curve_hooks_installed = true;
     logf_("Priority 0..20 (Images + Curves/Balls/Sparkles) initialized.");
 }
@@ -994,6 +1030,7 @@ static void UninstallCurvePriorityHooks(void) {
     if (s_pS1LoopByte && VirtualProtect(s_pS1LoopByte, 1, PAGE_EXECUTE_READWRITE, &old)) { *s_pS1LoopByte = s_orig_s1_loop_byte; VirtualProtect(s_pS1LoopByte, 1, old, &old); }
     if (s_pState2Call && VirtualProtect(s_pState2Call, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pState2Call, s_orig_state2_call, 5); VirtualProtect(s_pState2Call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), s_pState2Call, 5); }
     if (s_pState5Call && VirtualProtect(s_pState5Call, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pState5Call, s_orig_state5_call, 5); VirtualProtect(s_pState5Call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), s_pState5Call, 5); }
+    if (s_pState6Call && VirtualProtect(s_pState6Call, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(s_pState6Call, s_orig_state6_call, 5); VirtualProtect(s_pState6Call, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), s_pState6Call, 5); }
     s_curve_hooks_installed = false;
 }
 

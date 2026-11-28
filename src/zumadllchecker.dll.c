@@ -63,7 +63,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.2"
+#define ZUCOMPLELUXE_VERSION "v0.8.0.3"
 #endif
 
 #ifndef TARGET_W

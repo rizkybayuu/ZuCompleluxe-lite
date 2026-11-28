@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_BUILD_DIR="$SCRIPT_DIR/build"
-VERSION="v0.8.0.2"
+VERSION="v0.8.0.3"
 
 mkdir -p "$REPO_BUILD_DIR"
 WORK_PROBE="$REPO_BUILD_DIR/.exec_probe_$$"

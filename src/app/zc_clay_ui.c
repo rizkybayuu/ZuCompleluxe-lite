@@ -2972,6 +2972,26 @@ void zc_ui_render(HDC hdc) {
         if (sz_f.cx > 0) seg2_w = sz_f.cx + 18;
     }
 
+    const char *hdr_title_text = g_ui_state.is_lite ? "ZuCompleluxe Lite" : "ZuCompleluxe";
+    int hdr_title_w = 132;
+    int hdr_title_h = 22;
+    if (g_ui_state.font_title_bold) {
+        HFONT old_f = (HFONT)SelectObject(mem, g_ui_state.font_title_bold);
+        SIZE sz_t = {0};
+        GetTextExtentPoint32A(mem, hdr_title_text, (int)strlen(hdr_title_text), &sz_t);
+        SelectObject(mem, old_f);
+        if (sz_t.cx > 0) hdr_title_w = sz_t.cx + 2;
+        if (sz_t.cy > hdr_title_h) hdr_title_h = sz_t.cy;
+    }
+    int hdr_ver_w = 44;
+    if (g_ui_state.font_mono_bold) {
+        HFONT old_f = (HFONT)SelectObject(mem, g_ui_state.font_mono_bold);
+        SIZE sz_v = {0};
+        GetTextExtentPoint32A(mem, ZC_APP_VERSION_STR, (int)strlen(ZC_APP_VERSION_STR), &sz_v);
+        SelectObject(mem, old_f);
+        if (sz_v.cx + 14 > hdr_ver_w) hdr_ver_w = sz_v.cx + 14;
+    }
+
     // =========================================================================
     // 2. Declarative Layout via Nic Barker's Clay Engine (Entire Window)
     // =========================================================================
@@ -3036,17 +3056,28 @@ void zc_ui_render(HDC hdc) {
             // Header Row (38px)
             CLAY(CLAY_ID("ZCHeader"), {
                 .layout = {
-                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
                     .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(38) },
-                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    .childGap = 2
                 }
             }) {
-                CLAY(CLAY_ID("ZCHeaderTitles"), {
+                CLAY(CLAY_ID("ZCHdrTitleRow"), {
                     .layout = {
-                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(38) },
-                        .childGap = 1
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)hdr_title_h) },
+                        .childGap = 8,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                     }
+                }) {
+                    CLAY(CLAY_ID("ZCHdrTitle"), {
+                        .layout = { .sizing = { CLAY_SIZING_FIXED((float)hdr_title_w), CLAY_SIZING_FIXED((float)hdr_title_h) } }
+                    }) {}
+                    CLAY(CLAY_ID("ZCVerBadge"), {
+                        .layout = { .sizing = { CLAY_SIZING_FIXED((float)hdr_ver_w), CLAY_SIZING_FIXED(18) } }
+                    }) {}
+                }
+                CLAY(CLAY_ID("ZCHdrSubtitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
                 }) {}
             }
 
@@ -3185,6 +3216,10 @@ void zc_ui_render(HDC hdc) {
     RECT rc_tb_hint = zc_get_clay_rect(CLAY_ID("ZCToolbarHint"));
 
     RECT rc_header = zc_get_clay_rect(CLAY_ID("ZCHeader"));
+    RECT rc_hdr_title = zc_get_clay_rect(CLAY_ID("ZCHdrTitle"));
+    RECT rc_ver = zc_get_clay_rect(CLAY_ID("ZCVerBadge"));
+    RECT rc_hdr_sub = zc_get_clay_rect(CLAY_ID("ZCHdrSubtitle"));
+    (void)rc_header;
     s_rc_btn_theme = (RECT){ 0, 0, 0, 0 };
     RECT rc_card_config = zc_get_clay_rect(CLAY_ID("ZCCardConfig"));
 
@@ -3285,12 +3320,8 @@ void zc_ui_render(HDC hdc) {
     SetBkMode(mem, TRANSPARENT);
     SelectObject(mem, g_ui_state.font_title_bold);
     SetTextColor(mem, th->text_primary);
-    const char *title_text = g_ui_state.is_lite ? "ZuCompleluxe Lite" : "ZuCompleluxe";
-    TextOutA(mem, rc_header.left, rc_header.top, title_text, strlen(title_text));
+    DrawTextA(mem, hdr_title_text, -1, &rc_hdr_title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
-    SIZE sz_title;
-    GetTextExtentPoint32A(mem, title_text, strlen(title_text), &sz_title);
-    RECT rc_ver = { rc_header.left + sz_title.cx + 8, rc_header.top + 2, rc_header.left + sz_title.cx + 52, rc_header.top + 20 };
     HBRUSH br_ver = CreateSolidBrush(is_dark ? RGB(45, 52, 65) : RGB(218, 224, 235));
     HPEN pen_ver = CreatePen(PS_SOLID, 1, th->card_border);
     HBRUSH old_br = (HBRUSH)SelectObject(mem, br_ver);
@@ -3302,13 +3333,13 @@ void zc_ui_render(HDC hdc) {
     DeleteObject(pen_ver);
     SelectObject(mem, g_ui_state.font_mono_bold);
     SetTextColor(mem, th->text_accent_blue);
-    DrawTextA(mem, ZC_APP_VERSION_STR, -1, &rc_ver, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextA(mem, ZC_APP_VERSION_STR, -1, &rc_ver, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     // Subtitle (Unified General Identity)
     SelectObject(mem, g_ui_state.font_primary_regular);
     SetTextColor(mem, th->text_secondary);
     const char *sub_text = "Zuma Deluxe Modding & Expansion Patcher";
-    TextOutA(mem, rc_header.left, rc_header.top + 24, sub_text, strlen(sub_text));
+    DrawTextA(mem, sub_text, -1, &rc_hdr_sub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
     // =========================================================================
     // 5. Render Card 1: PATCH CONFIGURATION
