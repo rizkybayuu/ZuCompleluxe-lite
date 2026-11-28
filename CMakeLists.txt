@@ -30,7 +30,24 @@ set(ZC_CORE_SIDECAR_TARGETS "")
 
 function(zc_add_sidecar_dll TARGET_NAME OUT_DIR)
     cmake_parse_arguments(ARG "" "" "SOURCES;DEFS;LIBS" ${ARGN})
-    add_library(${TARGET_NAME} SHARED ${ARG_SOURCES})
+    set(_ZC_RC_SOURCES "")
+    if(NOT "${TARGET_NAME}" STREQUAL "zumaerrorreport" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/sidecar_version.rc.in")
+        set(ZC_MOD_NAME "${TARGET_NAME}")
+        set(ZC_VER_MAJOR "${PROJECT_VERSION_MAJOR}")
+        set(ZC_VER_MINOR "${PROJECT_VERSION_MINOR}")
+        set(ZC_VER_PATCH "${PROJECT_VERSION_PATCH}")
+        set(ZC_VER_TWEAK "${PROJECT_VERSION_TWEAK}")
+        if("${ZC_VER_PATCH}" STREQUAL "")
+            set(ZC_VER_PATCH "0")
+        endif()
+        if("${ZC_VER_TWEAK}" STREQUAL "")
+            set(ZC_VER_TWEAK "0")
+        endif()
+        set(_ZC_VER_RC "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_ver.rc")
+        configure_file("${CMAKE_CURRENT_SOURCE_DIR}/res/sidecar_version.rc.in" "${_ZC_VER_RC}" @ONLY)
+        list(APPEND _ZC_RC_SOURCES "${_ZC_VER_RC}")
+    endif()
+    add_library(${TARGET_NAME} SHARED ${ARG_SOURCES} ${_ZC_RC_SOURCES})
     set_target_properties(${TARGET_NAME} PROPERTIES
         PREFIX ""
         OUTPUT_NAME "${TARGET_NAME}"
@@ -38,13 +55,14 @@ function(zc_add_sidecar_dll TARGET_NAME OUT_DIR)
         RUNTIME_OUTPUT_DIRECTORY "${OUT_DIR}"
         LIBRARY_OUTPUT_DIRECTORY "${OUT_DIR}"
     )
-    target_compile_definitions(${TARGET_NAME} PRIVATE ${ARG_DEFS})
+    target_compile_definitions(${TARGET_NAME} PRIVATE ${ARG_DEFS} _WIN32_WINNT=0x0501 WINVER=0x0501)
     if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -mstackrealign -s -Wall -Werror=int-conversion)
+        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -march=i686 -mno-sse -mno-sse2 -mstackrealign -s -Wall -Werror=int-conversion)
         target_link_options(${TARGET_NAME} PRIVATE
             -m32 -static -s
             -Wl,--kill-at
             -Wl,--enable-stdcall-fixup
+            -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
         )
     endif()
     if(ARG_LIBS)

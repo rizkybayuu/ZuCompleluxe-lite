@@ -1,0 +1,30 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @ZC_VER_MAJOR@,@ZC_VER_MINOR@,@ZC_VER_PATCH@,@ZC_VER_TWEAK@
+ PRODUCTVERSION @ZC_VER_MAJOR@,@ZC_VER_MINOR@,@ZC_VER_PATCH@,@ZC_VER_TWEAK@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Rizky Bayuu\0"
+            VALUE "FileDescription", "ZuCompleluxe @ZC_MOD_NAME@ Module\0"
+            VALUE "FileVersion", "@PROJECT_VERSION@\0"
+            VALUE "InternalName", "@ZC_MOD_NAME@.dll\0"
+            VALUE "LegalCopyright", "Copyright (C) Rizky Bayuu\0"
+            VALUE "OriginalFilename", "@ZC_MOD_NAME@.dll\0"
+            VALUE "ProductName", "ZuCompleluxe\0"
+            VALUE "ProductVersion", "@PROJECT_VERSION@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

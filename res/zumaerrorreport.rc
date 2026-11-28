@@ -1,3 +1,34 @@
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,8,0,3
+ PRODUCTVERSION 0,8,0,3
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Rizky Bayuu\0"
+            VALUE "FileDescription", "ZuCompleluxe zumaerrorreport Module\0"
+            VALUE "FileVersion", "0.8.0.3\0"
+            VALUE "InternalName", "zumaerrorreport.dll\0"
+            VALUE "LegalCopyright", "Copyright (C) Rizky Bayuu\0"
+            VALUE "OriginalFilename", "zumaerrorreport.dll\0"
+            VALUE "ProductName", "ZuCompleluxe\0"
+            VALUE "ProductVersion", "0.8.0.3\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
 /* Embedded monospace fonts matching DIAGNOSTIC CONSOLE (JetBrains Mono); outer Checker UI uses Segoe UI */
 105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
 106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"

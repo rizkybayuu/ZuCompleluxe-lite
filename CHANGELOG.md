@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.8.0.3] - 2026-11-28
 
 ### Fixed
+- **Sidecar DLL Windows `VS_VERSION_INFO` Metadata (`CMakeLists.txt`, `res/sidecar_version.rc.in`, `res/zumaerrorreport.rc`)**:
+  - Embedded standard Win32 `VS_VERSION_INFO` (`VFT_DLL`, `FILEVERSION 0,8,0,3`, `CompanyName`, `ProductName`, `FileDescription`, `OriginalFilename`, `LegalCopyright`) into every sidecar DLL module built for Full and Lite editions (plus `zumaerrorreport.dll` alongside its embedded RCDATA fonts) with WinXP SP3 (`5.1`) subsystem flags, eliminating false-positive `Microsoft: Trojan:Win32/Wacatac.C!ml` and `Elastic` detections on inner sidecar DLLs.
 - **Windows Static Binary Build & PE Import Gate (`CMakeLists.txt`, `.gitlab-ci.yml`)**:
   - Added `-static` plus WinXP SP3 flags (`_WIN32_WINNT=0x0501`, `WINVER=0x0501`, `-march=i686 -mno-sse -mno-sse2 -mstackrealign`, `--major-os-version=5,--minor-os-version=1`) and trimmed unused non-XP link libraries on `ZuCompleluxeLite` and `zumadllchecker`, eliminating the `zlib1.dll was not found` launch error on MinGW CI builds.
   - Added a mandatory Python PE Import Table check in `.gitlab-ci.yml` (`build_windows`) that fails CI immediately if `ZuCompleluxe-lite.exe` or any `bin/modules/*.dll` imports a non-system DLL.
