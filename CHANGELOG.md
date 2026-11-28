@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **In-App Self-Installing Auto-Update (Android & Linux)**:
-  - Android patcher (`compat/android/patcher/AndroidManifest.xml`, `PatcherActivity.java`) now declares `REQUEST_INSTALL_PACKAGES` / `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, downloads and extracts the matching release APK via `PatcherUpdateManager`, and commits in-app installation directly through `PackageInstaller`.
-  - Linux updater (`compat/linux/zc_linux_updater.c`) now accepts `.tar.gz`/`.tgz` release archives alongside bare AppImages, extracts `.AppImage` in-process via `libz`, verifies ELF64 headers, swaps atomically, and relaunches.
+  - Android patcher (`compat/android/patcher/AndroidManifest.xml`, `PatcherUpdateManager.java`, `PatcherActivity.java`) now declares `REQUEST_INSTALL_PACKAGES` with explicit user-confirmed `PackageInstaller` sessions (without silent-install permissions), enforces HTTPS + trusted repository hosts on download and redirect hops, validates ZIP/DEX/manifest/anti-nested-APK structure plus package-name, anti-downgrade, and signing-certificate SHA-256 pinning (`verifyUpdateApkForSelfInstall`), and installs release APKs in-app.
+  - Linux updater (`compat/linux/zc_linux_updater.c`, `zuma_linux_patcher.c`) now accepts `.tar.gz`/`.tgz` release archives alongside bare AppImages, enforces HTTPS + trusted hosts on manual redirects, validates USTAR TAR header checksums and full gzip EOF CRC-32 streams via `libz`, verifies full ELF64 + AppImage Type-2 (`AI\x02`) headers and symlink-safe `replace-self` staging, swaps atomically, and relaunches.
 - **Android ARM64 Multi-Ball & AOT Performance (`compat/native_runtime/zc_arm64_emit.c`, `zc_aot_bundle.h`, `zc_native_blitter_inject.c`)**:
   - Added native ARM64 x87 FPU (`0xD8..0xDF`, `WAIT`, `SAHF`) translation inside the AOT compiler plus register-hoisted trampoline dispatch, hook-safe direct tail-call block chaining (`BR X3`), and intra-block dead-flag elimination (`ZC_AOT_BUNDLE_VERSION = 5`).
   - Added 4-pixel ARM64 NEON bilinear opaque, black-shadow, and general alpha/additive rotated-sprite blitters (`rot_blend_4x_opaque_neon`, `rot_blend_4x_shadow_neon`, `rot_blend_4x_general_neon`), 4-pixel pal8 transparent skips, and 16-pixel NEON `AddBlt` / blending (`neon_blend_row32`).
@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Android Automatic Soft Keyboard Popup**: Replaced manual `"KB"` toggle button and hover-only `IDC_IBEAM` heuristic with direct `EditWidget` focus monitoring (`WidgetManager::mFocusWidget` against dynamically resolved `EditWidget` vtable + `CURSOR_TEXT` fallback), automatically opening the Android soft keyboard when typing dialogs (`RENAME USER`, `NEW USER`, high score entry) receive focus and hiding it on blur or gameplay entry.
 
 ### Changed
+- **Windows Auto-Update Hardening (`src/app/zc_update.c`)**: Enforced HTTPS + trusted host validation on release downloads/redirects alongside full PE32/PE32+ header verification (`e_lfanew`, `PE\0\0`, machine, non-DLL executable flags, optional header magic) prior to atomic NTFS swap.
 - **Linux AppImage Packaging**: Switched AppImage SquashFS compression in `compat/linux/build_linux.sh` from `gzip` to `zstd` (`-Xcompression-level 19 -b 1M`).
 
 ---

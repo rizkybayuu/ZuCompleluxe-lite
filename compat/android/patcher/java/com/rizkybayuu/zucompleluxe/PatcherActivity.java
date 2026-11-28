@@ -67,6 +67,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     private volatile String pendingUpdateUrl = "";
     private volatile String pendingUpdateAsset = "";
     private volatile boolean updateDownloadInFlight = false;
+    private volatile int activeInstallSessionId = -1;
     private final String[] activeDeviceCode = new String[] { "", "" };
     private final String[] activeDeviceUri = new String[] { "", "" };
 
@@ -1065,17 +1066,14 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                             PatcherNative.nativeLog("[ERROR] " + errorMsg);
                             return;
                         }
-                        try {
-                            PackageInfo pi = getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-                            if (pi != null && !getPackageName().equals(pi.packageName)) {
-                                apkFile.delete();
-                                updateDownloadInFlight = false;
-                                String mismatch = "Update APK package mismatch (" + pi.packageName + ").";
-                                PatcherNative.nativeSetUpdateState(6, provider, false,
-                                        null, "Update Failed", mismatch, null, null, null, mismatch, 0, true);
-                                return;
-                            }
-                        } catch (Exception ignored) {
+                        String verifyErr = PatcherUpdateManager.verifyUpdateApkForSelfInstall(PatcherActivity.this, apkFile);
+                        if (verifyErr != null && !verifyErr.isEmpty()) {
+                            apkFile.delete();
+                            updateDownloadInFlight = false;
+                            PatcherNative.nativeSetUpdateState(6, provider, false,
+                                    null, "Update Rejected", verifyErr, null, null, null, verifyErr, 0, true);
+                            PatcherNative.nativeLog("[SECURITY] " + verifyErr);
+                            return;
                         }
                         commitPackageInstallerSession(provider, apkFile);
                     }
@@ -1083,17 +1081,19 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     }
 
     private void commitPackageInstallerSession(final int provider, final File apkFile) {
+        PackageInstaller installer = getPackageManager().getPackageInstaller();
         PackageInstaller.Session session = null;
+        int sessionId = -1;
         try {
-            PackageInstaller installer = getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams params =
                     new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             params.setAppPackageName(getPackageName());
             params.setSize(apkFile.length());
             if (Build.VERSION.SDK_INT >= 31) {
-                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
             }
-            int sessionId = installer.createSession(params);
+            sessionId = installer.createSession(params);
+            activeInstallSessionId = sessionId;
             session = installer.openSession(sessionId);
             try (InputStream is = new FileInputStream(apkFile);
                  OutputStream os = session.openWrite("zucompleluxe_update.apk", 0, apkFile.length())) {
@@ -1113,6 +1113,10 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
             session.commit(pi.getIntentSender());
         } catch (Exception e) {
             apkFile.delete();
+            activeInstallSessionId = -1;
+            if (sessionId >= 0) {
+                try { installer.abandonSession(sessionId); } catch (Exception ignored) {}
+            }
             updateDownloadInFlight = false;
             String msg = "Failed to stage Android update: " + e.getMessage();
             PatcherNative.nativeSetUpdateState(6, provider, false,
@@ -1126,6 +1130,10 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     }
 
     private void handlePackageInstallerResult(Intent intent) {
+        int cbSessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
+        if (activeInstallSessionId >= 0 && cbSessionId >= 0 && cbSessionId != activeInstallSessionId) {
+            return;
+        }
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -1137,6 +1145,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                             "Confirm Update in the Android installer prompt...", 100, true);
                     return;
                 } catch (Exception e) {
+                    activeInstallSessionId = -1;
                     updateDownloadInFlight = false;
                     PatcherNative.nativeSetUpdateState(6, PatcherUpdateManager.PROVIDER_GITHUB, false,
                             null, "Installer Launch Failed", e.getMessage(), null, null, null, e.getMessage(), 0, true);
@@ -1144,6 +1153,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                 }
             }
         }
+        activeInstallSessionId = -1;
         updateDownloadInFlight = false;
         if (status == PackageInstaller.STATUS_SUCCESS) {
             PatcherNative.nativeLog("[UPDATE] Update installed successfully.");

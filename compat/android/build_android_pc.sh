@@ -664,6 +664,7 @@ ref_sha = hashlib.sha256(open(ref_dll, "rb").read()).hexdigest()
 def check_apk(apk, is_lite):
     perms = subprocess.check_output([aapt2, "dump", "permissions", apk], text=True)
     assert "android.permission.REQUEST_INSTALL_PACKAGES" in perms, f"{apk}: missing REQUEST_INSTALL_PACKAGES!\n{perms}"
+    assert "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" not in perms, f"{apk}: must NOT declare UPDATE_PACKAGES_WITHOUT_USER_ACTION (Play Protect silent-installer heuristic)!\n{perms}"
     assert "android.permission.INTERNET" in perms, f"{apk}: missing INTERNET"
     assert "android.permission.MANAGE_EXTERNAL_STORAGE" in perms, f"{apk}: missing MANAGE_EXTERNAL_STORAGE"
 

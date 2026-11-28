@@ -2,6 +2,11 @@ package com.rizkybayuu.zucompleluxe;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
+import android.os.Build;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -18,8 +23,13 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 public final class PatcherUpdateManager {
@@ -48,6 +58,7 @@ public final class PatcherUpdateManager {
     private static final int READ_TIMEOUT_MS = 15000;
     private static final int DOWNLOAD_READ_TIMEOUT_MS = 60000;
     private static final long MIN_APK_BYTES = 1024L * 1024L;
+    private static final long MAX_APK_BYTES = 512L * 1024L * 1024L;
 
     public interface AuthCallback {
         void onComplete(int provider, boolean connected, String username,
@@ -889,14 +900,52 @@ public final class PatcherUpdateManager {
         }, "ZcUpdateCheck").start();
     }
 
-    private static boolean verifyApkMagic(File f) {
-        if (f == null || !f.isFile() || f.length() < MIN_APK_BYTES) return false;
+    private static boolean verifyZipMagic(File f) {
+        if (f == null || !f.isFile() || f.length() < MIN_APK_BYTES || f.length() > MAX_APK_BYTES) return false;
         byte[] hdr = new byte[4];
         try (FileInputStream fis = new FileInputStream(f)) {
             int n = fis.read(hdr);
             return n == 4 && hdr[0] == 0x50 && hdr[1] == 0x4B && hdr[2] == 0x03 && hdr[3] == 0x04;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    public static boolean verifyApkStructure(File f) {
+        if (!verifyZipMagic(f)) return false;
+        ZipFile zf = null;
+        try {
+            zf = new ZipFile(f);
+            Enumeration<? extends ZipEntry> entries = zf.entries();
+            boolean hasManifest = false;
+            boolean hasDex = false;
+            long totalUncomp = 0L;
+            final long maxUncompTotal = 1024L * 1024L * 1024L;
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                String name = e.getName();
+                if (name == null) return false;
+                if (!e.isDirectory() && name.toLowerCase(Locale.US).endsWith(".apk")) {
+                    return false; /* anti-dropper: disallow nested APKs */
+                }
+                long sz = e.getSize();
+                if (sz > 0) {
+                    totalUncomp += sz;
+                    if (totalUncomp > maxUncompTotal) return false;
+                }
+                if ("AndroidManifest.xml".equals(name) && !e.isDirectory() && sz > 0) {
+                    hasManifest = true;
+                } else if ("classes.dex".equals(name) && !e.isDirectory() && sz > 0) {
+                    hasDex = true;
+                }
+            }
+            return hasManifest && hasDex;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (zf != null) {
+                try { zf.close(); } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -909,6 +958,125 @@ public final class PatcherUpdateManager {
         }
     }
 
+    public static boolean isHttpsUrl(String urlStr) {
+        if (urlStr == null || urlStr.isEmpty()) return false;
+        try {
+            URL u = new URL(urlStr);
+            String proto = u.getProtocol();
+            String host = u.getHost();
+            return "https".equalsIgnoreCase(proto) && host != null && !host.isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static boolean isTrustedReleaseHost(String urlStr) {
+        if (!isHttpsUrl(urlStr)) return false;
+        String h = hostOf(urlStr);
+        if (h.isEmpty()) return false;
+        return "github.com".equals(h)
+                || "api.github.com".equals(h)
+                || "codeload.github.com".equals(h)
+                || "objects.githubusercontent.com".equals(h)
+                || "release-assets.githubusercontent.com".equals(h)
+                || h.endsWith(".githubusercontent.com")
+                || "gitlab.com".equals(h)
+                || "cdn.gitlab-static.net".equals(h)
+                || h.endsWith(".gitlab.com")
+                || h.endsWith(".gitlab.io");
+    }
+
+    private static String sha256Hex(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(data);
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                int v = b & 0xFF;
+                if (v < 16) sb.append('0');
+                sb.append(Integer.toHexString(v));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static List<String> extractSigningCertSha256(PackageInfo pi) {
+        List<String> out = new ArrayList<>();
+        if (pi == null) return out;
+        Signature[] sigs = null;
+        if (Build.VERSION.SDK_INT >= 28 && pi.signingInfo != null) {
+            SigningInfo si = pi.signingInfo;
+            sigs = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+        }
+        if ((sigs == null || sigs.length == 0) && pi.signatures != null) {
+            sigs = pi.signatures;
+        }
+        if (sigs == null) return out;
+        for (Signature s : sigs) {
+            if (s == null) continue;
+            String hex = sha256Hex(s.toByteArray());
+            if (!hex.isEmpty() && !out.contains(hex)) {
+                out.add(hex);
+            }
+        }
+        return out;
+    }
+
+    public static boolean digestsMatchAny(List<String> installedSha256, List<String> archiveSha256) {
+        if (installedSha256 == null || installedSha256.isEmpty()
+                || archiveSha256 == null || archiveSha256.isEmpty()) {
+            return false;
+        }
+        for (String a : archiveSha256) {
+            if (a == null || a.isEmpty()) continue;
+            for (String b : installedSha256) {
+                if (a.equalsIgnoreCase(b)) return true;
+            }
+        }
+        return false;
+    }
+
+    @SuppressWarnings("deprecation")
+    public static String verifyUpdateApkForSelfInstall(Context ctx, File apkFile) {
+        if (ctx == null || !verifyApkStructure(apkFile)) {
+            return "Downloaded APK failed ZIP/DEX/anti-nested-APK integrity check.";
+        }
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            int flags = (Build.VERSION.SDK_INT >= 28)
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : PackageManager.GET_SIGNATURES;
+            PackageInfo archPi = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), flags);
+            if (archPi == null || archPi.packageName == null || archPi.packageName.isEmpty()) {
+                return "Could not parse update APK manifest/signature.";
+            }
+            if (!ctx.getPackageName().equals(archPi.packageName)) {
+                return "Update APK package mismatch (" + archPi.packageName + ").";
+            }
+            PackageInfo instPi = pm.getPackageInfo(ctx.getPackageName(), flags);
+            if (instPi == null) {
+                return "Could not inspect installed application signature.";
+            }
+            long instVer = (Build.VERSION.SDK_INT >= 28) ? instPi.getLongVersionCode() : (long) instPi.versionCode;
+            long archVer = (Build.VERSION.SDK_INT >= 28) ? archPi.getLongVersionCode() : (long) archPi.versionCode;
+            if (archVer < instVer) {
+                return "Update APK version downgrade rejected (" + archVer + " < " + instVer + ").";
+            }
+            List<String> instDigests = extractSigningCertSha256(instPi);
+            List<String> archDigests = extractSigningCertSha256(archPi);
+            if (!digestsMatchAny(instDigests, archDigests)) {
+                return "Update APK signing certificate SHA-256 mismatch (rejected for security).";
+            }
+            return "";
+        } catch (Exception e) {
+            return "Update APK verification error: " + e.getMessage();
+        }
+    }
+
     public static void downloadUpdateApkAsync(final Context ctx, final boolean isLite, final int provider,
                                               final String downloadUrl, final String assetName,
                                               final DownloadProgressCallback progressCb,
@@ -918,6 +1086,10 @@ public final class PatcherUpdateManager {
             public void run() {
                 if (downloadUrl == null || downloadUrl.isEmpty()) {
                     if (doneCb != null) doneCb.onDone(false, null, "No Android APK/ZIP asset URL in release.");
+                    return;
+                }
+                if (!isTrustedReleaseHost(downloadUrl)) {
+                    if (doneCb != null) doneCb.onDone(false, null, "Refused untrusted or non-HTTPS update URL.");
                     return;
                 }
                 File tmpDl = new File(ctx.getCacheDir(), "zc_update_download.tmp");
@@ -939,6 +1111,10 @@ public final class PatcherUpdateManager {
                             conn = null;
                         }
                         for (int redir = 0; redir < 6; redir++) {
+                            if (!isHttpsUrl(curUrl)) {
+                                if (doneCb != null) doneCb.onDone(false, null, "Refused non-HTTPS redirect during update download.");
+                                return;
+                            }
                             URL u = new URL(curUrl);
                             conn = (HttpURLConnection) u.openConnection();
                             conn.setRequestMethod("GET");
@@ -966,6 +1142,10 @@ public final class PatcherUpdateManager {
                                 conn = null;
                                 if (loc == null || loc.isEmpty()) break;
                                 curUrl = new URL(u, loc).toString();
+                                if (!isHttpsUrl(curUrl)) {
+                                    if (doneCb != null) doneCb.onDone(false, null, "Refused non-HTTPS redirect during update download.");
+                                    return;
+                                }
                                 continue;
                             }
                             break;
@@ -990,6 +1170,10 @@ public final class PatcherUpdateManager {
                     }
 
                     long totalLen = conn.getContentLengthLong();
+                    if (totalLen > MAX_APK_BYTES) {
+                        if (doneCb != null) doneCb.onDone(false, null, "Download aborted: asset exceeds maximum size limit.");
+                        return;
+                    }
                     long readSum = 0L;
                     int lastPct = -1;
                     try (InputStream is = conn.getInputStream();
@@ -997,8 +1181,11 @@ public final class PatcherUpdateManager {
                         byte[] buf = new byte[32768];
                         int n;
                         while ((n = is.read(buf)) > 0) {
-                            fos.write(buf, 0, n);
                             readSum += n;
+                            if (readSum > MAX_APK_BYTES) {
+                                throw new IllegalStateException("Download exceeded 512 MB safety limit.");
+                            }
+                            fos.write(buf, 0, n);
                             if (totalLen > 0 && progressCb != null) {
                                 int pct = (int) Math.min(95L, (readSum * 95L) / totalLen);
                                 if (pct != lastPct) {
@@ -1009,7 +1196,7 @@ public final class PatcherUpdateManager {
                         }
                     }
 
-                    if (!verifyApkMagic(tmpDl)) {
+                    if (!verifyZipMagic(tmpDl)) {
                         tmpDl.delete();
                         if (doneCb != null) doneCb.onDone(false, null, "Downloaded archive failed integrity check.");
                         return;
@@ -1043,10 +1230,17 @@ public final class PatcherUpdateManager {
                                 if (!base.endsWith(".apk")) continue;
                                 File dst = base.equals(preferred) ? outApk : (!extractedExact ? stageFallback : null);
                                 if (dst == null) continue;
+                                long exBytes = 0L;
                                 try (FileOutputStream fos = new FileOutputStream(dst)) {
                                     byte[] buf = new byte[32768];
                                     int n;
-                                    while ((n = zis.read(buf)) > 0) fos.write(buf, 0, n);
+                                    while ((n = zis.read(buf)) > 0) {
+                                        exBytes += n;
+                                        if (exBytes > MAX_APK_BYTES) {
+                                            throw new IllegalStateException("Extracted APK exceeded 512 MB safety limit.");
+                                        }
+                                        fos.write(buf, 0, n);
+                                    }
                                 }
                                 if (dst == outApk) {
                                     extractedExact = true;
@@ -1064,12 +1258,12 @@ public final class PatcherUpdateManager {
                         }
                     }
 
-                    if (!verifyApkMagic(outApk)) {
+                    if (!verifyApkStructure(outApk)) {
                         outApk.delete();
-                        if (doneCb != null) doneCb.onDone(false, null, "No valid Android APK found inside release asset.");
+                        if (doneCb != null) doneCb.onDone(false, null, "Update APK failed ZIP/DEX structure check.");
                         return;
                     }
-                    if (progressCb != null) progressCb.onProgress(100, "Installing update APK...");
+                    if (progressCb != null) progressCb.onProgress(100, "Verifying update signature...");
                     if (doneCb != null) doneCb.onDone(true, outApk, "");
                 } catch (Exception e) {
                     if (tmpDl.exists()) tmpDl.delete();

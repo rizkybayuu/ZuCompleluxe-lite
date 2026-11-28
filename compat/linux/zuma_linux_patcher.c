@@ -637,19 +637,43 @@ static int cmd_replace_self(const char *src_tmp, const char *dst_exe) {
         return 1;
     }
 
+    struct stat src_st;
+    if (lstat(src_tmp, &src_st) != 0 || !S_ISREG(src_st.st_mode)) {
+        fprintf(stderr, "[ERROR] Refused non-regular or symlink update file: %s\n", src_tmp);
+        return 1;
+    }
+    if (src_st.st_size < (off_t)(512 * 1024) || src_st.st_size > (off_t)(512LL * 1024 * 1024)) {
+        fprintf(stderr, "[ERROR] Update file size out of safe bounds (%lld bytes).\n", (long long)src_st.st_size);
+        return 1;
+    }
+
     FILE *vf = fopen(src_tmp, "rb");
     if (!vf) {
         fprintf(stderr, "[ERROR] Cannot open staged update file: %s (%s)\n", src_tmp, strerror(errno));
         return 1;
     }
-    uint8_t hdr[20] = {0};
+    uint8_t hdr[64] = {0};
     size_t nr = fread(hdr, 1, sizeof(hdr), vf);
     fclose(vf);
-    uint16_t emach = (nr >= 20) ? (uint16_t)(hdr[18] | ((uint16_t)hdr[19] << 8)) : 0;
-    if (nr < 20 || hdr[0] != 0x7F || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F' ||
-        hdr[4] != 2 || emach != 0x3E) {
-        fprintf(stderr, "[ERROR] Integrity check failed: %s is not an ELF64 x86_64 binary.\n", src_tmp);
+    uint16_t etype = (nr >= 64) ? (uint16_t)(hdr[16] | ((uint16_t)hdr[17] << 8)) : 0;
+    uint16_t emach = (nr >= 64) ? (uint16_t)(hdr[18] | ((uint16_t)hdr[19] << 8)) : 0;
+    uint64_t ephoff = 0;
+    if (nr >= 64) {
+        for (int i = 0; i < 8; ++i) ephoff |= ((uint64_t)hdr[32 + i] << (8 * i));
+    }
+    uint16_t ephnum = (nr >= 64) ? (uint16_t)(hdr[56] | ((uint16_t)hdr[57] << 8)) : 0;
+    if (nr < 64 || hdr[0] != 0x7F || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F' ||
+        hdr[4] != 2 || hdr[5] != 1 || (etype != 2 && etype != 3) || emach != 0x3E ||
+        ephoff < 64 || ephoff >= (uint64_t)src_st.st_size || ephnum == 0 || ephnum > 64) {
+        fprintf(stderr, "[ERROR] Integrity check failed: %s is not a valid ELF64 x86_64 binary.\n", src_tmp);
         return 1;
+    }
+    size_t dlen = strlen(dst_exe);
+    if (dlen >= 9 && strcasecmp(dst_exe + dlen - 9, ".AppImage") == 0) {
+        if (hdr[8] != 'A' || hdr[9] != 'I' || hdr[10] != 0x02) {
+            fprintf(stderr, "[ERROR] Integrity check failed: missing AppImage Type-2 magic (AI\\x02).\n");
+            return 1;
+        }
     }
 
     struct stat dst_st;

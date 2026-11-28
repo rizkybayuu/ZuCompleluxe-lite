@@ -1439,6 +1439,42 @@ static bool extract_url_origin(const char *url, char *out_origin, size_t cap) {
     return true;
 }
 
+static bool is_https_url(const char *url) {
+    if (!url) return false;
+    if (strncasecmp(url, "https://", 8) != 0) return false;
+    const char *host = url + 8;
+    return (*host != '\0' && *host != '/' && *host != ':');
+}
+
+static bool ends_with_ci(const char *s, const char *suf);
+
+static bool is_trusted_release_host(const char *url) {
+    if (!is_https_url(url)) return false;
+    const char *host_start = url + 8;
+    char host[256] = {0};
+    size_t i = 0;
+    while (host_start[i] && host_start[i] != '/' && host_start[i] != ':' && host_start[i] != '?') {
+        if (i + 1 >= sizeof(host)) return false;
+        host[i] = (char)tolower((unsigned char)host_start[i]);
+        ++i;
+    }
+    host[i] = '\0';
+    if (!host[0]) return false;
+    if (strcmp(host, "github.com") == 0 ||
+        strcmp(host, "api.github.com") == 0 ||
+        strcmp(host, "codeload.github.com") == 0 ||
+        strcmp(host, "objects.githubusercontent.com") == 0 ||
+        strcmp(host, "release-assets.githubusercontent.com") == 0 ||
+        ends_with_ci(host, ".githubusercontent.com") ||
+        strcmp(host, "gitlab.com") == 0 ||
+        strcmp(host, "cdn.gitlab-static.net") == 0 ||
+        ends_with_ci(host, ".gitlab.com") ||
+        ends_with_ci(host, ".gitlab.io")) {
+        return true;
+    }
+    return false;
+}
+
 static bool resolve_self_target(char *out_exe, size_t cap) {
     out_exe[0] = '\0';
     const char *appimage = getenv("APPIMAGE");
@@ -1463,6 +1499,8 @@ static bool resolve_self_target(char *out_exe, size_t cap) {
 typedef void *(*fn_gzopen_t)(const char *path, const char *mode);
 typedef int (*fn_gzread_t)(void *file, void *buf, unsigned len);
 typedef int (*fn_gzclose_t)(void *file);
+typedef int (*fn_gzeof_t)(void *file);
+typedef const char *(*fn_gzerror_t)(void *file, int *errnum);
 
 static uint64_t parse_tar_octal(const uint8_t *p, size_t n) {
     uint64_t v = 0;
@@ -1473,6 +1511,27 @@ static uint64_t parse_tar_octal(const uint8_t *p, size_t n) {
         ++i;
     }
     return v;
+}
+
+static bool verify_tar_header_checksum(const uint8_t hdr[512]) {
+    bool has_digit = false;
+    for (size_t i = 148; i < 156; ++i) {
+        if (hdr[i] >= '0' && hdr[i] <= '7') {
+            has_digit = true;
+            break;
+        }
+    }
+    if (!has_digit) return false;
+    uint64_t expected = parse_tar_octal(hdr + 148, 8);
+    uint64_t u_sum = 0;
+    int64_t s_sum = 0;
+    for (size_t i = 0; i < 512; ++i) {
+        uint8_t ub = (i >= 148 && i < 156) ? (uint8_t)' ' : hdr[i];
+        int8_t  sb = (i >= 148 && i < 156) ? (int8_t)' '  : (int8_t)hdr[i];
+        u_sum += (uint64_t)ub;
+        s_sum += (int64_t)sb;
+    }
+    return (u_sum == expected) || (s_sum >= 0 && (uint64_t)s_sum == expected);
 }
 
 static int gz_read_exact(fn_gzread_t p_gzread, void *gz, uint8_t *dst, size_t n) {
@@ -1487,6 +1546,7 @@ static int gz_read_exact(fn_gzread_t p_gzread, void *gz, uint8_t *dst, size_t n)
 
 static bool extract_appimage_from_targz(const char *tgz_path, const char *out_path,
                                         char *out_err, size_t err_cap) {
+    if (out_err && err_cap > 0) out_err[0] = '\0';
     void *zlib_h = dlopen("libz.so.1", RTLD_LAZY);
     if (!zlib_h) zlib_h = dlopen("libz.so", RTLD_LAZY);
     if (!zlib_h) {
@@ -1497,9 +1557,11 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
     fn_gzopen_t  p_gzopen  = (fn_gzopen_t)dlsym(zlib_h, "gzopen");
     fn_gzread_t  p_gzread  = (fn_gzread_t)dlsym(zlib_h, "gzread");
     fn_gzclose_t p_gzclose = (fn_gzclose_t)dlsym(zlib_h, "gzclose");
-    if (!p_gzopen || !p_gzread || !p_gzclose) {
+    fn_gzeof_t   p_gzeof   = (fn_gzeof_t)dlsym(zlib_h, "gzeof");
+    fn_gzerror_t p_gzerror = (fn_gzerror_t)dlsym(zlib_h, "gzerror");
+    if (!p_gzopen || !p_gzread || !p_gzclose || !p_gzeof || !p_gzerror) {
         dlclose(zlib_h);
-        snprintf(out_err, err_cap, "Required zlib symbols (gzopen/gzread/gzclose) missing.");
+        snprintf(out_err, err_cap, "Required zlib symbols (gzopen/gzread/gzclose/gzeof/gzerror) missing.");
         return false;
     }
 
@@ -1526,8 +1588,19 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
         }
         if (all_zero) break;
 
+        if (!verify_tar_header_checksum(hdr)) {
+            snprintf(out_err, err_cap, "TAR header checksum verification failed.");
+            io_err = true;
+            break;
+        }
+
         uint64_t fsz = parse_tar_octal(hdr + 124, 12);
         uint8_t tflag = hdr[156];
+        if (fsz > (512ULL * 1024ULL * 1024ULL)) {
+            snprintf(out_err, err_cap, "Archive entry exceeds 512 MB safety limit.");
+            io_err = true;
+            break;
+        }
 
         char name[2048] = {0};
         if (long_name[0]) {
@@ -1539,6 +1612,11 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
             memcpy(p_part, hdr + 345, 155);
             if (p_part[0]) snprintf(name, sizeof(name), "%s/%s", p_part, n_part);
             else snprintf(name, sizeof(name), "%s", n_part);
+        }
+        if (strstr(name, "..") != NULL) {
+            snprintf(out_err, err_cap, "Refused unsafe path traversal entry in archive.");
+            io_err = true;
+            break;
         }
 
         if (tflag == 'L' && fsz > 0 && fsz < sizeof(long_name)) {
@@ -1553,9 +1631,12 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
 
         bool is_reg = (tflag == '0' || tflag == '\0');
         if (is_reg && fsz >= 512u * 1024u && ends_with_ci(name, ".AppImage")) {
-            FILE *out = fopen(out_path, "wb");
+            unlink(out_path);
+            int fd = open(out_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0755);
+            FILE *out = (fd >= 0) ? fdopen(fd, "wb") : NULL;
             if (!out) {
-                snprintf(out_err, err_cap, "Failed to write extracted AppImage file.");
+                if (fd >= 0) close(fd);
+                snprintf(out_err, err_cap, "Failed to safely create extracted AppImage file.");
                 io_err = true;
                 break;
             }
@@ -1583,14 +1664,30 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
         if (io_err) break;
     }
 
-    p_gzclose(gz);
+    /* Drain remaining gzip stream to EOF so zlib validates the trailing CRC-32 + ISIZE */
+    int gz_errnum = 0;
+    if (extracted && !io_err) {
+        int r;
+        while ((r = p_gzread(gz, buf, sizeof(buf))) > 0) {}
+        if (r < 0) io_err = true;
+        (void)p_gzerror(gz, &gz_errnum);
+        if (gz_errnum != 0 || p_gzeof(gz) != 1) {
+            io_err = true;
+            if (!out_err[0]) {
+                snprintf(out_err, err_cap, "Gzip CRC-32 / stream trailer verification failed.");
+            }
+        }
+    }
+
+    int close_rc = p_gzclose(gz);
+    if (close_rc != 0) io_err = true;
     dlclose(zlib_h);
 
-    if (!extracted) {
+    if (!extracted || io_err) {
         unlink(out_path);
         if (!out_err[0]) {
             snprintf(out_err, err_cap, io_err
-                     ? "Corrupt or truncated .tar.gz release archive."
+                     ? "Corrupt or truncated .tar.gz release archive (CRC mismatch)."
                      : "No valid .AppImage executable found inside .tar.gz archive.");
         }
         return false;
@@ -1598,11 +1695,14 @@ static bool extract_appimage_from_targz(const char *tgz_path, const char *out_pa
     return true;
 }
 
-static bool verify_elf64_x86_64(const char *path, char *out_err, size_t err_cap) {
+static bool verify_elf64_x86_64(const char *path, bool require_appimage_magic, char *out_err, size_t err_cap) {
     struct stat st;
-    if (stat(path, &st) != 0 || st.st_size < (off_t)(512 * 1024)) {
-        snprintf(out_err, err_cap, "Downloaded file is missing or too small (%lld bytes).",
-                 (long long)(stat(path, &st) == 0 ? st.st_size : 0));
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        snprintf(out_err, err_cap, "Downloaded file is missing or not a regular file.");
+        return false;
+    }
+    if (st.st_size < (off_t)(512 * 1024) || st.st_size > (off_t)(512LL * 1024 * 1024)) {
+        snprintf(out_err, err_cap, "Downloaded file size out of safe bounds (%lld bytes).", (long long)st.st_size);
         return false;
     }
     FILE *fp = fopen(path, "rb");
@@ -1610,18 +1710,28 @@ static bool verify_elf64_x86_64(const char *path, char *out_err, size_t err_cap)
         snprintf(out_err, err_cap, "Cannot open downloaded file for ELF64 header verification.");
         return false;
     }
-    uint8_t hdr[24];
+    uint8_t hdr[64];
     size_t nr = fread(hdr, 1, sizeof(hdr), fp);
     fclose(fp);
     if (nr < sizeof(hdr)) {
         snprintf(out_err, err_cap, "Truncated executable header.");
         return false;
     }
-    /* ELF magic \x7fELF, EI_CLASS == 2 (ELF64), e_machine == 0x3E (x86_64 LE) */
-    uint16_t emach = (uint16_t)(hdr[18] | ((uint16_t)hdr[19] << 8));
+    /* ELF magic \x7fELF, ELFCLASS64, ELFDATA2LSB, ET_EXEC/ET_DYN, EM_X86_64, valid program headers */
+    uint16_t etype  = (uint16_t)(hdr[16] | ((uint16_t)hdr[17] << 8));
+    uint16_t emach  = (uint16_t)(hdr[18] | ((uint16_t)hdr[19] << 8));
+    uint64_t ephoff = 0;
+    for (int i = 0; i < 8; ++i) ephoff |= ((uint64_t)hdr[32 + i] << (8 * i));
+    uint16_t ephnum = (uint16_t)(hdr[56] | ((uint16_t)hdr[57] << 8));
+
     if (hdr[0] != 0x7F || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F' ||
-        hdr[4] != 2 || emach != 0x3E) {
+        hdr[4] != 2 || hdr[5] != 1 || (etype != 2 && etype != 3) || emach != 0x3E ||
+        ephoff < 64 || ephoff >= (uint64_t)st.st_size || ephnum == 0 || ephnum > 64) {
         snprintf(out_err, err_cap, "Integrity check failed: not a valid Linux x86_64 ELF64 binary / AppImage.");
+        return false;
+    }
+    if (require_appimage_magic && (hdr[8] != 'A' || hdr[9] != 'I' || hdr[10] != 0x02)) {
+        snprintf(out_err, err_cap, "Integrity check failed: missing AppImage Type-2 signature (AI\\x02).");
         return false;
     }
     return true;
@@ -1668,6 +1778,38 @@ static void *download_update_thread(void *arg) {
         goto done;
     }
 
+    char cur_url[1024] = {0};
+    char auth_hdr[600] = {0};
+    const char *accept_hdr = NULL;
+
+    char tok[512] = {0};
+    pthread_mutex_lock(&s_up_lock);
+    snprintf(tok, sizeof(tok), "%s", (task->provider == 1) ? s_gl_token : s_gh_token);
+    pthread_mutex_unlock(&s_up_lock);
+
+    if (task->provider == 0 && !s_is_lite && tok[0] && task->api_asset_url[0]) {
+        /* Private GitHub release asset download: MUST hit API asset URL with octet-stream Accept + Bearer */
+        snprintf(cur_url, sizeof(cur_url), "%s", task->api_asset_url);
+        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
+        accept_hdr = "Accept: application/octet-stream";
+    } else if (tok[0] && (strstr(task->url, "github.com") != NULL || strstr(task->url, "gitlab.com") != NULL)) {
+        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
+        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
+    } else {
+        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
+    }
+
+    if (!is_trusted_release_host(cur_url)) {
+        zc_wipe_mem(tok, sizeof(tok));
+        zc_wipe_mem(auth_hdr, sizeof(auth_hdr));
+        zc_patcher_app_set_update_state(
+            6, task->provider, false, task->tag, "Untrusted URL",
+            "Refused untrusted or non-HTTPS update URL.",
+            default_releases_html(task->provider), task->url, task->asset_name,
+            "Refused untrusted or non-HTTPS update URL.", 0, true);
+        goto done;
+    }
+
     char tmp_new[1300], tmp_old[1300], tmp_dl[1300];
     if (need_root_swap) {
         snprintf(tmp_new, sizeof(tmp_new), "/tmp/zc_update_%d.AppImage", (int)getpid());
@@ -1681,8 +1823,12 @@ static void *download_update_thread(void *arg) {
     unlink(tmp_new);
     unlink(tmp_dl);
 
-    FILE *fp = fopen(tmp_dl, "wb");
+    int dl_fd = open(tmp_dl, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    FILE *fp = (dl_fd >= 0) ? fdopen(dl_fd, "wb") : NULL;
     if (!fp) {
+        if (dl_fd >= 0) close(dl_fd);
+        zc_wipe_mem(tok, sizeof(tok));
+        zc_wipe_mem(auth_hdr, sizeof(auth_hdr));
         zc_patcher_app_set_update_state(
             6, task->provider, false, task->tag, "Write Error",
             "Failed to create staging update file.",
@@ -1703,36 +1849,18 @@ static void *download_update_thread(void *arg) {
         default_releases_html(task->provider), task->url, task->asset_name,
         "Starting download...", 0, true);
 
-    char tok[512] = {0};
-    pthread_mutex_lock(&s_up_lock);
-    snprintf(tok, sizeof(tok), "%s", (task->provider == 1) ? s_gl_token : s_gh_token);
-    pthread_mutex_unlock(&s_up_lock);
-
-    char cur_url[1024] = {0};
-    char auth_hdr[600] = {0};
-    const char *accept_hdr = NULL;
-    bool use_manual_redir = false;
-
-    if (task->provider == 0 && !s_is_lite && tok[0] && task->api_asset_url[0]) {
-        /* Private GitHub release asset download: MUST hit API asset URL with octet-stream Accept + Bearer */
-        snprintf(cur_url, sizeof(cur_url), "%s", task->api_asset_url);
-        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
-        accept_hdr = "Accept: application/octet-stream";
-        use_manual_redir = true;
-    } else if (tok[0] && (strstr(task->url, "github.com") != NULL || strstr(task->url, "gitlab.com") != NULL)) {
-        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
-        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
-        use_manual_redir = true;
-    } else {
-        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
-    }
-
     int rc = 0;
     long code = 0;
     bool refreshed_gl = false;
     bool tried_gl_pat = false;
+    bool redir_tls_err = false;
 
     for (int hop = 0; hop < 8; ++hop) {
+        if (!is_https_url(cur_url)) {
+            redir_tls_err = true;
+            rc = -3;
+            break;
+        }
         if (hop > 0) {
             fflush(fp);
             fseek(fp, 0, SEEK_SET);
@@ -1741,7 +1869,7 @@ static void *download_update_thread(void *arg) {
 
         char loc[1024] = {0};
         rc = curl_stream_hop(cur_url, auth_hdr[0] ? auth_hdr : NULL, accept_hdr,
-                             !use_manual_redir, fp, &code, loc, sizeof(loc));
+                             false, fp, &code, loc, sizeof(loc));
 
         if (rc == 0 && task->provider == 1 && code == 401 && tok[0]) {
             if (!refreshed_gl) {
@@ -1762,7 +1890,7 @@ static void *download_update_thread(void *arg) {
             }
         }
 
-        if (use_manual_redir && rc == 0 &&
+        if (rc == 0 &&
             (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) &&
             loc[0]) {
             char old_origin[256] = {0}, new_origin[256] = {0};
@@ -1781,7 +1909,6 @@ static void *download_update_thread(void *arg) {
             if (strcasecmp(old_origin, new_origin) != 0) {
                 zc_wipe_mem(auth_hdr, sizeof(auth_hdr));
                 accept_hdr = NULL;
-                use_manual_redir = false;
             }
             continue;
         }
@@ -1791,6 +1918,17 @@ static void *download_update_thread(void *arg) {
     zc_wipe_mem(tok, sizeof(tok));
     zc_wipe_mem(auth_hdr, sizeof(auth_hdr));
     fclose(fp);
+
+    if (redir_tls_err) {
+        unlink(tmp_dl);
+        unlink(tmp_new);
+        zc_patcher_app_set_update_state(
+            6, task->provider, false, task->tag, "Insecure Redirect",
+            "Refused non-HTTPS redirect during update download.",
+            default_releases_html(task->provider), task->url, task->asset_name,
+            "Refused non-HTTPS redirect during update download.", 0, true);
+        goto done;
+    }
 
     if (rc != 0 || code != 200) {
         unlink(tmp_dl);
@@ -1837,7 +1975,9 @@ static void *download_update_thread(void *arg) {
         goto done;
     }
 
-    if (!verify_elf64_x86_64(tmp_new, verr, sizeof(verr))) {
+    bool target_is_appimage = (getenv("APPIMAGE") != NULL && getenv("APPIMAGE")[0] != '\0')
+                              || ends_with_ci(target_exe, ".AppImage");
+    if (!verify_elf64_x86_64(tmp_new, target_is_appimage, verr, sizeof(verr))) {
         unlink(tmp_new);
         zc_patcher_app_set_update_state(
             6, task->provider, false, task->tag, "Verification Failed", verr,

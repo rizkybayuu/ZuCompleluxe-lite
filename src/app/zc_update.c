@@ -200,6 +200,11 @@ static bool zip_extract_file(const char *zip_path, const char *target_filename, 
 
     if (fseek(fp, data_offset, SEEK_SET) != 0) { fclose(fp); return false; }
 
+    if (uncomp_size == 0 || uncomp_size > 256u * 1024u * 1024u || comp_size > 256u * 1024u * 1024u) {
+        fclose(fp);
+        return false;
+    }
+
     uint8_t *comp_buf = (uint8_t*)malloc(comp_size ? comp_size : 1);
     if (!comp_buf) { fclose(fp); return false; }
     if (fread(comp_buf, 1, comp_size, fp) != comp_size) {
@@ -1522,6 +1527,141 @@ static void show_themed_notice_dialog(HWND parent_hwnd, const char *title, const
 }
 
 /* ========================================================================= */
+/* Update Verification Helpers (HTTPS, Trusted Hosts, PE32/PE32+ Structure)  */
+/* ========================================================================= */
+static bool zc_ends_with_ci(const char *s, const char *suf) {
+    if (!s || !suf) return false;
+    size_t sl = strlen(s), tl = strlen(suf);
+    if (tl > sl) return false;
+    for (size_t i = 0; i < tl; ++i) {
+        if (tolower((unsigned char)s[sl - tl + i]) != tolower((unsigned char)suf[i])) return false;
+    }
+    return true;
+}
+
+static bool zc_is_https_url(const char *url) {
+    if (!url) return false;
+    const char *pfx = "https://";
+    for (size_t i = 0; i < 8; ++i) {
+        if (tolower((unsigned char)url[i]) != (unsigned char)pfx[i]) return false;
+    }
+    const char *host = url + 8;
+    return (*host != '\0' && *host != '/' && *host != ':');
+}
+
+static bool zc_is_trusted_release_host(const char *url) {
+    if (!zc_is_https_url(url)) return false;
+    const char *host_start = url + 8;
+    char host[256] = {0};
+    size_t i = 0;
+    while (host_start[i] && host_start[i] != '/' && host_start[i] != ':' && host_start[i] != '?') {
+        if (i + 1 >= sizeof(host)) return false;
+        host[i] = (char)tolower((unsigned char)host_start[i]);
+        ++i;
+    }
+    host[i] = '\0';
+    if (!host[0]) return false;
+    if (strcmp(host, "github.com") == 0 ||
+        strcmp(host, "api.github.com") == 0 ||
+        strcmp(host, "codeload.github.com") == 0 ||
+        strcmp(host, "objects.githubusercontent.com") == 0 ||
+        strcmp(host, "release-assets.githubusercontent.com") == 0 ||
+        zc_ends_with_ci(host, ".githubusercontent.com") ||
+        strcmp(host, "gitlab.com") == 0 ||
+        strcmp(host, "cdn.gitlab-static.net") == 0 ||
+        zc_ends_with_ci(host, ".gitlab.com") ||
+        zc_ends_with_ci(host, ".gitlab.io")) {
+        return true;
+    }
+    return false;
+}
+
+static uint16_t zc_pe_u16(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t zc_pe_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bool zc_verify_pe_executable_file(const char *path, char *out_err, size_t err_cap) {
+    if (out_err && err_cap > 0) out_err[0] = '\0';
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        if (out_err) snprintf(out_err, err_cap, "Cannot open staged executable for PE verification.");
+        return false;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Failed to inspect staged executable size.");
+        return false;
+    }
+    long fsize_l = ftell(fp);
+    if (fsize_l < 200000L || (uint64_t)fsize_l > 512ULL * 1024ULL * 1024ULL) {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Downloaded binary size out of safe bounds (%ld bytes).", fsize_l);
+        return false;
+    }
+    uint64_t fsize = (uint64_t)fsize_l;
+    if (fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Failed to rewind staged executable.");
+        return false;
+    }
+
+    uint8_t dos_hdr[64] = {0};
+    if (fread(dos_hdr, 1, sizeof(dos_hdr), fp) != sizeof(dos_hdr) || dos_hdr[0] != 'M' || dos_hdr[1] != 'Z') {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Missing DOS MZ executable signature.");
+        return false;
+    }
+
+    uint32_t pe_off = zc_pe_u32(dos_hdr + 0x3C);
+    if (pe_off < 0x40u || (uint64_t)pe_off + 26ULL > fsize) {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Corrupt PE header offset (e_lfanew).");
+        return false;
+    }
+
+    if (fseek(fp, (long)pe_off, SEEK_SET) != 0) {
+        fclose(fp);
+        if (out_err) snprintf(out_err, err_cap, "Cannot seek to PE header.");
+        return false;
+    }
+    uint8_t nt[26] = {0};
+    size_t nr = fread(nt, 1, sizeof(nt), fp);
+    fclose(fp);
+    if (nr != sizeof(nt) || nt[0] != 'P' || nt[1] != 'E' || nt[2] != 0 || nt[3] != 0) {
+        if (out_err) snprintf(out_err, err_cap, "Missing PE\\0\\0 NT signature.");
+        return false;
+    }
+
+    uint16_t machine = zc_pe_u16(nt + 4);
+    uint16_t num_sec = zc_pe_u16(nt + 6);
+    uint16_t opt_sz  = zc_pe_u16(nt + 20);
+    uint16_t chars   = zc_pe_u16(nt + 22);
+    uint16_t opt_mag = zc_pe_u16(nt + 24);
+
+    if (machine != 0x014Cu && machine != 0x8664u) {
+        if (out_err) snprintf(out_err, err_cap, "Unsupported PE target architecture (0x%04x).", machine);
+        return false;
+    }
+    if (num_sec == 0 || num_sec > 96 || opt_sz < 0x60u || (uint64_t)pe_off + 24ULL + (uint64_t)opt_sz > fsize) {
+        if (out_err) snprintf(out_err, err_cap, "Invalid PE section/optional header bounds.");
+        return false;
+    }
+    if ((chars & 0x0002u) == 0 || (chars & 0x2000u) != 0) {
+        if (out_err) snprintf(out_err, err_cap, "Downloaded PE is not a standalone executable (DLL or non-executable).");
+        return false;
+    }
+    if ((machine == 0x014Cu && opt_mag != 0x010Bu) || (machine == 0x8664u && opt_mag != 0x020Bu)) {
+        if (out_err) snprintf(out_err, err_cap, "PE OptionalHeader magic mismatch (0x%04x).", opt_mag);
+        return false;
+    }
+    return true;
+}
+
+/* ========================================================================= */
 /* Update Download & Atomic Self-Swap Engine                                  */
 /* ========================================================================= */
 static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t provider, const char *download_url, const char *api_asset_url, const char *asset_name, const char *html_url, bool is_lite) {
@@ -1532,6 +1672,13 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
     const char *repo_fallback = use_gitlab
         ? zc_get_gitlab_repo_url(is_lite)
         : zc_get_github_repo_url(is_lite);
+
+    if ((download_url && download_url[0] && !zc_is_trusted_release_host(download_url)) ||
+        (api_asset_url && api_asset_url[0] && !zc_is_trusted_release_host(api_asset_url))) {
+        show_themed_notice_dialog(parent_hwnd, "Update Rejected", "Untrusted Update URL",
+                                  "Refused untrusted or non-HTTPS update URL.\nPlease download releases only from official HTTPS repositories.");
+        return;
+    }
 
     char exe_path[MAX_PATH] = {0};
     GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
@@ -1613,7 +1760,12 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
                     break;
                 }
 
-                if (loc_url[0] && strncmp(loc_url, "http", 4) == 0) {
+                if (loc_url[0]) {
+                    if (!zc_is_https_url(loc_url)) {
+                        SecureZeroMemory(auth_hdrs, sizeof(auth_hdrs));
+                        resolved_url[0] = '\0';
+                        break;
+                    }
                     snprintf(resolved_url, sizeof(resolved_url), "%s", loc_url);
                     dl_hdrs[0] = '\0';
                 } else {
@@ -1643,6 +1795,10 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
                     continue;
                 }
                 if (loc_url[0]) {
+                    if (!zc_is_https_url(loc_url)) {
+                        resolved_url[0] = '\0';
+                        break;
+                    }
                     snprintf(resolved_url, sizeof(resolved_url), "%s", loc_url);
                 }
             }
@@ -1651,7 +1807,7 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
         (void)api_asset_url;
 #endif
 
-        if (!resolved_url[0]) {
+        if (!resolved_url[0] || !zc_is_https_url(resolved_url)) {
             SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
             continue;
         }
@@ -1707,6 +1863,10 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
         bool chunk_ok = true;
 
         while (InternetReadFile(hUrl, chunk, sizeof(chunk), &bytes_read) && bytes_read > 0) {
+            if ((uint64_t)total_downloaded + (uint64_t)bytes_read > 512ULL * 1024ULL * 1024ULL) {
+                chunk_ok = false;
+                break;
+            }
             if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
                 chunk_ok = false;
                 break;
@@ -1785,26 +1945,16 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
         }
     }
 
-    // Verify PE signature & size (> 200 KB, 'M', 'Z')
+    // Verify full PE32/PE32+ header & size (200 KB..512 MB, MZ, e_lfanew, PE\0\0, Machine, non-DLL EXE)
     update_status_modal_set_text("Verifying binary integrity...");
-    FILE *fnew = fopen(new_path, "rb");
-    if (!fnew) {
-        update_status_modal_close(parent_hwnd);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
-    fseek(fnew, 0, SEEK_END);
-    long new_size = ftell(fnew);
-    fseek(fnew, 0, SEEK_SET);
-    uint8_t magic[2] = {0};
-    size_t n_read = fread(magic, 1, 2, fnew);
-    fclose(fnew);
-
-    if (n_read != 2 || new_size < 200000 || magic[0] != 'M' || magic[1] != 'Z') {
+    char verify_err[256] = {0};
+    if (!zc_verify_pe_executable_file(new_path, verify_err, sizeof(verify_err))) {
         update_status_modal_close(parent_hwnd);
         DeleteFileA(new_path);
-        show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary",
-                                  "The downloaded binary appears to be corrupted or invalid.\nOpening release page...");
+        char body_msg[384];
+        snprintf(body_msg, sizeof(body_msg), "%s\nOpening release page...",
+                 verify_err[0] ? verify_err : "The downloaded binary appears to be corrupted or invalid.");
+        show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary", body_msg);
         ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : repo_fallback, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
