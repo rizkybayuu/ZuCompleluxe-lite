@@ -2,12 +2,14 @@ package com.rizkybayuu.zucompleluxe;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -52,6 +54,8 @@ import java.nio.charset.StandardCharsets;
 public class PatcherActivity extends Activity implements SurfaceHolder.Callback {
     private static final int REQ_OPEN_DOC_TREE = 1001;
     private static final int REQ_STORAGE_PERM = 1002;
+    private static final int REQ_UNKNOWN_APP_SOURCES = 1003;
+    private static final int REQ_SELF_UPDATE_PI = 2001;
 
     private SurfaceView surfaceView;
     private volatile boolean surfaceAlive = false;
@@ -59,6 +63,10 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     private float screenDensity = 2.5f;
     private File unpackedAssetsDir;
     private volatile String lastUpdateHtmlUrl = "";
+    private volatile int pendingUpdateProvider = -1;
+    private volatile String pendingUpdateUrl = "";
+    private volatile String pendingUpdateAsset = "";
+    private volatile boolean updateDownloadInFlight = false;
     private final String[] activeDeviceCode = new String[] { "", "" };
     private final String[] activeDeviceUri = new String[] { "", "" };
 
@@ -199,12 +207,6 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     protected void onResume() {
         super.onResume();
         syncPermissionsToNative();
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
     }
 
     @Override
@@ -442,8 +444,35 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && (getPackageName() + ".ACTION_SELF_UPDATE_STATUS").equals(intent.getAction())) {
+            handlePackageInstallerResult(intent);
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_UNKNOWN_APP_SOURCES) {
+            int prov = pendingUpdateProvider;
+            String url = pendingUpdateUrl;
+            String asset = pendingUpdateAsset;
+            pendingUpdateProvider = -1;
+            pendingUpdateUrl = "";
+            pendingUpdateAsset = "";
+            if (prov >= 0 && url != null && !url.isEmpty()) {
+                if (Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                    startInAppUpdateDownload(prov, url, asset);
+                } else {
+                    PatcherNative.nativeSetUpdateState(3, prov, false,
+                            null, null, null, null, null, null,
+                            "Install permission was not granted. Tap Download & Install again to allow.", 0, true);
+                }
+            }
+            return;
+        }
         if (requestCode == REQ_OPEN_DOC_TREE && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri != null) {
@@ -969,18 +998,168 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
 
     @SuppressWarnings("unused")
     public void onNativeDownloadUpdate(final int provider, final String downloadUrl, final String assetName) {
+        if (updateDownloadInFlight) return;
         PatcherUpdateManager.setActiveGameDirHint(PatcherNative.nativeGetActiveGameDir());
         final boolean isLite = (PatcherNative.nativeIsLite() != 0);
-        String targetUrl = downloadUrl != null ? downloadUrl.trim() : "";
-        if (targetUrl.isEmpty() || targetUrl.startsWith("https://api.github.com/")) {
-            targetUrl = (lastUpdateHtmlUrl != null && !lastUpdateHtmlUrl.isEmpty())
+        final String targetUrl = (downloadUrl != null) ? downloadUrl.trim() : "";
+        final String targetAsset = (assetName != null) ? assetName.trim() : "";
+        if (targetUrl.isEmpty()) {
+            String fallbackUrl = (lastUpdateHtmlUrl != null && !lastUpdateHtmlUrl.isEmpty())
                     ? lastUpdateHtmlUrl
                     : (PatcherUpdateManager.getRepoUrl(provider, isLite) + "/releases");
+            onNativeOpenUrl(fallbackUrl);
+            return;
         }
-        PatcherNative.nativeLog("[UPDATE] Opening release download in browser: " + targetUrl);
-        onNativeOpenUrl(targetUrl);
-        PatcherNative.nativeSetUpdateState(3, provider, false,
-                null, null, null, null, null, null,
-                "Opened release download in your browser. Install the updated APK once downloaded.", 0, true);
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateProvider = provider;
+            pendingUpdateUrl = targetUrl;
+            pendingUpdateAsset = targetAsset;
+            PatcherNative.nativeSetUpdateState(3, provider, false,
+                    null, null, null, null, null, null,
+                    "Allow 'Install unknown apps' to let ZuCompleluxe install updates automatically.", 0, true);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivityForResult(permIntent, REQ_UNKNOWN_APP_SOURCES);
+                    } catch (Exception e) {
+                        pendingUpdateProvider = -1;
+                        pendingUpdateUrl = "";
+                        pendingUpdateAsset = "";
+                        PatcherNative.nativeLog("[WARN] Could not open install permission settings: " + e.getMessage());
+                    }
+                }
+            });
+            return;
+        }
+        startInAppUpdateDownload(provider, targetUrl, targetAsset);
+    }
+
+    private void startInAppUpdateDownload(final int provider, final String downloadUrl, final String assetName) {
+        if (updateDownloadInFlight) return;
+        updateDownloadInFlight = true;
+        final boolean isLite = (PatcherNative.nativeIsLite() != 0);
+        PatcherNative.nativeSetUpdateState(5, provider, false,
+                null, null, null, null, downloadUrl, assetName,
+                "Downloading update package...", 0, true);
+        PatcherNative.nativeLog("[UPDATE] Downloading update package from "
+                + ((provider == PatcherUpdateManager.PROVIDER_GITLAB) ? "GitLab" : "GitHub") + "...");
+
+        PatcherUpdateManager.downloadUpdateApkAsync(this, isLite, provider, downloadUrl, assetName,
+                new PatcherUpdateManager.DownloadProgressCallback() {
+                    @Override
+                    public void onProgress(int pct, String statusMsg) {
+                        PatcherNative.nativeSetUpdateState(5, provider, false,
+                                null, null, null, null, null, null, statusMsg, pct, true);
+                    }
+                },
+                new PatcherUpdateManager.DownloadDoneCallback() {
+                    @Override
+                    public void onDone(boolean ok, File apkFile, String errorMsg) {
+                        if (!ok || apkFile == null) {
+                            updateDownloadInFlight = false;
+                            PatcherNative.nativeSetUpdateState(6, provider, false,
+                                    null, "Update Failed", errorMsg, null, null, null, errorMsg, 0, true);
+                            PatcherNative.nativeLog("[ERROR] " + errorMsg);
+                            return;
+                        }
+                        try {
+                            PackageInfo pi = getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
+                            if (pi != null && !getPackageName().equals(pi.packageName)) {
+                                apkFile.delete();
+                                updateDownloadInFlight = false;
+                                String mismatch = "Update APK package mismatch (" + pi.packageName + ").";
+                                PatcherNative.nativeSetUpdateState(6, provider, false,
+                                        null, "Update Failed", mismatch, null, null, null, mismatch, 0, true);
+                                return;
+                            }
+                        } catch (Exception ignored) {
+                        }
+                        commitPackageInstallerSession(provider, apkFile);
+                    }
+                });
+    }
+
+    private void commitPackageInstallerSession(final int provider, final File apkFile) {
+        PackageInstaller.Session session = null;
+        try {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params =
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            params.setSize(apkFile.length());
+            if (Build.VERSION.SDK_INT >= 31) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            }
+            int sessionId = installer.createSession(params);
+            session = installer.openSession(sessionId);
+            try (InputStream is = new FileInputStream(apkFile);
+                 OutputStream os = session.openWrite("zucompleluxe_update.apk", 0, apkFile.length())) {
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    os.write(buf, 0, n);
+                }
+                session.fsync(os);
+            }
+            apkFile.delete();
+
+            Intent cbIntent = new Intent(this, PatcherActivity.class)
+                    .setAction(getPackageName() + ".ACTION_SELF_UPDATE_STATUS");
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(this, REQ_SELF_UPDATE_PI, cbIntent, piFlags);
+            session.commit(pi.getIntentSender());
+        } catch (Exception e) {
+            apkFile.delete();
+            updateDownloadInFlight = false;
+            String msg = "Failed to stage Android update: " + e.getMessage();
+            PatcherNative.nativeSetUpdateState(6, provider, false,
+                    null, "Update Failed", msg, null, null, null, msg, 0, true);
+            PatcherNative.nativeLog("[ERROR] " + msg);
+        } finally {
+            if (session != null) {
+                try { session.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private void handlePackageInstallerResult(Intent intent) {
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) {
+                try {
+                    startActivity(confirm);
+                    PatcherNative.nativeSetUpdateState(5, PatcherUpdateManager.PROVIDER_GITHUB, false,
+                            null, null, null, null, null, null,
+                            "Confirm Update in the Android installer prompt...", 100, true);
+                    return;
+                } catch (Exception e) {
+                    updateDownloadInFlight = false;
+                    PatcherNative.nativeSetUpdateState(6, PatcherUpdateManager.PROVIDER_GITHUB, false,
+                            null, "Installer Launch Failed", e.getMessage(), null, null, null, e.getMessage(), 0, true);
+                    return;
+                }
+            }
+        }
+        updateDownloadInFlight = false;
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            PatcherNative.nativeLog("[UPDATE] Update installed successfully.");
+            PatcherNative.nativeSetUpdateState(2, PatcherUpdateManager.PROVIDER_GITHUB, false,
+                    PatcherUpdateManager.APP_VERSION, null, null, null, null, null,
+                    "Update installed successfully.", 100, true);
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            PatcherNative.nativeSetUpdateState(3, PatcherUpdateManager.PROVIDER_GITHUB, false,
+                    null, null, null, null, null, null,
+                    "Update installation cancelled.", 0, true);
+        } else {
+            String extra = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            String msg = "Android installer failed (status=" + status + (extra != null && !extra.isEmpty() ? (": " + extra) : "") + ").";
+            PatcherNative.nativeLog("[ERROR] " + msg);
+            PatcherNative.nativeSetUpdateState(6, PatcherUpdateManager.PROVIDER_GITHUB, false,
+                    null, "Install Failed", msg, null, null, null, msg, 0, true);
+        }
     }
 }

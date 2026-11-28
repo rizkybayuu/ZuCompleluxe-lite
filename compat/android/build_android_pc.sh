@@ -663,7 +663,7 @@ ref_sha = hashlib.sha256(open(ref_dll, "rb").read()).hexdigest()
 
 def check_apk(apk, is_lite):
     perms = subprocess.check_output([aapt2, "dump", "permissions", apk], text=True)
-    assert "REQUEST_INSTALL_PACKAGES" not in perms, f"{apk}: still declares REQUEST_INSTALL_PACKAGES!\n{perms}"
+    assert "android.permission.REQUEST_INSTALL_PACKAGES" in perms, f"{apk}: missing REQUEST_INSTALL_PACKAGES!\n{perms}"
     assert "android.permission.INTERNET" in perms, f"{apk}: missing INTERNET"
     assert "android.permission.MANAGE_EXTERNAL_STORAGE" in perms, f"{apk}: missing MANAGE_EXTERNAL_STORAGE"
 
@@ -692,7 +692,7 @@ def check_apk(apk, is_lite):
         assert got_sha == ref_sha, f"{apk}: stale zumareshandler.dll ({got_sha} != {ref_sha})"
         if is_lite:
             assert not any("webp" in n.lower() for n in names), f"{apk}: Lite APK must not contain webp assets"
-    print(f"PASS Unified 1-APK check (lite={is_lite}, dlls={len(dlls)}, 0 nested APKs, 0 REQUEST_INSTALL_PACKAGES, v2+v3): {apk}")
+    print(f"PASS Unified 1-APK check (lite={is_lite}, dlls={len(dlls)}, 0 nested APKs, self-update enabled, v2+v3): {apk}")
 
 if do_full:
     check_apk(full_apk, 0)

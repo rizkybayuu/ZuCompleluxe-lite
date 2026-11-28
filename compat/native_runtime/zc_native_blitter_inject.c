@@ -1178,6 +1178,67 @@ static inline void rot_blend_pixel32(uint32_t *dp, int dst_has_alpha,
     *dp = ((uint32_t)oa << 24) | ((uint32_t)or_ << 16) | ((uint32_t)og_ << 8) | (uint32_t)ob_;
 }
 
+#if defined(__aarch64__)
+static inline void rot_blend_4x_opaque_neon(uint32_t *dst4,
+                                            const uint32_t p00[4], const uint32_t p10[4],
+                                            const uint32_t p01[4], const uint32_t p11[4],
+                                            const uint32_t fx[4],  const uint32_t fy[4]) {
+    uint32x4_t v256 = vdupq_n_u32(256u);
+    uint32x4_t vfx  = vld1q_u32(fx);
+    uint32x4_t vfy  = vld1q_u32(fy);
+    uint32x4_t vifx = vsubq_u32(v256, vfx);
+    uint32x4_t vify = vsubq_u32(v256, vfy);
+    uint32x4_t w00  = vshrq_n_u32(vmulq_u32(vifx, vify), 8);
+    uint32x4_t w10  = vshrq_n_u32(vmulq_u32(vfx,  vify), 8);
+    uint32x4_t w01  = vshrq_n_u32(vmulq_u32(vifx, vfy),  8);
+    uint32x4_t w11  = vsubq_u32(vsubq_u32(vsubq_u32(v256, w00), w10), w01);
+
+    uint32x4_t q00 = vld1q_u32(p00);
+    uint32x4_t q10 = vld1q_u32(p10);
+    uint32x4_t q01 = vld1q_u32(p01);
+    uint32x4_t q11 = vld1q_u32(p11);
+
+    uint32x4_t mask_rb  = vdupq_n_u32(0x00FF00FFu);
+    uint32x4_t mask_g   = vdupq_n_u32(0x0000FF00u);
+    uint32x4_t alpha_ff = vdupq_n_u32(0xFF000000u);
+
+    uint32x4_t rb = vmulq_u32(vandq_u32(q00, mask_rb), w00);
+    rb = vmlaq_u32(rb, vandq_u32(q10, mask_rb), w10);
+    rb = vmlaq_u32(rb, vandq_u32(q01, mask_rb), w01);
+    rb = vmlaq_u32(rb, vandq_u32(q11, mask_rb), w11);
+    rb = vandq_u32(vshrq_n_u32(rb, 8), mask_rb);
+
+    uint32x4_t g = vmulq_u32(vandq_u32(q00, mask_g), w00);
+    g = vmlaq_u32(g, vandq_u32(q10, mask_g), w10);
+    g = vmlaq_u32(g, vandq_u32(q01, mask_g), w01);
+    g = vmlaq_u32(g, vandq_u32(q11, mask_g), w11);
+    g = vandq_u32(vshrq_n_u32(g, 8), mask_g);
+
+    vst1q_u32(dst4, vorrq_u32(alpha_ff, vorrq_u32(rb, g)));
+}
+#endif
+
+static inline void rot_blend_fast_pixel32(uint32_t *dst, uint32_t p00, uint32_t p10,
+                                          uint32_t p01, uint32_t p11,
+                                          uint32_t fx, uint32_t fy,
+                                          const RotColorPrep *cp) {
+    if ((p00 & p10 & p01 & p11) >= 0xFF000000u) {
+        uint32_t ifx = 256u - fx, ify = 256u - fy;
+        uint32_t bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
+        uint32_t bw01 = (ifx * fy) >> 8,  bw11 = 256u - bw00 - bw10 - bw01;
+        uint32_t rb = ((p00 & 0x00FF00FFu) * bw00 + (p10 & 0x00FF00FFu) * bw10 +
+                       (p01 & 0x00FF00FFu) * bw01 + (p11 & 0x00FF00FFu) * bw11) >> 8;
+        uint32_t g  = ((p00 & 0x0000FF00u) * bw00 + (p10 & 0x0000FF00u) * bw10 +
+                       (p01 & 0x0000FF00u) * bw01 + (p11 & 0x0000FF00u) * bw11) >> 8;
+        *dst = 0xFF000000u | (rb & 0x00FF00FFu) | (g & 0x0000FF00u);
+    } else if (((p00 | p10 | p01 | p11) >> 24) != 0u) {
+        int ifx = 256 - (int)fx, ify = 256 - (int)fy;
+        int bw00 = (ifx * ify) >> 8, bw10 = ((int)fx * ify) >> 8;
+        int bw01 = (ifx * (int)fy) >> 8, bw11 = 256 - bw00 - bw10 - bw01;
+        rot_blend_pixel32(dst, 0, p00, p10, p01, p11, bw00, bw10, bw01, bw11, cp);
+    }
+}
+
 static int blt_rotated_scaled_exec(
     ZcCpu *c, int dst_is_dd, uint32_t dst_va, uint32_t src_va,
     float dst_x, float dst_y,
@@ -1663,55 +1724,58 @@ static int blt_rotated_scaled_exec(
                 int32_t u_fp = u_row + fxs * du_dx;
                 int32_t v_fp = v_row + fxs * dv_dx;
                 if (fast_white_normal) {
+                    int x = fxs;
+#if defined(__aarch64__)
+                    for (; x + 4 <= fxe; x += 4) {
+                        uint32_t p00[4], p10[4], p01[4], p11[4], fx[4], fy[4];
+                        uint32_t and_all = 0xFFFFFFFFu, or_all = 0u;
+                        for (int k = 0; k < 4; ++k) {
+                            int ix = u_fp >> 16, iy = v_fp >> 16;
+                            size_t off = (size_t)iy * (size_t)src_w + (size_t)ix;
+                            if (src_sub32) {
+                                const uint32_t *sp = src_sub32 + off;
+                                p00[k] = sp[0]; p10[k] = sp[1];
+                                p01[k] = sp[src_w]; p11[k] = sp[src_w + 1];
+                            } else {
+                                const uint8_t *sp8 = src_sub8 + off;
+                                p00[k] = pal[sp8[0]]; p10[k] = pal[sp8[1]];
+                                p01[k] = pal[sp8[src_w]]; p11[k] = pal[sp8[src_w + 1]];
+                            }
+                            and_all &= (p00[k] & p10[k] & p01[k] & p11[k]);
+                            or_all  |= (p00[k] | p10[k] | p01[k] | p11[k]);
+                            fx[k] = (uint32_t)((u_fp >> 8) & 0xFF);
+                            fy[k] = (uint32_t)((v_fp >> 8) & 0xFF);
+                            u_fp += du_dx;
+                            v_fp += dv_dx;
+                        }
+                        if ((or_all >> 24) == 0u) continue;
+                        if (and_all >= 0xFF000000u) {
+                            rot_blend_4x_opaque_neon(&drow[x], p00, p10, p01, p11, fx, fy);
+                        } else {
+                            for (int k = 0; k < 4; ++k) {
+                                rot_blend_fast_pixel32(&drow[x + k], p00[k], p10[k], p01[k], p11[k], fx[k], fy[k], &cp);
+                            }
+                        }
+                    }
+#endif
                     if (src_sub32) {
-                        for (int x = fxs; x < fxe; ++x) {
+                        for (; x < fxe; ++x) {
                             int ix = u_fp >> 16, iy = v_fp >> 16;
                             const uint32_t *sp = src_sub32 + (size_t)iy * (size_t)src_w + (size_t)ix;
-                            uint32_t p00 = sp[0], p10 = sp[1];
-                            uint32_t p01 = sp[src_w], p11 = sp[src_w + 1];
-                            if ((p00 & p10 & p01 & p11) >= 0xFF000000u) {
-                                uint32_t fx = (uint32_t)((u_fp >> 8) & 0xFF), fy = (uint32_t)((v_fp >> 8) & 0xFF);
-                                uint32_t ifx = 256u - fx, ify = 256u - fy;
-                                uint32_t bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
-                                uint32_t bw01 = (ifx * fy) >> 8,  bw11 = 256u - bw00 - bw10 - bw01;
-                                uint32_t rb = ((p00 & 0x00FF00FFu) * bw00 + (p10 & 0x00FF00FFu) * bw10 +
-                                               (p01 & 0x00FF00FFu) * bw01 + (p11 & 0x00FF00FFu) * bw11) >> 8;
-                                uint32_t g  = ((p00 & 0x0000FF00u) * bw00 + (p10 & 0x0000FF00u) * bw10 +
-                                               (p01 & 0x0000FF00u) * bw01 + (p11 & 0x0000FF00u) * bw11) >> 8;
-                                drow[x] = 0xFF000000u | (rb & 0x00FF00FFu) | (g & 0x0000FF00u);
-                            } else if (((p00 | p10 | p01 | p11) >> 24) != 0u) {
-                                int fx = (u_fp >> 8) & 0xFF, fy = (v_fp >> 8) & 0xFF;
-                                int ifx = 256 - fx, ify = 256 - fy;
-                                int bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
-                                int bw01 = (ifx * fy)  >> 8, bw11 = 256 - bw00 - bw10 - bw01;
-                                rot_blend_pixel32(&drow[x], dst_has_alpha, p00, p10, p01, p11, bw00, bw10, bw01, bw11, &cp);
-                            }
+                            rot_blend_fast_pixel32(&drow[x], sp[0], sp[1], sp[src_w], sp[src_w + 1],
+                                                   (uint32_t)((u_fp >> 8) & 0xFF),
+                                                   (uint32_t)((v_fp >> 8) & 0xFF), &cp);
                             u_fp += du_dx;
                             v_fp += dv_dx;
                         }
                     } else {
-                        for (int x = fxs; x < fxe; ++x) {
+                        for (; x < fxe; ++x) {
                             int ix = u_fp >> 16, iy = v_fp >> 16;
                             const uint8_t *sp8 = src_sub8 + (size_t)iy * (size_t)src_w + (size_t)ix;
-                            uint32_t p00 = pal[sp8[0]], p10 = pal[sp8[1]];
-                            uint32_t p01 = pal[sp8[src_w]], p11 = pal[sp8[src_w + 1]];
-                            if ((p00 & p10 & p01 & p11) >= 0xFF000000u) {
-                                uint32_t fx = (uint32_t)((u_fp >> 8) & 0xFF), fy = (uint32_t)((v_fp >> 8) & 0xFF);
-                                uint32_t ifx = 256u - fx, ify = 256u - fy;
-                                uint32_t bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
-                                uint32_t bw01 = (ifx * fy) >> 8,  bw11 = 256u - bw00 - bw10 - bw01;
-                                uint32_t rb = ((p00 & 0x00FF00FFu) * bw00 + (p10 & 0x00FF00FFu) * bw10 +
-                                               (p01 & 0x00FF00FFu) * bw01 + (p11 & 0x00FF00FFu) * bw11) >> 8;
-                                uint32_t g  = ((p00 & 0x0000FF00u) * bw00 + (p10 & 0x0000FF00u) * bw10 +
-                                               (p01 & 0x0000FF00u) * bw01 + (p11 & 0x0000FF00u) * bw11) >> 8;
-                                drow[x] = 0xFF000000u | (rb & 0x00FF00FFu) | (g & 0x0000FF00u);
-                            } else if (((p00 | p10 | p01 | p11) >> 24) != 0u) {
-                                int fx = (u_fp >> 8) & 0xFF, fy = (v_fp >> 8) & 0xFF;
-                                int ifx = 256 - fx, ify = 256 - fy;
-                                int bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
-                                int bw01 = (ifx * fy)  >> 8, bw11 = 256 - bw00 - bw10 - bw01;
-                                rot_blend_pixel32(&drow[x], dst_has_alpha, p00, p10, p01, p11, bw00, bw10, bw01, bw11, &cp);
-                            }
+                            rot_blend_fast_pixel32(&drow[x], pal[sp8[0]], pal[sp8[1]],
+                                                   pal[sp8[src_w]], pal[sp8[src_w + 1]],
+                                                   (uint32_t)((u_fp >> 8) & 0xFF),
+                                                   (uint32_t)((v_fp >> 8) & 0xFF), &cp);
                             u_fp += du_dx;
                             v_fp += dv_dx;
                         }
@@ -2597,8 +2661,89 @@ static inline uint8x8_t neon_blend_chan_8(int mode, uint8x8_t d, uint8x8_t s) {
     }
 }
 
+static inline uint8x16_t neon_mul_div255_q(uint8x16_t a, uint8x16_t b) {
+    uint8x8_t lo = neon_div255_u16(vmull_u8(vget_low_u8(a), vget_low_u8(b)));
+    uint8x8_t hi = neon_div255_u16(vmull_high_u8(a, b));
+    return vcombine_u8(lo, hi);
+}
+
+static inline uint8x16_t neon_blend_chan_16(int mode, uint8x16_t d, uint8x16_t s) {
+    uint8x16_t v255 = vdupq_n_u8(255);
+    switch (mode) {
+        case 0: return s;
+        case 2: return vminq_u8(d, s);
+        case 7: return vmaxq_u8(d, s);
+        case 10: return vqaddq_u8(d, s);
+        case 19: return vabdq_u8(d, s);
+        case 3: return neon_mul_div255_q(d, s);
+        case 8: {
+            uint8x16_t id = vsubq_u8(v255, d);
+            uint8x16_t is = vsubq_u8(v255, s);
+            return vsubq_u8(v255, neon_mul_div255_q(id, is));
+        }
+        case 14: { /* Hard Light */
+            uint8x16_t lt = vcltq_u8(s, vdupq_n_u8(128));
+            uint8x8_t lo_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(d), vget_low_u8(s)), 1));
+            uint8x8_t lo_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(d, s), 1));
+            uint8x16_t res_lo = vcombine_u8(lo_l, lo_h);
+            uint8x16_t id = vsubq_u8(v255, d);
+            uint8x16_t is = vsubq_u8(v255, s);
+            uint8x8_t hi_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(id), vget_low_u8(is)), 1));
+            uint8x8_t hi_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(id, is), 1));
+            uint8x16_t res_hi = vsubq_u8(v255, vcombine_u8(hi_l, hi_h));
+            return vbslq_u8(lt, res_lo, res_hi);
+        }
+        case 12: { /* Overlay */
+            uint8x16_t lt = vcltq_u8(d, vdupq_n_u8(128));
+            uint8x8_t lo_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(d), vget_low_u8(s)), 1));
+            uint8x8_t lo_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(d, s), 1));
+            uint8x16_t res_lo = vcombine_u8(lo_l, lo_h);
+            uint8x16_t id = vsubq_u8(v255, d);
+            uint8x16_t is = vsubq_u8(v255, s);
+            uint8x8_t hi_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(id), vget_low_u8(is)), 1));
+            uint8x8_t hi_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(id, is), 1));
+            uint8x16_t res_hi = vsubq_u8(v255, vcombine_u8(hi_l, hi_h));
+            return vbslq_u8(lt, res_lo, res_hi);
+        }
+        default: return s;
+    }
+}
+
 static void neon_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode, int global_alpha) {
     int col = 0;
+    uint8x16_t q255 = vdupq_n_u8(255);
+    uint8x16_t qga  = vdupq_n_u8((uint8_t)global_alpha);
+    for (; col + 16 <= w; col += 16) {
+        uint8x16x4_t sp = vld4q_u8((const uint8_t *)(src + col));
+        if (vmaxvq_u8(sp.val[3]) == 0u) continue;
+        uint8x16x4_t dp = vld4q_u8((const uint8_t *)(dst + col));
+        uint8x16_t sa = sp.val[3];
+        if (global_alpha < 255) {
+            sa = neon_mul_div255_q(sa, qga);
+        }
+        uint8x16_t inv = vsubq_u8(q255, sa);
+        uint8x16_t nonzero = vtstq_u8(sa, q255);
+
+        uint8x16_t b0 = neon_blend_chan_16(mode, dp.val[0], sp.val[0]);
+        uint8x16_t g0 = neon_blend_chan_16(mode, dp.val[1], sp.val[1]);
+        uint8x16_t r0 = neon_blend_chan_16(mode, dp.val[2], sp.val[2]);
+
+        uint8x16_t ob = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(b0), vget_low_u8(sa)), vget_low_u8(dp.val[0]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(b0, sa), dp.val[0], inv)));
+        uint8x16_t og = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(g0), vget_low_u8(sa)), vget_low_u8(dp.val[1]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(g0, sa), dp.val[1], inv)));
+        uint8x16_t or_ = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(r0), vget_low_u8(sa)), vget_low_u8(dp.val[2]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(r0, sa), dp.val[2], inv)));
+
+        dp.val[0] = vbslq_u8(nonzero, ob, dp.val[0]);
+        dp.val[1] = vbslq_u8(nonzero, og, dp.val[1]);
+        dp.val[2] = vbslq_u8(nonzero, or_, dp.val[2]);
+        vst4q_u8((uint8_t *)(dst + col), dp);
+    }
+
     uint8x8_t v255 = vdup_n_u8(255);
     uint8x8_t vga  = vdup_n_u8((uint8_t)global_alpha);
     for (; col + 8 <= w; col += 8) {

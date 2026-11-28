@@ -192,10 +192,115 @@ static inline uint32_t em_ldp_off(int r1, int r2, int rn, int32_t off) {
     return 0xA9400000u | ((((uint32_t)(off >> 3)) & 0x7Fu) << 15) | ((uint32_t)r2 << 10) | ((uint32_t)rn << 5) | (uint32_t)r1;
 }
 
+static inline uint32_t em_ldrh_imm(int rt, int rn, uint32_t off) {
+    return 0x79400000u | (((off >> 1) & 0xFFFu) << 10) | ((uint32_t)rn << 5) | (uint32_t)rt;
+}
+static inline uint32_t em_strh_imm(int rt, int rn, uint32_t off) {
+    return 0x79000000u | (((off >> 1) & 0xFFFu) << 10) | ((uint32_t)rn << 5) | (uint32_t)rt;
+}
+static inline uint32_t em_ldr64_uxtw(int rt, int rn, int rm) {
+    return 0xF8604800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rt;
+}
+static inline uint32_t em_str64_uxtw(int rt, int rn, int rm) {
+    return 0xF8204800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)rt;
+}
+static inline uint32_t em_ldr_s_uxtw(int st, int rn, int rm) {
+    return 0xBC604800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)st;
+}
+static inline uint32_t em_str_s_uxtw(int st, int rn, int rm) {
+    return 0xBC204800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)st;
+}
+static inline uint32_t em_ldr_d_uxtw(int dt, int rn, int rm) {
+    return 0xFC604800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)dt;
+}
+static inline uint32_t em_str_d_uxtw(int dt, int rn, int rm) {
+    return 0xFC204800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)dt;
+}
+static inline uint32_t em_ldr_d_uxtw3(int dt, int rn, int rm) {
+    return 0xFC605800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)dt;
+}
+static inline uint32_t em_str_d_uxtw3(int dt, int rn, int rm) {
+    return 0xFC205800u | ((uint32_t)rm << 16) | ((uint32_t)rn << 5) | (uint32_t)dt;
+}
+static inline uint32_t em_fcvt_ds(int dd, int sn) {
+    return 0x1E22C000u | ((uint32_t)sn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fcvt_sd(int sd, int dn) {
+    return 0x1E624000u | ((uint32_t)dn << 5) | (uint32_t)sd;
+}
+static inline uint32_t em_scvtf_dw(int dd, int wn) {
+    return 0x1E620000u | ((uint32_t)wn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_scvtf_dx(int dd, int xn) {
+    return 0x9E620000u | ((uint32_t)xn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fcvtzs_wd(int wd, int dn) {
+    return 0x1E780000u | ((uint32_t)dn << 5) | (uint32_t)wd;
+}
+static inline uint32_t em_fcvtzs_xd(int xd, int dn) {
+    return 0x9E780000u | ((uint32_t)dn << 5) | (uint32_t)xd;
+}
+static inline uint32_t em_fmov_dx(int dd, int xn) {
+    return 0x9E670000u | ((uint32_t)xn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fmov_dd(int dd, int dn) {
+    return 0x1E604000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fadd_d(int dd, int dn, int dm) {
+    return 0x1E602800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fsub_d(int dd, int dn, int dm) {
+    return 0x1E603800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fmul_d(int dd, int dn, int dm) {
+    return 0x1E600800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fdiv_d(int dd, int dn, int dm) {
+    return 0x1E601800u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fabs_d(int dd, int dn) {
+    return 0x1E60C000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fneg_d(int dd, int dn) {
+    return 0x1E614000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fsqrt_d(int dd, int dn) {
+    return 0x1E61C000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_frintn_d(int dd, int dn) {
+    return 0x1E644000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_frintp_d(int dd, int dn) {
+    return 0x1E64C000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_frintm_d(int dd, int dn) {
+    return 0x1E654000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_frintz_d(int dd, int dn) {
+    return 0x1E65C000u | ((uint32_t)dn << 5) | (uint32_t)dd;
+}
+static inline uint32_t em_fcmp_d(int dn, int dm) {
+    return 0x1E602000u | ((uint32_t)dm << 16) | ((uint32_t)dn << 5);
+}
+static inline uint32_t em_fcmp_d0(int dn) {
+    return 0x1E602008u | ((uint32_t)dn << 5);
+}
+
 static inline void emit_mov32(A64Buf *b, int rd, uint32_t val) {
     emit(b, em_movz(0, rd, (uint16_t)(val & 0xFFFFu), 0));
     uint16_t hi = (uint16_t)(val >> 16);
     if (hi != 0u) emit(b, em_movk(0, rd, hi, 1));
+}
+
+static inline void emit_mov64(A64Buf *b, int xd, uint64_t val) {
+    int first = 1;
+    for (int hw = 0; hw < 4; ++hw) {
+        uint16_t chunk = (uint16_t)((val >> (hw * 16)) & 0xFFFFu);
+        if (chunk != 0u || (hw == 3 && first)) {
+            emit(b, first ? em_movz(1, xd, chunk, hw) : em_movk(1, xd, chunk, hw));
+            first = 0;
+        }
+    }
 }
 
 static inline void emit_mov_w(A64Buf *b, int rd, int rm) {
@@ -780,6 +885,565 @@ static void emit_shift_cl32(A64Buf *b, int subop, int w_a, int w_res) {
     b->w[idx_skip] = em_cbz_words(0, R_T2, (int32_t)(b->len - idx_skip));
 }
 
+/* =========================================================================
+ * x87 FPU ARM64 Codegen Helpers (Scalar IEEE-754 double st[8])
+ * ========================================================================= */
+_Static_assert((offsetof(ZcCpu, st) % 8u) == 0u, "ZcCpu.st must be 8-byte aligned");
+_Static_assert((offsetof(ZcCpu, fpu_cw) % 2u) == 0u, "ZcCpu.fpu_cw must be 2-byte aligned");
+_Static_assert((offsetof(ZcCpu, fpu_sw) % 2u) == 0u, "ZcCpu.fpu_sw must be 2-byte aligned");
+
+static void emit_fpu_slot_reg(A64Buf *b, int slot_w, int top_w, uint32_t idx) {
+    if ((idx & 7u) == 0u) {
+        emit(b, em_ubfm(0, slot_w, top_w, 0, 2));
+    } else {
+        emit(b, em_add_imm(0, slot_w, top_w, idx & 7u, 0));
+        emit(b, em_ubfm(0, slot_w, slot_w, 0, 2));
+    }
+    emit(b, em_add_imm(0, slot_w, slot_w, (uint32_t)(offsetof(ZcCpu, st) / 8u), 0));
+}
+
+static void emit_fpu_load_st(A64Buf *b, int dt, uint32_t idx) {
+    emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+    emit_fpu_slot_reg(b, R_T1, R_T0, idx);
+    emit(b, em_ldr_d_uxtw3(dt, R_CPU, R_T1));
+}
+
+static void emit_fpu_store_st(A64Buf *b, int dt, uint32_t idx) {
+    emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+    emit_fpu_slot_reg(b, R_T1, R_T0, idx);
+    emit(b, em_str_d_uxtw3(dt, R_CPU, R_T1));
+}
+
+static void emit_fpu_push_d(A64Buf *b, int dt) {
+    emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+    emit(b, em_sub_imm(0, R_T0, R_T0, 1u, 0));
+    emit(b, em_ubfm(0, R_T0, R_T0, 0, 2));
+    emit(b, em_str32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+    emit(b, em_add_imm(0, R_T1, R_T0, (uint32_t)(offsetof(ZcCpu, st) / 8u), 0));
+    emit(b, em_str_d_uxtw3(dt, R_CPU, R_T1));
+}
+
+static void emit_fpu_pop_n(A64Buf *b, uint32_t n) {
+    emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+    emit(b, em_add_imm(0, R_T0, R_T0, n & 7u, 0));
+    emit(b, em_ubfm(0, R_T0, R_T0, 0, 2));
+    emit(b, em_str32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+}
+
+static void emit_fpu_load_f64_imm(A64Buf *b, int dd, uint64_t bits) {
+    emit_mov64(b, R_T0, bits);
+    emit(b, em_fmov_dx(dd, R_T0));
+}
+
+/* Sets c->fpu_sw (C0..C3 cleared, then set from ARM64 FCMP NZCV flags) */
+static void emit_fpu_cmp_sw_from_nzcv(A64Buf *b) {
+    emit(b, em_ldrh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+    emit_mov32(b, R_T1, 0xB8FFu);
+    emit(b, em_and_reg(0, R_T0, R_T0, R_T1));
+
+    emit(b, em_cset(0, R_T1, 4));  /* MI: a < b -> 0x0100 */
+    emit(b, em_cset(0, R_T2, 0));  /* EQ: a == b -> 0x4000 */
+    emit(b, em_cset(0, R_T3, 6));  /* VS: unord -> 0x4500 */
+
+    emit_mov32(b, R_A, 0x0100u);
+    emit(b, em_subs_imm(0, 31, R_T1, 0u, 0));
+    emit(b, em_csel(0, R_T1, R_A, 31, 1));
+    emit(b, em_orr_reg(0, R_T0, R_T0, R_T1));
+
+    emit_mov32(b, R_A, 0x4000u);
+    emit(b, em_subs_imm(0, 31, R_T2, 0u, 0));
+    emit(b, em_csel(0, R_T2, R_A, 31, 1));
+    emit(b, em_orr_reg(0, R_T0, R_T0, R_T2));
+
+    emit_mov32(b, R_A, 0x4500u);
+    emit(b, em_subs_imm(0, 31, R_T3, 0u, 0));
+    emit(b, em_csel(0, R_T3, R_A, 31, 1));
+    emit(b, em_orr_reg(0, R_T0, R_T0, R_T3));
+
+    emit(b, em_strh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+}
+
+/* Sets CF/PF/ZF/OF/SF/AF matching zc_fpu_comi from ARM64 FCMP NZCV flags */
+static void emit_fpu_comi_from_nzcv(A64Buf *b) {
+    emit(b, em_cset(0, R_T0, 4)); /* MI: a < b */
+    emit(b, em_cset(0, R_T1, 0)); /* EQ: a == b */
+    emit(b, em_cset(0, R_T2, 6)); /* VS: unordered */
+    emit(b, em_orr_reg(0, R_T0, R_T0, R_T2)); /* CF = (<) | unord */
+    emit(b, em_orr_reg(0, R_T1, R_T1, R_T2)); /* ZF = (==) | unord */
+    emit(b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, cf)));
+    emit(b, em_strb_imm(R_T1, R_CPU, (uint32_t)offsetof(ZcCpu, zf)));
+    emit(b, em_strb_imm(R_T2, R_CPU, (uint32_t)offsetof(ZcCpu, pf)));
+    emit(b, em_strb_imm(31, R_CPU, (uint32_t)offsetof(ZcCpu, of)));
+    emit(b, em_strb_imm(31, R_CPU, (uint32_t)offsetof(ZcCpu, sf)));
+    emit(b, em_strb_imm(31, R_CPU, (uint32_t)offsetof(ZcCpu, af)));
+}
+
+/* Applies c->fpu_cw rounding mode to D0 in-place (clobbers R_T0). */
+static void emit_fpu_round_d0(A64Buf *b) {
+    emit(b, em_ldrh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_cw)));
+    emit(b, em_ubfm(0, R_T0, R_T0, 10, 11));
+
+    uint32_t idx_nz0 = b->len; emit(b, 0); /* cbnz rc, check1 */
+    emit(b, em_frintn_d(0, 0));
+    uint32_t idx_b0 = b->len; emit(b, 0);
+
+    uint32_t idx_chk1 = b->len;
+    b->w[idx_nz0] = em_cbnz_words(0, R_T0, (int32_t)(idx_chk1 - idx_nz0));
+    emit(b, em_subs_imm(0, 31, R_T0, 1u, 0));
+    uint32_t idx_ne1 = b->len; emit(b, 0);
+    emit(b, em_frintm_d(0, 0));
+    uint32_t idx_b1 = b->len; emit(b, 0);
+
+    uint32_t idx_chk2 = b->len;
+    b->w[idx_ne1] = em_bcond_words(1 /* NE */, (int32_t)(idx_chk2 - idx_ne1));
+    emit(b, em_subs_imm(0, 31, R_T0, 2u, 0));
+    uint32_t idx_ne2 = b->len; emit(b, 0);
+    emit(b, em_frintp_d(0, 0));
+    uint32_t idx_b2 = b->len; emit(b, 0);
+
+    uint32_t idx_rc3 = b->len;
+    b->w[idx_ne2] = em_bcond_words(1 /* NE */, (int32_t)(idx_rc3 - idx_ne2));
+    emit(b, em_frintz_d(0, 0));
+
+    uint32_t idx_done = b->len;
+    b->w[idx_b0] = em_b_words((int32_t)(idx_done - idx_b0));
+    b->w[idx_b1] = em_b_words((int32_t)(idx_done - idx_b1));
+    b->w[idx_b2] = em_b_words((int32_t)(idx_done - idx_b2));
+}
+
+/* Converts D0 -> int32 in dst_w (matches zc_fpu_to_i32 / FISTTP, preserves R_EA). */
+static void emit_fpu_d0_to_i32(A64Buf *b, int dst_w, int is_trunc) {
+    emit_fpu_load_f64_imm(b, 1, 0xC1E0000000000000ULL); /* -2147483648.0 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_vs = b->len; emit(b, 0);
+    uint32_t fix_mi = b->len; emit(b, 0);
+
+    emit_fpu_load_f64_imm(b, 1, 0x41E0000000000000ULL); /* +2147483648.0 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_eq = b->len; emit(b, 0);
+    uint32_t fix_gt = b->len; emit(b, 0);
+
+    if (!is_trunc) emit_fpu_round_d0(b);
+    emit(b, em_fcvtzs_wd(dst_w, 0));
+    uint32_t fix_done = b->len; emit(b, 0);
+
+    uint32_t idx_indef = b->len;
+    b->w[fix_vs] = em_bcond_words(6 /* VS */, (int32_t)(idx_indef - fix_vs));
+    b->w[fix_mi] = em_bcond_words(4 /* MI */, (int32_t)(idx_indef - fix_mi));
+    b->w[fix_eq] = em_bcond_words(0 /* EQ */, (int32_t)(idx_indef - fix_eq));
+    b->w[fix_gt] = em_bcond_words(12 /* GT */, (int32_t)(idx_indef - fix_gt));
+    emit(b, em_movz(0, dst_w, 0x8000u, 1));
+
+    uint32_t idx_end = b->len;
+    b->w[fix_done] = em_b_words((int32_t)(idx_end - fix_done));
+}
+
+/* Converts D0 -> int16 in dst_w (matches zc_fpu_to_i16, preserves R_EA). */
+static void emit_fpu_d0_to_i16(A64Buf *b, int dst_w) {
+    emit_fpu_load_f64_imm(b, 1, 0xC0E0000000000000ULL); /* -32768.0 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_vs = b->len; emit(b, 0);
+    uint32_t fix_mi = b->len; emit(b, 0);
+
+    emit_fpu_load_f64_imm(b, 1, 0x40E0000000000000ULL); /* +32768.0 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_eq = b->len; emit(b, 0);
+    uint32_t fix_gt = b->len; emit(b, 0);
+
+    emit_fpu_round_d0(b);
+    emit(b, em_fcvtzs_wd(dst_w, 0));
+    uint32_t fix_done = b->len; emit(b, 0);
+
+    uint32_t idx_indef = b->len;
+    b->w[fix_vs] = em_bcond_words(6 /* VS */, (int32_t)(idx_indef - fix_vs));
+    b->w[fix_mi] = em_bcond_words(4 /* MI */, (int32_t)(idx_indef - fix_mi));
+    b->w[fix_eq] = em_bcond_words(0 /* EQ */, (int32_t)(idx_indef - fix_eq));
+    b->w[fix_gt] = em_bcond_words(12 /* GT */, (int32_t)(idx_indef - fix_gt));
+    emit(b, em_movz(0, dst_w, 0x8000u, 0));
+
+    uint32_t idx_end = b->len;
+    b->w[fix_done] = em_b_words((int32_t)(idx_end - fix_done));
+}
+
+/* Converts D0 -> int64 in dst_x (matches zc_fpu_to_i64, preserves R_EA). */
+static void emit_fpu_d0_to_i64(A64Buf *b, int dst_x) {
+    emit_fpu_load_f64_imm(b, 1, 0xC3E0000000000000ULL); /* -2^63 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_vs = b->len; emit(b, 0);
+    uint32_t fix_mi = b->len; emit(b, 0);
+
+    emit_fpu_load_f64_imm(b, 1, 0x43E0000000000000ULL); /* +2^63 */
+    emit(b, em_fcmp_d(0, 1));
+    uint32_t fix_eq = b->len; emit(b, 0);
+    uint32_t fix_gt = b->len; emit(b, 0);
+
+    emit_fpu_round_d0(b);
+    emit(b, em_fcvtzs_xd(dst_x, 0));
+    uint32_t fix_done = b->len; emit(b, 0);
+
+    uint32_t idx_indef = b->len;
+    b->w[fix_vs] = em_bcond_words(6 /* VS */, (int32_t)(idx_indef - fix_vs));
+    b->w[fix_mi] = em_bcond_words(4 /* MI */, (int32_t)(idx_indef - fix_mi));
+    b->w[fix_eq] = em_bcond_words(0 /* EQ */, (int32_t)(idx_indef - fix_eq));
+    b->w[fix_gt] = em_bcond_words(12 /* GT */, (int32_t)(idx_indef - fix_gt));
+    emit(b, em_movz(1, dst_x, 0x8000u, 3));
+
+    uint32_t idx_end = b->len;
+    b->w[fix_done] = em_b_words((int32_t)(idx_end - fix_done));
+}
+
+/* Performs standard ST(0) op= D1 (r = 0..7) matching D8/DA/DC/DE mem and D8 reg */
+static void emit_fpu_arith_st0_d1(A64Buf *b, uint8_t r, int pop_after) {
+    emit_fpu_load_st(b, 0, 0);
+    if (r == 2 || r == 3) {
+        emit(b, em_fcmp_d(0, 1));
+        emit_fpu_cmp_sw_from_nzcv(b);
+        if (r == 3 || pop_after) emit_fpu_pop_n(b, 1);
+        return;
+    }
+    switch (r) {
+        case 0: emit(b, em_fadd_d(0, 0, 1)); break;
+        case 1: emit(b, em_fmul_d(0, 0, 1)); break;
+        case 4: emit(b, em_fsub_d(0, 0, 1)); break;
+        case 5: emit(b, em_fsub_d(0, 1, 0)); break;
+        case 6: emit(b, em_fdiv_d(0, 0, 1)); break;
+        case 7: emit(b, em_fdiv_d(0, 1, 0)); break;
+    }
+    emit_fpu_store_st(b, 0, 0);
+    if (pop_after) emit_fpu_pop_n(b, 1);
+}
+
+static int emit_x87_arm64(A64Buf *b, uint8_t esc, const ZcModRmInfo *m) {
+    uint8_t op = (uint8_t)(esc & 7u);
+    uint8_t r = m->reg;
+    uint8_t idx = m->rm;
+
+    if (m->mod != 3u) {
+        switch (op) {
+            case 0: /* D8 mem: float32 op ST(0) */
+                emit_lea_ea(b, R_EA, m);
+                emit(b, em_ldr_s_uxtw(1, R_MEM, R_EA));
+                emit(b, em_fcvt_ds(1, 1));
+                emit_fpu_arith_st0_d1(b, r, 0);
+                return 1;
+            case 1: /* D9 mem */
+                switch (r) {
+                    case 0: /* FLD m32fp */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldr_s_uxtw(0, R_MEM, R_EA));
+                        emit(b, em_fcvt_ds(0, 0));
+                        emit_fpu_push_d(b, 0);
+                        return 1;
+                    case 2: /* FST m32fp */
+                    case 3: /* FSTP m32fp */
+                        emit_lea_ea(b, R_EA, m);
+                        emit_fpu_load_st(b, 0, 0);
+                        emit(b, em_fcvt_sd(0, 0));
+                        emit(b, em_str_s_uxtw(0, R_MEM, R_EA));
+                        if (r == 3) emit_fpu_pop_n(b, 1);
+                        return 1;
+                    case 5: /* FLDCW m16 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldrh_uxtw(R_VAL, R_MEM, R_EA));
+                        emit(b, em_strh_imm(R_VAL, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_cw)));
+                        return 1;
+                    case 7: /* FNSTCW m16 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldrh_imm(R_VAL, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_cw)));
+                        emit(b, em_strh_uxtw(R_VAL, R_MEM, R_EA));
+                        return 1;
+                }
+                return 0;
+            case 2: /* DA mem: int32 op ST(0) */
+                emit_lea_ea(b, R_EA, m);
+                emit(b, em_ldr32_uxtw(R_VAL, R_MEM, R_EA));
+                emit(b, em_scvtf_dw(1, R_VAL));
+                emit_fpu_arith_st0_d1(b, r, 0);
+                return 1;
+            case 3: /* DB mem */
+                switch (r) {
+                    case 0: /* FILD m32 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldr32_uxtw(R_VAL, R_MEM, R_EA));
+                        emit(b, em_scvtf_dw(0, R_VAL));
+                        emit_fpu_push_d(b, 0);
+                        return 1;
+                    case 1: /* FISTTP m32 */
+                    case 2: /* FIST m32 */
+                    case 3: /* FISTP m32 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit_fpu_load_st(b, 0, 0);
+                        emit_fpu_d0_to_i32(b, R_VAL, r == 1);
+                        emit(b, em_str32_uxtw(R_VAL, R_MEM, R_EA));
+                        if (r != 2) emit_fpu_pop_n(b, 1);
+                        return 1;
+                }
+                return 0;
+            case 4: /* DC mem: float64 op ST(0) */
+                emit_lea_ea(b, R_EA, m);
+                emit(b, em_ldr_d_uxtw(1, R_MEM, R_EA));
+                emit_fpu_arith_st0_d1(b, r, 0);
+                return 1;
+            case 5: /* DD mem */
+                switch (r) {
+                    case 0: /* FLD m64fp */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldr_d_uxtw(0, R_MEM, R_EA));
+                        emit_fpu_push_d(b, 0);
+                        return 1;
+                    case 2: /* FST m64fp */
+                    case 3: /* FSTP m64fp */
+                        emit_lea_ea(b, R_EA, m);
+                        emit_fpu_load_st(b, 0, 0);
+                        emit(b, em_str_d_uxtw(0, R_MEM, R_EA));
+                        if (r == 3) emit_fpu_pop_n(b, 1);
+                        return 1;
+                    case 7: /* FNSTSW m16 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldrh_imm(R_VAL, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+                        emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+                        emit(b, em_ubfm(0, R_T0, R_T0, 0, 2));
+                        emit(b, em_bfm(0, R_VAL, R_T0, 21, 2));
+                        emit(b, em_strh_uxtw(R_VAL, R_MEM, R_EA));
+                        return 1;
+                }
+                return 0;
+            case 6: /* DE mem: int16 op ST(0) */
+                emit_lea_ea(b, R_EA, m);
+                emit(b, em_ldrh_uxtw(R_VAL, R_MEM, R_EA));
+                emit(b, em_sbfm(0, R_VAL, R_VAL, 0, 15));
+                emit(b, em_scvtf_dw(1, R_VAL));
+                emit_fpu_arith_st0_d1(b, r, 0);
+                return 1;
+            case 7: /* DF mem */
+                switch (r) {
+                    case 0: /* FILD m16 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldrh_uxtw(R_VAL, R_MEM, R_EA));
+                        emit(b, em_sbfm(0, R_VAL, R_VAL, 0, 15));
+                        emit(b, em_scvtf_dw(0, R_VAL));
+                        emit_fpu_push_d(b, 0);
+                        return 1;
+                    case 2: /* FIST m16 */
+                    case 3: /* FISTP m16 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit_fpu_load_st(b, 0, 0);
+                        emit_fpu_d0_to_i16(b, R_VAL);
+                        emit(b, em_strh_uxtw(R_VAL, R_MEM, R_EA));
+                        if (r == 3) emit_fpu_pop_n(b, 1);
+                        return 1;
+                    case 5: /* FILD m64 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit(b, em_ldr64_uxtw(R_VAL, R_MEM, R_EA));
+                        emit(b, em_scvtf_dx(0, R_VAL));
+                        emit_fpu_push_d(b, 0);
+                        return 1;
+                    case 7: /* FISTP m64 */
+                        emit_lea_ea(b, R_EA, m);
+                        emit_fpu_load_st(b, 0, 0);
+                        emit_fpu_d0_to_i64(b, R_VAL);
+                        emit(b, em_str64_uxtw(R_VAL, R_MEM, R_EA));
+                        emit_fpu_pop_n(b, 1);
+                        return 1;
+                }
+                return 0;
+        }
+        return 0;
+    }
+
+    /* Register forms (mod == 3) */
+    uint8_t modrm_b = (uint8_t)(0xC0u | (r << 3) | idx);
+    switch (op) {
+        case 0: /* D8 reg */
+            emit_fpu_load_st(b, 1, idx);
+            emit_fpu_arith_st0_d1(b, r, 0);
+            return 1;
+        case 1: /* D9 reg */
+            if (r == 0) {
+                emit_fpu_load_st(b, 0, idx);
+                emit_fpu_push_d(b, 0);
+                return 1;
+            }
+            if (r == 1) {
+                if (idx != 0u) {
+                    emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+                    emit_fpu_slot_reg(b, R_T1, R_T0, 0);
+                    emit_fpu_slot_reg(b, R_T2, R_T0, idx);
+                    emit(b, em_ldr_d_uxtw3(0, R_CPU, R_T1));
+                    emit(b, em_ldr_d_uxtw3(1, R_CPU, R_T2));
+                    emit(b, em_str_d_uxtw3(1, R_CPU, R_T1));
+                    emit(b, em_str_d_uxtw3(0, R_CPU, R_T2));
+                }
+                return 1;
+            }
+            if (modrm_b == 0xD0u) return 1; /* FNOP */
+            switch (modrm_b) {
+                case 0xE0: /* FCHS */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit(b, em_fneg_d(0, 0));
+                    emit_fpu_store_st(b, 0, 0);
+                    return 1;
+                case 0xE1: /* FABS */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit(b, em_fabs_d(0, 0));
+                    emit_fpu_store_st(b, 0, 0);
+                    return 1;
+                case 0xE4: /* FTST */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit(b, em_fcmp_d0(0));
+                    emit_fpu_cmp_sw_from_nzcv(b);
+                    return 1;
+                case 0xE8: emit_fpu_load_f64_imm(b, 0, 0x3FF0000000000000ULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xE9: emit_fpu_load_f64_imm(b, 0, 0x400A934F0979A371ULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xEA: emit_fpu_load_f64_imm(b, 0, 0x3FF71547652B82FEULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xEB: emit_fpu_load_f64_imm(b, 0, 0x400921FB54442D18ULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xEC: emit_fpu_load_f64_imm(b, 0, 0x3FD34413509F79FFULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xED: emit_fpu_load_f64_imm(b, 0, 0x3FE62E42FEFA39EFULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xEE: emit_fpu_load_f64_imm(b, 0, 0x0000000000000000ULL); emit_fpu_push_d(b, 0); return 1;
+                case 0xF6: emit_fpu_pop_n(b, 7); return 1; /* FDECSTP: (top - 1) & 7 */
+                case 0xF7: emit_fpu_pop_n(b, 1); return 1; /* FINCSTP */
+                case 0xFA: /* FSQRT */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit(b, em_fsqrt_d(0, 0));
+                    emit_fpu_store_st(b, 0, 0);
+                    return 1;
+                case 0xFC: /* FRNDINT */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit_fpu_round_d0(b);
+                    emit_fpu_store_st(b, 0, 0);
+                    return 1;
+            }
+            return 0;
+        case 2: /* DA reg: FCMOVcc / FUCOMPP */
+            if (r <= 3u) {
+                if (idx != 0u) {
+                    int cc = (r == 0) ? 2 : (r == 1) ? 4 : (r == 2) ? 6 : 10; /* B, E, BE, U */
+                    emit_eval_cc(b, R_VAL, cc);
+                    uint32_t fix_skip = b->len; emit(b, 0);
+                    emit_fpu_load_st(b, 0, idx);
+                    emit_fpu_store_st(b, 0, 0);
+                    b->w[fix_skip] = em_cbz_words(0, R_VAL, (int32_t)(b->len - fix_skip));
+                }
+                return 1;
+            }
+            if (r == 5u && idx == 1u) {
+                emit_fpu_load_st(b, 0, 0);
+                emit_fpu_load_st(b, 1, 1);
+                emit(b, em_fcmp_d(0, 1));
+                emit_fpu_cmp_sw_from_nzcv(b);
+                emit_fpu_pop_n(b, 2);
+                return 1;
+            }
+            return 0;
+        case 3: /* DB reg */
+            if (r <= 3u) {
+                if (idx != 0u) {
+                    int cc = (r == 0) ? 3 : (r == 1) ? 5 : (r == 2) ? 7 : 11; /* NB, NE, NBE, NU */
+                    emit_eval_cc(b, R_VAL, cc);
+                    uint32_t fix_skip = b->len; emit(b, 0);
+                    emit_fpu_load_st(b, 0, idx);
+                    emit_fpu_store_st(b, 0, 0);
+                    b->w[fix_skip] = em_cbz_words(0, R_VAL, (int32_t)(b->len - fix_skip));
+                }
+                return 1;
+            }
+            if (r == 4u) {
+                if (modrm_b == 0xE2u) { /* FNCLEX */
+                    emit(b, em_ldrh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+                    emit_mov32(b, R_T1, 0x7F00u);
+                    emit(b, em_and_reg(0, R_T0, R_T0, R_T1));
+                    emit(b, em_strh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+                    return 1;
+                }
+                if (modrm_b == 0xE3u) { /* FNINIT */
+                    emit_mov32(b, R_T0, 0x037Fu);
+                    emit(b, em_strh_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_cw)));
+                    emit(b, em_strh_imm(31, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+                    emit(b, em_str32_imm(31, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+                    return 1;
+                }
+                return 1;
+            }
+            if (r == 5u || r == 6u) { /* FUCOMI / FCOMI */
+                emit_fpu_load_st(b, 0, 0);
+                emit_fpu_load_st(b, 1, idx);
+                emit(b, em_fcmp_d(0, 1));
+                emit_fpu_comi_from_nzcv(b);
+                return 1;
+            }
+            return 0;
+        case 4: /* DC reg: ST(idx) op= ST(0) */
+        case 6: /* DE reg: ST(idx) op= ST(0); pop */
+            if (op == 6 && r == 3u && idx == 1u) { /* FCOMPP */
+                emit_fpu_load_st(b, 0, 0);
+                emit_fpu_load_st(b, 1, 1);
+                emit(b, em_fcmp_d(0, 1));
+                emit_fpu_cmp_sw_from_nzcv(b);
+                emit_fpu_pop_n(b, 2);
+                return 1;
+            }
+            if (r == 0u || r == 1u || (r >= 4u && r <= 7u)) {
+                emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+                emit_fpu_slot_reg(b, R_T1, R_T0, 0);
+                emit_fpu_slot_reg(b, R_T2, R_T0, idx);
+                emit(b, em_ldr_d_uxtw3(0, R_CPU, R_T1));
+                emit(b, em_ldr_d_uxtw3(1, R_CPU, R_T2));
+                switch (r) {
+                    case 0: emit(b, em_fadd_d(1, 1, 0)); break;
+                    case 1: emit(b, em_fmul_d(1, 1, 0)); break;
+                    case 4: emit(b, em_fsub_d(1, 0, 1)); break; /* FSUBR: ST0 - STi */
+                    case 5: emit(b, em_fsub_d(1, 1, 0)); break; /* FSUB:  STi - ST0 */
+                    case 6: emit(b, em_fdiv_d(1, 0, 1)); break; /* FDIVR: ST0 / STi */
+                    case 7: emit(b, em_fdiv_d(1, 1, 0)); break; /* FDIV:  STi / ST0 */
+                }
+                emit(b, em_str_d_uxtw3(1, R_CPU, R_T2));
+                if (op == 6) emit_fpu_pop_n(b, 1);
+                return 1;
+            }
+            return 0;
+        case 5: /* DD reg */
+            switch (r) {
+                case 0: return 1; /* FFREE */
+                case 2: /* FST ST(i) */
+                case 3: /* FSTP ST(i) */
+                    if (idx != 0u) {
+                        emit_fpu_load_st(b, 0, 0);
+                        emit_fpu_store_st(b, 0, idx);
+                    }
+                    if (r == 3) emit_fpu_pop_n(b, 1);
+                    return 1;
+                case 4: /* FUCOM */
+                case 5: /* FUCOMP */
+                    emit_fpu_load_st(b, 0, 0);
+                    emit_fpu_load_st(b, 1, idx);
+                    emit(b, em_fcmp_d(0, 1));
+                    emit_fpu_cmp_sw_from_nzcv(b);
+                    if (r == 5) emit_fpu_pop_n(b, 1);
+                    return 1;
+            }
+            return 0;
+        case 7: /* DF reg */
+            if (modrm_b == 0xE0u) { /* FNSTSW AX */
+                emit(b, em_ldrh_imm(R_VAL, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_sw)));
+                emit(b, em_ldr32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, fpu_top)));
+                emit(b, em_ubfm(0, R_T0, R_T0, 0, 2));
+                emit(b, em_bfm(0, R_VAL, R_T0, 21, 2));
+                emit(b, em_bfm(0, gpr_w(0), R_VAL, 0, 15));
+                return 1;
+            }
+            if (r == 5u || r == 6u) { /* FUCOMIP / FCOMIP */
+                emit_fpu_load_st(b, 0, 0);
+                emit_fpu_load_st(b, 1, idx);
+                emit(b, em_fcmp_d(0, 1));
+                emit_fpu_comi_from_nzcv(b);
+                emit_fpu_pop_n(b, 1);
+                return 1;
+            }
+            return 0;
+    }
+    return 0;
+}
+
 uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                                   uint8_t *out_bytes, uint32_t cap_bytes,
                                   ZcAotCompiledBlock *out_info) {
@@ -923,8 +1587,25 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
         ZcModRmInfo m;
         int handled = 0;
 
-        if (op == 0x90u) {
+        if (op == 0x90u || op == 0x9Bu) {
             handled = 1;
+        } else if (op == 0x9Eu) {
+            emit(&b, em_ubfm(0, R_T0, gpr_w(0), 8, 8));
+            emit(&b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, cf)));
+            emit(&b, em_ubfm(0, R_T0, gpr_w(0), 10, 10));
+            emit(&b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, pf)));
+            emit(&b, em_ubfm(0, R_T0, gpr_w(0), 12, 12));
+            emit(&b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, af)));
+            emit(&b, em_ubfm(0, R_T0, gpr_w(0), 14, 14));
+            emit(&b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, zf)));
+            emit(&b, em_ubfm(0, R_T0, gpr_w(0), 15, 15));
+            emit(&b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, sf)));
+            handled = 1;
+        } else if (op >= 0xD8u && op <= 0xDFu && zc_parse_modrm(p + pos, avail - pos, &m)) {
+            if (emit_x87_arm64(&b, op, &m)) {
+                pos += m.len;
+                handled = 1;
+            }
         } else if (op >= 0x40u && op <= 0x47u) {
             int r = op - 0x40u;
             emit_inc32(&b, gpr_w(r), R_RES);

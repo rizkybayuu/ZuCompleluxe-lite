@@ -654,18 +654,22 @@ static void select_best_linux_asset(const char *json, int prov, bool is_lite,
             strip_url_query(dl_url, clean_url, sizeof(clean_url));
             const char *slash = strrchr(clean_url, '/');
             const char *ubase = slash ? (slash + 1) : clean_url;
-            const char *fname = (name[0] && ends_with_ci(name, ".appimage")) ? name : ubase;
+            const char *fname = (name[0] && (ends_with_ci(name, ".appimage") ||
+                                            ends_with_ci(name, ".tar.gz") ||
+                                            ends_with_ci(name, ".tgz"))) ? name : ubase;
 
-            if (fname[0] && ends_with_ci(fname, ".appimage") &&
+            bool is_appimg = ends_with_ci(fname, ".appimage");
+            bool is_targz  = (ends_with_ci(fname, ".tar.gz") || ends_with_ci(fname, ".tgz"));
+            if (fname[0] && (is_appimg || (is_targz && strcasestr(fname, "linux") != NULL)) &&
                 !strcasestr(fname, ".sha256") && !strcasestr(fname, ".sig") &&
                 !strcasestr(fname, ".asc") && !strcasestr(fname, ".zsync") &&
-                !strcasestr(fname, ".tar") && !strcasestr(fname, ".zip") &&
-                !strcasestr(fname, ".exe") && !strcasestr(fname, ".apk") &&
-                !strcasestr(fname, ".dmg") && !strcasestr(fname, ".msi") &&
-                !strcasestr(fname, "windows") && !strcasestr(fname, "win32") &&
-                !strcasestr(fname, "win64") && !strcasestr(fname, "macos") &&
-                !strcasestr(fname, "darwin") && !strcasestr(fname, "android")) {
-                int score = 200;
+                !strcasestr(fname, ".zip") && !strcasestr(fname, ".exe") &&
+                !strcasestr(fname, ".apk") && !strcasestr(fname, ".dmg") &&
+                !strcasestr(fname, ".msi") && !strcasestr(fname, "windows") &&
+                !strcasestr(fname, "win32") && !strcasestr(fname, "win64") &&
+                !strcasestr(fname, "macos") && !strcasestr(fname, "darwin") &&
+                !strcasestr(fname, "android")) {
+                int score = is_appimg ? 200 : 180;
                 const char *canon = is_lite ? "ZuCompleluxe-lite.AppImage" : "ZuCompleluxe.AppImage";
                 if (strcasecmp(fname, canon) == 0) score += 200;
                 if (strcasestr(fname, "linux") != NULL) score += 80;
@@ -673,7 +677,7 @@ static void select_best_linux_asset(const char *json, int prov, bool is_lite,
                 bool has_lite = (strcasestr(fname, "lite") != NULL);
                 score += (is_lite == has_lite) ? 50 : -200;
 
-                if (score > best_score && score >= 200) {
+                if (score > best_score && score >= 180) {
                     best_score = score;
                     if (out_url && url_cap > 0) snprintf(out_url, url_cap, "%s", dl_url);
                     if (out_name && name_cap > 0) snprintf(out_name, name_cap, "%s", fname);
@@ -1456,6 +1460,144 @@ static bool resolve_self_target(char *out_exe, size_t cap) {
     return false;
 }
 
+typedef void *(*fn_gzopen_t)(const char *path, const char *mode);
+typedef int (*fn_gzread_t)(void *file, void *buf, unsigned len);
+typedef int (*fn_gzclose_t)(void *file);
+
+static uint64_t parse_tar_octal(const uint8_t *p, size_t n) {
+    uint64_t v = 0;
+    size_t i = 0;
+    while (i < n && (p[i] == ' ' || p[i] == '\0')) ++i;
+    while (i < n && p[i] >= '0' && p[i] <= '7') {
+        v = (v << 3) | (uint64_t)(p[i] - '0');
+        ++i;
+    }
+    return v;
+}
+
+static int gz_read_exact(fn_gzread_t p_gzread, void *gz, uint8_t *dst, size_t n) {
+    size_t got = 0;
+    while (got < n) {
+        int r = p_gzread(gz, dst + got, (unsigned)(n - got));
+        if (r <= 0) return (got == 0) ? 0 : -1;
+        got += (size_t)r;
+    }
+    return 1;
+}
+
+static bool extract_appimage_from_targz(const char *tgz_path, const char *out_path,
+                                        char *out_err, size_t err_cap) {
+    void *zlib_h = dlopen("libz.so.1", RTLD_LAZY);
+    if (!zlib_h) zlib_h = dlopen("libz.so", RTLD_LAZY);
+    if (!zlib_h) {
+        snprintf(out_err, err_cap, "libz.so.1 not found to extract .tar.gz update.");
+        return false;
+    }
+
+    fn_gzopen_t  p_gzopen  = (fn_gzopen_t)dlsym(zlib_h, "gzopen");
+    fn_gzread_t  p_gzread  = (fn_gzread_t)dlsym(zlib_h, "gzread");
+    fn_gzclose_t p_gzclose = (fn_gzclose_t)dlsym(zlib_h, "gzclose");
+    if (!p_gzopen || !p_gzread || !p_gzclose) {
+        dlclose(zlib_h);
+        snprintf(out_err, err_cap, "Required zlib symbols (gzopen/gzread/gzclose) missing.");
+        return false;
+    }
+
+    void *gz = p_gzopen(tgz_path, "rb");
+    if (!gz) {
+        dlclose(zlib_h);
+        snprintf(out_err, err_cap, "Failed to open downloaded .tar.gz archive.");
+        return false;
+    }
+
+    uint8_t hdr[512];
+    uint8_t buf[32768];
+    char long_name[2048] = {0};
+    bool extracted = false;
+    bool io_err = false;
+
+    for (;;) {
+        int hr = gz_read_exact(p_gzread, gz, hdr, sizeof(hdr));
+        if (hr <= 0) { if (hr < 0) io_err = true; break; }
+
+        bool all_zero = true;
+        for (size_t i = 0; i < sizeof(hdr); ++i) {
+            if (hdr[i] != 0) { all_zero = false; break; }
+        }
+        if (all_zero) break;
+
+        uint64_t fsz = parse_tar_octal(hdr + 124, 12);
+        uint8_t tflag = hdr[156];
+
+        char name[2048] = {0};
+        if (long_name[0]) {
+            snprintf(name, sizeof(name), "%s", long_name);
+            long_name[0] = '\0';
+        } else {
+            char n_part[101] = {0}, p_part[156] = {0};
+            memcpy(n_part, hdr, 100);
+            memcpy(p_part, hdr + 345, 155);
+            if (p_part[0]) snprintf(name, sizeof(name), "%s/%s", p_part, n_part);
+            else snprintf(name, sizeof(name), "%s", n_part);
+        }
+
+        if (tflag == 'L' && fsz > 0 && fsz < sizeof(long_name)) {
+            if (gz_read_exact(p_gzread, gz, (uint8_t *)long_name, (size_t)fsz) != 1) {
+                io_err = true; break;
+            }
+            long_name[fsz] = '\0';
+            size_t pad = (512u - (size_t)(fsz % 512u)) % 512u;
+            if (pad && gz_read_exact(p_gzread, gz, hdr, pad) != 1) { io_err = true; break; }
+            continue;
+        }
+
+        bool is_reg = (tflag == '0' || tflag == '\0');
+        if (is_reg && fsz >= 512u * 1024u && ends_with_ci(name, ".AppImage")) {
+            FILE *out = fopen(out_path, "wb");
+            if (!out) {
+                snprintf(out_err, err_cap, "Failed to write extracted AppImage file.");
+                io_err = true;
+                break;
+            }
+            uint64_t rem = fsz;
+            while (rem > 0) {
+                size_t chunk = rem > sizeof(buf) ? sizeof(buf) : (size_t)rem;
+                if (gz_read_exact(p_gzread, gz, buf, chunk) != 1 ||
+                    fwrite(buf, 1, chunk, out) != chunk) {
+                    io_err = true;
+                    break;
+                }
+                rem -= chunk;
+            }
+            fclose(out);
+            if (!io_err) extracted = true;
+            break;
+        }
+
+        uint64_t skip = ((fsz + 511u) / 512u) * 512u;
+        while (skip > 0) {
+            size_t chunk = skip > sizeof(buf) ? sizeof(buf) : (size_t)skip;
+            if (gz_read_exact(p_gzread, gz, buf, chunk) != 1) { io_err = true; break; }
+            skip -= chunk;
+        }
+        if (io_err) break;
+    }
+
+    p_gzclose(gz);
+    dlclose(zlib_h);
+
+    if (!extracted) {
+        unlink(out_path);
+        if (!out_err[0]) {
+            snprintf(out_err, err_cap, io_err
+                     ? "Corrupt or truncated .tar.gz release archive."
+                     : "No valid .AppImage executable found inside .tar.gz archive.");
+        }
+        return false;
+    }
+    return true;
+}
+
 static bool verify_elf64_x86_64(const char *path, char *out_err, size_t err_cap) {
     struct stat st;
     if (stat(path, &st) != 0 || st.st_size < (off_t)(512 * 1024)) {
@@ -1526,17 +1668,20 @@ static void *download_update_thread(void *arg) {
         goto done;
     }
 
-    char tmp_new[1300], tmp_old[1300];
+    char tmp_new[1300], tmp_old[1300], tmp_dl[1300];
     if (need_root_swap) {
         snprintf(tmp_new, sizeof(tmp_new), "/tmp/zc_update_%d.AppImage", (int)getpid());
+        snprintf(tmp_dl, sizeof(tmp_dl), "/tmp/zc_update_%d.dl", (int)getpid());
         tmp_old[0] = '\0';
     } else {
         snprintf(tmp_new, sizeof(tmp_new), "%s.new", target_exe);
         snprintf(tmp_old, sizeof(tmp_old), "%s.old", target_exe);
+        snprintf(tmp_dl, sizeof(tmp_dl), "%s.dl", target_exe);
     }
     unlink(tmp_new);
+    unlink(tmp_dl);
 
-    FILE *fp = fopen(tmp_new, "wb");
+    FILE *fp = fopen(tmp_dl, "wb");
     if (!fp) {
         zc_patcher_app_set_update_state(
             6, task->provider, false, task->tag, "Write Error",
@@ -1648,6 +1793,7 @@ static void *download_update_thread(void *arg) {
     fclose(fp);
 
     if (rc != 0 || code != 200) {
+        unlink(tmp_dl);
         unlink(tmp_new);
         char msg[320];
         snprintf(msg, sizeof(msg), "Download failed (curl=%d, HTTP=%ld).", rc, code);
@@ -1659,6 +1805,38 @@ static void *download_update_thread(void *arg) {
     }
 
     char verr[256] = {0};
+    uint8_t dl_magic[2] = {0, 0};
+    FILE *mfp = fopen(tmp_dl, "rb");
+    if (mfp) {
+        if (fread(dl_magic, 1, 2, mfp) != 2) { dl_magic[0] = 0; dl_magic[1] = 0; }
+        fclose(mfp);
+    }
+    if (dl_magic[0] == 0x1Fu && dl_magic[1] == 0x8Bu) {
+        zc_patcher_app_set_update_state(
+            5, task->provider, false, task->tag, "Extracting Update",
+            "Extracting AppImage from release archive...",
+            default_releases_html(task->provider), task->url, task->asset_name,
+            "Extracting AppImage from release archive...", 97, true);
+        bool ex_ok = extract_appimage_from_targz(tmp_dl, tmp_new, verr, sizeof(verr));
+        unlink(tmp_dl);
+        if (!ex_ok) {
+            unlink(tmp_new);
+            zc_patcher_app_set_update_state(
+                6, task->provider, false, task->tag, "Extraction Failed", verr,
+                default_releases_html(task->provider), task->url, task->asset_name,
+                verr, 0, true);
+            goto done;
+        }
+    } else if (rename(tmp_dl, tmp_new) != 0) {
+        unlink(tmp_dl);
+        zc_patcher_app_set_update_state(
+            6, task->provider, false, task->tag, "Staging Error",
+            "Failed to stage downloaded AppImage.",
+            default_releases_html(task->provider), task->url, task->asset_name,
+            "rename() of downloaded update failed.", 0, true);
+        goto done;
+    }
+
     if (!verify_elf64_x86_64(tmp_new, verr, sizeof(verr))) {
         unlink(tmp_new);
         zc_patcher_app_set_update_state(
@@ -1788,11 +1966,13 @@ void zc_linux_updater_cleanup_residuals(const char *argv0) {
     (void)argv0;
     char target_exe[1280];
     if (!resolve_self_target(target_exe, sizeof(target_exe))) return;
-    char tmp_old[1300], tmp_new[1300];
+    char tmp_old[1300], tmp_new[1300], tmp_dl[1300];
     snprintf(tmp_old, sizeof(tmp_old), "%s.old", target_exe);
     snprintf(tmp_new, sizeof(tmp_new), "%s.new", target_exe);
+    snprintf(tmp_dl, sizeof(tmp_dl), "%s.dl", target_exe);
     unlink(tmp_old);
     unlink(tmp_new);
+    unlink(tmp_dl);
 }
 
 void zc_linux_updater_set_host_cbs(void (*open_url_cb)(const char *url),

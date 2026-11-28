@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.8.0.2] - 2026-11-28
 
+### Added
+- **In-App Self-Installing Auto-Update (Android & Linux)**:
+  - Android patcher (`compat/android/patcher/AndroidManifest.xml`, `PatcherActivity.java`) now declares `REQUEST_INSTALL_PACKAGES` / `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, downloads and extracts the matching release APK via `PatcherUpdateManager`, and commits in-app installation directly through `PackageInstaller`.
+  - Linux updater (`compat/linux/zc_linux_updater.c`) now accepts `.tar.gz`/`.tgz` release archives alongside bare AppImages, extracts `.AppImage` in-process via `libz`, verifies ELF64 headers, swaps atomically, and relaunches.
+- **Android ARM64 Multi-Ball & AOT Performance (`compat/native_runtime/zc_arm64_emit.c`, `zc_aot_bundle.h`, `zc_native_blitter_inject.c`)**:
+  - Added native ARM64 x87 FPU (`0xD8..0xDF`, `WAIT`, `SAHF`) translation inside the AOT compiler (bumping `ZC_AOT_BUNDLE_VERSION` to `3` so existing device caches refresh cleanly on next launch).
+  - Added 4-pixel ARM64 NEON bilinear rotated-sprite blitting (`rot_blend_4x_opaque_neon` inside `blt_rotated_scaled_exec`) and 16-pixel 128-bit NEON blending (`neon_blend_row32` with `vmaxvq_u8` transparent-span skip).
+
 ### Fixed
 - **Android / Sidecar Native Hook Resilience (`v0.8.0.1 -> v0.8.0.2`)**: Exported explicit symbols (`ZRH_DrawGauntletThumbnail`, `ZRH_GauntletDimsAddrs`, `ZRH_FindPattern`) from `zumareshandler.dll` and updated `zc_native_blitter_inject.c` to resolve sidecar hooks via PE export lookup before prologue signature fallback so compiler upgrades never bypass native ARM64 hooks.
 - **Android Automatic Soft Keyboard Popup**: Replaced manual `"KB"` toggle button and hover-only `IDC_IBEAM` heuristic with direct `EditWidget` focus monitoring (`WidgetManager::mFocusWidget` against dynamically resolved `EditWidget` vtable + `CURSOR_TEXT` fallback), automatically opening the Android soft keyboard when typing dialogs (`RENAME USER`, `NEW USER`, high score entry) receive focus and hiding it on blur or gameplay entry.
