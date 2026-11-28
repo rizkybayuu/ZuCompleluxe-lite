@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hooked `Transition::DrawState6` (`FUN_00426260` -> `DrawFade`) via `hk_State6DrawFade` so high-priority (`pri 10..20`) overlays smoothly fade out (`255 -> 0` over 90 ticks) when balls reach the skull, matching State 2 level-win behavior.
 - **Clipped Top-Left Version Badge in Windows Patcher (`src/app/zc_clay_ui.c`, `compat/android/patcher/jni/zc_patcher_clay_app.c`)**:
   - Wrapped `ZCHdrTitleRow`, `ZCHdrTitle`, `ZCVerBadge`, and `ZCHdrSubtitle` cleanly inside Nic Barker's Clay layout with dynamic `GetTextExtentPoint32A` badge width measurement + padding so 4-segment versions (`v0.8.0.3`) never clip to `v0.8.0.`, and added `CLAY_TEXT_WRAP_NONE` on `ZCVerBadge` across Linux/Android Clay UI.
+- **Linux `libpng16` / `libjpeg` ABI Clash & `ZRH_FindPattern` Disk Fallback (`compat/native_runtime/zc_native_blitter_inject.c`, `compat/native_runtime/zc_native_webp_inject.c`)**:
+  - Updated `ensure_libpng_loaded()` and `ensure_libjpeg_loaded()` to resolve symbols from the already-linked process image (`dlopen(NULL, RTLD_NOW)`) and versioned bundled SONAMEs (`libpng16.so.16`, `libjpeg.so.8` / `libjpeg.so.62`) before falling back to unversioned `.so` names, eliminating the LoadingScreen `SIGSEGV` caused by ELF symbol interposition between bundled AppImage `libpng16.so.16` and newer host `/usr/lib/libpng16.so`.
+  - Enabled clean disk `Zuma.exe` fallback (`allow_disk_fallback=1`) in `hook_zrh_find_pattern()` and honored `require_unique=0` in `scan_zuma_aob_impl()`, fixing `DrawImg=00000000` / `DrawImgStretch=00000000` in `zumareshandler.dll` on Linux and Android when earlier sidecars already hooked the live RAM prologues.
 
 ---
 
