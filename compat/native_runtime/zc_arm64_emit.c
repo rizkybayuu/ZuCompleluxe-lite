@@ -16,8 +16,13 @@ enum {
     R_A   = 6,  /* W6/X6  ALU lhs */
     R_B   = 7,  /* W7/X7  ALU rhs */
     R_RES = 8,  /* W8/X8  ALU result */
-    R_PG  = 14, /* X14    &g_zc_aot_block_pages[0] (loop only) */
-    R_BUD = 15, /* X15    remaining insn budget (loop only) */
+    R_RET  = 9,  /* W9     expected_ret_va (loop only) */
+    R_ESP  = 10, /* W10    min_unwind_esp (loop only) */
+    R_SEN  = 11, /* W11    0x7EFF0000 sentinel (loop only) */
+    R_HBUD = 12, /* W12    has_budget boolean (loop only) */
+    R_ICNT = 13, /* X13    accumulated insns_executed delta (loop only) */
+    R_PG   = 14, /* X14    &g_zc_aot_block_pages[0] (loop only) */
+    R_BUD  = 15, /* X15    remaining insn budget (loop only) */
     R_CPU = 19, /* X19    ZcCpu *c */
     R_MEM = 20, /* X20    uint8_t *mem */
     R_EAX = 21  /* W21..W28 = EAX, ECX, EDX, EBX, ESP, EBP, ESI, EDI */
@@ -351,11 +356,12 @@ uint32_t zc_arm64_emit_loop_trampoline(uint8_t *out_bytes, uint32_t cap_bytes) {
     emit(&b, em_stp_off(27, 28, 31, 64));
     emit(&b, em_stp_off(29, 30, 31, 80));
 
-    emit(&b, em_str32_imm(2, 31, 96u));  /* expected_ret_va */
-    emit(&b, em_str32_imm(3, 31, 100u)); /* min_unwind_esp */
+    emit(&b, em_orr_reg(0, R_RET,  31, 2)); /* W9  = expected_ret_va */
+    emit(&b, em_orr_reg(0, R_ESP,  31, 3)); /* W10 = min_unwind_esp */
+    emit(&b, em_movz(0, R_SEN, 0x7EFFu, 1)); /* W11 = 0x7EFF0000 */
     emit(&b, em_subs_imm(1, 31, 1, 0u, 0));
-    emit(&b, em_cset(0, 5, 1 /* NE */));
-    emit(&b, em_str32_imm(5, 31, 104u)); /* has_budget */
+    emit(&b, em_cset(0, R_HBUD, 1 /* NE */)); /* W12 = has_budget */
+    emit(&b, em_movz(1, R_ICNT, 0u, 0));     /* X13 = 0 */
 
     emit(&b, em_orr_reg(1, R_CPU, 31, 0)); /* X19 = c */
     emit(&b, em_orr_reg(1, R_BUD, 31, 1)); /* X15 = max_insns */
@@ -371,18 +377,15 @@ uint32_t zc_arm64_emit_loop_trampoline(uint8_t *out_bytes, uint32_t cap_bytes) {
     uint32_t fix_ex[7];
 
     /* 1. if (W0 == expected_ret_va) break */
-    emit(&b, em_ldr32_imm(R_T1, 31, 96u));
-    emit(&b, em_subs_reg(0, 31, R_T0, R_T1, 0));
+    emit(&b, em_subs_reg(0, 31, R_T0, R_RET, 0));
     fix_ex[0] = b.len; emit(&b, 0);
 
     /* 2. if (ESP >= min_unwind_esp) break */
-    emit(&b, em_ldr32_imm(R_T1, 31, 100u));
-    emit(&b, em_subs_reg(0, 31, gpr_w(4), R_T1, 0));
+    emit(&b, em_subs_reg(0, 31, gpr_w(4), R_ESP, 0));
     fix_ex[1] = b.len; emit(&b, 0);
 
     /* 3. if (W0 >= 0x7EFF0000u) break */
-    emit(&b, em_movz(0, R_T1, 0x7EFFu, 1));
-    emit(&b, em_subs_reg(0, 31, R_T0, R_T1, 0));
+    emit(&b, em_subs_reg(0, 31, R_T0, R_SEN, 0));
     fix_ex[2] = b.len; emit(&b, 0);
 
     /* 4. if (c->stop_flag) break */
@@ -394,27 +397,23 @@ uint32_t zc_arm64_emit_loop_trampoline(uint8_t *out_bytes, uint32_t cap_bytes) {
     emit(&b, em_ldr64_uxtw3(R_T2, R_PG, R_T1));
     fix_ex[4] = b.len; emit(&b, 0);
     emit(&b, em_ubfm(0, R_T3, R_T0, 0, 11));
-    emit(&b, em_add_uxtw(R_T2, R_T2, R_T3, 3));
-    emit(&b, em_ldar64(R_T3, R_T2));
+    emit(&b, em_ldr64_uxtw3(R_T3, R_T2, R_T3));
     fix_ex[5] = b.len; emit(&b, 0);
 
     /* Run block -> returns W0 = next_eip, W1 = insn_count */
     emit(&b, em_blr(R_T3));
 
-    /* Update c->insns_executed += (uint64_t)W1 */
-    emit(&b, em_ldr64_imm(R_T2, R_CPU, (uint32_t)offsetof(ZcCpu, insns_executed)));
-    emit(&b, em_add_uxtw(R_T2, R_T2, R_T1, 0));
-    emit(&b, em_str64_imm(R_T2, R_CPU, (uint32_t)offsetof(ZcCpu, insns_executed)));
+    /* Accumulate insn delta in X13; flush once on exit */
+    emit(&b, em_add_uxtw(R_ICNT, R_ICNT, R_T1, 0));
 
     /* Check instruction budget if enabled */
-    emit(&b, em_ldr32_imm(R_T3, 31, 104u));
     uint32_t idx_cbz_nobud = b.len; emit(&b, 0);
     emit(&b, em_ubfm(1, R_T1, R_T1, 0, 31));
     emit(&b, em_subs_reg(1, R_BUD, R_BUD, R_T1, 0));
     fix_ex[6] = b.len; emit(&b, 0);
 
     uint32_t idx_nobud_tgt = b.len;
-    b.w[idx_cbz_nobud] = em_cbz_words(0, R_T3, (int32_t)(idx_nobud_tgt - idx_cbz_nobud));
+    b.w[idx_cbz_nobud] = em_cbz_words(0, R_HBUD, (int32_t)(idx_nobud_tgt - idx_cbz_nobud));
     emit(&b, em_b_words((int32_t)(idx_loop - b.len)));
 
     uint32_t idx_exit = b.len;
@@ -425,6 +424,10 @@ uint32_t zc_arm64_emit_loop_trampoline(uint8_t *out_bytes, uint32_t cap_bytes) {
     b.w[fix_ex[4]] = em_cbz_words(1, R_T2, (int32_t)(idx_exit - fix_ex[4]));
     b.w[fix_ex[5]] = em_cbz_words(1, R_T3, (int32_t)(idx_exit - fix_ex[5]));
     b.w[fix_ex[6]] = em_bcond_words(9 /* LS (<=0) */, (int32_t)(idx_exit - fix_ex[6]));
+
+    emit(&b, em_ldr64_imm(R_T2, R_CPU, (uint32_t)offsetof(ZcCpu, insns_executed)));
+    emit(&b, em_add_reg(1, R_T2, R_T2, R_ICNT, 0));
+    emit(&b, em_str64_imm(R_T2, R_CPU, (uint32_t)offsetof(ZcCpu, insns_executed)));
 
     emit(&b, em_str32_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, eip)));
     for (int i = 0; i < 8; ++i) {
@@ -553,7 +556,16 @@ static void emit_store_zsp8(A64Buf *b, int res_w) {
     emit_store_pf(b, R_T1);
 }
 
-static void emit_alu32(A64Buf *b, int alu_op, int w_a, int w_b, int w_res) {
+static void emit_alu32_ex(A64Buf *b, int alu_op, int w_a, int w_b, int w_res, int dead_flags) {
+    if (dead_flags) {
+        switch (alu_op & 7) {
+            case 0: emit(b, em_add_reg(0, w_res, w_a, w_b, 0)); return;
+            case 1: emit(b, em_orr_reg(0, w_res, w_a, w_b));    return;
+            case 4: emit(b, em_and_reg(0, w_res, w_a, w_b));    return;
+            case 5: emit(b, em_sub_reg(0, w_res, w_a, w_b, 0)); return;
+            case 6: emit(b, em_eor_reg(0, w_res, w_a, w_b));    return;
+        }
+    }
     switch (alu_op & 7) {
         case 0: /* ADD */
             emit(b, em_adds_reg(0, w_res, w_a, w_b, 0));
@@ -643,9 +655,18 @@ static void emit_alu32(A64Buf *b, int alu_op, int w_a, int w_b, int w_res) {
     }
 }
 
-static void emit_alu8(A64Buf *b, int alu_op, int w_a, int w_b, int w_res) {
+static void emit_alu8_ex(A64Buf *b, int alu_op, int w_a, int w_b, int w_res, int dead_flags) {
     emit(b, em_ubfm(0, w_a, w_a, 0, 7));
     emit(b, em_ubfm(0, w_b, w_b, 0, 7));
+    if (dead_flags) {
+        switch (alu_op & 7) {
+            case 0: emit(b, em_add_reg(0, w_res, w_a, w_b, 0)); emit(b, em_ubfm(0, w_res, w_res, 0, 7)); return;
+            case 1: emit(b, em_orr_reg(0, w_res, w_a, w_b));    return;
+            case 4: emit(b, em_and_reg(0, w_res, w_a, w_b));    return;
+            case 5: emit(b, em_sub_reg(0, w_res, w_a, w_b, 0)); emit(b, em_ubfm(0, w_res, w_res, 0, 7)); return;
+            case 6: emit(b, em_eor_reg(0, w_res, w_a, w_b));    return;
+        }
+    }
     switch (alu_op & 7) {
         case 0:
         case 2:
@@ -705,7 +726,11 @@ static void emit_alu8(A64Buf *b, int alu_op, int w_a, int w_b, int w_res) {
     }
 }
 
-static void emit_inc32(A64Buf *b, int w_a, int w_res) {
+static void emit_inc32_ex(A64Buf *b, int w_a, int w_res, int dead_flags) {
+    if (dead_flags) {
+        emit(b, em_add_imm(0, w_res, w_a, 1u, 0));
+        return;
+    }
     emit(b, em_adds_imm(0, w_res, w_a, 1u, 0));
     emit(b, em_cset(0, R_T0, 0));
     emit(b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, zf)));
@@ -719,7 +744,11 @@ static void emit_inc32(A64Buf *b, int w_a, int w_res) {
     emit_store_pf(b, w_res);
 }
 
-static void emit_dec32(A64Buf *b, int w_a, int w_res) {
+static void emit_dec32_ex(A64Buf *b, int w_a, int w_res, int dead_flags) {
+    if (dead_flags) {
+        emit(b, em_sub_imm(0, w_res, w_a, 1u, 0));
+        return;
+    }
     emit(b, em_subs_imm(0, w_res, w_a, 1u, 0));
     emit(b, em_cset(0, R_T0, 0));
     emit(b, em_strb_imm(R_T0, R_CPU, (uint32_t)offsetof(ZcCpu, zf)));
@@ -818,10 +847,16 @@ static void emit_imul32(A64Buf *b, int w_a, int w_b, int w_dst) {
     emit_mov_w(b, w_dst, R_T3);
 }
 
-static void emit_shift_imm32(A64Buf *b, int subop, int w_a, uint8_t cnt, int w_res) {
+static void emit_shift_imm32_ex(A64Buf *b, int subop, int w_a, uint8_t cnt, int w_res, int dead_flags) {
     cnt &= 0x1Fu;
     if (cnt == 0u) {
         emit_mov_w(b, w_res, w_a);
+        return;
+    }
+    if (dead_flags) {
+        if (subop == 4)      emit(b, em_ubfm(0, w_res, w_a, 32 - cnt, 31 - cnt));
+        else if (subop == 5) emit(b, em_ubfm(0, w_res, w_a, cnt, 31));
+        else                 emit(b, em_sbfm(0, w_res, w_a, cnt, 31));
         return;
     }
     if (subop == 4) {
@@ -848,8 +883,14 @@ static void emit_shift_imm32(A64Buf *b, int subop, int w_a, uint8_t cnt, int w_r
     }
 }
 
-static void emit_shift_cl32(A64Buf *b, int subop, int w_a, int w_res) {
+static void emit_shift_cl32_ex(A64Buf *b, int subop, int w_a, int w_res, int dead_flags) {
     emit(b, em_ubfm(0, R_T2, gpr_w(1), 0, 4));
+    if (dead_flags) {
+        if (subop == 4 || subop == 6) emit(b, em_lslv(0, w_res, w_a, R_T2));
+        else if (subop == 5)          emit(b, em_lsrv(0, w_res, w_a, R_T2));
+        else                          emit(b, em_asrv(0, w_res, w_a, R_T2));
+        return;
+    }
     emit_mov_w(b, w_res, w_a);
     uint32_t idx_skip = b->len;
     emit(b, 0);
@@ -1444,6 +1485,148 @@ static int emit_x87_arm64(A64Buf *b, uint8_t esc, const ZcModRmInfo *m) {
     return 0;
 }
 
+/* Returns 1 iff all arithmetic flags (CF/PF/AF/ZF/SF/OF) are guaranteed dead
+ * after the current instruction within the same block/page before any branch,
+ * unknown op, or flag reader. Lookahead bounded to 8 instructions. */
+static int zc_flags_dead_after(const ZcAotImageView *view, uint32_t scan_va, uint32_t page_end) {
+    uint32_t va = scan_va;
+    for (int step = 0; step < 8 && va < page_end; ++step) {
+        if (!zc_aot_view_can_read(view, va, 1u)) return 0;
+        uint32_t avail = page_end - va;
+        if (avail > view->image_end - va) avail = view->image_end - va;
+        if (avail > 15u) avail = 15u;
+        const uint8_t *p = zc_aot_view_ptr(view, va);
+
+        uint32_t pos = 0u;
+        int p66 = 0, p64 = 0;
+        while (pos < avail && (p[pos] == 0x66u || p[pos] == 0x64u)) {
+            if (p[pos] == 0x66u) p66 = 1;
+            else p64 = 1;
+            pos++;
+        }
+        if (pos >= avail) return 0;
+        uint8_t op = p[pos++];
+
+        if (p64) {
+            ZcModRmInfo m;
+            if (p66) return 0;
+            if ((op == 0xA1u || op == 0xA3u) && pos + 4u <= avail) { va += pos + 4u; continue; }
+            if ((op == 0x8Bu || op == 0x89u) && zc_parse_modrm(p + pos, avail - pos, &m) && m.mod != 3u) {
+                va += pos + m.len; continue;
+            }
+            if (op == 0xC7u && zc_parse_modrm(p + pos, avail - pos, &m) && m.mod != 3u && m.reg == 0u && pos + m.len + 4u <= avail) {
+                va += pos + m.len + 4u; continue;
+            }
+            if (op == 0xFFu && zc_parse_modrm(p + pos, avail - pos, &m) && m.mod != 3u && m.reg == 6u) {
+                va += pos + m.len; continue;
+            }
+            if (op == 0x8Fu && zc_parse_modrm(p + pos, avail - pos, &m) && m.mod != 3u && m.reg == 0u) {
+                va += pos + m.len; continue;
+            }
+            return 0;
+        }
+        if (p66) {
+            ZcModRmInfo m;
+            if ((op == 0x89u || op == 0x8Bu) && zc_parse_modrm(p + pos, avail - pos, &m)) {
+                va += pos + m.len; continue;
+            }
+            if (op == 0xC7u && zc_parse_modrm(p + pos, avail - pos, &m) && m.reg == 0u && pos + m.len + 2u <= avail) {
+                va += pos + m.len + 2u; continue;
+            }
+            if (op >= 0xB8u && op <= 0xBFu && pos + 2u <= avail) {
+                va += pos + 2u; continue;
+            }
+            return 0;
+        }
+
+        /* Unconditional full arithmetic EFLAGS clobberers */
+        if (op <= 0x3Du && (op & 7u) <= 5u) {
+            int row = (op >> 3) & 7;
+            if (row == 2 || row == 3) return 0; /* ADC/SBB read CF! */
+            int knd = op & 7;
+            if (knd <= 3) {
+                ZcModRmInfo m;
+                if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+                return 1;
+            }
+            if (knd == 4 && pos < avail) return 1;
+            if (knd == 5 && pos + 4u <= avail) return 1;
+            return 0;
+        }
+        if (op == 0x80u || op == 0x81u || op == 0x83u) {
+            ZcModRmInfo m;
+            if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+            uint32_t need = (op == 0x81u) ? 4u : 1u;
+            if (pos + m.len + need > avail) return 0;
+            if (m.reg == 2u || m.reg == 3u) return 0; /* ADC/SBB read CF */
+            return 1;
+        }
+        if (op == 0x84u || op == 0x85u) {
+            ZcModRmInfo m;
+            return zc_parse_modrm(p + pos, avail - pos, &m) ? 1 : 0;
+        }
+        if (op == 0xA8u && pos < avail) return 1;
+        if (op == 0xA9u && pos + 4u <= avail) return 1;
+        if (op == 0xF6u || op == 0xF7u) {
+            ZcModRmInfo m;
+            if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+            uint32_t need = (m.reg <= 1u) ? ((op == 0xF7u) ? 4u : 1u) : 0u;
+            if (pos + m.len + need > avail) return 0;
+            if (m.reg == 2u) { va += pos + m.len; continue; } /* NOT preserves flags */
+            if (m.reg <= 1u || m.reg == 3u) return 1; /* TEST / NEG overwrite all 6 flags */
+            return 0;
+        }
+
+        /* Flag-preserving instructions safe to skip past */
+        if (op == 0x90u || op == 0x9Bu || op == 0x99u || op == 0xC9u ||
+            (op >= 0x50u && op <= 0x5Fu) || (op >= 0x91u && op <= 0x97u)) {
+            va += pos; continue;
+        }
+        if ((op == 0x6Au || (op >= 0xB0u && op <= 0xB7u)) && pos < avail) { va += pos + 1u; continue; }
+        if ((op == 0x68u || (op >= 0xA0u && op <= 0xA3u) || (op >= 0xB8u && op <= 0xBFu)) && pos + 4u <= avail) {
+            va += pos + 4u; continue;
+        }
+        if (op == 0x87u || (op >= 0x88u && op <= 0x8Bu) || op == 0x8Du || op == 0x8Fu) {
+            ZcModRmInfo m;
+            if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+            if (op == 0x87u && m.mod != 3u) return 0;
+            if (op == 0x8Du && m.mod == 3u) return 0;
+            if (op == 0x8Fu && m.reg != 0u) return 0;
+            va += pos + m.len; continue;
+        }
+        if ((op == 0xC6u || op == 0xC7u)) {
+            ZcModRmInfo m;
+            uint32_t need = (op == 0xC7u) ? 4u : 1u;
+            if (!zc_parse_modrm(p + pos, avail - pos, &m) || m.reg != 0u || pos + m.len + need > avail) return 0;
+            va += pos + m.len + need; continue;
+        }
+        if (op == 0xFFu) {
+            ZcModRmInfo m;
+            if (zc_parse_modrm(p + pos, avail - pos, &m) && m.reg == 6u) {
+                va += pos + m.len; continue; /* PUSH r/m32 preserves flags */
+            }
+            return 0;
+        }
+        if (op == 0x0Fu && pos < avail) {
+            uint8_t op2 = p[pos++];
+            if (op2 == 0xB6u || op2 == 0xB7u || op2 == 0xBEu || op2 == 0xBFu) {
+                ZcModRmInfo m;
+                if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+                va += pos + m.len; continue;
+            }
+            return 0;
+        }
+        /* x87 opcodes without EFLAGS reads/writes: D8, D9, DC, DD, DE */
+        if (op == 0xD8u || op == 0xD9u || op == 0xDCu || op == 0xDDu || op == 0xDEu) {
+            ZcModRmInfo m;
+            if (!zc_parse_modrm(p + pos, avail - pos, &m)) return 0;
+            va += pos + m.len; continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                                   uint8_t *out_bytes, uint32_t cap_bytes,
                                   ZcAotCompiledBlock *out_info) {
@@ -1608,13 +1791,17 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
             }
         } else if (op >= 0x40u && op <= 0x47u) {
             int r = op - 0x40u;
-            emit_inc32(&b, gpr_w(r), R_RES);
-            emit_mov_w(&b, gpr_w(r), R_RES);
+            int dead = zc_flags_dead_after(view, va + pos, page_end);
+            int dst = dead ? gpr_w(r) : R_RES;
+            emit_inc32_ex(&b, gpr_w(r), dst, dead);
+            emit_mov_w(&b, gpr_w(r), dst);
             handled = 1;
         } else if (op >= 0x48u && op <= 0x4Fu) {
             int r = op - 0x48u;
-            emit_dec32(&b, gpr_w(r), R_RES);
-            emit_mov_w(&b, gpr_w(r), R_RES);
+            int dead = zc_flags_dead_after(view, va + pos, page_end);
+            int dst = dead ? gpr_w(r) : R_RES;
+            emit_dec32_ex(&b, gpr_w(r), dst, dead);
+            emit_mov_w(&b, gpr_w(r), dst);
             handled = 1;
         } else if (op >= 0x50u && op <= 0x57u) {
             emit_push32_reg(&b, gpr_w(op - 0x50u));
@@ -1717,50 +1904,59 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
             int knd = op & 7;
             if (knd == 0 && zc_parse_modrm(p + pos, avail - pos, &m)) {
                 pos += m.len;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm8(&b, R_A, &m);
                 emit_load_reg8(&b, R_B, m.reg);
-                emit_alu8(&b, row, R_A, R_B, R_RES);
+                emit_alu8_ex(&b, row, R_A, R_B, R_RES, dead);
                 if (row != 7) emit_store_rm8_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (knd == 1 && zc_parse_modrm(p + pos, avail - pos, &m)) {
                 pos += m.len;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_A, &m);
-                emit_alu32(&b, row, R_A, gpr_w(m.reg), R_RES);
+                emit_alu32_ex(&b, row, R_A, gpr_w(m.reg), R_RES, dead);
                 if (row != 7) emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (knd == 2 && zc_parse_modrm(p + pos, avail - pos, &m)) {
                 pos += m.len;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_reg8(&b, R_A, m.reg);
                 emit_load_rm8(&b, R_B, &m);
-                emit_alu8(&b, row, R_A, R_B, R_RES);
+                emit_alu8_ex(&b, row, R_A, R_B, R_RES, dead);
                 if (row != 7) emit_store_reg8(&b, m.reg, R_RES);
                 handled = 1;
             } else if (knd == 3 && zc_parse_modrm(p + pos, avail - pos, &m)) {
                 pos += m.len;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_B, &m);
-                emit_alu32(&b, row, gpr_w(m.reg), R_B, R_RES);
-                if (row != 7) emit_mov_w(&b, gpr_w(m.reg), R_RES);
+                int dst = (dead && row != 7 && row != 2 && row != 3) ? gpr_w(m.reg) : R_RES;
+                emit_alu32_ex(&b, row, gpr_w(m.reg), R_B, dst, dead);
+                if (row != 7) emit_mov_w(&b, gpr_w(m.reg), dst);
                 handled = 1;
             } else if (knd == 4 && pos < avail) {
                 uint8_t imm8 = p[pos++];
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_reg8(&b, R_A, 0);
                 emit_mov32(&b, R_B, imm8);
-                emit_alu8(&b, row, R_A, R_B, R_RES);
+                emit_alu8_ex(&b, row, R_A, R_B, R_RES, dead);
                 if (row != 7) emit_store_reg8(&b, 0, R_RES);
                 handled = 1;
             } else if (knd == 5 && pos + 4u <= avail) {
                 uint32_t imm = zc_emit_rd32(p, pos); pos += 4u;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_mov32(&b, R_B, imm);
-                emit_alu32(&b, row, gpr_w(0), R_B, R_RES);
-                if (row != 7) emit_mov_w(&b, gpr_w(0), R_RES);
+                int dst = (dead && row != 7 && row != 2 && row != 3) ? gpr_w(0) : R_RES;
+                emit_alu32_ex(&b, row, gpr_w(0), R_B, dst, dead);
+                if (row != 7) emit_mov_w(&b, gpr_w(0), dst);
                 handled = 1;
             }
         } else if (op == 0x80u && zc_parse_modrm(p + pos, avail - pos, &m) && pos + m.len < avail) {
             pos += m.len;
             uint8_t imm8 = p[pos++];
+            int dead = zc_flags_dead_after(view, va + pos, page_end);
             emit_load_rm8(&b, R_A, &m);
             emit_mov32(&b, R_B, imm8);
-            emit_alu8(&b, m.reg, R_A, R_B, R_RES);
+            emit_alu8_ex(&b, m.reg, R_A, R_B, R_RES, dead);
             if (m.reg != 7u) emit_store_rm8_ea_cached(&b, &m, R_RES);
             handled = 1;
         } else if ((op == 0x81u || op == 0x83u) && zc_parse_modrm(p + pos, avail - pos, &m)) {
@@ -1769,33 +1965,35 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
             if (pos + need <= avail) {
                 uint32_t imm = (op == 0x81u) ? zc_emit_rd32(p, pos) : (uint32_t)(int32_t)(int8_t)p[pos];
                 pos += need;
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_A, &m);
                 emit_mov32(&b, R_B, imm);
-                emit_alu32(&b, m.reg, R_A, R_B, R_RES);
-                if (m.reg != 7u) emit_store_rm32_ea_cached(&b, &m, R_RES);
+                int dst = (dead && m.mod == 3u && m.reg != 7u && m.reg != 2u && m.reg != 3u) ? gpr_w(m.rm) : R_RES;
+                emit_alu32_ex(&b, m.reg, R_A, R_B, dst, dead);
+                if (m.reg != 7u) emit_store_rm32_ea_cached(&b, &m, dst);
                 handled = 1;
             }
         } else if (op == 0x84u && zc_parse_modrm(p + pos, avail - pos, &m)) {
             pos += m.len;
             emit_load_rm8(&b, R_A, &m);
             emit_load_reg8(&b, R_B, m.reg);
-            emit_alu8(&b, 4, R_A, R_B, R_RES);
+            emit_alu8_ex(&b, 4, R_A, R_B, R_RES, 0);
             handled = 1;
         } else if (op == 0x85u && zc_parse_modrm(p + pos, avail - pos, &m)) {
             pos += m.len;
             emit_load_rm32(&b, R_A, &m);
-            emit_alu32(&b, 4, R_A, gpr_w(m.reg), R_RES);
+            emit_alu32_ex(&b, 4, R_A, gpr_w(m.reg), R_RES, 0);
             handled = 1;
         } else if (op == 0xA8u && pos < avail) {
             uint8_t imm8 = p[pos++];
             emit_load_reg8(&b, R_A, 0);
             emit_mov32(&b, R_B, imm8);
-            emit_alu8(&b, 4, R_A, R_B, R_RES);
+            emit_alu8_ex(&b, 4, R_A, R_B, R_RES, 0);
             handled = 1;
         } else if (op == 0xA9u && pos + 4u <= avail) {
             uint32_t imm = zc_emit_rd32(p, pos); pos += 4u;
             emit_mov32(&b, R_B, imm);
-            emit_alu32(&b, 4, gpr_w(0), R_B, R_RES);
+            emit_alu32_ex(&b, 4, gpr_w(0), R_B, R_RES, 0);
             handled = 1;
         } else if (op == 0xF6u && zc_parse_modrm(p + pos, avail - pos, &m)) {
             pos += m.len;
@@ -1803,7 +2001,7 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 uint8_t imm8 = p[pos++];
                 emit_load_rm8(&b, R_A, &m);
                 emit_mov32(&b, R_B, imm8);
-                emit_alu8(&b, 4, R_A, R_B, R_RES);
+                emit_alu8_ex(&b, 4, R_A, R_B, R_RES, 0);
                 handled = 1;
             } else if (m.reg == 2u) {
                 emit_load_rm8(&b, R_VAL, &m);
@@ -1811,9 +2009,10 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 emit_store_rm8_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (m.reg == 3u) {
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm8(&b, R_B, &m);
                 emit(&b, em_movz(0, R_A, 0u, 0));
-                emit_alu8(&b, 5, R_A, R_B, R_RES);
+                emit_alu8_ex(&b, 5, R_A, R_B, R_RES, dead);
                 emit_store_rm8_ea_cached(&b, &m, R_RES);
                 handled = 1;
             }
@@ -1823,7 +2022,7 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 uint32_t imm = zc_emit_rd32(p, pos); pos += 4u;
                 emit_load_rm32(&b, R_A, &m);
                 emit_mov32(&b, R_B, imm);
-                emit_alu32(&b, 4, R_A, R_B, R_RES);
+                emit_alu32_ex(&b, 4, R_A, R_B, R_RES, 0);
                 handled = 1;
             } else if (m.reg == 2u) {
                 emit_load_rm32(&b, R_VAL, &m);
@@ -1831,17 +2030,19 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (m.reg == 3u) {
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_B, &m);
                 emit(&b, em_movz(0, R_A, 0u, 0));
-                emit_alu32(&b, 5, R_A, R_B, R_RES);
+                emit_alu32_ex(&b, 5, R_A, R_B, R_RES, dead);
                 emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             }
         } else if (op == 0xD3u && zc_parse_modrm(p + pos, avail - pos, &m) &&
                    (m.reg == 4u || m.reg == 5u || m.reg == 6u || m.reg == 7u)) {
             pos += m.len;
+            int dead = zc_flags_dead_after(view, va + pos, page_end);
             emit_load_rm32(&b, R_A, &m);
-            emit_shift_cl32(&b, m.reg, R_A, R_RES);
+            emit_shift_cl32_ex(&b, m.reg, R_A, R_RES, dead);
             emit_store_rm32_ea_cached(&b, &m, R_RES);
             handled = 1;
         } else if (op == 0xF3u && pos < avail) {
@@ -1890,8 +2091,9 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 else ok_cnt = 0;
             }
             if (ok_cnt) {
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_A, &m);
-                emit_shift_imm32(&b, m.reg, R_A, cnt, R_RES);
+                emit_shift_imm32_ex(&b, m.reg, R_A, cnt, R_RES, dead);
                 emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             }
@@ -1915,13 +2117,15 @@ uint32_t zc_arm64_compile_block(const ZcAotImageView *view, uint32_t start_va,
         } else if (op == 0xFFu && zc_parse_modrm(p + pos, avail - pos, &m)) {
             pos += m.len;
             if (m.reg == 0u) {
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_A, &m);
-                emit_inc32(&b, R_A, R_RES);
+                emit_inc32_ex(&b, R_A, R_RES, dead);
                 emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (m.reg == 1u) {
+                int dead = zc_flags_dead_after(view, va + pos, page_end);
                 emit_load_rm32(&b, R_A, &m);
-                emit_dec32(&b, R_A, R_RES);
+                emit_dec32_ex(&b, R_A, R_RES, dead);
                 emit_store_rm32_ea_cached(&b, &m, R_RES);
                 handled = 1;
             } else if (m.reg == 6u) {

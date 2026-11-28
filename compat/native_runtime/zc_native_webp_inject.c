@@ -11,6 +11,9 @@
 #include <string.h>
 #include <strings.h>
 #include <webp/decode.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #define TAG "ZC_WEBP_INJECT"
 
@@ -99,98 +102,109 @@ static inline int range_ok(const ZcCpu *c, uint32_t va, uint32_t sz) {
     return 1;
 }
 
+static inline void composite_px_src_over(uint32_t *dp, uint32_t s) {
+    uint32_t sa = s >> 24;
+    if (sa == 0u) return;
+    if (sa == 255u) {
+        *dp = s;
+        return;
+    }
+    uint32_t d = *dp;
+    uint32_t da = d >> 24;
+    if (da == 0u) {
+        *dp = s;
+        return;
+    }
+    uint32_t sb = s & 0xFFu, sg = (s >> 8) & 0xFFu, sr = (s >> 16) & 0xFFu;
+    uint32_t db = d & 0xFFu, dg = (d >> 8) & 0xFFu, dr = (d >> 16) & 0xFFu;
+    uint32_t inv_sa = 255u - sa;
+    if (da == 255u) {
+        uint32_t ob = div255_u32(sb * sa + db * inv_sa);
+        uint32_t og = div255_u32(sg * sa + dg * inv_sa);
+        uint32_t or_ = div255_u32(sr * sa + dr * inv_sa);
+        *dp = 0xFF000000u | (or_ << 16) | (og << 8) | ob;
+    } else {
+        uint32_t d_scaled = div255_u32(da * inv_sa);
+        uint32_t out_a = sa + d_scaled;
+        if (out_a == 0u) {
+            *dp = 0u;
+        } else {
+            uint32_t half = out_a >> 1;
+            uint32_t ob = (sb * sa + db * d_scaled + half) / out_a;
+            uint32_t og = (sg * sa + dg * d_scaled + half) / out_a;
+            uint32_t or_ = (sr * sa + dr * d_scaled + half) / out_a;
+            if (ob > 255u) ob = 255u;
+            if (og > 255u) og = 255u;
+            if (or_ > 255u) or_ = 255u;
+            *dp = (out_a << 24) | (or_ << 16) | (og << 8) | ob;
+        }
+    }
+}
+
+#if defined(__aarch64__)
+static inline uint8x8_t webp_neon_div255_u16(uint16x8_t v) {
+    uint16x8_t t = vaddq_u16(v, vdupq_n_u16(128u));
+    return vmovn_u16(vshrq_n_u16(vaddq_u16(t, vshrq_n_u16(t, 8)), 8));
+}
+#endif
+
 static void composite_src_over_bgra(uint32_t *dst_canvas, uint32_t cw,
                                     const uint32_t *src_buf, uint32_t fw, uint32_t fh,
                                     uint32_t fx, uint32_t fy, uint32_t cw_lim, uint32_t ch_lim) {
     uint32_t vis_w = (fx + fw <= cw_lim) ? fw : ((fx < cw_lim) ? (cw_lim - fx) : 0u);
     uint32_t vis_h = (fy + fh <= ch_lim) ? fh : ((fy < ch_lim) ? (ch_lim - fy) : 0u);
+#if defined(__aarch64__)
+    const uint8x16_t v255 = vdupq_n_u8(255u);
+#endif
     for (uint32_t y = 0u; y < vis_h; ++y) {
         uint32_t *drow = dst_canvas + (size_t)(fy + y) * (size_t)cw + fx;
         const uint32_t *srow = src_buf + (size_t)y * (size_t)fw;
         uint32_t x = 0u;
-        for (; x + 4u <= vis_w; ) {
-            if (((srow[x] | srow[x + 1u] | srow[x + 2u] | srow[x + 3u]) & 0xFF000000u) == 0u) {
-                x += 4u;
+#if defined(__aarch64__)
+        for (; x + 16u <= vis_w; x += 16u) {
+            uint8x16x4_t spx = vld4q_u8((const uint8_t *)(srow + x));
+            if (vmaxvq_u8(spx.val[3]) == 0u) continue;
+            if (vminvq_u8(spx.val[3]) == 255u) {
+                vst4q_u8((uint8_t *)(drow + x), spx);
                 continue;
             }
-            for (uint32_t k = 0u; k < 4u; ++k, ++x) {
-                uint32_t s = srow[x];
-                uint32_t sa = s >> 24;
-                if (sa == 0u) continue;
-                if (sa == 255u) {
-                    drow[x] = s;
-                    continue;
+            uint8x16x4_t dpx = vld4q_u8((const uint8_t *)(drow + x));
+            if (vmaxvq_u8(dpx.val[3]) == 0u) {
+                uint8x16_t nz = vtstq_u8(spx.val[3], v255);
+                dpx.val[0] = vbslq_u8(nz, spx.val[0], dpx.val[0]);
+                dpx.val[1] = vbslq_u8(nz, spx.val[1], dpx.val[1]);
+                dpx.val[2] = vbslq_u8(nz, spx.val[2], dpx.val[2]);
+                dpx.val[3] = vbslq_u8(nz, spx.val[3], dpx.val[3]);
+                vst4q_u8((uint8_t *)(drow + x), dpx);
+            } else if (vminvq_u8(dpx.val[3]) == 255u) {
+                uint8x16_t sa  = spx.val[3];
+                uint8x16_t inv = vsubq_u8(v255, sa);
+                uint8x16_t nz  = vtstq_u8(sa, v255);
+                for (int ch = 0; ch < 3; ++ch) {
+                    uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(spx.val[ch]), vget_low_u8(sa)),
+                                             vget_low_u8(dpx.val[ch]), vget_low_u8(inv));
+                    uint16x8_t hi = vmlal_high_u8(vmull_high_u8(spx.val[ch], sa), dpx.val[ch], inv);
+                    uint8x8_t  lo8 = webp_neon_div255_u16(lo);
+                    uint8x8_t  hi8 = webp_neon_div255_u16(hi);
+                    dpx.val[ch] = vbslq_u8(nz, vcombine_u8(lo8, hi8), dpx.val[ch]);
                 }
-                uint32_t d = drow[x];
-                uint32_t da = d >> 24;
-                if (da == 0u) {
-                    drow[x] = s;
-                    continue;
-                }
-                uint32_t sb = s & 0xFFu, sg = (s >> 8) & 0xFFu, sr = (s >> 16) & 0xFFu;
-                uint32_t db = d & 0xFFu, dg = (d >> 8) & 0xFFu, dr = (d >> 16) & 0xFFu;
-                uint32_t inv_sa = 255u - sa;
-                if (da == 255u) {
-                    uint32_t ob = div255_u32(sb * sa + db * inv_sa);
-                    uint32_t og = div255_u32(sg * sa + dg * inv_sa);
-                    uint32_t or_ = div255_u32(sr * sa + dr * inv_sa);
-                    drow[x] = 0xFF000000u | (or_ << 16) | (og << 8) | ob;
-                } else {
-                    uint32_t d_scaled = div255_u32(da * inv_sa);
-                    uint32_t out_a = sa + d_scaled;
-                    if (out_a == 0u) {
-                        drow[x] = 0u;
-                    } else {
-                        uint32_t half = out_a >> 1;
-                        uint32_t ob = (sb * sa + db * d_scaled + half) / out_a;
-                        uint32_t og = (sg * sa + dg * d_scaled + half) / out_a;
-                        uint32_t or_ = (sr * sa + dr * d_scaled + half) / out_a;
-                        if (ob > 255u) ob = 255u;
-                        if (og > 255u) og = 255u;
-                        if (or_ > 255u) or_ = 255u;
-                        drow[x] = (out_a << 24) | (or_ << 16) | (og << 8) | ob;
-                    }
+                dpx.val[3] = vbslq_u8(nz, v255, dpx.val[3]);
+                vst4q_u8((uint8_t *)(drow + x), dpx);
+            } else {
+                for (uint32_t k = 0u; k < 16u; ++k) {
+                    composite_px_src_over(&drow[x + k], srow[x + k]);
                 }
             }
         }
+#endif
+        for (; x + 4u <= vis_w; x += 4u) {
+            if (((srow[x] | srow[x + 1u] | srow[x + 2u] | srow[x + 3u]) & 0xFF000000u) == 0u) continue;
+            for (uint32_t k = 0u; k < 4u; ++k) {
+                composite_px_src_over(&drow[x + k], srow[x + k]);
+            }
+        }
         for (; x < vis_w; ++x) {
-            uint32_t s = srow[x];
-            uint32_t sa = s >> 24;
-            if (sa == 0u) continue;
-            if (sa == 255u) {
-                drow[x] = s;
-                continue;
-            }
-            uint32_t d = drow[x];
-            uint32_t da = d >> 24;
-            if (da == 0u) {
-                drow[x] = s;
-                continue;
-            }
-            uint32_t sb = s & 0xFFu, sg = (s >> 8) & 0xFFu, sr = (s >> 16) & 0xFFu;
-            uint32_t db = d & 0xFFu, dg = (d >> 8) & 0xFFu, dr = (d >> 16) & 0xFFu;
-            uint32_t inv_sa = 255u - sa;
-            if (da == 255u) {
-                uint32_t ob = div255_u32(sb * sa + db * inv_sa);
-                uint32_t og = div255_u32(sg * sa + dg * inv_sa);
-                uint32_t or_ = div255_u32(sr * sa + dr * inv_sa);
-                drow[x] = 0xFF000000u | (or_ << 16) | (og << 8) | ob;
-            } else {
-                uint32_t d_scaled = div255_u32(da * inv_sa);
-                uint32_t out_a = sa + d_scaled;
-                if (out_a == 0u) {
-                    drow[x] = 0u;
-                } else {
-                    uint32_t half = out_a >> 1;
-                    uint32_t ob = (sb * sa + db * d_scaled + half) / out_a;
-                    uint32_t og = (sg * sa + dg * d_scaled + half) / out_a;
-                    uint32_t or_ = (sr * sa + dr * d_scaled + half) / out_a;
-                    if (ob > 255u) ob = 255u;
-                    if (og > 255u) og = 255u;
-                    if (or_ > 255u) or_ = 255u;
-                    drow[x] = (out_a << 24) | (or_ << 16) | (og << 8) | ob;
-                }
-            }
+            composite_px_src_over(&drow[x], srow[x]);
         }
     }
 }
@@ -660,6 +674,27 @@ void zc_native_webp_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *im
     if (is_reshandler || is_trans) {
         int found_findpat = 0;
         int found_unique  = 0;
+        if (is_reshandler) {
+            uint32_t exp_fp = zc_native_pe_find_export(img, "ZRH_FindPattern");
+            if (exp_fp != 0u) {
+                zc_aot_register_native_hook(exp_fp, hook_zrh_find_pattern);
+                ZC_LOGI(TAG, "Injected native ARM64 FindPattern @ 0x%08x (%s, export)", exp_fp, img->module_name);
+                found_findpat = 1;
+            }
+            uint32_t exp_uq = zc_native_pe_find_export(img, "ZRH_FindUniquePattern");
+            if (exp_uq != 0u) {
+                zc_aot_register_native_hook(exp_uq, hook_zhu_find_unique_pattern);
+                ZC_LOGI(TAG, "Injected native ARM64 zhu_find_unique_pattern @ 0x%08x (%s, export)", exp_uq, img->module_name);
+                found_unique = 1;
+            }
+        } else if (is_trans) {
+            uint32_t exp_uq = zc_native_pe_find_export(img, "ZT_FindUniquePattern");
+            if (exp_uq != 0u) {
+                zc_aot_register_native_hook(exp_uq, hook_zhu_find_unique_pattern);
+                ZC_LOGI(TAG, "Injected native ARM64 zhu_find_unique_pattern @ 0x%08x (%s, export)", exp_uq, img->module_name);
+                found_unique = 1;
+            }
+        }
         static const uint8_t sig_zrh_find[] = {
             0x55, 0x57, 0x56, 0x89, 0xC6, 0x53, 0x81, 0xEC, 0x3C, 0x01, 0x00, 0x00,
             0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x15
@@ -672,7 +707,7 @@ void zc_native_webp_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *im
             0x55, 0x57, 0x89, 0xC7, 0x56, 0x53, 0x81, 0xEC, 0xDC, 0x04, 0x00, 0x00,
             0x89, 0x54, 0x24, 0x38
         };
-        for (uint32_t s = 0; s < img->section_count; ++s) {
+        for (uint32_t s = 0; s < img->section_count && (!found_findpat || !found_unique); ++s) {
             const ZcNativePeSection *sec = &img->sections[s];
             if (!(sec->chars & 0x20000000u) || sec->vsize < 64u || sec->va >= ZC_ARENA_SIZE) continue;
             const uint8_t *code = shim->arena.base + sec->va;
@@ -705,6 +740,22 @@ void zc_native_webp_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *im
 
     int found_decode_bgra = 0;
     int found_canvas_fn   = 0;
+
+    if (is_player || is_trans) {
+        uint32_t exp_canvas = zc_native_pe_find_export(img, "ZWP_DecodeFrameOntoWork");
+        if (exp_canvas != 0u) {
+            if (is_player) {
+                g_player_hooks.decode_canvas_va = exp_canvas;
+                zc_aot_register_native_hook(exp_canvas, hook_decode_canvas_player);
+            } else {
+                g_trans_hooks.decode_canvas_va = exp_canvas;
+                zc_aot_register_native_hook(exp_canvas, hook_decode_canvas_trans);
+            }
+            ZC_LOGI(TAG, "Injected native ARM64 WebP canvas compositor @ 0x%08x (%s, export)",
+                    exp_canvas, img->module_name);
+            found_canvas_fn = 1;
+        }
+    }
 
     for (uint32_t s = 0; s < img->section_count; ++s) {
         const ZcNativePeSection *sec = &img->sections[s];
