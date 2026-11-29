@@ -3354,18 +3354,25 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
             (int)(620.0f * s + 0.5f), (int)(160.0f * s + 0.5f));
     }
 
-    /* Position Done button (+0x74) using pre-scaled layout coordinates (vanilla: mHeight - btnH + 5) */
+    /* Position Done button (+0x74): DialogButton.jpg is unscaled 48px tall; clamp inside viewport */
     void *done_btn = *(void **)((char *)this + 0x74);
-    int done_y = ch - 48 + 5;
+    int done_y = ch - 48;
+    if (done_y < 0) done_y = 0;
     if (done_btn) {
         int btnH = *(int *)((char *)done_btn + 0x14);
-        if (btnH <= 0) btnH = 48;
+        if (btnH <= 0 || btnH > 48) btnH = 48;
+        if (g_layout.help_done_btn_h != ZRH_COORD_AUTO &&
+            g_layout.help_done_btn_h > 0 && g_layout.help_done_btn_h <= 48) {
+            btnH = g_layout.help_done_btn_h;
+        }
         int btnW = (g_layout.help_done_btn_w != ZRH_COORD_AUTO && g_layout.help_done_btn_w > 0)
                    ? g_layout.help_done_btn_w : (int)(150.0f * s + 0.5f);
         int btnX = (g_layout.help_done_btn_x != ZRH_COORD_AUTO && g_layout.help_done_btn_x >= 0)
                    ? g_layout.help_done_btn_x : (cw - btnW - (int)(10.0f * s + 0.5f));
         done_y = (g_layout.help_done_btn_y != ZRH_COORD_AUTO && g_layout.help_done_btn_y >= 0)
-                 ? g_layout.help_done_btn_y : (ch - btnH + 5);
+                 ? g_layout.help_done_btn_y : (ch - btnH);
+        if (done_y + btnH > ch) done_y = ch - btnH;
+        if (done_y < 0) done_y = 0;
         void **vt = *(void ***)done_btn;
         ((fWidgetResize)vt[0x34 / 4])(done_btn, btnX, done_y, btnW, btnH);
     }
@@ -3379,6 +3386,8 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
                   ? g_layout.help_checkbox_x : (int)(14.0f * s + 0.5f);
         int cbY = (g_layout.help_checkbox_y != ZRH_COORD_AUTO && g_layout.help_checkbox_y >= 0)
                   ? g_layout.help_checkbox_y : done_y;
+        if (cbH > 0 && cbY + cbH > ch) cbY = ch - cbH;
+        if (cbY < 0) cbY = 0;
         void **vt = *(void ***)cb;
         ((fWidgetResize)vt[0x34 / 4])(cb, cbX, cbY, cbW, cbH);
     }
@@ -3775,9 +3784,23 @@ static void InitEngineDefaultsFromMemory(void) {
     memcpy(g_eng.adv_doors, s_canon_adv_doors, sizeof(g_eng.adv_doors));
 
     static const struct { int x, y; } s_canon_gaunt_doors[4] = {
-        { 172, 222 }, { 252, 222 }, { 332, 222 }, { 412, 222 }
+        { 209, 179 }, { 232, 129 }, { 249, 82 }, { 265, 28 }
     };
     memcpy(g_eng.gaunt_doors, s_canon_gaunt_doors, sizeof(g_eng.gaunt_doors));
+    void *pGauntDoors = FindPattern("89 86 90 00 00 00 33 C0 8D 7D 8C C7 85 6C FF FF FF ?? ?? ?? ?? C7 85 70 FF FF FF ?? ?? ?? ?? C7 85 74 FF FF FF ?? ?? ?? ?? C7 85 78 FF FF FF ?? ?? ?? ?? C7 85 7C FF FF FF ?? ?? ?? ?? C7 45 80 ?? ?? ?? ?? C7 45 84 ?? ?? ?? ?? C7 45 88 ?? ?? ?? ??");
+    if (pGauntDoors) {
+        const char *gd = (const char *)pGauntDoors;
+        static const int gd_offs[4][2] = { {17, 27}, {37, 47}, {57, 64}, {71, 78} };
+        for (int i = 0; i < 4; i++) {
+            g_eng.gaunt_doors[i].x = *(const int *)(gd + gd_offs[i][0]);
+            g_eng.gaunt_doors[i].y = *(const int *)(gd + gd_offs[i][1]);
+        }
+        LogF("[ENGINE_DEFAULTS] Dynamically extracted Gauntlet doors: d0=(%d,%d) d1=(%d,%d) d2=(%d,%d) d3=(%d,%d)",
+             g_eng.gaunt_doors[0].x, g_eng.gaunt_doors[0].y,
+             g_eng.gaunt_doors[1].x, g_eng.gaunt_doors[1].y,
+             g_eng.gaunt_doors[2].x, g_eng.gaunt_doors[2].y,
+             g_eng.gaunt_doors[3].x, g_eng.gaunt_doors[3].y);
+    }
 
     g_eng.adv_btn_mainmenu_x = 0;   g_eng.adv_btn_mainmenu_y = 438;
     g_eng.adv_btn_play_x     = 542; g_eng.adv_btn_play_y     = 441;
@@ -3906,7 +3929,7 @@ static void InitEngineDefaultsFromMemory(void) {
         g_eng.gaunt_btn_next_y     = *(int *)(base + 75);
         g_eng.gaunt_btn_next_x     = *(int *)(base + 82);
         g_eng.gaunt_btn_mainmenu_y = *(int *)(base + 105);
-        g_eng.gaunt_btn_mainmenu_x = 10;
+        g_eng.gaunt_btn_mainmenu_x = (int)(signed char)base[112];
         g_eng.gaunt_btn_survival_y = *(int *)(base + 132);
         g_eng.gaunt_btn_survival_x = *(int *)(base + 139);
         g_eng.gaunt_btn_practice_y = *(int *)(base + 162);
@@ -5434,6 +5457,10 @@ static void ApplyUIPatches(void) {
             m_right  = (int)((float)m_right  * scale + 0.5f);
             m_left   = (int)((float)m_left   * scale + 0.5f);
         }
+        if (m_top < 0) m_top = 0;
+        if (m_top > 127) m_top = 127;
+        if (m_bottom < 0) m_bottom = 0;
+        if (m_bottom > 127) m_bottom = 127;
         VerifyAndPatchByte((char *)pMenubarMargins + 7,  100, (BYTE)m_bottom, "MenubarMarginBottom");
         VerifyAndPatchByte((char *)pMenubarMargins + 9,  50,  (BYTE)m_top,    "MenubarMarginTop");
         VerifyAndPatchDword((char *)pMenubarMargins + 11, 150, (DWORD)m_right, "MenubarMarginRight");
@@ -5455,7 +5482,7 @@ static void ApplyUIPatches(void) {
         score_rx = 360;
         zuma_x   = 409;
         menu_x   = 540;
-    } else if (hud_w >= 540) {
+    } else if (hud_w >= 591) {
         int extra_w = hud_w - 800;
         int ba, bb, bc, bd;
         if (extra_w >= 0) {
@@ -5469,11 +5496,11 @@ static void ApplyUIPatches(void) {
             int sha = (int)((float)s * (30.0f / 209.0f) + 0.5f);
             int shb = (int)((float)s * (77.0f / 209.0f) + 0.5f);
             int shc = (int)((float)s * (57.0f / 209.0f) + 0.5f);
-            int shd = s - sha - shb - shc;
             ba = (30 - sha > 0) ? (30 - sha) : 0;
             bb = (77 - shb > 0) ? (77 - shb) : 0;
             bc = (57 - shc > 0) ? (57 - shc) : 0;
-            bd = (45 - shd > 0) ? (45 - shd) : 0;
+            bd = (hud_w - 591) - ba - bb - bc;
+            if (bd < 0) bd = 0;
         }
 
         int c1_w = 134;
@@ -5492,18 +5519,22 @@ static void ApplyUIPatches(void) {
         zuma_x = c4_x + 19;
         menu_x = c5_x + 22;
     } else {
-        /* 480 <= hud_w < 540: Minimal bridge with smoothstep blend */
-        float t = (float)(hud_w - 480) / 60.0f;
-        int stage_cx_480 = 153, stage_cx_540 = 200;
-        int score_rx_480 = 278, score_rx_540 = 333;
-        int zuma_x_480   = 312, zuma_x_540   = 375;
-        int menu_x_480   = 381, menu_x_540   = 491;
+        /* 480 <= hud_w < 591: Synchronized 1:1 with compact smoothstep s1..s5 top bar */
+        int extra = hud_w - 479;
+        int ba = extra / 4;
+        int bb = extra / 4;
+        int bc = extra / 4;
+        int bd = extra - ba - bb - bc;
+        int s2_x = 126 + ba - 7;
+        int s3_x = s2_x + 76 + bb - 7;
+        int s4_x = s3_x + 121 + bc - 7;
+        int s5_x = s4_x + 76 + bd - 7;
 
-        lives_x = (hud_w <= 480) ? 26 : 28;
-        stage_cx = (int)(stage_cx_480 + t * (stage_cx_540 - stage_cx_480) + 0.5f);
-        score_rx = (int)(score_rx_480 + t * (score_rx_540 - score_rx_480) + 0.5f);
-        zuma_x   = (int)(zuma_x_480   + t * (zuma_x_540   - zuma_x_480)   + 0.5f);
-        menu_x   = (int)(menu_x_480   + t * (menu_x_540   - menu_x_480)   + 0.5f);
+        lives_x  = (hud_w <= 480) ? 26 : 28;
+        stage_cx = s2_x + 35;
+        score_rx = s3_x + 92;
+        zuma_x   = s4_x + 10;
+        menu_x   = s5_x + 8;
     }
 
     if (has_hud_space) {

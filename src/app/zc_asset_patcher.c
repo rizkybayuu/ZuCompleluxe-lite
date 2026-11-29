@@ -94,6 +94,8 @@ bool zc_asset_patch_xml_and_media(
     const bool *comp_checked,
     bool full_game_mode,
     bool allow_customres,
+    int target_w,
+    int target_h,
     zc_log_fn logger
 ) {
     if (!target_zuma_dir) return false;
@@ -182,8 +184,9 @@ bool zc_asset_patch_xml_and_media(
         if (next) { free(cur_xml); cur_xml = next; }
     }
 
-    /* Full-Game Composite MainMenu Button & Trigger Mask (Full & Lite) */
-    if (full_game_mode && allow_customres && zc_fullgame_is_overridden_customres("mmbutton") &&
+    /* Full-Game Composite MainMenu Button & Trigger Mask (1200x675 only, Full & Lite) */
+    if (full_game_mode && target_w == 1200 && target_h == 675 &&
+        zc_fullgame_is_overridden_customres("mmbutton") &&
         !strstr(cur_xml, "id=\"MM_BUTTON\"")) {
         const char *mm_comp_tags =
             "\r\n<Image id=\"MM_BUTTON\"\t\t\t\t\t\tpath=\"mmbutton\" cols=\"7\" />\r\n"
@@ -415,8 +418,8 @@ bool zc_asset_patch_custom_resolution(
 /* ========================================================================= */
 
 static const unsigned char *zc_find_pat(const unsigned char *data, size_t data_len, const char *pat_str) {
-    unsigned char pat[64];
-    char mask[64];
+    unsigned char pat[128];
+    char mask[128];
     size_t pat_len = 0;
     const char *p = pat_str;
     while (*p && pat_len < sizeof(pat)) {
@@ -463,6 +466,8 @@ struct ZC_EngineCoords {
     int gaunt_btn_mm_x, gaunt_btn_mm_y;
     int gaunt_btn_surv_x, gaunt_btn_surv_y;
     int gaunt_btn_prac_x, gaunt_btn_prac_y;
+    int gaunt_doors[4][2];
+    int help_done_x, help_done_w, help_cb_x;
     int mg_back_x, mg_back_y;
     int mm_btn1_x, mm_btn1_y;
     int mm_btn2_x, mm_btn2_y;
@@ -590,6 +595,11 @@ bool zc_generate_populated_layout_xml(
     coords.gaunt_btn_mm_x  = 10;  coords.gaunt_btn_mm_y  = 422;
     coords.gaunt_btn_surv_x= 506; coords.gaunt_btn_surv_y= 413;
     coords.gaunt_btn_prac_x= 505; coords.gaunt_btn_prac_y= 446;
+    for (int i = 0; i < 4; ++i) {
+        coords.gaunt_doors[i][0] = s_zc_gaunt_doors[i].x;
+        coords.gaunt_doors[i][1] = s_zc_gaunt_doors[i].y;
+    }
+    coords.help_done_x     = 480; coords.help_done_w     = 150; coords.help_cb_x = 10;
     coords.mg_back_x       = 164; coords.mg_back_y       = 445;
     coords.mm_btn1_x       = 452; coords.mm_btn1_y       = 64;
     coords.mm_btn2_x       = 436; coords.mm_btn2_y       = 153;
@@ -666,6 +676,29 @@ bool zc_generate_populated_layout_xml(
                         coords.gaunt_btn_play_x = *(const int32_t *)(p + 52);
                         coords.gaunt_btn_next_y = *(const int32_t *)(p + 75);
                         coords.gaunt_btn_next_x = *(const int32_t *)(p + 82);
+                        coords.gaunt_btn_mm_y   = *(const int32_t *)(p + 105);
+                        coords.gaunt_btn_mm_x   = (signed char)*(p + 112);
+                        coords.gaunt_btn_surv_y = *(const int32_t *)(p + 132);
+                        coords.gaunt_btn_surv_x = *(const int32_t *)(p + 139);
+                        coords.gaunt_btn_prac_y = *(const int32_t *)(p + 162);
+                        coords.gaunt_btn_prac_x = *(const int32_t *)(p + 169);
+                    }
+                    p = zc_find_pat(buf, sz, "89 86 90 00 00 00 33 C0 8D 7D 8C C7 85 6C FF FF FF ?? ?? ?? ?? C7 85 70 FF FF FF ?? ?? ?? ?? C7 85 74 FF FF FF ?? ?? ?? ?? C7 85 78 FF FF FF ?? ?? ?? ?? C7 85 7C FF FF FF ?? ?? ?? ?? C7 45 80 ?? ?? ?? ?? C7 45 84 ?? ?? ?? ?? C7 45 88 ?? ?? ?? ??");
+                    if (p) {
+                        static const int gd_offs[4][2] = { {17, 27}, {37, 47}, {57, 64}, {71, 78} };
+                        for (int i = 0; i < 4; ++i) {
+                            coords.gaunt_doors[i][0] = *(const int32_t *)(p + gd_offs[i][0]);
+                            coords.gaunt_doors[i][1] = *(const int32_t *)(p + gd_offs[i][1]);
+                        }
+                    }
+                    p = zc_find_pat(buf, sz, "8B 4E 74 8B 41 14 8B 11 50 2B F8 68 ?? ?? ?? ?? 83 C7 ?? 57 81 C3 ?? ?? ?? ?? 53 FF 52 34");
+                    if (p) {
+                        coords.help_done_w = *(const int32_t *)(p + 12);
+                        coords.help_done_x = 640 + *(const int32_t *)(p + 22);
+                    }
+                    p = zc_find_pat(buf, sz, "8B 4E 60 68 DC 00 00 00 03 D8 03 FA 83 C0 ??");
+                    if (p) {
+                        coords.help_cb_x = (signed char)*(p + 14);
                     }
                     p = zc_find_pat(buf, sz, "81 C7 BD 01 00 00 57 81 C3 A4 00 00 00 53");
                     if (p) {
@@ -799,7 +832,7 @@ bool zc_generate_populated_layout_xml(
     int frog_y = complete_cy;
     int frog_target_x = stage_cx;
     int frog_target_y = 200 + delta_y;
-    int help_bottom_y = target_h - 48 + 5;
+    int help_bottom_y = target_h - 48;
     if (help_bottom_y < 0) help_bottom_y = 0;
 
     fprintf(f_out, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n");
@@ -894,7 +927,7 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "    <GauntletDoors>\r\n");
     for (int i = 0; i < 4; ++i) {
         fprintf(f_out, "        <Door id=\"%d\" x=\"%d\" y=\"%d\" />\r\n",
-                s_zc_gaunt_doors[i].id, ZC_SC(s_zc_gaunt_doors[i].x), ZC_SC(s_zc_gaunt_doors[i].y));
+                s_zc_gaunt_doors[i].id, ZC_SC(coords.gaunt_doors[i][0]), ZC_SC(coords.gaunt_doors[i][1]));
     }
     fprintf(f_out, "    </GauntletDoors>\r\n\r\n");
 
@@ -998,8 +1031,7 @@ bool zc_generate_populated_layout_xml(
             ZC_SC(409), ZC_SC(2), ZC_SC(178), ZC_SC(24));
     fprintf(f_out, "        <MenuBtn x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n",
             ZC_SC(540), ZC_SC(4), ZC_SC(67), ZC_SC(27));
-    fprintf(f_out, "        <MenubarMargins top=\"%d\" bottom=\"%d\" left=\"%d\" right=\"%d\" />\r\n",
-            ZC_SC(50), ZC_SC(100), ZC_SC(200), ZC_SC(150));
+    fprintf(f_out, "        <MenubarMargins top=\"50\" bottom=\"100\" left=\"200\" right=\"150\" />\r\n");
     fprintf(f_out, "    </InGameHUD>\r\n\r\n");
 
     /* 12. Stage Complete Banner & Frog Animation */
@@ -1056,9 +1088,9 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "        <SwapClick x=\"%d\" y=\"%d\" />\r\n", ZC_SC(560), ZC_SC(55));
     fprintf(f_out, "        <SwapMouse x=\"%d\" y=\"%d\" />\r\n", ZC_SC(580), ZC_SC(60));
     fprintf(f_out, "        <BallTarget x=\"%d\" y=\"%d\" />\r\n", ZC_SC(240), ZC_SC(160));
-    fprintf(f_out, "        <DontShowCheckbox x=\"%d\" y=\"%d\" />\r\n", ZC_SC(14), help_bottom_y);
+    fprintf(f_out, "        <DontShowCheckbox x=\"%d\" y=\"%d\" />\r\n", ZC_SC(coords.help_cb_x), help_bottom_y);
     fprintf(f_out, "        <DoneBtn x=\"%d\" y=\"%d\" w=\"%d\" h=\"48\" />\r\n",
-            ZC_SC(450), help_bottom_y, ZC_SC(180));
+            ZC_SC(coords.help_done_x), help_bottom_y, ZC_SC(coords.help_done_w));
     fprintf(f_out, "        <DevTemple5 x=\"%d\" y=\"%d\" />\r\n", ZC_SC(225), ZC_SC(114));
     fprintf(f_out, "        <DevMouseM x=\"%d\" y=\"%d\" />\r\n", ZC_SC(465), ZC_SC(145));
     fprintf(f_out, "    </HelpScreen>\r\n\r\n");

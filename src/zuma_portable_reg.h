@@ -287,11 +287,57 @@ static ZPREG_ALIGN_STACK LONG WINAPI hk_RegQueryValueExA(HKEY hKey, LPCSTR lpVal
         return g_real_RegQueryValueExA ? g_real_RegQueryValueExA(hKey, lpValueName, lpReserved, lpType, lpData, lpcbData) : ERROR_FILE_NOT_FOUND;
     }
     zres_reg_migrate_legacy_ini_once();
-    char sec[300] = {0}, ini_path[MAX_PATH] = {0}, raw[1024] = {0};
-    zres_reg_map_section(slot->path, sec, sizeof(sec));
+    char sec[300] = {0}, ini_path[MAX_PATH] = {0}, raw[1024] = {0}, slot_path[256] = {0};
+    snprintf(slot_path, sizeof(slot_path), "%s", slot->path);
+    zres_reg_map_section(slot_path, sec, sizeof(sec));
     zuma_conf_resolve_read(ini_path, sizeof(ini_path));
     const char *vname = (lpValueName && lpValueName[0]) ? lpValueName : "(Default)";
     GetPrivateProfileStringA(sec, vname, "__ZC_MISS__", raw, sizeof(raw), ini_path);
+
+    /* One-time migration fallback: if a key (e.g. MusicVolume/SfxVolume) is not yet in
+     * properties\zucomplexconf.ini, seed it from the real Windows Registry if present. */
+    if (strcmp(raw, "__ZC_MISS__") == 0 && slot_path[0] &&
+        g_real_RegOpenKeyExA && g_real_RegQueryValueExA && g_real_RegCloseKey) {
+        static const HKEY k_roots[2] = { HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE };
+        for (int r = 0; r < 2; ++r) {
+            HKEY real_hk = NULL;
+            if (g_real_RegOpenKeyExA(k_roots[r], slot_path, 0, KEY_READ, &real_hk) == ERROR_SUCCESS && real_hk) {
+                DWORD rtype = 0, rlen = 512;
+                BYTE rbuf[512] = {0};
+                LONG qrc = g_real_RegQueryValueExA(real_hk, lpValueName, NULL, &rtype, rbuf, &rlen);
+                g_real_RegCloseKey(real_hk);
+                if (qrc == ERROR_SUCCESS) {
+                    char encoded[1024] = {0};
+                    if (rtype == REG_DWORD && rlen >= sizeof(DWORD)) {
+                        DWORD dv = 0;
+                        memcpy(&dv, rbuf, sizeof(DWORD));
+                        if (zres_is_known_dword_key(vname)) snprintf(encoded, sizeof(encoded), "%lu", (unsigned long)dv);
+                        else snprintf(encoded, sizeof(encoded), "D:%08lx", (unsigned long)dv);
+                    } else if ((rtype == REG_SZ || rtype == REG_EXPAND_SZ) && rlen > 0) {
+                        DWORD n = (rlen < sizeof(rbuf) - 1u) ? rlen : (DWORD)(sizeof(rbuf) - 1u);
+                        rbuf[n] = '\0';
+                        if (zres_is_known_str_key(vname)) snprintf(encoded, sizeof(encoded), "%s", (const char *)rbuf);
+                        else snprintf(encoded, sizeof(encoded), "S:%s", (const char *)rbuf);
+                    } else if (rlen > 0) {
+                        strcpy(encoded, "B:");
+                        for (DWORD i = 0; i < rlen && 2u + i * 2u + 2u < sizeof(encoded); ++i) {
+                            snprintf(encoded + 2u + i * 2u, 3, "%02x", (unsigned)rbuf[i]);
+                        }
+                    }
+                    if (encoded[0]) {
+                        char write_ini[MAX_PATH] = {0};
+                        zuma_conf_resolve_write(write_ini, sizeof(write_ini));
+                        if (write_ini[0]) {
+                            WritePrivateProfileStringA(sec, vname, encoded, write_ini);
+                            WritePrivateProfileStringA(NULL, NULL, NULL, write_ini);
+                        }
+                        snprintf(raw, sizeof(raw), "%s", encoded);
+                        break;
+                    }
+                }
+            }
+        }
+    }
     zres_reg_unlock();
 
     if (strcmp(raw, "__ZC_MISS__") == 0) return ERROR_FILE_NOT_FOUND;
@@ -430,11 +476,6 @@ static inline int zuma_portable_reg_is_installed(void)
 static int zuma_install_portable_registry_hook(const char *tag, void (*log_fn)(const char *, ...))
 {
     if (g_zpreg_installed) return 0;
-
-    char zc_nochecker[8] = {0};
-    if (GetEnvironmentVariableA("ZUMA_NO_CHECKER", zc_nochecker, sizeof(zc_nochecker)) != 0) {
-        return 0;
-    }
 
     HMODULE hZdc = GetModuleHandleA("zumadllchecker.dll");
     if (hZdc) {

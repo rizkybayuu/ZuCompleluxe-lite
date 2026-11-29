@@ -835,6 +835,31 @@ static void zc_raw_tile_v(uint8_t *dst, int dst_w, int dst_x, int dst_y,
     }
 }
 
+static void zc_raw_blend_seam(uint8_t *dst, int dst_w, int seam_x, int dst_y,
+                              const uint8_t *src, int src_w, int src_x, int src_y,
+                              int w, int h, int blend_w, int bpp) {
+    if (w <= 0 || h <= 0) return;
+    if (blend_w > w) blend_w = w;
+    for (int y = 0; y < h; ++y) {
+        uint8_t *drow = dst + ((dst_y + y) * dst_w + seam_x) * bpp;
+        const uint8_t *srow = src + ((src_y + y) * src_w + src_x) * bpp;
+        for (int x = 0; x < blend_w; ++x) {
+            double t = (blend_w > 1) ? ((double)x / (double)(blend_w - 1)) : 1.0;
+            double wt = 3.0 * t * t - 2.0 * t * t * t;
+            for (int c = 0; c < bpp; ++c) {
+                double v = (1.0 - wt) * (double)drow[x * bpp + c] + wt * (double)srow[x * bpp + c];
+                int iv = (int)(v + 0.5);
+                if (iv < 0) iv = 0;
+                if (iv > 255) iv = 255;
+                drow[x * bpp + c] = (uint8_t)iv;
+            }
+        }
+        if (w > blend_w) {
+            memcpy(drow + blend_w * bpp, srow + blend_w * bpp, (size_t)(w - blend_w) * (size_t)bpp);
+        }
+    }
+}
+
 /* ========================================================================= */
 /* 1. Procedural Menubar Reconstruction                                      */
 /* ========================================================================= */
@@ -948,9 +973,9 @@ bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h
 
         /* 3. Bottom Border */
         int b_y = target_h - 24;
-        if (target_w >= 540) {
+        if (target_w >= 591) {
             int delta_w = target_w - 640;
-            int dw_l = delta_w / 2;
+            int dw_l = (delta_w >= 0) ? (delta_w / 2) : -((-delta_w) / 2);
             int dw_r = delta_w - dw_l;
 
             if (dw_l >= 0) {
@@ -977,22 +1002,24 @@ bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h
                 zc_raw_blit(out_buf, target_w, cur_x, b_y, v_src, 640, 526 - dw_r, 456, 114 + dw_r, 24, bpp);
             }
         } else {
-            /* Compact / Mobile (480 <= W < 540) bottom border: Aztec motif at center */
-            int side_w = (target_w - 48 - 80) / 2;
+            /* Compact / Sub-591 (480 <= W < 591) bottom border: Aztec motif at center */
+            int rem_bot = target_w - 48 - 80;
+            int side_l = rem_bot / 2;
+            int side_r = rem_bot - side_l;
             int cur_x = 0;
             zc_raw_blit(out_buf, target_w, cur_x, b_y, v_src, 640, 0, 456, 24, 24, bpp);
             cur_x += 24;
-            if (side_w > 0 && tiles[9].data) zc_raw_tile_h(out_buf, target_w, cur_x, b_y, tiles[9].data, 15, 24, side_w, bpp);
-            cur_x += side_w;
+            if (side_l > 0 && tiles[9].data) zc_raw_tile_h(out_buf, target_w, cur_x, b_y, tiles[9].data, 15, 24, side_l, bpp);
+            cur_x += side_l;
             zc_raw_blit(out_buf, target_w, cur_x, b_y, v_src, 640, 280, 456, 80, 24, bpp);
             cur_x += 80;
-            if (side_w > 0 && tiles[10].data) zc_raw_tile_h(out_buf, target_w, cur_x, b_y, tiles[10].data, 15, 24, side_w, bpp);
-            cur_x += side_w;
+            if (side_r > 0 && tiles[10].data) zc_raw_tile_h(out_buf, target_w, cur_x, b_y, tiles[10].data, 15, 24, side_r, bpp);
+            cur_x += side_r;
             zc_raw_blit(out_buf, target_w, cur_x, b_y, v_src, 640, 616, 456, 24, 24, bpp);
         }
 
         /* 4. Top Bar & Buttons */
-        if (target_w >= 540) {
+        if (target_w >= 591) {
             int extra_w = target_w - 800;
             int ba = 30, bb = 77, bc = 57, bd = 45;
             int add_a = 0, add_b = 0, add_c = 0, add_d = 0;
@@ -1011,11 +1038,10 @@ bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h
                 int sha = (int)round(s * (30.0 / 209.0));
                 int shb = (int)round(s * (77.0 / 209.0));
                 int shc = (int)round(s * (57.0 / 209.0));
-                int shd = s - sha - shb - shc;
                 ba = max(0, 30 - sha);
                 bb = max(0, 77 - shb);
                 bc = max(0, 57 - shc);
-                bd = max(0, 45 - shd);
+                bd = max(0, (target_w - 591) - ba - bb - bc);
             }
 
             int c1_w = 134;
@@ -1072,19 +1098,31 @@ bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h
                 zc_raw_blit(out_buf, target_w, br_d_x, 0, tiles[3].data, 45, 0, 0, bd, 42, bpp);
             }
         } else {
-            /* Compact / Mobile (480 <= W < 540) */
-            double t_ratio = (target_w - 480.0) / 60.0;
-            int c1_w = 134, c2_w = 109, c3_w = 113, c4_w = 113, c5_w = 122;
-            int c2_x = (int)round(105 + t_ratio * (134 - 105));
-            int c3_x = (int)round(210 + t_ratio * (243 - 210));
-            int c4_x = (int)round(300 + t_ratio * (356 - 300));
-            int c5_x = (int)round(390 + t_ratio * (469 - 390));
+            /* Compact / Sub-591 (480 <= W < 591): v0.6.2 smoothstep blend between trimmed compartments */
+            int extra = target_w - 479;
+            int ba = extra / 4;
+            int bb = extra / 4;
+            int bc = extra / 4;
+            int bd = extra - ba - bb - bc;
 
-            zc_raw_blit(out_buf, target_w, 0,    0, v_src, 640, 0,   0, c1_w, 42, bpp);
-            zc_raw_blit(out_buf, target_w, c2_x, 0, v_src, 640, 133, 0, c2_w, 42, bpp);
-            zc_raw_blit(out_buf, target_w, c3_x, 0, v_src, 640, 270, 0, c3_w, 42, bpp);
-            zc_raw_blit(out_buf, target_w, c4_x, 0, v_src, 640, 390, 0, c4_w, 42, bpp);
-            zc_raw_blit(out_buf, target_w, c5_x, 0, v_src, 640, 518, 0, c5_w, 42, bpp);
+            int cur_end = 0;
+            zc_raw_blit(out_buf, target_w, 0, 0, v_src, 640, 0, 0, 126, 42, bpp);
+            cur_end = 126;
+            if (ba > 0 && tiles[4].data) zc_raw_tile_h(out_buf, target_w, cur_end, 0, tiles[4].data, 15, 42, ba, bpp);
+            cur_end += ba;
+            zc_raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 165, 0, 76, 42, 7, bpp);
+            cur_end = cur_end - 7 + 76;
+            if (bb > 0 && tiles[5].data) zc_raw_tile_h(out_buf, target_w, cur_end, 0, tiles[5].data, 26, 42, bb, bpp);
+            cur_end += bb;
+            zc_raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 260, 0, 121, 42, 7, bpp);
+            cur_end = cur_end - 7 + 121;
+            if (bc > 0 && tiles[5].data) zc_raw_tile_h(out_buf, target_w, cur_end, 0, tiles[5].data, 26, 42, bc, bpp);
+            cur_end += bc;
+            zc_raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 399, 0, 76, 42, 7, bpp);
+            cur_end = cur_end - 7 + 76;
+            if (bd > 0 && tiles[4].data) zc_raw_tile_h(out_buf, target_w, cur_end, 0, tiles[4].data, 15, 42, bd, bpp);
+            cur_end += bd;
+            zc_raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 532, 0, 108, 42, 7, bpp);
         }
     }
 
@@ -1353,7 +1391,8 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
                 for (int n = 0; n < 2; ++n) {
                     if (!names[n][0] || is_blacklisted_for_customres(names[n])) continue;
                     if (full_game_mode && zc_fullgame_is_overridden_customres(names[n])) continue;
-                    if (full_game_mode && zc_fullgame_is_overridden_customres("mmbutton") &&
+                    if (full_game_mode && target_w == 1200 && target_h == 675 &&
+                        zc_fullgame_is_overridden_customres("mmbutton") &&
                         (_stricmp(names[n], "mmarcadebutton") == 0 ||
                          _stricmp(names[n], "mmgauntletbutton") == 0 ||
                          _stricmp(names[n], "mmoptionsbutton") == 0)) {

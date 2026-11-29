@@ -2153,7 +2153,7 @@ int main(int argc, char **argv) {
     zc_patcher_app_set_permissions(true, true);
     zc_patcher_app_set_system_dark(detect_system_dark_hint() != 0);
     zc_linux_updater_set_conf_dir(cfg_dir);
-    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.0.3");
+    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.0.4");
     zc_linux_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
     if (zc_patcher_app_get_auto_update_mode() > 0) {
         zc_linux_updater_check_async(false);

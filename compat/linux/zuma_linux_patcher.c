@@ -334,7 +334,7 @@ static void sync_target_zucomplexconf(const char *game_dir, const bool comp[ZC_A
         (void)rename(legacy_inf, inf_path);
     }
 
-    const int MAX_PRESERVE = 512;
+    const int MAX_PRESERVE = 4096;
     char (*kept)[1024] = calloc((size_t)MAX_PRESERVE, 1024);
     int kept_cnt = 0;
     if (kept) {

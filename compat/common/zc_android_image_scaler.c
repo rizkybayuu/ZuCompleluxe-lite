@@ -1292,8 +1292,7 @@ bool zc_android_generate_resources_extra_xml(const char *target_dir, bool is_lit
         "<Image id=\"TUT_TEMPLE5\"\t\t\t\t\tpath=\"advtemple5_tut\" />");
 
     char mmbtn_p[SC_MAX_PATH];
-    bool allow_customres = (target_w != 640 || target_h != 480);
-    if (full_game_mode && allow_customres &&
+    if (full_game_mode && target_w == 1200 && target_h == 675 &&
         resolve_ci_file(cust_dir, "mmbutton.png", mmbtn_p, sizeof(mmbtn_p))) {
         char *nx = insert_after_tag(cur, "id=\"MM_HAT\"",
             "\r\n<Image id=\"MM_BUTTON\"\t\t\t\t\t\tpath=\"mmbutton\" cols=\"7\" />\r\n"
@@ -1492,6 +1491,33 @@ static void raw_tile_v(uint8_t *dst, int dst_w, int dst_x, int dst_y,
     }
 }
 
+static void raw_blend_seam(uint8_t *dst, int dst_w, int seam_x, int dst_y,
+                           const uint8_t *src, int src_w, int src_x, int src_y,
+                           int w, int h, int blend_w, int bpp) {
+    if (!dst || !src || w <= 0 || h <= 0) return;
+    if (blend_w > w) blend_w = w;
+    for (int y = 0; y < h; ++y) {
+        uint8_t *drow = dst + ((size_t)(dst_y + y) * (size_t)dst_w + (size_t)seam_x) * (size_t)bpp;
+        const uint8_t *srow = src + ((size_t)(src_y + y) * (size_t)src_w + (size_t)src_x) * (size_t)bpp;
+        for (int x = 0; x < blend_w; ++x) {
+            double t = (blend_w > 1) ? ((double)x / (double)(blend_w - 1)) : 1.0;
+            double wt = 3.0 * t * t - 2.0 * t * t * t;
+            for (int c = 0; c < bpp; ++c) {
+                double v = (1.0 - wt) * (double)drow[x * bpp + c] + wt * (double)srow[x * bpp + c];
+                int iv = (int)(v + 0.5);
+                if (iv < 0) iv = 0;
+                if (iv > 255) iv = 255;
+                drow[x * bpp + c] = (uint8_t)iv;
+            }
+        }
+        if (w > blend_w) {
+            memcpy(drow + (size_t)blend_w * (size_t)bpp,
+                   srow + (size_t)blend_w * (size_t)bpp,
+                   (size_t)(w - blend_w) * (size_t)bpp);
+        }
+    }
+}
+
 bool zc_android_generate_custom_menubar(const char *target_dir, int target_w, int target_h,
                                         zc_android_scaler_log_fn logger) {
     if (!target_dir) return false;
@@ -1553,9 +1579,10 @@ bool zc_android_generate_custom_menubar(const char *target_dir, int target_w, in
 
         /* 3. Bottom Border */
         int b_y = target_h - 24;
-        if (target_w >= 540) {
+        if (target_w >= 591) {
             int delta_w = target_w - 640;
-            int dw_l = delta_w / 2, dw_r = delta_w - dw_l;
+            int dw_l = (delta_w >= 0) ? (delta_w / 2) : -((-delta_w) / 2);
+            int dw_r = delta_w - dw_l;
             if (dw_l >= 0) {
                 int cx = 0;
                 raw_blit(out_buf, target_w, cx, b_y, v_src, 640, 0, 456, 124, 24, bpp); cx += 124;
@@ -1574,18 +1601,19 @@ bool zc_android_generate_custom_menubar(const char *target_dir, int target_w, in
                 raw_blit(out_buf, target_w, cx, b_y, v_src, 640, 526 - dw_r, 456, 114 + dw_r, 24, bpp);
             }
         } else {
-            int side_w = (target_w - 48 - 80) / 2, cx = 0;
+            int rem_bot = target_w - 48 - 80;
+            int side_l = rem_bot / 2, side_r = rem_bot - side_l, cx = 0;
             raw_blit(out_buf, target_w, cx, b_y, v_src, 640, 0, 456, 24, 24, bpp); cx += 24;
-            if (side_w > 0 && tiles[9].data) raw_tile_h(out_buf, target_w, cx, b_y, tiles[9].data, 15, 24, side_w, bpp);
-            cx += side_w;
+            if (side_l > 0 && tiles[9].data) raw_tile_h(out_buf, target_w, cx, b_y, tiles[9].data, 15, 24, side_l, bpp);
+            cx += side_l;
             raw_blit(out_buf, target_w, cx, b_y, v_src, 640, 280, 456, 80, 24, bpp); cx += 80;
-            if (side_w > 0 && tiles[10].data) raw_tile_h(out_buf, target_w, cx, b_y, tiles[10].data, 15, 24, side_w, bpp);
-            cx += side_w;
+            if (side_r > 0 && tiles[10].data) raw_tile_h(out_buf, target_w, cx, b_y, tiles[10].data, 15, 24, side_r, bpp);
+            cx += side_r;
             raw_blit(out_buf, target_w, cx, b_y, v_src, 640, 616, 456, 24, 24, bpp);
         }
 
         /* 4. Top Bar & Buttons */
-        if (target_w >= 540) {
+        if (target_w >= 591) {
             int extra_w = target_w - 800;
             int ba = 30, bb = 77, bc = 57, bd = 45;
             int add_a = 0, add_b = 0, add_c = 0, add_d = 0;
@@ -1598,9 +1626,11 @@ bool zc_android_generate_custom_menubar(const char *target_dir, int target_w, in
             } else {
                 int s = -extra_w;
                 int sha = (int)llround(s * (30.0 / 209.0)), shb = (int)llround(s * (77.0 / 209.0));
-                int shc = (int)llround(s * (57.0 / 209.0)), shd = s - sha - shb - shc;
+                int shc = (int)llround(s * (57.0 / 209.0));
                 ba = ba > sha ? ba - sha : 0; bb = bb > shb ? bb - shb : 0;
-                bc = bc > shc ? bc - shc : 0; bd = bd > shd ? bd - shd : 0;
+                bc = bc > shc ? bc - shc : 0;
+                bd = (target_w - 591) - ba - bb - bc;
+                if (bd < 0) bd = 0;
             }
             int c1_w = 134, c2_w = 109, c3_w = 113, c4_w = 113, c5_w = 122;
             int c1_x = 0, c2_x = c1_x + c1_w + ba, c3_x = c2_x + c2_w + bb;
@@ -1628,14 +1658,27 @@ bool zc_android_generate_custom_menubar(const char *target_dir, int target_w, in
                 if (bd > 0 && tiles[3].data) raw_blit(out_buf, target_w, brd, 0, tiles[3].data, 45, 0, 0, bd, 42, bpp);
             }
         } else {
-            double t_ratio = (target_w - 480.0) / 60.0;
-            int c2_x = (int)llround(105.0 + t_ratio * 29.0), c3_x = (int)llround(210.0 + t_ratio * 33.0);
-            int c4_x = (int)llround(300.0 + t_ratio * 56.0), c5_x = (int)llround(390.0 + t_ratio * 79.0);
-            raw_blit(out_buf, target_w, 0,    0, v_src, 640, 0,   0, 134, 42, bpp);
-            raw_blit(out_buf, target_w, c2_x, 0, v_src, 640, 133, 0, 109, 42, bpp);
-            raw_blit(out_buf, target_w, c3_x, 0, v_src, 640, 270, 0, 113, 42, bpp);
-            raw_blit(out_buf, target_w, c4_x, 0, v_src, 640, 390, 0, 113, 42, bpp);
-            raw_blit(out_buf, target_w, c5_x, 0, v_src, 640, 518, 0, 122, 42, bpp);
+            /* Compact / Sub-591 (480 <= W < 591): v0.6.2 smoothstep blend between trimmed compartments */
+            int extra = target_w - 479;
+            int ba = extra / 4, bb = extra / 4, bc = extra / 4, bd = extra - ba - bb - bc;
+            int cur_end = 0;
+            raw_blit(out_buf, target_w, 0, 0, v_src, 640, 0, 0, 126, 42, bpp);
+            cur_end = 126;
+            if (ba > 0 && tiles[4].data) raw_tile_h(out_buf, target_w, cur_end, 0, tiles[4].data, 15, 42, ba, bpp);
+            cur_end += ba;
+            raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 165, 0, 76, 42, 7, bpp);
+            cur_end = cur_end - 7 + 76;
+            if (bb > 0 && tiles[5].data) raw_tile_h(out_buf, target_w, cur_end, 0, tiles[5].data, 26, 42, bb, bpp);
+            cur_end += bb;
+            raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 260, 0, 121, 42, 7, bpp);
+            cur_end = cur_end - 7 + 121;
+            if (bc > 0 && tiles[5].data) raw_tile_h(out_buf, target_w, cur_end, 0, tiles[5].data, 26, 42, bc, bpp);
+            cur_end += bc;
+            raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 399, 0, 76, 42, 7, bpp);
+            cur_end = cur_end - 7 + 76;
+            if (bd > 0 && tiles[4].data) raw_tile_h(out_buf, target_w, cur_end, 0, tiles[4].data, 15, 42, bd, bpp);
+            cur_end += bd;
+            raw_blend_seam(out_buf, target_w, cur_end - 7, 0, v_src, 640, 532, 0, 108, 42, 7, bpp);
         }
     }
 
@@ -1794,7 +1837,7 @@ bool zc_android_generate_scaled_ui_assets(const char *target_dir, int target_w, 
                 for (int n = 0; n < 2; ++n) {
                     if (!names[n][0] || is_blacklisted_for_customres(names[n])) continue;
                     if (full_game_mode && is_fullgame_customres_override(names[n])) continue;
-                    if (full_game_mode &&
+                    if (full_game_mode && target_w == 1200 && target_h == 675 &&
                         (strcasecmp(names[n], "mmarcadebutton") == 0 ||
                          strcasecmp(names[n], "mmgauntletbutton") == 0 ||
                          strcasecmp(names[n], "mmoptionsbutton") == 0)) {
@@ -1958,19 +2001,23 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
         int frog_body_top_rot_x, frog_body_top_rot_y, frog_body_top_offset_x, frog_body_top_offset_y;
         int frog_eyes_rot_x, frog_eyes_rot_y, frog_eyes_offset_x, frog_eyes_offset_y;
         int frog_mouth_ball_offset_x, frog_mouth_ball_offset_y;
+        int gaunt_doors[4][2];
+        int help_done_x, help_done_w, help_cb_x;
     } c = {
         0, 188, 0, 112, 395, 125, 174, 1, 126, 148, 0, 72,
         0, 438, 542, 441,
-        177, 444, 277, 444, 390, 444, 51, 444, 53, 355, 53, 397,
+        177, 444, 277, 444, 390, 444, 10, 422, 506, 413, 505, 446,
         164, 445,
         452, 64, 436, 153, 418, 236, 394, 305, 496, 315,
-        188, 247, 75, 191,
-        -19, -15, -35, -34,
-        -18, 12, -34, -18, 46,
-        -9, 9, -24, -4,
-        -15, -1, -30, -24,
-        -7, 25, -22, 11,
-        0, 29
+        188, 247, 191, 331,
+        54, 54, -54, -54,
+        16, 3, -16, -3, 37,
+        7, 32, -7, -32,
+        23, 42, -23, -42,
+        29, 12, -29, -12,
+        1, 25,
+        { {209, 179}, {232, 129}, {249, 82}, {265, 28} },
+        480, 150, 10
     };
 
     if (exe_path && exe_path[0]) {
@@ -1998,6 +2045,26 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                         c.gaunt_btn_back_y = rd32_le(p + 15); c.gaunt_btn_back_x = rd32_le(p + 22);
                         c.gaunt_btn_play_y = rd32_le(p + 45); c.gaunt_btn_play_x = rd32_le(p + 52);
                         c.gaunt_btn_next_y = rd32_le(p + 75); c.gaunt_btn_next_x = rd32_le(p + 82);
+                        c.gaunt_btn_mm_y   = rd32_le(p + 105); c.gaunt_btn_mm_x  = (int)(int8_t)p[112];
+                        c.gaunt_btn_surv_y = rd32_le(p + 132); c.gaunt_btn_surv_x = rd32_le(p + 139);
+                        c.gaunt_btn_prac_y = rd32_le(p + 162); c.gaunt_btn_prac_x = rd32_le(p + 169);
+                    }
+                    p = find_pat_bytes(buf, (size_t)fsz, "89 86 90 00 00 00 33 C0 8D 7D 8C C7 85 6C FF FF FF ?? ?? ?? ?? C7 85 70 FF FF FF ?? ?? ?? ?? C7 85 74 FF FF FF ?? ?? ?? ?? C7 85 78 FF FF FF ?? ?? ?? ?? C7 85 7C FF FF FF ?? ?? ?? ?? C7 45 80 ?? ?? ?? ?? C7 45 84 ?? ?? ?? ?? C7 45 88 ?? ?? ?? ??");
+                    if (p) {
+                        static const int gd_offs[4][2] = { {17, 27}, {37, 47}, {57, 64}, {71, 78} };
+                        for (int i = 0; i < 4; ++i) {
+                            c.gaunt_doors[i][0] = rd32_le(p + gd_offs[i][0]);
+                            c.gaunt_doors[i][1] = rd32_le(p + gd_offs[i][1]);
+                        }
+                    }
+                    p = find_pat_bytes(buf, (size_t)fsz, "8B 4E 74 8B 41 14 8B 11 50 2B F8 68 ?? ?? ?? ?? 83 C7 ?? 57 81 C3 ?? ?? ?? ?? 53 FF 52 34");
+                    if (p) {
+                        c.help_done_w = rd32_le(p + 12);
+                        c.help_done_x = 640 + rd32_le(p + 22);
+                    }
+                    p = find_pat_bytes(buf, (size_t)fsz, "8B 4E 60 68 DC 00 00 00 03 D8 03 FA 83 C0 ??");
+                    if (p) {
+                        c.help_cb_x = (int)(int8_t)p[14];
                     }
                     p = find_pat_bytes(buf, (size_t)fsz, "81 C7 BD 01 00 00 57 81 C3 A4 00 00 00 53");
                     if (p) { c.mg_back_y = rd32_le(p + 2); c.mg_back_x = rd32_le(p + 9); }
@@ -2057,14 +2124,14 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
     }
 
     static const struct { int id, dx, dy, fx, fy; } adv_doors[13] = {
-        {0, 226, 300, 222, 344}, {1, 296, 270, 297, 346}, {2, 366, 300, 368, 342},
-        {3,   0, 164,  28, 200}, {4,  69, 159,  92, 184}, {5, 120, 155, 144, 171},
-        {6, 452, 154, 439, 171}, {7, 509, 154, 495, 175}, {8, 568, 154, 558, 180},
-        {9, 220,  35, 217,  71}, {10,291,  35, 291,  71}, {11,369,  35, 376,  70},
-        {12,291, 176, 291, 186}
+        {0, 226, 300, 256, 361}, {1, 296, 270, 327, 364}, {2, 366, 300, 398, 360},
+        {3,   0, 164,  56, 218}, {4,  69, 159, 116, 201}, {5, 120, 155, 167, 188},
+        {6, 452, 154, 462, 188}, {7, 509, 154, 521, 192}, {8, 568, 154, 584, 196},
+        {9, 220,  35, 248,  86}, {10,291,  35, 324,  86}, {11,369,  35, 408,  85},
+        {12,291, 176, 323, 201}
     };
     static const struct { int id, x, y; } gaunt_doors[4] = {
-        {0, 56, 34}, {1, 212, 34}, {2, 369, 34}, {3, 526, 34}
+        {0, 209, 179}, {1, 232, 129}, {2, 249, 82}, {3, 265, 28}
     };
 
     char prop_dir[SC_MAX_PATH], dst_layout[SC_MAX_PATH];
@@ -2080,7 +2147,7 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
     int dx = (target_w - 640) / 2, dy = (target_h - 480) / 2, scx = target_w / 2;
     int st_y = 150 + dy, comp_cy = 250 + dy;
     int frog_bx = scx - (int)(170.0 * sw + 0.5), frog_cx = scx + (int)(180.0 * sw + 0.5);
-    int help_bot = target_h - 48 + 5; if (help_bot < 0) help_bot = 0;
+    int help_bot = target_h - 48; if (help_bot < 0) help_bot = 0;
 
     fprintf(fo, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n<Layout>\r\n");
     fprintf(fo, "    <AdventureTemples>\r\n"
@@ -2140,7 +2207,7 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
     fprintf(fo, "    <GauntletDoors>\r\n");
     for (int i = 0; i < 4; ++i) {
         fprintf(fo, "        <Door id=\"%d\" x=\"%d\" y=\"%d\" />\r\n",
-                gaunt_doors[i].id, ZC_SC(gaunt_doors[i].x), ZC_SC(gaunt_doors[i].y));
+                i, ZC_SC(c.gaunt_doors[i][0]), ZC_SC(c.gaunt_doors[i][1]));
     }
     fprintf(fo, "    </GauntletDoors>\r\n\r\n");
 
@@ -2229,14 +2296,13 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                 "        <ScoreText rightX=\"%d\" y=\"%d\" font=\"Cancun12\" color=\"#FFF000\" />\r\n"
                 "        <ProgressBar x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n"
                 "        <MenuBtn x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" />\r\n"
-                "        <MenubarMargins top=\"%d\" bottom=\"%d\" left=\"%d\" right=\"%d\" />\r\n"
+                "        <MenubarMargins top=\"50\" bottom=\"100\" left=\"200\" right=\"150\" />\r\n"
                 "    </InGameHUD>\r\n\r\n",
             ZC_SC(40), ZC_SC(40), ZC_SC(320), ZC_SC(240),
             ZC_SC(28), ZC_SC(200), ZC_SC(360), ZC_SC(409), ZC_SC(540),
             ZC_SC(28), ZC_SC(6), ZC_SC(26), ZC_SC(200), ZC_SC(8),
             ZC_SC(360), ZC_SC(8), ZC_SC(409), ZC_SC(2), ZC_SC(178), ZC_SC(24),
-            ZC_SC(540), ZC_SC(4), ZC_SC(67), ZC_SC(27),
-            ZC_SC(50), ZC_SC(100), ZC_SC(200), ZC_SC(150));
+            ZC_SC(540), ZC_SC(4), ZC_SC(67), ZC_SC(27));
 
     fprintf(fo, "    <StageComplete>\r\n"
                 "        <StageText x=\"%d\" y=\"%d\" align=\"top-center\" />\r\n"
@@ -2281,7 +2347,7 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                 "    </HelpScreen>\r\n\r\n",
             ZC_SC(11), ZC_SC(51), ZC_SC(65), ZC_SC(20), ZC_SC(282), ZC_SC(45), ZC_SC(500), ZC_SC(65),
             ZC_SC(30), ZC_SC(40), ZC_SC(8), ZC_SC(40), ZC_SC(560), ZC_SC(55), ZC_SC(580), ZC_SC(60),
-            ZC_SC(240), ZC_SC(160), ZC_SC(14), help_bot, ZC_SC(450), help_bot, ZC_SC(180),
+            ZC_SC(240), ZC_SC(160), ZC_SC(c.help_cb_x), help_bot, ZC_SC(c.help_done_x), help_bot, ZC_SC(c.help_done_w),
             ZC_SC(225), ZC_SC(114), ZC_SC(465), ZC_SC(145));
 
     fprintf(fo, "    <Dialogs>\r\n"

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ZuCompleluxeLite
-    VERSION 0.8.0.3
+    VERSION 0.8.0.4
     DESCRIPTION "ZuCompleluxe Lite - Lightweight Core Engine Framework & Standalone Patcher for Zuma Deluxe"
     LANGUAGES C RC
 )
@@ -17,7 +17,7 @@ endif()
 option(ZUCOMPLELUXE_BUILD_SIDECARS "Build 32-bit Lite sidecar DLL modules" ON)
 set(ZUCOMPLELUXE_TARGET_W "1200" CACHE STRING "Default custom viewport width")
 set(ZUCOMPLELUXE_TARGET_H "675" CACHE STRING "Default custom viewport height")
-set(ZUCOMPLELUXE_VERSION_STR "v0.8.0.3" CACHE STRING "Embedded sidecar version string")
+set(ZUCOMPLELUXE_VERSION_STR "v0.8.0.4" CACHE STRING "Embedded sidecar version string")
 
 include(cmake/sources.cmake)
 
@@ -272,7 +272,7 @@ target_compile_definitions(ZuCompleluxeLite PRIVATE
 )
 
 if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(ZuCompleluxeLite PRIVATE -O1 -march=i686 -mno-sse -mno-sse2 -mstackrealign)
+    target_compile_options(ZuCompleluxeLite PRIVATE -Os -march=i686 -mno-sse -mno-sse2 -mstackrealign)
     target_link_options(ZuCompleluxeLite PRIVATE
         -static -mwindows
         -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1

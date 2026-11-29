@@ -84,7 +84,7 @@ static pthread_mutex_t s_up_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_gl_refresh_lock = PTHREAD_MUTEX_INITIALIZER;
 static char s_cfg_dir[1152] = {0};
 static char s_conf_dir[1152] = {0};
-static char s_cur_ver[64] = "v0.8.0.3";
+static char s_cur_ver[64] = "v0.8.0.4";
 static bool s_is_lite = false;
 static char s_gh_user[64] = {0};
 static char s_gh_token[512] = {0};
@@ -2136,7 +2136,7 @@ void zc_linux_updater_init(const char *cfg_dir, bool is_lite, const char *curren
     snprintf(s_cfg_dir, sizeof(s_cfg_dir), "%s", cfg_dir ? cfg_dir : "");
     s_is_lite = is_lite;
     snprintf(s_cur_ver, sizeof(s_cur_ver), "%s",
-             (current_version && current_version[0]) ? current_version : "v0.8.0.3");
+             (current_version && current_version[0]) ? current_version : "v0.8.0.4");
     load_tokens_locked();
     char gh_user[64] = {0}, gl_user[64] = {0};
     bool has_gh = (s_gh_token[0] != '\0');

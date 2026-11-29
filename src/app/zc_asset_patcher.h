@@ -17,6 +17,8 @@ bool zc_asset_patch_xml_and_media(
     const bool *comp_checked,
     bool full_game_mode,
     bool allow_customres,
+    int target_w,
+    int target_h,
     zc_log_fn logger
 );
 

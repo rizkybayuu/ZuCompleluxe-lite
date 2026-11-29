@@ -92,6 +92,7 @@ typedef struct ZcNativeDdSurface {
     uint32_t pixels_va;
     uint32_t attached_idx;
     uint32_t color_key;
+    uint32_t refcount;
     int      is_primary;
     int      is_backbuffer;
     int      locked;
@@ -210,6 +211,7 @@ struct ZcWin32Native {
 
     uint32_t heap_cursor;
     uint32_t heap_mapped_end;
+    uint32_t heap_last_hdr;
     uint32_t heap_free_head[32];
     uint32_t static_cursor;
     uint32_t next_tls_slot;

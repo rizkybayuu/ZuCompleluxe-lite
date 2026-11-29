@@ -1798,6 +1798,65 @@ bool zc_stage_extrapath_stage2(
     return true;
 }
 
+typedef struct {
+    const char    *name;
+    const uint8_t *pat;
+    size_t         pat_len;
+    size_t         patch_off;
+    const uint8_t *repl;
+    size_t         repl_len;
+} zc_engine_hotfix_t;
+
+static void zc_stage_engine_bugfixes(zc_pe_t *pe, zc_upx_log_fn logger) {
+    static const uint8_t p_addscore[]  = { 0x8B,0x47,0x28, 0x8B,0x4A,0x28, 0x3B,0xC1, 0x74,0xFC, 0x3B,0xD3, 0x74,0x18 };
+    static const uint8_t r_addscore[]  = { 0x90,0x90 };
+    static const uint8_t p_star_brd[]  = { 0x83,0xF8,0x53, 0x75,0x0E, 0x8B,0x76,0x74, 0x8A,0x46,0x5A, 0x84,0xC0, 0x0F,0x94,0xC0, 0x88,0x46,0x5A };
+    static const uint8_t p_star_stg[]  = { 0x83,0xF8,0x73, 0x75,0x0E, 0x8B,0x46,0x6C, 0x8A,0x48,0x5A, 0x84,0xC9, 0x0F,0x94,0xC1, 0x88,0x48,0x5A };
+    static const uint8_t r_jmp_short[] = { 0xEB };
+    static const uint8_t p_vol_db[]    = { 0x3D,0x30,0xF8,0xFF,0xFF, 0x7D,0x05, 0xB8,0xF0,0xD8,0xFF,0xFF };
+    static const uint8_t r_vol_db[]    = { 0x04,0xF7,0xFF,0xFF }; /* -2300 mB instead of -2000 mB */
+
+    static const zc_engine_hotfix_t fixes[] = {
+        { "HighScoreMgr::AddScore tie-loop", p_addscore, sizeof(p_addscore), 8, r_addscore,  sizeof(r_addscore) },
+        { "Board::KeyChar star toggle",      p_star_brd, sizeof(p_star_brd), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { "StageScreen::KeyChar star toggle",p_star_stg, sizeof(p_star_stg), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { "VolumeToDB low-SFX threshold",    p_vol_db,   sizeof(p_vol_db),   1, r_vol_db,    sizeof(r_vol_db) }
+    };
+
+    IMAGE_SECTION_HEADER *text = zc_pe_find_section(pe, ".text");
+    if (!text || text->SizeOfRawData == 0 || (size_t)text->PointerToRawData + text->SizeOfRawData > pe->size) return;
+
+    uint8_t *sec = pe->data + text->PointerToRawData;
+    size_t sec_sz = text->SizeOfRawData;
+    int applied = 0;
+
+    for (size_t f = 0; f < sizeof(fixes) / sizeof(fixes[0]); ++f) {
+        const zc_engine_hotfix_t *fx = &fixes[f];
+        if (sec_sz < fx->pat_len) continue;
+        size_t hit = (size_t)-1;
+        int count = 0;
+        for (size_t i = 0; i <= sec_sz - fx->pat_len; ++i) {
+            if (memcmp(sec + i, fx->pat, fx->pat_len) == 0) {
+                hit = i;
+                if (++count > 1) break;
+            }
+        }
+        if (count == 1) {
+            memcpy(sec + hit + fx->patch_off, fx->repl, fx->repl_len);
+            applied++;
+        } else if (logger && count > 1) {
+            char msg[160];
+            snprintf(msg, sizeof(msg), "  [WARN] Hotfix '%s' skipped (%d matches)", fx->name, count);
+            logger(msg);
+        }
+    }
+    if (logger && applied > 0) {
+        char msg[128];
+        snprintf(msg, sizeof(msg), "  [OK] Applied %d engine bugfixes (tie-freeze, star-pause, low-SFX threshold)", applied);
+        logger(msg);
+    }
+}
+
 /* ---- Unified Orchestrator ---- */
 
 bool zc_pe_apply_all_stages(
@@ -1831,6 +1890,7 @@ bool zc_pe_apply_all_stages(
     if (ok) ok = zc_stage_testingkit(pe, sites, logger, err, sizeof(err));
     if (ok) ok = zc_stage_priolayer(pe, sites, logger, err, sizeof(err));
     if (ok) ok = zc_stage_customres(pe, sites, target_w, target_h, logger, err, sizeof(err));
+    if (ok) zc_stage_engine_bugfixes(pe, logger);
 
     if (!ok && err_buf && err_buf_sz > 0) {
         snprintf(err_buf, err_buf_sz, "%s", err[0] ? err : "Stage pipeline failed");

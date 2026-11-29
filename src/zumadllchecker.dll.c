@@ -63,7 +63,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.3"
+#define ZUCOMPLELUXE_VERSION "v0.8.0.4"
 #endif
 
 #ifndef TARGET_W
@@ -2101,9 +2101,62 @@ __declspec(dllexport) int __cdecl ZDC_IsPortableRegInstalled(void) {
     return zuma_portable_reg_is_installed();
 }
 
+/* Idempotent runtime fallback for engine bugfixes (no-op if already statically patched). */
+static void ZDC_ApplyEngineHotfixes(void) {
+    static const uint8_t p_addscore[]  = { 0x8B,0x47,0x28, 0x8B,0x4A,0x28, 0x3B,0xC1, 0x74,0xFC, 0x3B,0xD3, 0x74,0x18 };
+    static const uint8_t r_addscore[]  = { 0x90,0x90 };
+    static const uint8_t p_star_brd[]  = { 0x83,0xF8,0x53, 0x75,0x0E, 0x8B,0x76,0x74, 0x8A,0x46,0x5A, 0x84,0xC0, 0x0F,0x94,0xC0, 0x88,0x46,0x5A };
+    static const uint8_t p_star_stg[]  = { 0x83,0xF8,0x73, 0x75,0x0E, 0x8B,0x46,0x6C, 0x8A,0x48,0x5A, 0x84,0xC9, 0x0F,0x94,0xC1, 0x88,0x48,0x5A };
+    static const uint8_t r_jmp_short[] = { 0xEB };
+    static const uint8_t p_vol_db[]    = { 0x3D,0x30,0xF8,0xFF,0xFF, 0x7D,0x05, 0xB8,0xF0,0xD8,0xFF,0xFF };
+    static const uint8_t r_vol_db[]    = { 0x04,0xF7,0xFF,0xFF };
+    static const struct {
+        const uint8_t *pat; size_t pat_len; size_t off; const uint8_t *repl; size_t repl_len;
+    } k_fixes[] = {
+        { p_addscore, sizeof(p_addscore), 8, r_addscore,  sizeof(r_addscore) },
+        { p_star_brd, sizeof(p_star_brd), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { p_star_stg, sizeof(p_star_stg), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { p_vol_db,   sizeof(p_vol_db),   1, r_vol_db,    sizeof(r_vol_db) }
+    };
+
+    HMODULE hExe = GetModuleHandleA(NULL);
+    if (!hExe) return;
+    PIMAGE_DOS_HEADER dos = (PIMAGE_DOS_HEADER)hExe;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return;
+    PIMAGE_NT_HEADERS nt = (PIMAGE_NT_HEADERS)((BYTE *)hExe + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return;
+
+    PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD s = 0; s < nt->FileHeader.NumberOfSections; s++, sec++) {
+        if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        DWORD sec_sz = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
+        BYTE *sec_ptr = (BYTE *)hExe + sec->VirtualAddress;
+        for (size_t f = 0; f < sizeof(k_fixes) / sizeof(k_fixes[0]); f++) {
+            if (sec_sz < k_fixes[f].pat_len) continue;
+            BYTE *hit = NULL;
+            int cnt = 0;
+            for (DWORD j = 0; j <= sec_sz - (DWORD)k_fixes[f].pat_len; j++) {
+                if (memcmp(sec_ptr + j, k_fixes[f].pat, k_fixes[f].pat_len) == 0) {
+                    hit = sec_ptr + j + k_fixes[f].off;
+                    if (++cnt > 1) break;
+                }
+            }
+            if (cnt == 1 && hit) {
+                DWORD oldProt;
+                if (VirtualProtect(hit, k_fixes[f].repl_len, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                    memcpy(hit, k_fixes[f].repl, k_fixes[f].repl_len);
+                    VirtualProtect(hit, k_fixes[f].repl_len, oldProt, &oldProt);
+                    FlushInstructionCache(GetCurrentProcess(), hit, k_fixes[f].repl_len);
+                }
+            }
+        }
+    }
+}
+
 /* Exported main entry point called by Zuma's module loader (.zldr) */
 __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     zuma_install_portable_registry_hook("ZDC", zdc_log_f);
+    ZDC_ApplyEngineHotfixes();
 
     if (getenv("ZUMA_NO_CHECKER") || strstr(GetCommandLineA(), "--no-checker") || strstr(GetCommandLineA(), "-fast")) {
         CheckModules();

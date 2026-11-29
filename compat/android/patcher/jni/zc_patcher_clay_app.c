@@ -606,7 +606,7 @@ static void write_zucomplex_inf(const char *inf_path, bool write_patcher, bool w
     if (!inf_path || !inf_path[0]) return;
 
     /* Preserve any external sections (e.g., [GameOptions], [ExtraOptions], auth) */
-    const int MAX_PRESERVE = 512;
+    const int MAX_PRESERVE = 4096;
     char (*kept)[1024] = calloc((size_t)MAX_PRESERVE, 1024);
     int kept_cnt = 0;
     if (kept) {
@@ -1207,8 +1207,8 @@ void zc_patcher_app_init(bool is_lite, const char *config_dir, const char *defau
     sanitize_omitted_components();
 
     log_unlocked(is_lite
-                 ? "ZuCompleluxe Lite v0.8.0.3 initialized."
-                 : "ZuCompleluxe v0.8.0.3 initialized.");
+                 ? "ZuCompleluxe Lite v0.8.0.4 initialized."
+                 : "ZuCompleluxe v0.8.0.4 initialized.");
     emit_folder_inspection_logs_unlocked(true);
     s_ui.initialized = true;
     pthread_mutex_unlock(&s_lock);
@@ -1281,7 +1281,6 @@ void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
     } else if (target_id == ZC_TEXT_TARGET_RES_W && !s_ui.full_game_mode) {
         int w = atoi(text);
         if (w < 480) w = 480;
-        if (w > 7680) w = 7680;
         s_ui.custom_w = w;
         if (s_ui.custom_w == 640 && s_ui.custom_h == 480) s_ui.res_preset = ZC_RES_640x480;
         else if (s_ui.custom_w == 1200 && s_ui.custom_h == 675) s_ui.res_preset = ZC_RES_1200x675;
@@ -1291,7 +1290,6 @@ void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
     } else if (target_id == ZC_TEXT_TARGET_RES_H && !s_ui.full_game_mode) {
         int h = atoi(text);
         if (h < 320) h = 320;
-        if (h > 4320) h = 4320;
         s_ui.custom_h = h;
         if (s_ui.custom_w == 640 && s_ui.custom_h == 480) s_ui.res_preset = ZC_RES_640x480;
         else if (s_ui.custom_w == 1200 && s_ui.custom_h == 675) s_ui.res_preset = ZC_RES_1200x675;
@@ -1328,11 +1326,9 @@ void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
             int val = atoi(text);
             if (target_id == ZC_TEXT_TARGET_PRESET_W) {
                 if (val < 480) val = 480;
-                if (val > 7680) val = 7680;
                 s_ui.preset_draft.width = val;
             } else {
                 if (val < 320) val = 320;
-                if (val > 4320) val = 4320;
                 s_ui.preset_draft.height = val;
             }
             if (s_ui.preset_draft.width == 640 && s_ui.preset_draft.height == 480) s_ui.preset_draft.res_preset = ZC_RES_640x480;
@@ -2018,12 +2014,10 @@ static void commit_inline_wh_unlocked(bool apply_val) {
     if (s_ui.full_game_mode) return;
     int val = atoi(s_ui.inline_wh_buf);
     if (tgt == 1) {
-        if (val < 640) val = 640;
-        if (val > 3840) val = 3840;
+        if (val < 480) val = 480;
         s_ui.custom_w = val;
     } else if (tgt == 2) {
-        if (val < 480) val = 480;
-        if (val > 2160) val = 2160;
+        if (val < 320) val = 320;
         s_ui.custom_h = val;
     }
     if (s_ui.custom_w == 640 && s_ui.custom_h == 480) s_ui.res_preset = ZC_RES_640x480;
@@ -2988,14 +2982,12 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                 } else if (tgt == ZC_TEXT_TARGET_RES_W) {
                     int w = atoi(tmp);
                     if (w < 480) w = 480;
-                    if (w > 7680) w = 7680;
                     s_ui.custom_w = w;
                     s_ui.res_preset = ZC_RES_CUSTOM;
                     save_config_unlocked();
                 } else if (tgt == ZC_TEXT_TARGET_RES_H) {
                     int h = atoi(tmp);
                     if (h < 320) h = 320;
-                    if (h > 4320) h = 4320;
                     s_ui.custom_h = h;
                     s_ui.res_preset = ZC_RES_CUSTOM;
                     save_config_unlocked();
@@ -3027,11 +3019,9 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                         int val = atoi(tmp);
                         if (tgt == ZC_TEXT_TARGET_PRESET_W) {
                             if (val < 480) val = 480;
-                            if (val > 7680) val = 7680;
                             s_ui.preset_draft.width = val;
                         } else {
                             if (val < 320) val = 320;
-                            if (val > 4320) val = 4320;
                             s_ui.preset_draft.height = val;
                         }
                         if (s_ui.preset_draft.width == 640 && s_ui.preset_draft.height == 480) s_ui.preset_draft.res_preset = ZC_RES_640x480;
@@ -6045,7 +6035,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                   { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                         CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                   { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                        CLAY_TEXT(CLAY_STRING("Version v0.8.0.3"),
+                        CLAY_TEXT(CLAY_STRING("Version v0.8.0.4"),
                                   { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                         CLAY_TEXT(cs(a_desc), { .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_WORDS });
                         CLAY(CLAY_ID("ZCAboutCard"), {
@@ -6148,7 +6138,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                           { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                                 CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                           { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                                CLAY_TEXT(CLAY_STRING("Version v0.8.0.3"),
+                                CLAY_TEXT(CLAY_STRING("Version v0.8.0.4"),
                                           { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                             }
                         }
@@ -6447,7 +6437,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Update Available: %s",
                                      s_ui.upd_tag[0] ? s_ui.upd_tag : "New Release");
                         } else if (s_ui.upd_state == 2) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.0.3)");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.0.4)");
                         } else if (s_ui.upd_state == 1) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Checking for Updates...");
                         } else if (s_ui.upd_state == 5) {
@@ -7004,7 +6994,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
                 }) {
-                    CLAY_TEXT(CLAY_STRING("v0.8.0.3"), {
+                    CLAY_TEXT(CLAY_STRING("v0.8.0.4"), {
                         .textColor = th->text_accent_blue, .fontSize = 12, .fontId = ZC_FONT_MONO_BOLD, .wrapMode = CLAY_TEXT_WRAP_NONE
                     });
                 }

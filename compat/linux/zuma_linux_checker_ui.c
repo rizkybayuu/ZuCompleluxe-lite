@@ -977,8 +977,8 @@ static Clay_RenderCommandArray build_checker_layout(
 ) {
     static char s_patch_buf[64];
     static char s_res_str[48];
-    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.3 Lite");
-    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.3");
+    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.4 Lite");
+    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.4");
     snprintf(s_res_str, sizeof(s_res_str), "%d x %d", res->w, res->h);
 
     bool is_custom_assets = (res->has_zres && (res->w != 640 || res->h != 480));
@@ -1350,8 +1350,8 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     const char *title = is_lite
-        ? "ZuCompleluxe v0.8.0.3 Lite - Module & Dependency Checker"
-        : "ZuCompleluxe v0.8.0.3 - Module & Dependency Checker";
+        ? "ZuCompleluxe v0.8.0.4 Lite - Module & Dependency Checker"
+        : "ZuCompleluxe v0.8.0.4 - Module & Dependency Checker";
 
     Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,

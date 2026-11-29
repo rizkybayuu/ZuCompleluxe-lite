@@ -743,8 +743,24 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
     // 8. Extract Assets and Layout XML
     logger("[ASSETS] Deploying game XML definitions and visual assets...");
-    zc_asset_patch_xml_and_media(opts->target_zuma_dir, opts->is_lite, opts->official_spheres, opts->comp_checked, opts->full_game_mode, allow_customres, logger);
-    zc_generate_populated_layout_xml(opts->target_zuma_dir, target_w, target_h, logger);
+    zc_asset_patch_xml_and_media(opts->target_zuma_dir, opts->is_lite, opts->official_spheres, opts->comp_checked, opts->full_game_mode, allow_customres, target_w, target_h, logger);
+
+    bool keep_fullgame_1200_layout = false;
+    if (opts->full_game_mode && target_w == 1200 && target_h == 675) {
+        char fg_layout_chk[MAX_PATH];
+        snprintf(fg_layout_chk, sizeof(fg_layout_chk), "%s\\properties\\layout.xml", opts->target_zuma_dir);
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        if (GetFileAttributesExA(fg_layout_chk, GetFileExInfoStandard, &fad) &&
+            !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            fad.nFileSizeLow > 8192) {
+            keep_fullgame_1200_layout = true;
+        }
+    }
+    if (!keep_fullgame_1200_layout) {
+        zc_generate_populated_layout_xml(opts->target_zuma_dir, target_w, target_h, logger);
+    } else {
+        logger("[ASSETS] Preserved Full-Game 1200x675 properties\\layout.xml (with composite MainMenu buttons).");
+    }
 
     if (allow_customres) {
         logger("[ASSETS] Generating scaled high-resolution visual layout...");

@@ -7,9 +7,9 @@
 
 #if ZUCOMPLELUXE_EDITION_LITE
 #ifdef __ANDROID__
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.8.0.3 (Android Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.8.0.4 (Android Native)"
 #else
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.8.0.3 (Linux Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.8.0.4 (Linux Native)"
 #endif
 #define ZC_EDITION_TAG    "LITE"
 #define ZC_MAX_CURVES     10
@@ -17,9 +17,9 @@
 #define ZC_HAS_WEBP       0
 #else
 #ifdef __ANDROID__
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.8.0.3 (Android Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.8.0.4 (Android Native)"
 #else
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.8.0.3 (Linux Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.8.0.4 (Linux Native)"
 #endif
 #define ZC_EDITION_TAG    "FULL"
 #define ZC_MAX_CURVES     10

@@ -228,8 +228,8 @@
         <SwapClick x="788" y="77" />
         <SwapMouse x="816" y="84" />
         <BallTarget x="338" y="225" />
-        <DontShowCheckbox x="20" y="632" />
-        <DoneBtn x="633" y="632" w="253" h="48" />
+        <DontShowCheckbox x="20" y="627" />
+        <DoneBtn x="633" y="627" w="253" h="48" />
         <DevTemple5 x="316" y="160" />
         <DevMouseM x="654" y="204" />
     </HelpScreen>

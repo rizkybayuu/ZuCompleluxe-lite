@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.0.4] - 2026-11-29
+
+### Fixed
+- **Completion Score OK & Last-Ball Stage-End Freeze (`src/app/zc_pe_stages.c`, `src/zumadllchecker.dll.c`)**:
+  - Patched `HighScoreMgr::AddScore` (`74 FC` -> `90 90` via static patcher stage `zc_stage_engine_bugfixes` and runtime fallback `ZDC_ApplyEngineHotfixes`) to eliminate the infinite `je` self-loop that randomly froze the game on score ties when the high-score list held more than 10 entries.
+- **Scrolling Nebula Stars Stopping (`src/app/zc_pe_stages.c`, `src/zumadllchecker.dll.c`)**:
+  - Neutralized the engine debug keybinds (`Board::KeyChar` `'S'` and `StageScreen::KeyChar` `'s'`, `75` -> `EB`) that silently paused background nebula/star movement on keypress.
+- **Audio & Settings Persistence Across Repatch (`src/zuma_portable_reg.h`, `compat/linux/zuma_linux_patcher.c`, `compat/android/patcher/jni/zc_patcher_clay_app.c`)**:
+  - Enabled portable INI registry redirection even when `ZUMA_NO_CHECKER` is active, seeded missing `[GameOptions]` keys (`MusicVolume`, `SfxVolume`) via one-time Windows Registry fallback migration, and raised `MAX_PRESERVE` from `512` to `4096` lines so trailing `[GameOptions]` and `[ExtraOptions]` sections are no longer truncated when repatching.
+- **Low-Volume UI Hover Sound Cutoff (`src/app/zc_pe_stages.c`, `src/zumadllchecker.dll.c`)**:
+  - Lowered `VolumeToDB`'s hard mute threshold from `-2000` mB to `-2300` mB so low-volume menu hover sounds remain audible without dropping straight to `-10000` mB.
+- **Any-Resolution MainMenu, Gauntlet & HelpScreen Dynamic Layout (`src/app/zc_pe_patcher.c`, `src/app/zc_asset_patcher.c`, `src/app/zc_image_scaler.c`, `src/zumareshandler.dll.c`, `compat/common/zc_android_image_scaler.c`, `assets/full-game/properties/layout.xml`)**:
+  - Preserved `assets/full-game/properties/layout.xml` when patching Full-Game mode at `1200x675` on Windows while restricting `MM_BUTTON` injection and individual button scaling skips to `1200x675`, so non-`1200x675` resolutions properly scale `mmarcadebutton`, `mmgauntletbutton`, and `mmoptionsbutton`.
+  - Replaced hardcoded `GauntletDoors`, `GauntletButtons`, and `HelpScreen` coordinates with dynamic AOB extraction from `Zuma.exe` across Windows, Linux, Android patchers and `zumareshandler.dll`, locked `HelpScreen` `DoneBtn` height to the unscaled `DialogButton.jpg` texture height (`48` px, `y = target_h - 48`) to prevent vertical tiling, and clamped `DoneBtn` and `DontShowCheckbox` inside the viewport bounds.
+- **Sub-`640x480` Smoothstep Menubar & Synchronized `InGameHUD` Layout (`src/app/zc_image_scaler.c`, `compat/common/zc_android_image_scaler.c`, `src/zumareshandler.dll.c`, `src/app/zc_asset_patcher.c`)**:
+  - Restored `7` px smoothstep seam blending across trimmed top-bar compartments (`s1..s5`) for `480 <= W < 591` (eliminating right-edge `MENU` and pillar truncation below `591` px), balanced odd-width bottom Aztec border tiling, synchronized `zumareshandler.dll` `InGameHUD` widget offsets to `s1..s5`, removed `<MenubarMargins>` double-scaling in generated `layout.xml`, and clamped `MenubarMargins` `push` byte patches to `0..127`.
+- **Unrestricted Resolution Bounds (`>= 480x320`, No Upper Ceiling) (`src/app/zc_config.c`, `compat/android/patcher/jni/zc_patcher_clay_app.c`, `compat/android/runner/java/com/rizkybayuu/zumadeluxe/ZumaRunnerActivity.java`)**:
+  - Removed unintended `640x480` / `360` minimum floor overrides and `3840x2160` / `7680x4320` upper caps across the Windows Presets modal, Linux/Android Clay UI inline and modal inputs, and Android `.zres`/`.zdata` header parser, restoring uniform `480x320` minimum resolution with no upper limit.
+- **Lite Windows Clean Build Profile (`CMakeLists.txt`)**:
+  - Updated `ZuCompleluxeLite` MinGW flags to `-Os -static -mwindows` while preserving `0` disallowed non-system PE DLL imports and `0` VirusTotal detections.
+- **Linux Native Runner Guest Heap Exhaustion (`compat/native_runtime/zc_win32_native.c`, `compat/native_runtime/zc_win32_native.h`)**:
+  - Fixed guest memory leaks in `sh_DeleteObject`, `sh_DSBuf_Release`, and `IDirectDrawSurface::AddRef`/`Release`, and upgraded `zc_win32_native_guest_alloc`/`_free` with O(1) boundary-tag backward/forward coalescing, block splitting, and tail-cursor reclamation to prevent `std::bad_alloc` halts around `0x004D2BFD`.
+- **Android Lite UCRT / API-Set CRT Import Halt (`compat/native_runtime/zc_win32_native.c`)**:
+  - Added API-set and UCRT DLL normalization (`api-ms-win-crt-*`, `ucrtbase*`, `vcruntime*`, `msvcr*` -> `MSVCRT.DLL`; `api-ms-win-core-*` -> `KERNEL32.DLL`) alongside `_initterm_e` (`sh_msvcrt_initterm_e`) and standard UCRT startup, atexit, stdio, argv, and SEH stubs to resolve `Unimplemented API: API-MS-WIN-CRT-RUNTIME-L1-1-0.DLL!_initterm_e` on launch.
+
+---
+
 ## [0.8.0.3] - 2026-11-28
 
 ### Fixed

@@ -1362,9 +1362,7 @@ static void pref_commit_numeric_draft(PrefModalData *data) {
     if (w <= 0) w = data->draft.custom_w > 0 ? data->draft.custom_w : 640;
     if (h <= 0) h = data->draft.custom_h > 0 ? data->draft.custom_h : 480;
     if (w < 480) w = 480;
-    if (w > 7680) w = 7680;
-    if (h < 360) h = 360;
-    if (h > 4320) h = 4320;
+    if (h < 320) h = 320;
 
     if (w == 640 && h == 480 && data->draft.res_preset != ZC_RES_PRESET_CUSTOM) {
         data->draft.res_preset = ZC_RES_PRESET_640x480;
@@ -1413,7 +1411,7 @@ static void pref_load_draft_from_selection(PrefModalData *data) {
         data->name_buf[0] = '\0';
     }
     if (data->draft.custom_w < 480) data->draft.custom_w = 640;
-    if (data->draft.custom_h < 360) data->draft.custom_h = 480;
+    if (data->draft.custom_h < 320) data->draft.custom_h = 480;
     pref_sync_size_strings(data);
     data->dirty = false;
     if (data->focus_field != PREF_FOCUS_NONE) {
