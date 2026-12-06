@@ -32,7 +32,7 @@ typedef enum {
     ZC_DROPDOWN_SPHERES = 2
 } zc_dropdown_t;
 
-#define ZC_COMP_COUNT 141
+#define ZC_COMP_COUNT 144
 
 typedef enum {
     ZC_COMP_TYPE_CORE = 0,               /* Blue: Core / Required */

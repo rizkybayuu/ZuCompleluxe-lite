@@ -54,7 +54,7 @@ typedef struct ZcSfxBuffer {
     int      channels;
     uint32_t frames;
     int      refcount;
-    float   *pcm; /* Interleaved stereo (frames * 2) */
+    int16_t *pcm; /* Native channels (1 or 2), signed 16-bit PCM */
 } ZcSfxBuffer;
 
 typedef struct ZcSfxVoice {
@@ -171,10 +171,11 @@ static void mix_sfx_voices_locked(float *out, int32_t numFrames) {
 
         float pan = clamp_f(vc->pan, -1.0f, 1.0f);
         float vol = clamp_f(vc->vol, 0.0f, 2.0f);
-        float gl = vol * ((pan > 0.0f) ? (1.0f - pan) : 1.0f);
-        float gr = vol * ((pan < 0.0f) ? (1.0f + pan) : 1.0f);
+        float gl = vol * ((pan > 0.0f) ? (1.0f - pan) : 1.0f) * (1.0f / 32768.0f);
+        float gr = vol * ((pan < 0.0f) ? (1.0f + pan) : 1.0f) * (1.0f / 32768.0f);
 
-        const float *src = buf->pcm;
+        const int16_t *src = buf->pcm;
+        int nch = (buf->channels >= 2) ? 2 : 1;
         uint32_t nf = buf->frames;
         double pos = vc->pos;
 
@@ -194,10 +195,19 @@ static void mix_sfx_voices_locked(float *out, int32_t numFrames) {
             if (i1 >= nf) {
                 i1 = vc->looping ? 0u : (nf - 1u);
             }
-            float sl = src[i0 * 2u + 0u] + (src[i1 * 2u + 0u] - src[i0 * 2u + 0u]) * frac;
-            float sr = src[i0 * 2u + 1u] + (src[i1 * 2u + 1u] - src[i0 * 2u + 1u]) * frac;
-            out[i * 2 + 0] += sl * gl;
-            out[i * 2 + 1] += sr * gr;
+            if (nch == 1) {
+                float s0 = (float)src[i0];
+                float s = s0 + ((float)src[i1] - s0) * frac;
+                out[i * 2 + 0] += s * gl;
+                out[i * 2 + 1] += s * gr;
+            } else {
+                float s0l = (float)src[i0 * 2u + 0u];
+                float s0r = (float)src[i0 * 2u + 1u];
+                float sl = s0l + ((float)src[i1 * 2u + 0u] - s0l) * frac;
+                float sr = s0r + ((float)src[i1 * 2u + 1u] - s0r) * frac;
+                out[i * 2 + 0] += sl * gl;
+                out[i * 2 + 1] += sr * gr;
+            }
             pos += step;
         }
         vc->pos = pos;
@@ -679,49 +689,44 @@ void zc_audio_sfx_upload(int buf_id, const void *pcm, size_t bytes,
     uint32_t frames = (uint32_t)(bytes / frame_bytes);
     if (frames == 0u) return;
 
-    float *stereo = (float *)malloc((size_t)frames * 2u * sizeof(float));
-    if (!stereo) return;
+    int out_ch = (channels >= 2) ? 2 : 1;
+    int16_t *dst = (int16_t *)malloc((size_t)frames * (size_t)out_ch * sizeof(int16_t));
+    if (!dst) return;
 
     if (bits_per_sample == 16) {
         const int16_t *s16 = (const int16_t *)pcm;
-        if (channels == 1) {
-            for (uint32_t i = 0; i < frames; ++i) {
-                float v = (float)s16[i] / 32768.0f;
-                stereo[i * 2u + 0u] = v;
-                stereo[i * 2u + 1u] = v;
-            }
+        if (channels == 1 || channels == 2) {
+            memcpy(dst, s16, (size_t)frames * (size_t)out_ch * sizeof(int16_t));
         } else {
             for (uint32_t i = 0; i < frames; ++i) {
-                stereo[i * 2u + 0u] = (float)s16[i * (size_t)channels + 0u] / 32768.0f;
-                stereo[i * 2u + 1u] = (float)s16[i * (size_t)channels + 1u] / 32768.0f;
+                dst[i * 2u + 0u] = s16[i * (size_t)channels + 0u];
+                dst[i * 2u + 1u] = s16[i * (size_t)channels + 1u];
             }
         }
     } else {
         const uint8_t *u8 = (const uint8_t *)pcm;
         if (channels == 1) {
             for (uint32_t i = 0; i < frames; ++i) {
-                float v = ((float)u8[i] - 128.0f) / 128.0f;
-                stereo[i * 2u + 0u] = v;
-                stereo[i * 2u + 1u] = v;
+                dst[i] = (int16_t)(((int)u8[i] - 128) << 8);
             }
         } else {
             for (uint32_t i = 0; i < frames; ++i) {
-                stereo[i * 2u + 0u] = ((float)u8[i * (size_t)channels + 0u] - 128.0f) / 128.0f;
-                stereo[i * 2u + 1u] = ((float)u8[i * (size_t)channels + 1u] - 128.0f) / 128.0f;
+                dst[i * 2u + 0u] = (int16_t)(((int)u8[i * (size_t)channels + 0u] - 128) << 8);
+                dst[i * 2u + 1u] = (int16_t)(((int)u8[i * (size_t)channels + 1u] - 128) << 8);
             }
         }
     }
 
     pthread_mutex_lock(&g_audio_mtx);
-    float *old = NULL;
+    int16_t *old = NULL;
     if (g_sfx_bufs[buf_id].in_use) {
         old = g_sfx_bufs[buf_id].pcm;
-        g_sfx_bufs[buf_id].pcm = stereo;
+        g_sfx_bufs[buf_id].pcm = dst;
         g_sfx_bufs[buf_id].sample_rate = sample_rate;
-        g_sfx_bufs[buf_id].channels = channels;
+        g_sfx_bufs[buf_id].channels = out_ch;
         g_sfx_bufs[buf_id].frames = frames;
     } else {
-        old = stereo;
+        old = dst;
     }
     pthread_mutex_unlock(&g_audio_mtx);
     free(old);
@@ -751,7 +756,7 @@ int zc_audio_sfx_alloc_voice(int buf_id, int default_freq) {
 
 void zc_audio_sfx_release_voice(int voice_id) {
     if (voice_id < 0 || voice_id >= ZC_MAX_SFX_VOICES) return;
-    float *to_free = NULL;
+    int16_t *to_free = NULL;
     pthread_mutex_lock(&g_audio_mtx);
     ZcSfxVoice *vc = &g_sfx_voices[voice_id];
     if (vc->in_use) {

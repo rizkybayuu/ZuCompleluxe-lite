@@ -80,8 +80,8 @@ import java.util.Map;
 
 public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ZRES_MAGIC = 0x53455A52; /* 'RZES' little-endian */
-    private static final int GAMEPLAY_MODULE_COUNT = 16;
-    private static final String ZUCOMPLELUXE_VERSION = "v0.8.0.4";
+    private static final int GAMEPLAY_MODULE_COUNT = 19;
+    private static final String ZUCOMPLELUXE_VERSION = "v0.8.1";
     private static final String GITHUB_URL = "https://github.com/rizkybayuu";
     private static final String GITLAB_URL = "https://gitlab.com/rizkybayuu";
 
@@ -207,7 +207,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             new ModuleDep("zumawebpplayer.dll",  "Universal Animated WebP Engine",         false, true),
             new ModuleDep("zumaoverlay.dll",     "Stacked Overlay Engine (_overlay..N)",   false, true),
             new ModuleDep("zumatransition.dll",  "Hybrid WebP Screen Transition Engine",   false, true),
-            new ModuleDep("zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",         false, false),
+            new ModuleDep("zumaextracurve.dll",  "Multi-Curve Track Engine (4-10)",        false, false),
             new ModuleDep("zumaextracolor.dll",  "12-Ball Color Pipeline Engine",          false, false),
             new ModuleDep("zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",     false, false),
             new ModuleDep("zumablends.dll",      "33 Affinity Blend Modes Engine",         false, false),
@@ -215,6 +215,9 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             new ModuleDep("zumaextraoption.dll", "Adaptive 3-D Visual & Extended Options", false, false),
             new ModuleDep("zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",       false, false),
             new ModuleDep("zumaerrorreport.dll", "Modern Clay Error & Crash Reporter",     false, false),
+            new ModuleDep("zumaextraskin.dll",   "Parameterized Level Variants & Skins",   false, false),
+            new ModuleDep("zumacustompath.dll",  "Relative Level Asset Path Engine",       false, false),
+            new ModuleDep("zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine", false, false),
             new ModuleDep("zumadisplay.dll",     "Display & Window Driver (F11/DD)",       false, false),
             new ModuleDep("zumareshandler.dll",  "Resolution & UI Layout Patcher",         false, false)
         };
@@ -1234,6 +1237,79 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         return "";
     }
 
+    private static long findPopCapInnerPeOffset(RandomAccessFile raf) {
+        try {
+            long fileLen = raf.length();
+            if (fileLen < 0x1000L) return 0L;
+            raf.seek(0L);
+            byte[] dos = new byte[64];
+            if (raf.read(dos) != 64 || dos[0] != 'M' || dos[1] != 'Z') return 0L;
+            int lfanew = ByteBuffer.wrap(dos).order(ByteOrder.LITTLE_ENDIAN).getInt(0x3C);
+            if (lfanew <= 0 || lfanew + 24L >= fileLen) return 0L;
+            raf.seek(lfanew);
+            byte[] ntHdr = new byte[24];
+            if (raf.read(ntHdr) != 24) return 0L;
+            ByteBuffer ntBb = ByteBuffer.wrap(ntHdr).order(ByteOrder.LITTLE_ENDIAN);
+            if (ntBb.getInt(0) != 0x00004550) return 0L;
+            int numSec = ntBb.getShort(6) & 0xFFFF;
+            int optSize = ntBb.getShort(20) & 0xFFFF;
+            long secStart = (long) lfanew + 24L + optSize;
+            long maxRawEnd = 0L;
+            byte[] secBuf = new byte[40];
+            for (int i = 0; i < numSec; i++) {
+                if (secStart + (long) i * 40L + 40L > fileLen) break;
+                raf.seek(secStart + (long) i * 40L);
+                if (raf.read(secBuf) < 40) break;
+                ByteBuffer sb = ByteBuffer.wrap(secBuf).order(ByteOrder.LITTLE_ENDIAN);
+                long rawSz = sb.getInt(16) & 0xFFFFFFFFL;
+                long rawPtr = sb.getInt(20) & 0xFFFFFFFFL;
+                if (rawPtr > 0L && rawSz > 0L && rawPtr + rawSz > maxRawEnd) {
+                    maxRawEnd = rawPtr + rawSz;
+                }
+            }
+            if (maxRawEnd == 0L || maxRawEnd + 0x200L >= fileLen) return 0L;
+            int winLen = (int) Math.min(0x4600L, fileLen - maxRawEnd);
+            if (winLen < 0x40) return 0L;
+            byte[] win = new byte[winLen];
+            raf.seek(maxRawEnd);
+            int got = raf.read(win);
+            if (got < 0x40) return 0L;
+            byte[] magic = "!popcapdrmprotect!".getBytes(StandardCharsets.US_ASCII);
+            int markerOff = -1;
+            int lim = Math.min(0x4000, got - magic.length);
+            for (int i = 0; i <= lim; i++) {
+                if (win[i] == magic[0]) {
+                    boolean match = true;
+                    for (int j = 1; j < magic.length; j++) {
+                        if (win[i + j] != magic[j]) { match = false; break; }
+                    }
+                    if (match) { markerOff = i; break; }
+                }
+            }
+            if (markerOff < 0) return 0L;
+            int scanLo = markerOff + magic.length;
+            int scanHi = Math.min(markerOff + 0x600, got - 0x40);
+            for (int cand = scanLo; cand <= scanHi; cand++) {
+                if (win[cand] != 'M' || win[cand + 1] != 'Z') continue;
+                int ilfa = ByteBuffer.wrap(win, cand + 0x3C, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                if (ilfa < 0x40 || ilfa > 0x400) continue;
+                long ntOff = maxRawEnd + cand + ilfa;
+                if (ntOff + 28L > fileLen) continue;
+                byte[] intHdr = new byte[28];
+                raf.seek(ntOff);
+                if (raf.read(intHdr) != 28) continue;
+                ByteBuffer ib = ByteBuffer.wrap(intHdr).order(ByteOrder.LITTLE_ENDIAN);
+                if (ib.getInt(0) == 0x00004550
+                        && (ib.getShort(4) & 0xFFFF) == 0x014C
+                        && (ib.getShort(24) & 0xFFFF) == 0x010B) {
+                    return maxRawEnd + cand;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 0L;
+    }
+
     private void detectGameMetadataAndResolution() {
         peProduct = "Zuma Deluxe";
         pePublisher = "";
@@ -1250,19 +1326,21 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         String peCompany = "";
         if (exeFile != null && exeFile.isFile()) {
             try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
+                long peBase = findPopCapInnerPeOffset(raf);
                 byte[] dos = new byte[64];
+                raf.seek(peBase);
                 if (raf.read(dos) == 64 && dos[0] == 'M' && dos[1] == 'Z') {
                     ByteBuffer bb = ByteBuffer.wrap(dos).order(ByteOrder.LITTLE_ENDIAN);
                     int lfanew = bb.getInt(0x3C);
-                    if (lfanew > 0 && lfanew + 24 < raf.length()) {
+                    if (lfanew > 0 && peBase + lfanew + 24 < raf.length()) {
                         byte[] ntHdr = new byte[24];
-                        raf.seek(lfanew);
+                        raf.seek(peBase + lfanew);
                         if (raf.read(ntHdr) == 24) {
                             ByteBuffer ntBb = ByteBuffer.wrap(ntHdr).order(ByteOrder.LITTLE_ENDIAN);
                             if (ntBb.getInt(0) == 0x00004550) {
                                 int numSec = ntBb.getShort(6) & 0xFFFF;
                                 int optSize = ntBb.getShort(20) & 0xFFFF;
-                                long secStart = (long) lfanew + 24L + optSize;
+                                long secStart = peBase + (long) lfanew + 24L + optSize;
 
                                 int rsrcVa = 0, rsrcRaw = 0, rsrcSz = 0;
                                 byte[] secBuf = new byte[40];
@@ -1281,7 +1359,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
 
                                     if (".zdata".equals(name) && rawSz >= 0x1850 && rawPtr > 0) {
                                         byte[] zblk = new byte[0x50];
-                                        raf.seek((long) rawPtr + 0x1800L);
+                                        raf.seek(peBase + (long) rawPtr + 0x1800L);
                                         if (raf.read(zblk) == 0x50) {
                                             ByteBuffer zb = ByteBuffer.wrap(zblk).order(ByteOrder.LITTLE_ENDIAN);
                                             if (zb.getInt(0) == ZRES_MAGIC) {
@@ -1297,7 +1375,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                                     } else if (".zres".equals(name) && rawSz >= 0x50 && rawPtr > 0) {
                                         detectedHasZres = true;
                                         byte[] zblk = new byte[0x50];
-                                        raf.seek(rawPtr);
+                                        raf.seek(peBase + rawPtr);
                                         if (raf.read(zblk) == 0x50) {
                                             ByteBuffer zb = ByteBuffer.wrap(zblk).order(ByteOrder.LITTLE_ENDIAN);
                                             if (zb.getInt(0) == ZRES_MAGIC) {
@@ -1319,7 +1397,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                                 if (rsrcRaw > 0 && rsrcSz >= 64) {
                                     int readLen = Math.min(rsrcSz, 256 * 1024);
                                     byte[] rsrc = new byte[readLen];
-                                    raf.seek(rsrcRaw);
+                                    raf.seek(peBase + rsrcRaw);
                                     int got = raf.read(rsrc);
                                     if (got > 64) {
                                         ByteBuffer rb = ByteBuffer.wrap(rsrc, 0, got).order(ByteOrder.LITTLE_ENDIAN);
@@ -1494,6 +1572,8 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             Integer val = sidecarCfg.get(m.filename.toLowerCase(Locale.US));
             if (val == null && "zumacolorblind.dll".equalsIgnoreCase(m.filename)) {
                 val = sidecarCfg.get("zumablindcolor.dll");
+            } else if (val == null && "zumaextracurve.dll".equalsIgnoreCase(m.filename)) {
+                val = sidecarCfg.get("zumaextrapath.dll");
             }
             if (val != null) {
                 m.enabled = (val != 0);
@@ -1505,7 +1585,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         if (filename == null) return -1;
         if ("zumadllchecker.dll".equalsIgnoreCase(filename)) return 0;
         if ("zumaextracolor.dll".equalsIgnoreCase(filename)) return 1;
-        if ("zumaextrapath.dll".equalsIgnoreCase(filename)) return 2;
+        if ("zumaextracurve.dll".equalsIgnoreCase(filename)) return 2;
         if ("zumapriority.dll".equalsIgnoreCase(filename)) return 3;
         if ("zumacustommap.dll".equalsIgnoreCase(filename)) return 4;
         if ("zumacplxcredit.dll".equalsIgnoreCase(filename)) return 5;
@@ -1521,13 +1601,16 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         if ("zumaextraoption.dll".equalsIgnoreCase(filename)) return 135;
         if ("zumacolorblind.dll".equalsIgnoreCase(filename)) return 136;
         if ("zumaerrorreport.dll".equalsIgnoreCase(filename)) return 140;
+        if ("zumaextraskin.dll".equalsIgnoreCase(filename)) return 141;
+        if ("zumacustompath.dll".equalsIgnoreCase(filename)) return 142;
+        if ("zumacolorramp.dll".equalsIgnoreCase(filename)) return 143;
         return -1;
     }
 
     private String updateCompMaskValue(String oldMask, ModuleDep[] modules) {
         if (oldMask == null || oldMask.length() < 124) return oldMask;
         StringBuilder sb = new StringBuilder(oldMask.trim());
-        while (sb.length() < 141) sb.append('1');
+        while (sb.length() < 144) sb.append('1');
         for (ModuleDep m : modules) {
             int idx = compMaskIdxForDll(m.filename);
             if (idx >= 0 && idx < sb.length()) {
@@ -1580,7 +1663,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                         int eq = tr.indexOf('=');
                         if (eq > 0) {
                             String k = tr.substring(0, eq).trim();
-                            if ("zumablindcolor.dll".equalsIgnoreCase(k)) continue;
+                            if ("zumablindcolor.dll".equalsIgnoreCase(k) || "zumaextrapath.dll".equalsIgnoreCase(k)) continue;
                             String matchedKey = null;
                             for (String sk : sidecarEntries.keySet()) {
                                 if (sk.equalsIgnoreCase(k)) {
@@ -2955,19 +3038,17 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 try {
-                    String repo = (editionLite == 1) ? "ZuCompleluxe-lite" : "ZuCompleluxe";
-                    String issueTitle = "[Crash][" + ((editionLite == 1) ? "Lite " : "Full ")
-                            + ZUCOMPLELUXE_VERSION + " Android] " + safeTitle;
-                    String bodySrc = safeReport;
-                    String truncNote = "";
-                    if (bodySrc.length() > 1200) {
-                        bodySrc = bodySrc.substring(0, 1200);
-                        truncNote = "\n...(truncated - please paste full crash.txt from " + safePath + ")";
+                    boolean[] truncated = new boolean[1];
+                    String url = buildCrashIssueUrl(true, editionLite, safeTitle, safeReport, truncated);
+                    if (truncated[0]) {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Zuma Crash Report", safeReport));
+                            copyBtn.setText("Copied!");
+                            Toast.makeText(ZumaRunnerActivity.this,
+                                    "Full crash.txt copied to clipboard", Toast.LENGTH_SHORT).show();
+                        }
                     }
-                    String issueDesc = "### Crash Report (Android)\n\n```\n" + bodySrc + truncNote + "\n```\n";
-                    String url = "https://github.com/rizkybayuu/" + repo
-                            + "/issues/new?title=" + URLEncoder.encode(issueTitle, "UTF-8")
-                            + "&body=" + URLEncoder.encode(issueDesc, "UTF-8");
                     openExternalUrl(url);
                 } catch (Exception ex) {
                     Toast.makeText(ZumaRunnerActivity.this,
@@ -2984,19 +3065,17 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public void onClick(View v) {
                 try {
-                    String repo = (editionLite == 1) ? "ZuCompleluxe-lite" : "ZuCompleluxe";
-                    String issueTitle = "[Crash][" + ((editionLite == 1) ? "Lite " : "Full ")
-                            + ZUCOMPLELUXE_VERSION + " Android] " + safeTitle;
-                    String bodySrc = safeReport;
-                    String truncNote = "";
-                    if (bodySrc.length() > 1200) {
-                        bodySrc = bodySrc.substring(0, 1200);
-                        truncNote = "\n...(truncated - please paste full crash.txt from " + safePath + ")";
+                    boolean[] truncated = new boolean[1];
+                    String url = buildCrashIssueUrl(false, editionLite, safeTitle, safeReport, truncated);
+                    if (truncated[0]) {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(ClipData.newPlainText("Zuma Crash Report", safeReport));
+                            copyBtn.setText("Copied!");
+                            Toast.makeText(ZumaRunnerActivity.this,
+                                    "Full crash.txt copied to clipboard", Toast.LENGTH_SHORT).show();
+                        }
                     }
-                    String issueDesc = "### Crash Report (Android)\n\n```\n" + bodySrc + truncNote + "\n```\n";
-                    String url = "https://gitlab.com/rizkybayuu/" + repo
-                            + "/-/issues/new?issue[title]=" + URLEncoder.encode(issueTitle, "UTF-8")
-                            + "&issue[description]=" + URLEncoder.encode(issueDesc, "UTF-8");
                     openExternalUrl(url);
                 } catch (Exception ex) {
                     Toast.makeText(ZumaRunnerActivity.this,
@@ -3313,5 +3392,64 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             return true;
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    private static String buildCrashIssueUrl(boolean isGitHub, int editionLite,
+                                             String safeTitle, String safeReport,
+                                             boolean[] outTruncated) throws java.io.UnsupportedEncodingException {
+        final int maxUrlBytes = 7600;
+        String repo = (editionLite == 1) ? "ZuCompleluxe-lite" : "ZuCompleluxe";
+        String issueTitle = "[Crash][" + ((editionLite == 1) ? "Lite " : "Full ")
+                + ZUCOMPLELUXE_VERSION + " Android] " + safeTitle;
+        String baseUrl = isGitHub
+                ? ("https://github.com/rizkybayuu/" + repo + "/issues/new")
+                : ("https://gitlab.com/rizkybayuu/" + repo + "/-/issues/new");
+        String qPrefix = isGitHub ? "?title=" : "?issue[title]=";
+        String qMid    = isGitHub ? "&body="  : "&issue[description]=";
+        String encTitle = URLEncoder.encode(issueTitle, "UTF-8");
+
+        String mdHead = "### Crash Report (Android)\n\n```\n";
+        String mdTail = "\n```\n";
+        String encHead = URLEncoder.encode(mdHead, "UTF-8");
+        String encTail = URLEncoder.encode(mdTail, "UTF-8");
+
+        int fixedLen = baseUrl.length() + qPrefix.length() + encTitle.length()
+                + qMid.length() + encHead.length() + encTail.length();
+        int availEnc = (maxUrlBytes > fixedLen) ? (maxUrlBytes - fixedLen) : 0;
+
+        String bodySrc = (safeReport != null) ? safeReport : "";
+        String encFullReport = URLEncoder.encode(bodySrc, "UTF-8");
+        String truncNote = "";
+        boolean truncated = false;
+
+        if (encFullReport.length() > availEnc) {
+            truncated = true;
+            truncNote = "\n... (truncated due to URL limit - full crash.txt copied to clipboard)";
+            int noticeLen = URLEncoder.encode(truncNote, "UTF-8").length();
+            int reportBudget = (availEnc > noticeLen) ? (availEnc - noticeLen) : 0;
+            int enc = 0;
+            int cut = 0;
+            int len = bodySrc.length();
+            while (cut < len) {
+                int cp = bodySrc.codePointAt(cut);
+                int cc = Character.charCount(cp);
+                int cl = URLEncoder.encode(bodySrc.substring(cut, cut + cc), "UTF-8").length();
+                if (enc + cl > reportBudget) break;
+                enc += cl;
+                cut += cc;
+            }
+            int searchStart = (cut > 120) ? (cut - 120) : 0;
+            int nl = bodySrc.lastIndexOf('\n', cut - 1);
+            if (nl >= searchStart) {
+                cut = nl;
+            }
+            bodySrc = bodySrc.substring(0, cut);
+        }
+
+        if (outTruncated != null && outTruncated.length > 0) {
+            outTruncated[0] = truncated;
+        }
+        String issueDesc = mdHead + bodySrc + truncNote + mdTail;
+        return baseUrl + qPrefix + encTitle + qMid + URLEncoder.encode(issueDesc, "UTF-8");
     }
 }

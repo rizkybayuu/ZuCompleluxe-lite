@@ -6,23 +6,49 @@
     </Graphics>
 	
 <Graphics id="spiral" image="spiral" curve="spiral" dispname="Spiral of Perplexity" gx="598" gy="374" skullrot="0.0">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1127" y="112" dist1="35" />
         <TreasurePoint x="1123" y="591" dist1="35" />
         <TreasurePoint x="69" y="599" dist1="35" />
         <TreasurePoint x="68" y="100" dist1="35" />
     </Graphics>
 <Graphics id="claw" image="claw" curve="claw" dispname="Intricate Talon" gx="589" gy="353">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1153" y="64" dist1="35" />
         <TreasurePoint x="1155" y="625" dist1="35" />
         <TreasurePoint x="63" y="619" dist1="35" />
         <TreasurePoint x="62" y="59" dist1="35" />
     </Graphics>
 <Graphics id="riverbed" image="riverbed" curve="riverbed" dispname="Riverbed Tessellation" gx="592" gy="382">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <BackgroundAlpha image="quake1" x="0" y="0" vx="-1" vy="-1" />
         <BackgroundAlpha image="quake2" x="683" y="0" vx="1" vy="-1" />
         <BackgroundAlpha image="quake3" x="0" y="212" vx="-1" vy="1" />
@@ -33,44 +59,95 @@
         <BackgroundAlpha image="quake8" x="342" y="0" vx="0" vy="-1" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="68" y="81" dist1="35" />
         <TreasurePoint x="70" y="619" dist1="35" />
         <TreasurePoint x="1124" y="81" dist1="35" />
     </Graphics>
 <Graphics id="targetglyph" image="targetglyph" curve="targetglyph" dispname="Tempest of Ehecatl" gx="649" gy="324">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="73" y="616" dist1="35" />
         <TreasurePoint x="77" y="84" dist1="35" />
         <TreasurePoint x="1117" y="96" dist1="35" />
     </Graphics>
 <Graphics id="blackswirley" image="blackswirley" curve="blackswirley-1" curve2="blackswirley-2" dispname="Singularity Vortex" gx="598" gy="350">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="1" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="1" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="1" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="1" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="1" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="68" y="620" dist1="35" />
         <TreasurePoint x="1139" y="65" dist1="35" />
     </Graphics>
 <Graphics id="turnaround" image="turnaround" curve="turnaround" dispname="Switchplex" gx="581" gy="326">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
         <TreasurePoint x="1132" y="620" dist1="35" />
         <TreasurePoint x="1142" y="84" dist1="35" />
         <TreasurePoint x="70" y="81" dist1="35" />
     </Graphics>
 <Graphics id="longrange" image="longrange" curve="longrange" dispname="Distant Range" gx="1006" gy="343">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
         <Sprite pri="4" image="sprite4" x="0" y="0" />
         <Sprite pri="5" image="sprite5" x="0" y="0" />
         <Sprite pri="6" image="sprite6" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="1" y="1" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="1" y="1" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="1" y="1" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="1" y="1" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="1" y="1" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="62" y="628" dist1="35" />
         <TreasurePoint x="62" y="60" dist1="35" />
         <TreasurePoint x="287" y="317" dist1="35" />
@@ -86,36 +163,80 @@
         <TreasurePoint x="1133" y="83" dist1="35" />
     </Graphics>
 <Graphics id="tiltspiral" image="tiltspiral" curve="tiltspiral" dispname="When Spirals Converge" gx="486" gy="346">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1132" y="605" dist1="35" />
         <TreasurePoint x="71" y="618" dist1="35" />
         <TreasurePoint x="81" y="68" dist1="35" />
     </Graphics>
 <Graphics id="underover" image="underover" curve="underover" dispname="Subterranean Slide" gx="614" gy="355">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1132" y="605" dist1="35" />
         <TreasurePoint x="86" y="608" dist1="35" />
         <TreasurePoint x="79" y="68" dist1="35" />
     </Graphics>
 <Graphics id="warshak" image="warshak" curve="warshak" dispname="Complach" gx="586" gy="439">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="147" y="196" dist1="35" />
         <TreasurePoint x="1037" y="520" dist1="35" />
         <TreasurePoint x="176" y="530" dist1="35" />
     </Graphics>
 <Graphics id="loopy" image="loopy" curve="loopy" dispname="Gorge of Centeotl" gx="607" gy="206">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="3" image="sprite1" x="0" y="0" />
         <Sprite pri="4" image="sprite2" x="0" y="0" />
         <Sprite pri="2" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <Cutout pri="1" image="tunnel" x="0" y="0" />
         <TreasurePoint x="114" y="606" dist1="35" />
         <TreasurePoint x="97" y="75" dist1="35" />
@@ -124,85 +245,192 @@
         <TreasurePoint x="958" y="142" dist1="35" />
     </Graphics>
 <Graphics id="snakepit" image="snakepit" curve="snakepit-1" curve2="snakepit-2" dispname="Snake Catacomb" gx="600" gy="337">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1133" y="609" dist1="35" />
         <TreasurePoint x="66" y="85" dist1="35" />
         <TreasurePoint x="1000" y="273" dist1="35" />
         <TreasurePoint x="206" y="402" dist1="35" />
     </Graphics>
 <Graphics id="groovefest" image="groovefest" curve="groovefest" dispname="Dune Sanctuary" gx="507" gy="330">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Cutout pri="1" image="tunnel1" x="0" y="0" />
         <Cutout pri="2" image="tunnel2" x="0" y="0" />
         <Sprite pri="2" image="sprite1" x="0" y="0" />
         <Sprite pri="3" image="sprite2" x="0" y="0" />
         <Sprite pri="4" image="sprite3" x="0" y="0" />
         <Sprite pri="1" image="sprite4" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1089" y="174" dist1="35" />
         <TreasurePoint x="98" y="85" dist1="35" />
         <TreasurePoint x="108" y="594" dist1="35" />
     </Graphics>
 <Graphics id="spaceinvaders" image="spaceinvaders" curve="spaceinvaders" dispname="Domain of the Mud Snake" gx="549" gy="558">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Cutout pri="1" image="tunnel" x="0" y="0" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1101" y="109" dist1="35" />
         <TreasurePoint x="105" y="169" dist1="35" />
         <TreasurePoint x="1033" y="380" dist1="35" />
     </Graphics>
 <Graphics id="triangle" image="triangle" curve="triangle" dispname="Landing Sanctuary" gx="656" gy="421">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1091" y="154" dist1="35" />
         <TreasurePoint x="1068" y="581" dist1="35" />
         <TreasurePoint x="131" y="342" dist1="35" />
     </Graphics>
 <Graphics id="coaster" image="coaster" curve="coaster" dispname="Cascade of Tlaloc" gx="575" gy="312">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Cutout pri="1" image="tunnel1" x="0" y="0" />
         <Cutout pri="4" image="tunnel2" x="0" y="0" />
         <Sprite pri="2" image="sprite1" x="0" y="0" />
         <Sprite pri="3" image="sprite2" x="0" y="0" />
         <Sprite pri="1" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="1113" y="592" dist1="35" />
         <TreasurePoint x="1113" y="65" dist1="35" />
         <TreasurePoint x="89" y="597" dist1="35" />
     </Graphics>
 <Graphics id="squaresville" image="squaresville" curve="squaresville" dispname="Crypt of Mixtec" gx="606" gy="385">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="2" image="sprite1" x="0" y="0" />
         <Sprite pri="3" image="sprite2" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <Sprite pri="1" image="sprite3" x="0" y="0" />
         <TreasurePoint x="1073" y="447" dist1="35" />
         <TreasurePoint x="241" y="108" dist1="35" />
         <TreasurePoint x="69" y="623" dist1="35" />
     </Graphics>
 <Graphics id="tunnellevel" image="tunnellevel" curve="tunnellevel" dispname="Citadel of Quetzalcoatl" gx="494" gy="334">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="1" image="sprite1" x="0" y="0" />
         <Sprite pri="2" image="sprite2" x="0" y="0" />
         <Sprite pri="3" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="199" y="558" dist1="35" />
         <TreasurePoint x="1103" y="82" dist1="35" />
         <TreasurePoint x="120" y="142" dist1="35" />
     </Graphics>
 <Graphics id="serpents" image="serpents" curve="serpents-1" curve2="serpents-2" dispname="Celestial Serpent" gx="627" gy="341" skullrot="0">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
         <Sprite pri="3" image="sprite1" x="0" y="0" />
         <Cutout pri="2" image="tunnel1" x="0" y="0" />
         <Cutout pri="1" image="tunnel2" x="0" y="0" />
         <Sprite pri="1" image="sprite2" x="0" y="0" />
         <Sprite pri="2" image="sprite3" x="0" y="0" />
-        <Sprite pri="10" image="overlay" x="0" y="0" blend="hard_light" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
         <TreasurePoint x="129" y="626" dist1="35" />
         <TreasurePoint x="1063" y="86" dist1="35" />
         <TreasurePoint x="241" y="94" dist1="35" />
+    </Graphics>
+<Graphics id="overunder" image="overunder" curve="overunder" dispname="Sun Monolith" gx="585" gy="375">
+        <Variant id="day" dispname="Day" />
+        <Variant id="sunset" dispname="Sunset" />
+        <Variant id="night" dispname="Night" />
+        <Variant id="storm" dispname="Storm" />
+        <Sprite pri="1" image="sprite1" x="0" y="0" />
+        <Sprite pri="2" image="sprite2" x="0" y="0" />
+        <Cutout pri="2" image="tunnel" x="0" y="0" />
+        <Sprite pri="3" image="sprite3" x="0" y="0" />
+        <Sprite pri="4" image="sprite4" x="0" y="0" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="1" when="day" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.9" when="sunset" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.8" when="night" />
+        <Sprite pri="10" image="lights" x="0" y="0" blend="hard_light" opacity="0.7" when="storm" />
+        <Sprite pri="11" image="../spiral/sunset" x="0" y="0" blend="hard_light" when="sunset" />
+        <Sprite pri="11" image="../spiral/moonlight" x="0" y="0" blend="hard_light" when="night" />
+        <Sprite pri="11" image="../spiral/storm_des" x="0" y="0" blend="color" when="storm" />
+        <Sprite pri="12" image="../spiral/storm_lit" x="0" y="0" blend="hard_light" when="storm" />
     </Graphics>
 
 <Settings 
@@ -220,95 +448,95 @@
 	
 <Settings id="dmylvl" speed="2" start="35"  score="10" partime="60" repeat="100" destroyall="true" />
 
-<Settings id="lvl11" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="40" />
-<Settings id="lvl12" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="55" />
-<Settings id="lvl13" speed=".60" start="40"  score="1500" partime="55" />
-<Settings id="lvl14" speed=".60" start="40"  score="1500" partime="75" />
-<Settings id="lvl15" speed=".60" start="35"  score="3500" partime="170" />
-<Settings id="lvl16" speed=".60" start="30"  score="4500" partime="190" colors="5"/>
+<Settings id="lvl11" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="40" colorramp="4@0" />
+<Settings id="lvl12" speed=".5"  start="35"  score="1000" repeat="40"  reloaddelay="0" mergespeed=".05" repeat="50" partime="55" colorramp="4@0" />
+<Settings id="lvl13" speed=".60" start="40"  score="1500" partime="55" colorramp="4@0" />
+<Settings id="lvl14" speed=".60" start="40"  score="1500" partime="75" colorramp="4@0" />
+<Settings id="lvl15" speed=".60" start="35"  score="3500" partime="170" colorramp="4@0" />
+<Settings id="lvl16" speed=".60" start="30"  score="4500" partime="190" colorramp="4@0,5@35" />
 
-<Settings id="lvl21"  speed="0.75" start="50" score="2500" partime="75" />
-<Settings id="lvl22"  speed="0.75" start="50" score="2500" partime="95" />	
-<Settings id="lvl23"  speed="0.80" start="55" score="3000" partime="125" />	
-<Settings id="lvl24"  speed="0.80" start="55" score="3000" partime="95" />
-<Settings id="lvl25"  speed="0.55" start="30" score="3000" partime="100" />
+<Settings id="lvl21"  speed="0.75" start="50" score="2500" partime="75" colorramp="4@0" />
+<Settings id="lvl22"  speed="0.75" start="50" score="2500" partime="95" colorramp="4@0" />	
+<Settings id="lvl23"  speed="0.80" start="55" score="3000" partime="125" colorramp="4@0" />	
+<Settings id="lvl24"  speed="0.80" start="55" score="3000" partime="95" colorramp="4@0" />
+<Settings id="lvl25"  speed="0.55" start="30" score="3000" partime="100" colorramp="4@0" />
 
-<Settings id="lvl31"  speed="0.85" start="65" score="3500" partime="90" />
-<Settings id="lvl32"  speed="0.90" start="65" score="3500" partime="90" />	
-<Settings id="lvl33"  speed="0.90" start="70" score="4000" partime="100" />	
-<Settings id="lvl34"  speed="0.90" start="60" score="4500" slowfactor="4.0" partime="115" />
-<Settings id="lvl35"  speed="0.60" start="45" score="4500" single="8" zumaslow="500" zumaback="200" partime="165" />	
+<Settings id="lvl31"  speed="0.85" start="65" score="3500" partime="90" colorramp="4@0" />
+<Settings id="lvl32"  speed="0.90" start="65" score="3500" partime="90" colorramp="4@0" />	
+<Settings id="lvl33"  speed="0.90" start="70" score="4000" partime="100" colorramp="4@0" />	
+<Settings id="lvl34"  speed="0.90" start="60" score="4500" slowfactor="4.0" partime="115" colorramp="4@0" />
+<Settings id="lvl35"  speed="0.60" start="45" score="4500" single="8" zumaslow="500" zumaback="200" partime="165" colorramp="4@0" />	
 
-<Settings id="lvl41"  speed="0.70" start="45" score="2000" partime="90" />
-<Settings id="lvl42"  speed="0.70" start="45" score="2000" partime="90" />
-<Settings id="lvl43"  speed="0.75" start="50" score="2500" slowfactor="3.5" partime="90" />
-<Settings id="lvl44"  speed="0.75" start="55" score="3000" partime="125" />
-<Settings id="lvl45"  speed="0.55" start="35" score="3500" slowfactor="3.5" partime="145" />
-<Settings id="lvl46"  speed="0.70" start="55" score="3500" slowfactor="3.5" partime="115" />
+<Settings id="lvl41"  speed="0.70" start="45" score="2000" partime="90" colorramp="4@0,5@35,6@70" />
+<Settings id="lvl42"  speed="0.70" start="45" score="2000" partime="90" colorramp="4@0,5@35,6@70" />
+<Settings id="lvl43"  speed="0.75" start="50" score="2500" slowfactor="3.5" partime="90" colorramp="4@0,5@33,6@65" />
+<Settings id="lvl44"  speed="0.75" start="55" score="3000" partime="125" colorramp="4@0,5@33,6@65" />
+<Settings id="lvl45"  speed="0.55" start="35" score="3500" slowfactor="3.5" partime="145" colorramp="4@0,5@38,6@75" />
+<Settings id="lvl46"  speed="0.70" start="55" score="3500" slowfactor="3.5" partime="115" colorramp="5@0,6@50" />
 
-<Settings id="lvl51"  speed="0.75" start="55" score="3500" partime="170" />
-<Settings id="lvl52"  speed="0.80" start="60" score="3500" partime="155" />	
-<Settings id="lvl53"  speed="0.80" start="60" score="4000" slowfactor="3.5" partime="145" />	
-<Settings id="lvl54"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="195" />
-<Settings id="lvl55"  speed="0.65" start="40" score="4000" partime="170" />	
-<Settings id="lvl56"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="170" />
+<Settings id="lvl51"  speed="0.75" start="55" score="3500" partime="170" colorramp="5@0,6@50" />
+<Settings id="lvl52"  speed="0.80" start="60" score="3500" partime="155" colorramp="5@0,6@50" />	
+<Settings id="lvl53"  speed="0.80" start="60" score="4000" slowfactor="3.5" partime="145" colorramp="5@0,6@45" />	
+<Settings id="lvl54"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="195" colorramp="5@0,6@45" />
+<Settings id="lvl55"  speed="0.65" start="40" score="4000" partime="170" colorramp="5@0,6@55" />	
+<Settings id="lvl56"  speed="0.85" start="65" score="4000" slowfactor="4.0" partime="170" colorramp="5@0,6@35" />
 
-<Settings id="lvl61"  speed=".90" start="70" score="4500" single="8" partime="180" />
-<Settings id="lvl62"  speed=".95" start="65" score="4500" single="8" partime="210" />	
-<Settings id="lvl63"  speed=".90" start="75" score="4500" slowfactor="3.5" partime="180" />
-<Settings id="lvl64"  speed=".90" start="55" score="4500" slowfactor="3.5" partime="195" single="7" />
-<Settings id="lvl65"  speed=".65" start="45" score="4000" slowfactor="4.2" partime="235" single="7" />	
-<Settings id="lvl66"  speed=".90" start="65" score="4500" slowfactor="3.5" partime="235" />
+<Settings id="lvl61"  speed=".90" start="70" score="4500" single="8" partime="180" colorramp="5@0,6@30" />
+<Settings id="lvl62"  speed=".95" start="65" score="4500" single="8" partime="210" colorramp="5@0,6@30" />	
+<Settings id="lvl63"  speed=".90" start="75" score="4500" slowfactor="3.5" partime="180" colorramp="5@0,6@30" />
+<Settings id="lvl64"  speed=".90" start="55" score="4500" slowfactor="3.5" partime="195" single="7" colorramp="5@0,6@30" />
+<Settings id="lvl65"  speed=".65" start="45" score="4000" slowfactor="4.2" partime="235" single="7" colorramp="5@0,6@45" />	
+<Settings id="lvl66"  speed=".90" start="65" score="4500" slowfactor="3.5" partime="235" colorramp="6@0" />
 
-<Settings id="lvl71"  speed="0.70" start="55" score="2500" slowfactor="3.5" partime="140" />
-<Settings id="lvl72"  speed="0.70" start="55" score="2500" slowfactor="4.0" partime="125" />
-<Settings id="lvl73"  speed="0.75" start="55" score="3000" slowfactor="3.5" partime="160" />
-<Settings id="lvl74"  speed="0.75" start="50" score="3500" slowfactor="3.5" partime="175" />
-<Settings id="lvl75"  speed="0.60" start="40" score="3500" single="7" partime="215" />
-<Settings id="lvl76"  speed="0.75" start="60" score="3500" slowfactor="3.5" partime="225" />
-<Settings id="lvl77"  speed="0.85" start="60" score="3500" single="9" partime="210" />
+<Settings id="lvl71"  speed="0.70" start="55" score="2500" slowfactor="3.5" partime="140" colorramp="5@0,6@25,7@50,8@75" />
+<Settings id="lvl72"  speed="0.70" start="55" score="2500" slowfactor="4.0" partime="125" colorramp="5@0,6@25,7@50,8@75" />
+<Settings id="lvl73"  speed="0.75" start="55" score="3000" slowfactor="3.5" partime="160" colorramp="5@0,6@24,7@47,8@70" />
+<Settings id="lvl74"  speed="0.75" start="50" score="3500" slowfactor="3.5" partime="175" colorramp="5@0,6@24,7@47,8@70" />
+<Settings id="lvl75"  speed="0.60" start="40" score="3500" single="7" partime="215" colorramp="5@0,6@25,7@50,8@75" />
+<Settings id="lvl76"  speed="0.75" start="60" score="3500" slowfactor="3.5" partime="225" colorramp="6@0,7@33,8@65" />
+<Settings id="lvl77"  speed="0.85" start="60" score="3500" single="9" partime="210" colorramp="6@0,7@33,8@65" />
 
-<Settings id="lvl81"  speed="0.80" start="60" score="3500" partime="190" />
-<Settings id="lvl82"  speed="0.85" start="60" score="4000" partime="190" />	
-<Settings id="lvl83"  speed="0.85" start="65" score="4000" slowfactor="3.5" partime="215" />	
-<Settings id="lvl84"  speed="0.85" start="70" score="4500" slowfactor="3.5" partime="215" />
-<Settings id="lvl85"  speed="0.60" start="45" score="4000" partime="180" />	
-<Settings id="lvl86"  speed="0.90" start="65" score="4500" partime="240" />
-<Settings id="lvl87"  speed="0.90" start="70" score="4500" partime="240" />
+<Settings id="lvl81"  speed="0.80" start="60" score="3500" partime="190" colorramp="6@0,7@35,8@70" />
+<Settings id="lvl82"  speed="0.85" start="60" score="4000" partime="190" colorramp="6@0,7@35,8@70" />	
+<Settings id="lvl83"  speed="0.85" start="65" score="4000" slowfactor="3.5" partime="215" colorramp="6@0,7@33,8@65" />	
+<Settings id="lvl84"  speed="0.85" start="70" score="4500" slowfactor="3.5" partime="215" colorramp="6@0,7@33,8@65" />
+<Settings id="lvl85"  speed="0.60" start="45" score="4000" partime="180" colorramp="5@0,6@25,7@50,8@75" />	
+<Settings id="lvl86"  speed="0.90" start="65" score="4500" partime="240" colorramp="6@0,7@30,8@60" />
+<Settings id="lvl87"  speed="0.90" start="70" score="4500" partime="240" colorramp="6@0,7@30,8@60" />
 
-<Settings id="lvl91"  speed=".90" start="70" score="4500" slowfactor="3.5" partime="240" />
-<Settings id="lvl92"  speed=".90" start="70" score="4500" slowfactor="3.5" single="8" partime="215" />	
-<Settings id="lvl93"  speed=".95" start="70" score="4500" slowfactor="3.5" partime="215" />
-<Settings id="lvl94"  speed=".90" start="65" score="4500" slowfactor="3.0" single="8" partime="250" />
-<Settings id="lvl95"  speed=".70" start="50" score="4500" slowfactor="4.0" partime="250" />	
-<Settings id="lvl96"  speed=".90" start="65" score="4500" single="8" slowfactor="3.0" partime="240" />
-<Settings id="lvl97"  speed=".90" start="65" score="4500" slowfactor="2.5" partime="230" />
+<Settings id="lvl91"  speed=".90" start="70" score="4500" slowfactor="3.5" partime="240" colorramp="6@0,7@30,8@60" />
+<Settings id="lvl92"  speed=".90" start="70" score="4500" slowfactor="3.5" single="8" partime="215" colorramp="6@0,7@30,8@60" />	
+<Settings id="lvl93"  speed=".95" start="70" score="4500" slowfactor="3.5" partime="215" colorramp="7@0,8@50" />
+<Settings id="lvl94"  speed=".90" start="65" score="4500" slowfactor="3.0" single="8" partime="250" colorramp="7@0,8@50" />
+<Settings id="lvl95"  speed=".70" start="50" score="4500" slowfactor="4.0" partime="250" colorramp="6@0,7@33,8@65" />	
+<Settings id="lvl96"  speed=".90" start="65" score="4500" single="8" slowfactor="3.0" partime="240" colorramp="7@0,8@45" />
+<Settings id="lvl97"  speed=".90" start="65" score="4500" slowfactor="2.5" partime="230" colorramp="7@0,8@45" />
 
-<Settings id="lvl101"  speed="0.75" start="60" score="5000" slowfactor="3.0" partime="240" />
-<Settings id="lvl102"  speed="0.75" start="60" score="5000" slowfactor="3.5" partime="235" />	
-<Settings id="lvl103"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="255" />		
-<Settings id="lvl104"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="240" />
-<Settings id="lvl105"  speed="0.60" start="55" score="5000" slowfactor="3.5" single="8" partime="295" />
-<Settings id="lvl106"  speed="0.85" start="70" score="5000" slowfactor="3.5" partime="300" />	
-<Settings id="lvl107"  speed="0.90" start="75" score="5000" partime="295" />
+<Settings id="lvl101"  speed="0.75" start="60" score="5000" slowfactor="3.0" partime="240" colorramp="6..10@68" />
+<Settings id="lvl102"  speed="0.75" start="60" score="5000" slowfactor="3.5" partime="235" colorramp="6..10@68" />	
+<Settings id="lvl103"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="255" colorramp="7..10@66" />		
+<Settings id="lvl104"  speed="0.80" start="65" score="5000" slowfactor="3.5" partime="240" colorramp="7..10@66" />
+<Settings id="lvl105"  speed="0.60" start="55" score="5000" slowfactor="3.5" single="8" partime="295" colorramp="6..10@72" />
+<Settings id="lvl106"  speed="0.85" start="70" score="5000" slowfactor="3.5" partime="300" colorramp="7..10@63" />	
+<Settings id="lvl107"  speed="0.90" start="75" score="5000" partime="295" colorramp="7..10@63" />
 
-<Settings id="lvl111"  speed="0.90" start="70" score="5000" partime="255" />
-<Settings id="lvl112"  speed="0.90" start="70" score="5000" partime="250" />	
-<Settings id="lvl113"  speed="0.95" start="75" score="5000" slowfactor="3.5" partime="255" />	
-<Settings id="lvl114"  speed="0.95" start="75" score="5000" partime="220" />
-<Settings id="lvl115"  speed="0.65" start="45" score="5000" slowfactor="3.5" partime="270" />
-<Settings id="lvl116"  speed="0.95" start="80" score="5000" partime="300" />
-<Settings id="lvl117"  speed="0.95" start="80" score="5000" partime="295" />
+<Settings id="lvl111"  speed="0.90" start="70" score="5000" partime="255" colorramp="7..10@65" />
+<Settings id="lvl112"  speed="0.90" start="70" score="5000" partime="250" colorramp="7..10@65" />	
+<Settings id="lvl113"  speed="0.95" start="75" score="5000" slowfactor="3.5" partime="255" colorramp="7..10@60" />	
+<Settings id="lvl114"  speed="0.95" start="75" score="5000" partime="220" colorramp="7..10@60" />
+<Settings id="lvl115"  speed="0.65" start="45" score="5000" slowfactor="3.5" partime="270" colorramp="6..10@72" />
+<Settings id="lvl116"  speed="0.95" start="80" score="5000" partime="300" colorramp="8..10@60" />
+<Settings id="lvl117"  speed="0.95" start="80" score="5000" partime="295" colorramp="8..10@60" />
 
-<Settings id="lvl121" speed="1.00" start="75" score="5000" slowfactor="3" partime="285" />
-<Settings id="lvl122" speed="1.00" start="70" score="5000" slowfactor="3" partime="270" />
-<Settings id="lvl123" speed="1.00" start="70" score="5000" slowfactor="3" partime="270" />
-<Settings id="lvl124" speed="1.00" start="70" score="5000" slowfactor="3.0" partime="270" />
-<Settings id="lvl125" speed="0.78" start="45" score="5000" slowfactor="3.5" single="7" partime="270" />
-<Settings id="lvl126" speed="0.95" start="65" score="5000" slowfactor="2" partime="270" />
-<Settings id="lvl127" speed="0.95" start="65" score="5000" slowfactor="2" partime="250" />
+<Settings id="lvl121" speed="1.00" start="75" score="5000" slowfactor="3" partime="285" colorramp="7..10@60" />
+<Settings id="lvl122" speed="1.00" start="70" score="5000" slowfactor="3" partime="270" colorramp="7..10@60" />
+<Settings id="lvl123" speed="1.00" start="70" score="5000" slowfactor="3" partime="270" colorramp="8..10@55" />
+<Settings id="lvl124" speed="1.00" start="70" score="5000" slowfactor="3.0" partime="270" colorramp="8..10@55" />
+<Settings id="lvl125" speed="0.78" start="45" score="5000" slowfactor="3.5" single="7" partime="270" colorramp="7..10@68" />
+<Settings id="lvl126" speed="0.95" start="65" score="5000" slowfactor="2" partime="270" colorramp="8..10@50" />
+<Settings id="lvl127" speed="0.95" start="65" score="5000" slowfactor="2" partime="250" colorramp="8..10@50" />
 
-<Settings id="lvl131" speed="0.85" start="50" score="10000" slowfactor="3" partime="360"/>
+<Settings id="lvl131" speed="0.85" start="50" score="10000" slowfactor="3" partime="360" colorramp="7..12@75" />
 
 <!-- ZuPather Exported Settings -->
 <Settings id="zupath1_dev_1" speed="2.50" start="30" score="1000" repeat="100" slowfactor="4.0" powerfreq="800" destroyall="true" firespeed="10" />
@@ -453,35 +681,48 @@
 <Level graphics="squaresville" progression="zupath1-medium" />
 <Level graphics="tunnellevel" progression="zupath1-medium" />
 <Level graphics="serpents" progression="zupath2-medium" />
+<Level graphics="overunder" progression="zupath1-medium" />
 
 <StageProgression
     stage1 = "spiral,claw,riverbed,targetglyph,blackswirley,tzompantli"
     diffi1 = "lvl11,lvl12,lvl13,lvl14,lvl15,lvl16"
+	var1 = "day,day,day,day,day,"
 	stage2 = "tiltspiral,underover,warshak,loopy,snakepit"
 	diffi2 = "lvl21,lvl22,lvl23,lvl24,lvl25"
+	var2 = "day,day,day,day,day"
 	stage3 = "triangle,coaster,squaresville,tunnellevel,serpents"
 	diffi3 = "lvl31,lvl32,lvl33,lvl34,lvl35"
+	var3 = "day,day,day,day,day"
 
 	stage4 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround"
 	diffi4 = "lvl41,lvl42,lvl43,lvl44,lvl45,lvl46"
+	var4 = "sunset,sunset,sunset,sunset,sunset,sunset"
 	stage5 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest"
 	diffi5 = "lvl51,lvl52,lvl53,lvl54,lvl55,lvl56"
-	stage6 = "triangle,coaster,squaresville,tunnellevel,serpents"
-	diffi6 = "lvl61,lvl62,lvl63,lvl64,lvl65"
+	var5 = "sunset,sunset,sunset,sunset,sunset,sunset"
+	stage6 = "triangle,coaster,squaresville,tunnellevel,serpents,overunder"
+	diffi6 = "lvl61,lvl62,lvl63,lvl64,lvl65,lvl66"
+	var6 = "sunset,sunset,sunset,sunset,sunset,sunset"
 
 	stage7 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi7 = "lvl71,lvl72,lvl73,lvl74,lvl75,lvl76,lvl77"
+	var7 = "night,night,night,night,night,night,night"
 	stage8 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
 	diffi8 = "lvl81,lvl82,lvl83,lvl84,lvl85,lvl86,lvl87"
-	stage9 = "triangle,coaster,squaresville,tunnellevel,serpents"
-	diffi9 = "lvl91,lvl92,lvl93,lvl94,lvl95"
+	var8 = "night,night,night,night,night,night,night"
+	stage9 = "triangle,coaster,squaresville,tunnellevel,serpents,overunder"
+	diffi9 = "lvl91,lvl92,lvl93,lvl94,lvl95,lvl96"
+	var9 = "night,night,night,night,night,night"
 
 	stage10 = "spiral,claw,riverbed,targetglyph,blackswirley,turnaround,longrange"
 	diffi10 = "lvl101,lvl102,lvl103,lvl104,lvl105,lvl106,lvl107"
+	var10 = "storm,storm,storm,storm,storm,storm,storm"
 	stage11 = "tiltspiral,underover,warshak,loopy,snakepit,groovefest,spaceinvaders"
 	diffi11 = "lvl111,lvl112,lvl113,lvl114,lvl115,lvl116,lvl117"
-	stage12 = "triangle,coaster,squaresville,tunnellevel,serpents"
-	diffi12 = "lvl121,lvl122,lvl123,lvl124,lvl125"
+	var11 = "storm,storm,storm,storm,storm,storm,storm"
+	stage12 = "triangle,coaster,squaresville,tunnellevel,serpents,overunder"
+	diffi12 = "lvl121,lvl122,lvl123,lvl124,lvl125,lvl126"
+	var12 = "storm,storm,storm,storm,storm,storm"
 
 	stage13 = "dummy"
 	diffi13 = "dmylvl"	

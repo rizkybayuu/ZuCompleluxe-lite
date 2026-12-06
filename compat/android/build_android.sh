@@ -64,7 +64,7 @@ if [ ! -f "$ANDROID_JAR" ]; then
 fi
 
 BUILD_BASE="$SCRIPT_DIR/build"
-APP_VERSION="${APP_VERSION:-v0.8.0.4}"
+APP_VERSION="${APP_VERSION:-v0.8.1}"
 TOOLS_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/zc_tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$HOME/.zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"
@@ -478,6 +478,7 @@ EOF
         "$COMPAT_DIR/common/zc_curv.c"
         "$COMPAT_DIR/common/zc_ico_extract.c"
         "$COMPAT_DIR/common/zc_android_image_scaler.c"
+        "$REPO_ROOT/src/app/zc_proc_assets.c"
         "$COMPAT_DIR/common/zc_android_pe_patcher.c"
         "$COMPAT_DIR/native_runtime/zc_elf_emit.c"
         "$COMPAT_DIR/native_runtime/zc_arm64_emit.c"
@@ -581,7 +582,10 @@ lite_dlls = {
     "zumaextraoption.dll",
     "zumacolorblind.dll",
     "zumaerrorreport.dll",
-    "zumaextrapath.dll",
+    "zumaextraskin.dll",
+    "zumacustompath.dll",
+    "zumacolorramp.dll",
+    "zumaextracurve.dll",
     "zumaextracolor.dll",
 }
 os.makedirs(dst_dir, exist_ok=True)
@@ -598,7 +602,7 @@ with zipfile.ZipFile(zip_path, "r") as z:
             f.write(z.read(name))
         count += 1
 
-expected = 14 if lite_flag else 18
+expected = 17 if lite_flag else 21
 assert count == expected, f"Expected {expected} modules for lite={lite_flag}, extracted {count}"
 print(f"Staged {count} sidecar DLLs in assets/modules/")
 PYEOF
@@ -618,14 +622,6 @@ po_src = os.path.join(src_root, "patch-only")
 po_dst = os.path.join(dst_root, "patch-only")
 lite_po_files = [
     "properties/layout.xml",
-    "images/advdoor5.jpg",
-    "images/advtemple5.jpg",
-    "images/_advtemple5.gif",
-    "images/helpback_dev.jpg",
-    "images/helpfront_dev.jpg",
-    "images/_helpfront_dev.gif",
-    "images/tut_mouse_m.jpg",
-    "images/outscreen.jpg",
     "images/_baSymbol.jpg",
     "images/_baDotSymbol.jpg",
     "images/zumacompleluxelogo.png",
@@ -646,17 +642,6 @@ for rel in lite_po_files:
         dp = os.path.join(po_dst, rel)
         os.makedirs(os.path.dirname(dp), exist_ok=True)
         shutil.copy2(sp, dp)
-for sub_img in ("images", "media"):
-    img_src = os.path.join(po_src, sub_img)
-    if os.path.isdir(img_src):
-        for fn in os.listdir(img_src):
-            low = fn.lower()
-            if (low.startswith("menubar_") or low.startswith("_menubar_")) and low.endswith(".png"):
-                sp = os.path.join(img_src, fn)
-                dp = os.path.join(po_dst, "images", fn)
-                if not os.path.isfile(dp):
-                    os.makedirs(os.path.dirname(dp), exist_ok=True)
-                    shutil.copy2(sp, dp)
 
 # 2. full-game: mirror builder/zc_fullgame_gen.c lite (skip transitions/ and convert .webp frame 0 -> .png if no .png sibling)
 fg_src = os.path.join(src_root, "full-game")

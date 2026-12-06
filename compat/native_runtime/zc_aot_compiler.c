@@ -3,6 +3,7 @@
 #include "zc_arm64_emit.h"
 #include "zc_x86_64_emit.h"
 #include "zc_elf_emit.h"
+#include "../../src/zuma_abi.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -278,25 +279,33 @@ static int compile_pe_internal(const char *exe_path,
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Invalid PE file size (%ld)", fsz_l);
         return -4;
     }
-    size_t raw_size = (size_t)fsz_l;
-    uint8_t *raw = (uint8_t *)malloc(raw_size);
-    if (!raw || fread(raw, 1u, raw_size, fp) != raw_size) {
+    size_t disk_size = (size_t)fsz_l;
+    uint8_t *raw_alloc = (uint8_t *)malloc(disk_size);
+    if (!raw_alloc || fread(raw_alloc, 1u, disk_size, fp) != disk_size) {
         fclose(fp);
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Failed reading PE file");
         return -5;
     }
     fclose(fp);
 
+    const uint8_t *raw = raw_alloc;
+    size_t raw_size = disk_size;
+    size_t cont_off = 0, cont_len = 0;
+    if (zuma_slice_popcap_container_pe(raw_alloc, disk_size, &cont_off, &cont_len)) {
+        raw = raw_alloc + cont_off;
+        raw_size = cont_len;
+    }
+
     /* Validate PE32 headers */
     if (raw[0] != 'M' || raw[1] != 'Z') {
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Missing MZ header");
         return -6;
     }
     uint32_t e_lfanew = rd32_le(raw + 0x3C);
     if (e_lfanew > raw_size - 0x100u || memcmp(raw + e_lfanew, "PE\0\0", 4) != 0) {
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Invalid PE signature");
         return -7;
     }
@@ -305,13 +314,13 @@ static int compile_pe_internal(const char *exe_path,
     uint16_t n_secs = rd16_le(coff + 2);
     uint16_t opt_sz = rd16_le(coff + 16);
     if (machine != 0x014Cu || opt_sz < 96u) {
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Not an x86-32 PE32 binary");
         return -8;
     }
     const uint8_t *opt = coff + 20u;
     if (rd16_le(opt) != 0x010Bu) {
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Not PE32 (OptionalHeader magic mismatch)");
         return -9;
     }
@@ -322,14 +331,14 @@ static int compile_pe_internal(const char *exe_path,
     uint32_t exp_rva    = (opt_sz >= 104u) ? rd32_le(opt + 96u) : 0u;
     uint32_t exp_sz     = (opt_sz >= 104u) ? rd32_le(opt + 100u) : 0u;
     if (image_size < 0x1000u || image_size > 128u * 1024u * 1024u || n_secs == 0u || n_secs > 64u) {
-        free(raw);
+        free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Unreasonable PE ImageSize/sections");
         return -10;
     }
 
     uint8_t *img = (uint8_t *)calloc(1u, image_size);
     if (!img) {
-        free(raw);
+        free(raw_alloc);
         return -11;
     }
     size_t hdr_copy = (hdrs_size < raw_size) ? hdrs_size : raw_size;
@@ -369,12 +378,12 @@ static int compile_pe_internal(const char *exe_path,
     memset(&mod_hash, 0, sizeof(mod_hash));
     mod_hash.image_base = image_base;
     mod_hash.image_size = image_size;
-    zc_sha256_mem(raw, raw_size, mod_hash.sha256);
+    zc_sha256_mem(raw_alloc, disk_size, mod_hash.sha256);
     const char *bn = strrchr(exe_path, '/');
     if (!bn) bn = strrchr(exe_path, '\\');
     snprintf(mod_hash.name, sizeof(mod_hash.name), "%s", bn ? (bn + 1) : exe_path);
 
-    free(raw);
+    free(raw_alloc);
 
     ZcAotImageView view = {
         .base        = img,

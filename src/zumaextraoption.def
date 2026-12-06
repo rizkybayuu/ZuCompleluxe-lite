@@ -2,3 +2,4 @@ LIBRARY zumaextraoption
 EXPORTS
     ZEO_IsActive
     ZEO_IsVisual3DEnabled
+    ZEO_BlitterDetours DATA

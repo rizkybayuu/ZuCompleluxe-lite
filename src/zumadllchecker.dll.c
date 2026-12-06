@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "zuma_abi.h"
 #include "zuma_conf_path.h"
 #include "zuma_portable_reg.h"
 #include "../compat/common/zc_brand_icons.h"
@@ -23,13 +24,11 @@ static void zdc_log_f(const char *fmt, ...)
     OutputDebugStringA(buf);
 
     char logpath[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        char *slash = strrchr(logpath, '\\');
-        if (slash) *(slash + 1) = '\0';
-        else logpath[0] = '\0';
-    } else {
-        logpath[0] = '\0';
+    zuma_get_game_dir(logpath, MAX_PATH);
+    size_t glen = strlen(logpath);
+    if (glen > 0 && logpath[glen - 1] != '\\' && logpath[glen - 1] != '/' && glen + 1 < MAX_PATH) {
+        logpath[glen++] = '\\';
+        logpath[glen] = '\0';
     }
     if (strlen(logpath) + sizeof("zumatest.log") <= MAX_PATH) {
         strcat(logpath, "zumatest.log");
@@ -63,7 +62,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.4"
+#define ZUCOMPLELUXE_VERSION "v0.8.1"
 #endif
 
 #ifndef TARGET_W
@@ -101,7 +100,7 @@ static ModuleDep g_modules[] = {
     { "zumawebpplayer.dll",  "zumawebpplayer.dll",  "Universal Animated WebP Engine",        false, false, true,  true,  {0}, {0}, false },
     { "zumaoverlay.dll",     "zumaoverlay.dll",     "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true,  {0}, {0}, false },
     { "zumatransition.dll",  "zumatransition.dll",  "Hybrid WebP Screen Transition Engine",  false, false, true,  true,  {0}, {0}, false },
-    { "zumaextrapath.dll",   "zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",        false, false, false, true,  {0}, {0}, false },
+    { "zumaextracurve.dll",  "zumaextracurve.dll",  "Multi-Curve Track Engine (4-10)",       false, false, false, true,  {0}, {0}, false },
     { "zumaextracolor.dll",  "zumaextracolor.dll",  "12-Ball Color Pipeline Engine",         false, false, false, true,  {0}, {0}, false },
     { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true,  {0}, {0}, false },
     { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true,  {0}, {0}, false },
@@ -109,14 +108,17 @@ static ModuleDep g_modules[] = {
     { "zumaextraoption.dll", "zumaextraoption.dll", "Adaptive 3-D Visual & Extended Options",false, false, false, true,  {0}, {0}, false },
     { "zumacolorblind.dll",  "zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true,  {0}, {0}, false },
     { "zumaerrorreport.dll", "zumaerrorreport.dll", "Modern Clay Error & Crash Reporter",      false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (16..17) */
+    { "zumaextraskin.dll",   "zumaextraskin.dll",   "Parameterized Level Variants & Skins",    false, false, false, true,  {0}, {0}, false },
+    { "zumacustompath.dll",  "zumacustompath.dll",  "Relative Level Asset Path Engine",        false, false, false, true,  {0}, {0}, false },
+    { "zumacolorramp.dll",   "zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine",  false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (19..20) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  16
-#define RES_MODULE_START       16
+#define GAMEPLAY_MODULE_COUNT  19
+#define RES_MODULE_START       19
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -302,8 +304,13 @@ static void DetectResolutionInfo(void) {
 /* Read Zuma.exe metadata strictly from PE Version Information */
 static void LoadZumaMetadata(void) {
     memset(&g_meta, 0, sizeof(g_meta));
-    char exePath[MAX_PATH];
-    GetModuleFileNameA(NULL, exePath, MAX_PATH);
+    char gameDir[MAX_PATH] = {0};
+    char exePath[MAX_PATH] = {0};
+    zuma_get_game_dir(gameDir, MAX_PATH);
+    snprintf(exePath, sizeof(exePath), "%s\\Zuma.exe", gameDir);
+    if (GetFileAttributesA(exePath) == INVALID_FILE_ATTRIBUTES) {
+        GetModuleFileNameA(NULL, exePath, MAX_PATH);
+    }
 
     const char *pSlash = strrchr(exePath, '\\');
     if (!pSlash) pSlash = strrchr(exePath, '/');
@@ -436,7 +443,7 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
      11, /* 5:  zumawebpplayer.dll */
     130, /* 6:  zumaoverlay.dll    */
     133, /* 7:  zumatransition.dll */
-      2, /* 8:  zumaextrapath.dll  */
+      2, /* 8:  zumaextracurve.dll */
       1, /* 9:  zumaextracolor.dll */
       3, /* 10: zumapriority.dll   */
     131, /* 11: zumablends.dll     */
@@ -444,8 +451,11 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     135, /* 13: zumaextraoption.dll*/
     136, /* 14: zumacolorblind.dll */
     140, /* 15: zumaerrorreport.dll*/
-      7, /* 16: zumadisplay.dll    */
-      8  /* 17: zumareshandler.dll */
+    141, /* 16: zumaextraskin.dll  */
+    142, /* 17: zumacustompath.dll */
+    143, /* 18: zumacolorramp.dll  */
+      7, /* 19: zumadisplay.dll    */
+      8  /* 20: zumareshandler.dll */
 };
 
 static void LoadCheckerConfigFromInf(void) {
@@ -465,6 +475,8 @@ static void LoadCheckerConfigFromInf(void) {
         int val = (int)GetPrivateProfileIntA("Sidecars", g_modules[i].filename, -1, inf_path);
         if (val == -1 && strcmp(g_modules[i].filename, "zumacolorblind.dll") == 0) {
             val = (int)GetPrivateProfileIntA("Sidecars", "zumablindcolor.dll", -1, inf_path);
+        } else if (val == -1 && strcmp(g_modules[i].filename, "zumaextracurve.dll") == 0) {
+            val = (int)GetPrivateProfileIntA("Sidecars", "zumaextrapath.dll", -1, inf_path);
         }
         if (val == 0 || val == 1) {
             g_modules[i].enabled = (val != 0);
@@ -483,7 +495,7 @@ static void SyncCompMaskSectionKey(const char *inf_path, const char *section) {
     GetPrivateProfileStringA(section, "CompMask", "", comp_mask, sizeof(comp_mask), inf_path);
     size_t len = strlen(comp_mask);
     if (len < 124) return;
-    while (len < 141 && len < sizeof(comp_mask) - 1) {
+    while (len < 144 && len < sizeof(comp_mask) - 1) {
         comp_mask[len++] = '1';
     }
     comp_mask[len] = '\0';
@@ -512,6 +524,7 @@ static void SaveCheckerConfigToInf(void) {
         WritePrivateProfileStringA("Sidecars", g_modules[i].filename, g_modules[i].enabled ? "1" : "0", inf_path);
     }
     WritePrivateProfileStringA("Sidecars", "zumablindcolor.dll", NULL, inf_path);
+    WritePrivateProfileStringA("Sidecars", "zumaextrapath.dll", NULL, inf_path);
 
     SyncCompMaskSectionKey(inf_path, "Zuma");
     SyncCompMaskSectionKey(inf_path, "PatchOnly");

@@ -91,7 +91,8 @@ static unsigned char *s_pBallRoll = NULL;
 static void          *s_ball_roll_ret = NULL;
 
 static unsigned char s_orig_typo[7];
-static unsigned char s_orig_snap[42];
+static unsigned char s_orig_snap[64];
+static int           s_snap_patch_len = 42;
 static unsigned char s_orig_loadend[5];
 static unsigned char s_orig_postcopy[5];
 static unsigned char s_orig_ball_roll[8];
@@ -500,6 +501,23 @@ __attribute__((naked)) static void Hook_CurveLoadEnd(void) {
     );
 }
 
+__attribute__((naked)) static void Hook_CurveLoadEnd_VC80(void) {
+    __asm__ __volatile__(
+        "pushl %%ecx\n\t"
+        "pushl %%ebx\n\t"
+        "pushl %%ecx\n\t"
+        "movl %[fn], %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $8, %%esp\n\t"
+        "popl %%ecx\n\t"
+        "jmp *%[fn_ret]\n\t"
+        :
+        : [fn] "i" (ZPV1_TryOverride),
+          [fn_ret] "m" (s_orig_loadend_target)
+        : "memory"
+    );
+}
+
 /* Hook 3: CurvePostCopy Hook */
 static void ComputeWayPointPerp(ZumaWayPoint *wp, size_t wp_count, size_t k) {
     if (k >= wp_count || wp[k].have_perpendicular) return;
@@ -622,48 +640,109 @@ __attribute__((naked)) static void Hook_CurvePostCopy(void) {
     );
 }
 
+__attribute__((naked)) static void Hook_CurvePostCopy_VC80(void) {
+    __asm__ __volatile__(
+        "pushl %%ecx\n\t"
+        "leal -4(%%esi), %%eax\n\t"
+        "pushl %%eax\n\t"
+        "pushl %%ecx\n\t"
+        "movl %[fn], %%eax\n\t"
+        "call *%%eax\n\t"
+        "addl $8, %%esp\n\t"
+        "popl %%ecx\n\t"
+        "jmp *%[fn_ret]\n\t"
+        :
+        : [fn] "i" (CopyTeleportFlags),
+          [fn_ret] "m" (s_orig_destructor_target)
+        : "memory"
+    );
+}
+
 static void InstallPathAttrHooks(void) {
-    unsigned char *pTypo = (unsigned char *)zhu_find_unique_pattern("83 3D ?? ?? ?? ?? 02 7D 65 33 FF", "CurveVersionTypo", LogF);
-    if (!pTypo) return;
+    int vc80 = zuma_abi_is_vc80();
+    unsigned char *pTypo = NULL;
+    unsigned char *pLoadEnd = NULL;
+    unsigned char *pPostCopy = NULL;
+    unsigned char *pSetWp = NULL;
+    void *fnLoadEndHook = (void *)Hook_CurveLoadEnd;
+    void *fnPostCopyHook = (void *)Hook_CurvePostCopy;
 
-    void *pMatch2 = zhu_find_unique_pattern("8D 4D AC C7 45 FC FF FF FF FF E8 ?? ?? ?? ?? B0 01 E9", "CurveLoadEnd", LogF);
-    if (!pMatch2) return;
-    unsigned char *pLoadEnd = (unsigned char *)pMatch2 + 10;
+    if (vc80) {
+        void *pMatch2 = zhu_find_unique_pattern("8D 4D BC C7 45 FC FF FF FF FF E8 ?? ?? ?? ?? B0 01 E9", "CurveLoadEnd(VC80)", LogF);
+        if (!pMatch2) return;
+        pLoadEnd = (unsigned char *)pMatch2 + 10;
+        fnLoadEndHook = (void *)Hook_CurveLoadEnd_VC80;
 
-    void *pMatch3 = zhu_find_unique_pattern("8D 8D 54 FF FF FF C6 45 FC 00 E8 ?? ?? ?? ?? 83 7D E4 10", "CurvePostCopy", LogF);
-    if (!pMatch3) return;
-    unsigned char *pPostCopy = (unsigned char *)pMatch3 + 10;
+        void *pMatch3 = zhu_find_unique_pattern("8D 4D 80 C6 45 FC 00 E8 ?? ?? ?? ?? 83 7D EC 10", "CurvePostCopy(VC80)", LogF);
+        if (!pMatch3) return;
+        pPostCopy = (unsigned char *)pMatch3 + 7;
+        fnPostCopyHook = (void *)Hook_CurvePostCopy_VC80;
 
-    void *pMatch4 = zhu_find_unique_pattern("D8 6D 0C D9 5D FC E8 ?? ?? ?? ?? 8B 45 F8 D9 40 04 8B 4D 08 D8 67 04 83 EC 08", "SetWayPointSnap", LogF);
-    if (!pMatch4) return;
-    unsigned char *pSetWp = (unsigned char *)pMatch4 + 11;
+        void *pMatch4 = zhu_find_unique_pattern("DA 65 FC 53 D9 5D FC E8 ?? ?? ?? ?? 8B 45 F8 D9 40 04 8B 4D 08 D8 67 04 83 EC 08", "SetWayPointSnap(VC80)", LogF);
+        if (!pMatch4) return;
+        pSetWp = (unsigned char *)pMatch4 + 12;
+        s_snap_patch_len = 61;
 
-    const unsigned char fixed_typo[7] = { 0x8B, 0x45, 0xE8, 0x83, 0x78, 0x14, 0x02 };
+        s_orig_loadend_target    = (void *)((char *)pLoadEnd + 5 + *(int32_t *)(pLoadEnd + 1));
+        s_orig_destructor_target = (void *)((char *)pPostCopy + 5 + *(int32_t *)(pPostCopy + 1));
+        s_orig_setpos            = (void *)((char *)(pSetWp + 56) + 5 + *(int32_t *)(pSetWp + 57));
+        s_snap_ret               = (void *)((char *)pSetWp + 61);
 
-    s_orig_loadend_target    = (void *)((char *)pLoadEnd + 5 + *(int32_t *)(pLoadEnd + 1));
-    s_orig_destructor_target = (void *)((char *)pPostCopy + 5 + *(int32_t *)(pPostCopy + 1));
-    s_orig_setpos            = (void *)((char *)(pSetWp + 37) + 5 + *(int32_t *)(pSetWp + 38));
-    s_snap_ret               = (void *)((char *)pSetWp + 42);
-
-    for (int offset = 0; offset <= 64; ++offset) {
-        unsigned char *p = pTypo + offset;
-        if (p[0] == 0xC6 && p[1] == 0x45 && p[2] == 0xCC && p[3] == 0x00 &&
-            p[4] == 0xC6 && p[5] == 0x45 && p[6] == 0xCD && p[7] == 0x00 &&
-            p[8] == 0xE8) {
-            unsigned char *pCall = p + 8;
+        void *pPush = zhu_find_first_pattern("C6 45 98 00 C6 45 99 00 E8 ?? ?? ?? ?? 8B CB E8", "CurveVecPush(VC80)", LogF);
+        if (pPush) {
+            unsigned char *pCall = (unsigned char *)pPush + 8;
             s_fnPush = (ZumaVecPushFn)(pCall + 5 + *(int32_t *)(pCall + 1));
-            break;
+        }
+
+        void *pFreadCall = zhu_find_unique_pattern("8B 45 08 56 8B 75 0C 56 6A 01 50 E8 ?? ?? ?? ?? 83 C4 10 3B C6", "Buffer::ReadBytes->fread(VC80)", LogF);
+        if (pFreadCall) {
+            unsigned char *pCall = (unsigned char *)pFreadCall + 11;
+            s_fnFread = (ZumaFreadFn)(pCall + 5 + *(int32_t *)(pCall + 1));
+        }
+    } else {
+        pTypo = (unsigned char *)zhu_find_unique_pattern("83 3D ?? ?? ?? ?? 02 7D 65 33 FF", "CurveVersionTypo", LogF);
+        if (!pTypo) return;
+
+        void *pMatch2 = zhu_find_unique_pattern("8D 4D AC C7 45 FC FF FF FF FF E8 ?? ?? ?? ?? B0 01 E9", "CurveLoadEnd", LogF);
+        if (!pMatch2) return;
+        pLoadEnd = (unsigned char *)pMatch2 + 10;
+
+        void *pMatch3 = zhu_find_unique_pattern("8D 8D 54 FF FF FF C6 45 FC 00 E8 ?? ?? ?? ?? 83 7D E4 10", "CurvePostCopy", LogF);
+        if (!pMatch3) return;
+        pPostCopy = (unsigned char *)pMatch3 + 10;
+
+        void *pMatch4 = zhu_find_unique_pattern("D8 6D 0C D9 5D FC E8 ?? ?? ?? ?? 8B 45 F8 D9 40 04 8B 4D 08 D8 67 04 83 EC 08", "SetWayPointSnap", LogF);
+        if (!pMatch4) return;
+        pSetWp = (unsigned char *)pMatch4 + 11;
+        s_snap_patch_len = 42;
+
+        s_orig_loadend_target    = (void *)((char *)pLoadEnd + 5 + *(int32_t *)(pLoadEnd + 1));
+        s_orig_destructor_target = (void *)((char *)pPostCopy + 5 + *(int32_t *)(pPostCopy + 1));
+        s_orig_setpos            = (void *)((char *)(pSetWp + 37) + 5 + *(int32_t *)(pSetWp + 38));
+        s_snap_ret               = (void *)((char *)pSetWp + 42);
+
+        for (int offset = 0; offset <= 64; ++offset) {
+            unsigned char *p = pTypo + offset;
+            if (p[0] == 0xC6 && p[1] == 0x45 && p[2] == 0xCC && p[3] == 0x00 &&
+                p[4] == 0xC6 && p[5] == 0x45 && p[6] == 0xCD && p[7] == 0x00 &&
+                p[8] == 0xE8) {
+                unsigned char *pCall = p + 8;
+                s_fnPush = (ZumaVecPushFn)(pCall + 5 + *(int32_t *)(pCall + 1));
+                break;
+            }
+        }
+
+        void *pFreadCall = zhu_find_unique_pattern("50 56 6A 01 52 E8 ?? ?? ?? ??", "Buffer::ReadBytes->fread", LogF);
+        if (pFreadCall) {
+            unsigned char *pCall = (unsigned char *)pFreadCall + 5;
+            s_fnFread = (ZumaFreadFn)(pCall + 5 + *(int32_t *)(pCall + 1));
         }
     }
 
-    void *pFreadCall = zhu_find_unique_pattern("50 56 6A 01 52 E8 ?? ?? ?? ??", "Buffer::ReadBytes->fread", LogF);
-    if (pFreadCall) {
-        unsigned char *pCall = (unsigned char *)pFreadCall + 5;
-        s_fnFread = (ZumaFreadFn)(pCall + 5 + *(int32_t *)(pCall + 1));
-    }
+    const unsigned char fixed_typo[7] = { 0x8B, 0x45, 0xE8, 0x83, 0x78, 0x14, 0x02 };
 
     DWORD old = 0;
-    if (VirtualProtect(pTypo, sizeof(fixed_typo), PAGE_EXECUTE_READWRITE, &old)) {
+    if (pTypo && VirtualProtect(pTypo, sizeof(fixed_typo), PAGE_EXECUTE_READWRITE, &old)) {
         memcpy(s_orig_typo, pTypo, sizeof(fixed_typo));
         memcpy(pTypo, fixed_typo, sizeof(fixed_typo));
         VirtualProtect(pTypo, sizeof(fixed_typo), old, &old);
@@ -672,7 +751,7 @@ static void InstallPathAttrHooks(void) {
     if (s_orig_loadend_target && VirtualProtect(pLoadEnd, 5, PAGE_EXECUTE_READWRITE, &old)) {
         memcpy(s_orig_loadend, pLoadEnd, 5);
         unsigned char call_bytes[5] = { 0xE8 };
-        DWORD rel = (DWORD)Hook_CurveLoadEnd - ((DWORD)pLoadEnd + 5);
+        DWORD rel = (DWORD)(uintptr_t)fnLoadEndHook - ((DWORD)pLoadEnd + 5);
         memcpy(&call_bytes[1], &rel, 4);
         memcpy(pLoadEnd, call_bytes, 5);
         VirtualProtect(pLoadEnd, 5, old, &old);
@@ -681,25 +760,28 @@ static void InstallPathAttrHooks(void) {
     if (s_orig_destructor_target && VirtualProtect(pPostCopy, 5, PAGE_EXECUTE_READWRITE, &old)) {
         memcpy(s_orig_postcopy, pPostCopy, 5);
         unsigned char call_bytes[5] = { 0xE8 };
-        DWORD rel = (DWORD)Hook_CurvePostCopy - ((DWORD)pPostCopy + 5);
+        DWORD rel = (DWORD)(uintptr_t)fnPostCopyHook - ((DWORD)pPostCopy + 5);
         memcpy(&call_bytes[1], &rel, 4);
         memcpy(pPostCopy, call_bytes, 5);
         VirtualProtect(pPostCopy, 5, old, &old);
         s_pPostCopy = pPostCopy;
     }
-    if (s_orig_setpos && s_snap_ret && VirtualProtect(pSetWp, 42, PAGE_EXECUTE_READWRITE, &old)) {
-        memcpy(s_orig_snap, pSetWp, 42);
-        unsigned char hook_bytes[42];
-        memset(hook_bytes, 0x90, sizeof(hook_bytes));
+    if (s_orig_setpos && s_snap_ret && VirtualProtect(pSetWp, (SIZE_T)s_snap_patch_len, PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(s_orig_snap, pSetWp, (SIZE_T)s_snap_patch_len);
+        unsigned char hook_bytes[64];
+        memset(hook_bytes, 0x90, (SIZE_T)s_snap_patch_len);
         hook_bytes[0] = 0xE9;
         DWORD rel = (DWORD)Hook_TeleportSnap - ((DWORD)pSetWp + 5);
         memcpy(&hook_bytes[1], &rel, 4);
-        memcpy(pSetWp, hook_bytes, sizeof(hook_bytes));
-        VirtualProtect(pSetWp, 42, old, &old);
+        memcpy(pSetWp, hook_bytes, (SIZE_T)s_snap_patch_len);
+        VirtualProtect(pSetWp, (SIZE_T)s_snap_patch_len, old, &old);
         s_pSetWp = pSetWp;
     }
 
-    void *pMatch5 = zhu_find_unique_pattern("D9 46 0C E8 ?? ?? ?? ?? 03 46 4C 99 F7 7F 0C", "BallDrawNormalRoll", LogF);
+    void *pMatch5 = zhu_find_unique_pattern(
+        vc80 ? "D9 46 0C E8 ?? ?? ?? ?? 03 46 50 8B 0D"
+             : "D9 46 0C E8 ?? ?? ?? ?? 03 46 4C 99 F7 7F 0C",
+        vc80 ? "BallDrawNormalRoll(VC80)" : "BallDrawNormalRoll", LogF);
     if (pMatch5) {
         unsigned char *pBallRoll = (unsigned char *)pMatch5;
         s_ball_roll_ret = (void *)(pBallRoll + 8);
@@ -736,9 +818,9 @@ static void UninstallPathAttrHooks(void) {
         memcpy(s_pPostCopy, s_orig_postcopy, 5);
         VirtualProtect(s_pPostCopy, 5, old, &old);
     }
-    if (s_pSetWp && VirtualProtect(s_pSetWp, 42, PAGE_EXECUTE_READWRITE, &old)) {
-        memcpy(s_pSetWp, s_orig_snap, 42);
-        VirtualProtect(s_pSetWp, 42, old, &old);
+    if (s_pSetWp && VirtualProtect(s_pSetWp, (SIZE_T)s_snap_patch_len, PAGE_EXECUTE_READWRITE, &old)) {
+        memcpy(s_pSetWp, s_orig_snap, (SIZE_T)s_snap_patch_len);
+        VirtualProtect(s_pSetWp, (SIZE_T)s_snap_patch_len, old, &old);
     }
     if (s_pBallRoll && VirtualProtect(s_pBallRoll, 8, PAGE_EXECUTE_READWRITE, &old)) {
         memcpy(s_pBallRoll, s_orig_ball_roll, 8);

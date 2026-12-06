@@ -1,0 +1,6 @@
+LIBRARY zumaextraskin
+EXPORTS
+    ZEV_IsActive
+    ZEV_MatchWhen
+    ZEV_GetActiveVarForLevelDesc
+    ZEV_MatchWhenForActiveLevel

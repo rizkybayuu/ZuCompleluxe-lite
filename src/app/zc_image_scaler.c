@@ -1,5 +1,6 @@
 #include "zc_image_scaler.h"
 #include "zc_resource.h"
+#include "zc_proc_assets.h"
 #include <objbase.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -798,6 +799,61 @@ static bool zc_load_raw_mask(GpBitmap *bmp, ZcRawBuffer *out) {
     return true;
 }
 
+static void zc_swap_rb_24bpp(uint8_t *buf, int n_px) {
+    for (int i = 0; i < n_px; ++i) {
+        uint8_t tmp = buf[i * 3 + 0];
+        buf[i * 3 + 0] = buf[i * 3 + 2];
+        buf[i * 3 + 2] = tmp;
+    }
+}
+
+static bool win_load_raw_file(const char *img_dir, const char *filename, bool is_gray, ZcRawBuffer *out) {
+    char full_path[MAX_PATH];
+    snprintf(full_path, sizeof(full_path), "%s\\%s", img_dir, filename);
+    GpImage *img = load_image_from_file(full_path);
+    if (!img) return false;
+    bool ok = is_gray ? zc_load_raw_mask((GpBitmap *)img, out) : zc_load_raw_24bpp((GpBitmap *)img, out);
+    GdipDisposeImage(img);
+    if (ok && !is_gray) {
+        zc_swap_rb_24bpp(out->data, out->w * out->h);
+    }
+    return ok;
+}
+
+static bool win_save_rgb24_jpeg(const char *path, int w, int h, const uint8_t *rgb24, int quality) {
+    /* GdipCreateBitmapFromScan0 requires stride divisible by 4 */
+    int stride = (w * 3 + 3) & ~3;
+    uint8_t *bgr = (uint8_t *)calloc((size_t)stride * (size_t)h, 1);
+    if (!bgr) return false;
+    for (int y = 0; y < h; ++y) {
+        const uint8_t *sr = rgb24 + (size_t)y * (size_t)w * 3u;
+        uint8_t *dr = bgr + (size_t)y * (size_t)stride;
+        for (int x = 0; x < w; ++x) {
+            dr[x * 3 + 0] = sr[x * 3 + 2];
+            dr[x * 3 + 1] = sr[x * 3 + 1];
+            dr[x * 3 + 2] = sr[x * 3 + 0];
+        }
+    }
+    GpBitmap *bmp = NULL;
+    bool ok = false;
+    if (GdipCreateBitmapFromScan0(w, h, stride, 0x21808 /* 24bppRGB */, bgr, &bmp) == 0 && bmp) {
+        ok = save_image_to_file((GpImage *)bmp, path, &CLSID_JPEG, quality);
+        GdipDisposeImage((GpImage *)bmp);
+    }
+    free(bgr);
+    return ok;
+}
+
+static bool win_save_gray8_gif(const char *path, int w, int h, const uint8_t *gray) {
+    uint8_t pal[256 * 3];
+    for (int i = 0; i < 256; ++i) {
+        pal[i * 3 + 0] = (uint8_t)i;
+        pal[i * 3 + 1] = (uint8_t)i;
+        pal[i * 3 + 2] = (uint8_t)i;
+    }
+    return write_gif_indexed(path, w, h, gray, pal, 256, -1);
+}
+
 static void zc_raw_blit(uint8_t *dst, int dst_w, int dst_x, int dst_y,
                         const uint8_t *src, int src_w, int src_x, int src_y,
                         int w, int h, int bpp) {
@@ -903,31 +959,16 @@ bool zc_generate_custom_menubar(const char *zuma_dir, int target_w, int target_h
     GdipDisposeImage(v_rgb_img);
     GdipDisposeImage(v_mask_img);
 
-    /* Load 22 Master Tiles from embedded resources */
-    int res_ids_rgb[11] = {
-        IDR_MB_BRIDGE_A, IDR_MB_BRIDGE_B, IDR_MB_BRIDGE_C, IDR_MB_BRIDGE_D,
-        IDR_MB_SWIRL_15, IDR_MB_SWIRL_26B, IDR_MB_SWIRL_26C,
-        IDR_MB_PILLAR_L, IDR_MB_PILLAR_R, IDR_MB_BOTTOM_L, IDR_MB_BOTTOM_R
-    };
-    int res_ids_mask[11] = {
-        IDR_MB_MASK_BRIDGE_A, IDR_MB_MASK_BRIDGE_B, IDR_MB_MASK_BRIDGE_C, IDR_MB_MASK_BRIDGE_D,
-        IDR_MB_MASK_SWIRL_15, IDR_MB_MASK_SWIRL_26B, IDR_MB_MASK_SWIRL_26C,
-        IDR_MB_MASK_PILLAR_L, IDR_MB_MASK_PILLAR_R, IDR_MB_MASK_BOTTOM_L, IDR_MB_MASK_BOTTOM_R
-    };
-
+    /* Synthesize 22 Menubar Tiles purely from retail Menubar.jpg & _Menubar.gif */
     ZcRawBuffer raw_tiles_rgb[11] = {0};
     ZcRawBuffer raw_tiles_mask[11] = {0};
-
-    for (int i = 0; i < 11; ++i) {
-        GpBitmap *b_rgb  = load_bitmap_from_resource(res_ids_rgb[i]);
-        GpBitmap *b_mask = load_bitmap_from_resource(res_ids_mask[i]);
-        if (b_rgb) {
-            zc_load_raw_24bpp(b_rgb, &raw_tiles_rgb[i]);
-            GdipDisposeImage((GpImage *)b_rgb);
-        }
-        if (b_mask) {
-            zc_load_raw_mask(b_mask, &raw_tiles_mask[i]);
-            GdipDisposeImage((GpImage *)b_mask);
+    {
+        ZcProcBuf p_rgb[11] = {0}, p_mask[11] = {0};
+        if (zc_proc_synthesize_menubar_tiles(raw_v_rgb.data, raw_v_rgb.w, raw_v_rgb.h, raw_v_mask.data, p_rgb, p_mask)) {
+            for (int i = 0; i < 11; ++i) {
+                raw_tiles_rgb[i].w = p_rgb[i].w; raw_tiles_rgb[i].h = p_rgb[i].h; raw_tiles_rgb[i].data = p_rgb[i].data;
+                raw_tiles_mask[i].w = p_mask[i].w; raw_tiles_mask[i].h = p_mask[i].h; raw_tiles_mask[i].data = p_mask[i].data;
+            }
         }
     }
 
@@ -1391,7 +1432,7 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
                 for (int n = 0; n < 2; ++n) {
                     if (!names[n][0] || is_blacklisted_for_customres(names[n])) continue;
                     if (full_game_mode && zc_fullgame_is_overridden_customres(names[n])) continue;
-                    if (full_game_mode && target_w == 1200 && target_h == 675 &&
+                    if (full_game_mode &&
                         zc_fullgame_is_overridden_customres("mmbutton") &&
                         (_stricmp(names[n], "mmarcadebutton") == 0 ||
                          _stricmp(names[n], "mmgauntletbutton") == 0 ||
@@ -1669,6 +1710,154 @@ static void zc_lut_transform_nearest(BYTE r, BYTE g, BYTE b, const char *table_n
     affine_color_transform(r, g, b, dst_col, ro, go, bo);
 }
 
+static double zc_clamp01(double x) {
+    if (x < 0.0) return 0.0;
+    if (x > 1.0) return 1.0;
+    return x;
+}
+
+static BYTE zc_clamp_u8(double x) {
+    if (x <= 0.0) return 0;
+    if (x >= 255.0) return 255;
+    int v = (int)(x + 0.5);
+    return (BYTE)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+static double zc_smoothstep(double e0, double e1, double x) {
+    double t = zc_clamp01((x - e0) / (e1 - e0));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+static void zc_rgb_to_hsv(BYTE r, BYTE g, BYTE b, double *h_deg, double *s, double *v) {
+    double rf = (double)r / 255.0;
+    double gf = (double)g / 255.0;
+    double bf = (double)b / 255.0;
+    double maxc = rf > gf ? (rf > bf ? rf : bf) : (gf > bf ? gf : bf);
+    double minc = rf < gf ? (rf < bf ? rf : bf) : (gf < bf ? gf : bf);
+    *v = maxc;
+    if (maxc <= minc) {
+        *h_deg = 0.0;
+        *s = 0.0;
+        return;
+    }
+    double d = maxc - minc;
+    *s = d / maxc;
+    double rc = (maxc - rf) / d;
+    double gc = (maxc - gf) / d;
+    double bc = (maxc - bf) / d;
+    double h;
+    if (rf == maxc) h = bc - gc;
+    else if (gf == maxc) h = 2.0 + rc - bc;
+    else h = 4.0 + gc - rc;
+    h = fmod(h / 6.0, 1.0);
+    if (h < 0.0) h += 1.0;
+    *h_deg = h * 360.0;
+}
+
+static void zc_hsv_to_rgb(double h_deg, double s, double v, BYTE *ro, BYTE *go, BYTE *bo) {
+    if (s <= 0.0) {
+        BYTE v8 = zc_clamp_u8(v * 255.0);
+        *ro = v8; *go = v8; *bo = v8;
+        return;
+    }
+    double h = fmod(h_deg / 360.0, 1.0);
+    if (h < 0.0) h += 1.0;
+    double h6 = h * 6.0;
+    int i = (int)h6;
+    double f = h6 - (double)i;
+    double p = v * (1.0 - s);
+    double q = v * (1.0 - s * f);
+    double t = v * (1.0 - s * (1.0 - f));
+    double rr, gg, bb;
+    switch (i % 6) {
+        case 0:  rr = v; gg = t; bb = p; break;
+        case 1:  rr = q; gg = v; bb = p; break;
+        case 2:  rr = p; gg = v; bb = t; break;
+        case 3:  rr = p; gg = q; bb = v; break;
+        case 4:  rr = t; gg = p; bb = v; break;
+        default: rr = v; gg = p; bb = q; break;
+    }
+    *ro = zc_clamp_u8(rr * 255.0);
+    *go = zc_clamp_u8(gg * 255.0);
+    *bo = zc_clamp_u8(bb * 255.0);
+}
+
+static void zc_hsv_jcb_transform(BYTE r, BYTE g, BYTE b, const char *dst_col, bool is_light,
+                                 BYTE *ro, BYTE *go, BYTE *bo) {
+    double s_ref, h_body, h_spec, s_body, s_spec, s_gam, v_scale, v_gam, w_lift;
+    if (strcmp(dst_col, "Orange") == 0) {
+        s_ref = 0.85; h_body = 28.5; h_spec = 39.0; s_body = 0.940; s_spec = 0.78; s_gam = 0.72;
+        v_scale = 0.98; v_gam = 1.24; w_lift = 0.08;
+    } else if (strcmp(dst_col, "Cyan") == 0) {
+        s_ref = 0.77; h_body = 181.3; h_spec = 180.0; s_body = 0.910; s_spec = 0.78; s_gam = 0.70;
+        v_scale = 0.97; v_gam = 1.08; w_lift = 0.12;
+    } else if (strcmp(dst_col, "Cream") == 0) {
+        s_ref = 0.85; h_body = 54.2; h_spec = 58.0; s_body = 0.435; s_spec = 0.15; s_gam = 0.92;
+        v_scale = 0.94; v_gam = 1.12; w_lift = 0.14;
+    } else {
+        *ro = r; *go = g; *bo = b;
+        return;
+    }
+
+    double h_s, s_s, v_s;
+    zc_rgb_to_hsv(r, g, b, &h_s, &s_s, &v_s);
+    (void)h_s;
+
+    if (is_light) {
+        double c = zc_clamp01(s_s / 0.52);
+        double h_out = h_body + (h_spec - h_body) * (1.0 - c) * 0.4;
+        double s_out = zc_clamp01(s_body * pow(c, 0.80) * 0.82);
+        double v_base = v_scale + 0.18;
+        if (v_base < 0.58) v_base = 0.58;
+        if (v_base > 1.0)  v_base = 1.0;
+        double v_out = zc_clamp01(v_base + (1.0 - v_base) * (1.0 - c));
+        zc_hsv_to_rgb(h_out, s_out, v_out, ro, go, bo);
+        return;
+    }
+
+    double c = zc_clamp01(s_s / s_ref);
+    double spec_t = zc_smoothstep(0.88, 1.0, v_s) * (1.0 - 0.65 * c * c);
+    double icon_w = zc_smoothstep(0.74, 0.99, v_s) * zc_smoothstep(0.50, 0.05, c);
+    double h_out = h_body + (h_spec - h_body) * zc_smoothstep(0.88, 1.0, v_s);
+    double s_target = s_body + (s_spec - s_body) * spec_t;
+    double s_out = zc_clamp01(s_target * pow(c, s_gam) * (1.0 - 0.82 * icon_w));
+    double v_body = v_scale * pow(v_s, v_gam);
+    double v_out = zc_clamp01(v_body + (v_s - v_body) * (icon_w * (0.52 + w_lift) + spec_t * w_lift));
+    zc_hsv_to_rgb(h_out, s_out, v_out, ro, go, bo);
+}
+
+static void zc_dot_dark_navy_transform(BYTE r, BYTE g, BYTE b, BYTE *ro, BYTE *go, BYTE *bo) {
+    double h_s, s_s, v_s;
+    zc_rgb_to_hsv(r, g, b, &h_s, &s_s, &v_s);
+    (void)h_s;
+    BYTE minc = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    double w = (double)minc / 255.0;
+    double c = zc_clamp01(s_s / 0.77);
+    double vb = zc_clamp01(0.44 * pow(v_s, 1.75));
+    double sb = zc_clamp01(0.91 * pow(c, 0.35));
+    /* H = 232 deg -> sector 3 (f = 52/60) */
+    double br = vb * (1.0 - sb);
+    double bg = vb * (1.0 - sb * (52.0 / 60.0));
+    double bb = vb;
+    double sp = 0.76 * pow(w, 1.7);
+    *ro = zc_clamp_u8(zc_clamp01(br + sp * 0.88) * 255.0);
+    *go = zc_clamp_u8(zc_clamp01(bg + sp * 0.93) * 255.0);
+    *bo = zc_clamp_u8(zc_clamp01(bb + sp * 1.00) * 255.0);
+}
+
+static void zc_dot_dark_black_transform(BYTE r, BYTE g, BYTE b, BYTE *ro, BYTE *go, BYTE *bo) {
+    double h_s, s_s, v_s;
+    zc_rgb_to_hsv(r, g, b, &h_s, &s_s, &v_s);
+    (void)h_s;
+    (void)s_s;
+    BYTE minc = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    double w = (double)minc / 255.0;
+    double vb = 0.19 * pow(v_s, 2.15);
+    double sp = 0.74 * pow(w, 1.7);
+    BYTE v8 = zc_clamp_u8(zc_clamp01(vb + sp) * 255.0);
+    *ro = v8; *go = v8; *bo = v8;
+}
+
 bool zc_generate_dialog_button_locked(const char *target_zuma_dir, zc_log_fn logger) {
     if (!zc_image_scaler_init()) return false;
     char img_dir[MAX_PATH];
@@ -1849,18 +2038,19 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
     }
     GdipDisposeImage(src_dotz);
 
-    // Transform dots 6..11 using exact LUTs or affine transform
+    // Transform dots 6..11: Orange/Cyan/Cream via JCB HSV, Navy/Black darkened, Brown untouched LUT
     static const struct {
         UINT src_dot_idx;
         const char *table_name;
         const char *col_name;
+        int mode; /* 0 = LUT, 1 = JCB HSV, 2 = dark navy, 3 = dark black */
     } map[6] = {
-        { 0, "baDotz_Dot1_to_Dot7_Orange", "Orange" },
-        { 1, "baDotz_Dot2_to_Dot8_Navy",   "Navy" },
-        { 2, "baDotz_Dot3_to_Dot9_Cyan",   "Cyan" },
-        { 3, "baDotz_Dot4_to_Dot10_Black",  "Black" },
-        { 5, "baDotz_Dot6_to_Dot11_Cream",  "Cream" },
-        { 4, "baDotz_Dot5_to_Dot12_Brown",  "Brown" }
+        { 1, "baDotz_Dot2_to_Dot7_Orange", "Orange", 1 },
+        { 0, "baDotz_Dot1_to_Dot8_Navy",   "Navy",   2 },
+        { 0, "baDotz_Dot1_to_Dot9_Cyan",   "Cyan",   1 },
+        { 3, "baDotz_Dot4_to_Dot10_Black", "Black",  3 },
+        { 1, "baDotz_Dot2_to_Dot11_Cream", "Cream",  1 },
+        { 4, "baDotz_Dot5_to_Dot12_Brown", "Brown",  0 }
     };
 
     for (int k = 0; k < 6; ++k) {
@@ -1868,6 +2058,7 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
         UINT dst_start_x = (6 + k) * w_dot;
         const char *tbl = map[k].table_name;
         const char *col = map[k].col_name;
+        int mode = map[k].mode;
 
         for (UINT y = 0; y < total_h; ++y) {
             for (UINT x = 0; x < w_dot; ++x) {
@@ -1877,7 +2068,15 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
                 BYTE g = out_rgb[s_idx + 1];
                 BYTE b = out_rgb[s_idx + 2];
                 BYTE ro, go, bo;
-                zc_lut_transform_nearest(r, g, b, tbl, col, &ro, &go, &bo);
+                if (mode == 1) {
+                    zc_hsv_jcb_transform(r, g, b, col, false, &ro, &go, &bo);
+                } else if (mode == 2) {
+                    zc_dot_dark_navy_transform(r, g, b, &ro, &go, &bo);
+                } else if (mode == 3) {
+                    zc_dot_dark_black_transform(r, g, b, &ro, &go, &bo);
+                } else {
+                    zc_lut_transform_nearest(r, g, b, tbl, col, &ro, &go, &bo);
+                }
                 out_rgb[d_idx + 0] = ro;
                 out_rgb[d_idx + 1] = go;
                 out_rgb[d_idx + 2] = bo;
@@ -1948,7 +2147,9 @@ static bool generate_single_gif_palette_shift(
     const char *dst_file,
     const char *table_name,
     const char *dst_col,
-    bool is_ball
+    bool is_ball,
+    bool is_light,
+    bool use_jcb_hsv
 ) {
     FILE *f_in = fopen(src_file, "rb");
     if (!f_in) return false;
@@ -2002,6 +2203,8 @@ static bool generate_single_gif_palette_shift(
                 } else {
                     zc_lut_transform_exact(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], table_name, dst_col, &ro, &go, &bo);
                 }
+            } else if (use_jcb_hsv) {
+                zc_hsv_jcb_transform(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], dst_col, is_light, &ro, &go, &bo);
             } else {
                 zc_lut_transform_nearest(pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], table_name, dst_col, &ro, &go, &bo);
             }
@@ -2026,13 +2229,14 @@ bool zc_generate_powerups(const char *target_zuma_dir, const bool *comp_checked,
     static const struct {
         const char *dst_col;
         const char *src_col;
+        bool use_jcb_hsv;
     } pairs[6] = {
-        { "Orange", "Blue" },
-        { "Navy",   "Yellow" },
-        { "Cyan",   "Red" },
-        { "Black",  "Green" },
-        { "Cream",  "White" },
-        { "Brown",  "Black" }
+        { "Orange", "Yellow", true  },
+        { "Navy",   "Yellow", false },
+        { "Cyan",   "Blue",   true  },
+        { "Black",  "Green",  false },
+        { "Cream",  "Yellow", true  },
+        { "Brown",  "Black",  false }
     };
     static const char *types[5] = { "Accuracy", "Backwards", "Bomb", "Light", "Slow" };
     static const int comp_map[6][5] = {
@@ -2053,7 +2257,9 @@ bool zc_generate_powerups(const char *target_zuma_dir, const bool *comp_checked,
             snprintf(src_path, sizeof(src_path), "%s\\ba%s%s.gif", img_dir, types[t], pairs[p].src_col);
             snprintf(dst_path, sizeof(dst_path), "%s\\ba%s%s.gif", img_dir, types[t], pairs[p].dst_col);
             snprintf(tbl_name, sizeof(tbl_name), "ba%s_%s_to_%s", types[t], pairs[p].src_col, pairs[p].dst_col);
-            if (generate_single_gif_palette_shift(src_path, dst_path, tbl_name, pairs[p].dst_col, false)) {
+            bool is_light = (strcmp(types[t], "Light") == 0);
+            if (generate_single_gif_palette_shift(src_path, dst_path, tbl_name, pairs[p].dst_col,
+                                                  false, is_light, pairs[p].use_jcb_hsv)) {
                 count++;
             }
         }
@@ -2091,7 +2297,7 @@ bool zc_generate_legacy_balls(const char *target_zuma_dir, const bool *comp_chec
         snprintf(src_path, sizeof(src_path), "%s\\baBall%s.gif", img_dir, pairs[p].src_col);
         snprintf(dst_path, sizeof(dst_path), "%s\\baBall%s.gif", img_dir, pairs[p].dst_col);
         snprintf(tbl_name, sizeof(tbl_name), "baBall_%s_to_%s", pairs[p].src_col, pairs[p].dst_col);
-        if (generate_single_gif_palette_shift(src_path, dst_path, tbl_name, pairs[p].dst_col, true)) {
+        if (generate_single_gif_palette_shift(src_path, dst_path, tbl_name, pairs[p].dst_col, true, false, false)) {
             count++;
         }
     }
@@ -2101,5 +2307,150 @@ bool zc_generate_legacy_balls(const char *target_zuma_dir, const bool *comp_chec
         snprintf(buf, sizeof(buf), "  [OK] Generated %d legacy algorithmic balls via exact LUT in images\\", count);
         logger(buf);
     }
+    return true;
+}
+
+bool zc_generate_procedural_retail_assets(const char *target_zuma_dir, const bool *comp_checked, zc_log_fn logger) {
+    if (!target_zuma_dir || !zc_image_scaler_init()) return false;
+    char img_dir[MAX_PATH], dst_p[MAX_PATH], dst_m[MAX_PATH];
+    snprintf(img_dir, sizeof(img_dir), "%s\\images", target_zuma_dir);
+
+    /* A3: tut_mouse_m.jpg */
+    if (!comp_checked || comp_checked[51]) {
+        ZcRawBuffer tr = {0};
+        if (win_load_raw_file(img_dir, "tut_mouse_r.jpg", false, &tr) && tr.w >= 40 && tr.h >= 29) {
+            uint8_t *out_tm = (uint8_t *)malloc((size_t)tr.w * (size_t)tr.h * 3u);
+            if (out_tm) {
+                if (zc_proc_generate_tut_mouse_m(tr.data, tr.w, tr.h, out_tm)) {
+                    snprintf(dst_p, sizeof(dst_p), "%s\\tut_mouse_m.jpg", img_dir);
+                    if (win_save_rgb24_jpeg(dst_p, tr.w, tr.h, out_tm, 95) && logger) {
+                        logger("  [OK] Procedurally synthesized images\\tut_mouse_m.jpg");
+                    }
+                }
+                free(out_tm);
+            }
+        }
+        free(tr.data);
+    }
+
+    /* A2: helpfront_dev.jpg, _helpfront_dev.gif, helpback_dev.jpg */
+    if (!comp_checked || comp_checked[49] || comp_checked[50]) {
+        ZcRawBuffer hf = {0}, hfa = {0}, hb = {0};
+        if (win_load_raw_file(img_dir, "helpfront.jpg", false, &hf) && hf.w == 640 && hf.h == 480 &&
+            win_load_raw_file(img_dir, "_helpfront.gif", true, &hfa) && hfa.w == 640 && hfa.h == 480 &&
+            win_load_raw_file(img_dir, "helpback.jpg", false, &hb) && hb.w == 618 && hb.h == 363) {
+            uint8_t *out_hf = (uint8_t *)malloc(640u * 480u * 3u);
+            uint8_t *out_hfa = (uint8_t *)malloc(640u * 480u);
+            uint8_t *out_hb = (uint8_t *)malloc(618u * 363u * 3u);
+            if (out_hf && out_hfa && out_hb &&
+                zc_proc_generate_help_dev(hf.data, hfa.data, hb.data, out_hf, out_hfa, out_hb)) {
+                if (!comp_checked || comp_checked[50]) {
+                    snprintf(dst_p, sizeof(dst_p), "%s\\helpfront_dev.jpg", img_dir);
+                    snprintf(dst_m, sizeof(dst_m), "%s\\_helpfront_dev.gif", img_dir);
+                    win_save_rgb24_jpeg(dst_p, 640, 480, out_hf, 95);
+                    win_save_gray8_gif(dst_m, 640, 480, out_hfa);
+                    if (logger) logger("  [OK] Procedurally synthesized helpfront_dev.jpg & _helpfront_dev.gif");
+                }
+                if (!comp_checked || comp_checked[49]) {
+                    snprintf(dst_p, sizeof(dst_p), "%s\\helpback_dev.jpg", img_dir);
+                    win_save_rgb24_jpeg(dst_p, 618, 363, out_hb, 95);
+                    if (logger) logger("  [OK] Procedurally synthesized images\\helpback_dev.jpg");
+                }
+            }
+            free(out_hf); free(out_hfa); free(out_hb);
+        }
+        free(hf.data); free(hfa.data); free(hb.data);
+    }
+
+    /* B: advtemple5.jpg, _advtemple5.gif, advdoor5.jpg */
+    bool need_t5 = (!comp_checked || comp_checked[46]);
+    bool need_d5 = (!comp_checked || comp_checked[45]);
+    if (need_t5 || need_d5) {
+        static const char *const rgb_names[11] = {
+            "advtemple4.jpg", "advtemple1.jpg", "advtemple2.jpg", "advtemple3.jpg",
+            "advmiddle.jpg",
+            "advdoor4A.jpg", "advdoor4B.jpg", "advdoor4C.jpg",
+            "advdoor1A.jpg", "advdoor1B.jpg", "advdoor1C.jpg"
+        };
+        static const char *const a_names[4] = {
+            "_advtemple4.gif", "_advtemple1.gif", "_advtemple2.gif", "_advtemple3.gif"
+        };
+        ZcRawBuffer r_bufs[11] = {0}, a_bufs[4] = {0};
+        bool ok_r = true, ok_a = true;
+        for (int i = 0; i < 11; ++i) {
+            if (!win_load_raw_file(img_dir, rgb_names[i], false, &r_bufs[i])) ok_r = false;
+        }
+        if (need_t5) {
+            for (int i = 0; i < 4; ++i) {
+                if (!win_load_raw_file(img_dir, a_names[i], true, &a_bufs[i])) ok_a = false;
+            }
+            if (ok_r && ok_a) {
+                ZcProcImg r_imgs[11], a_imgs[4];
+                for (int i = 0; i < 11; ++i) { r_imgs[i].w = r_bufs[i].w; r_imgs[i].h = r_bufs[i].h; r_imgs[i].data = r_bufs[i].data; }
+                for (int i = 0; i < 4; ++i)  { a_imgs[i].w = a_bufs[i].w; a_imgs[i].h = a_bufs[i].h; a_imgs[i].data = a_bufs[i].data; }
+                uint8_t *out_t5 = (uint8_t *)malloc(391u * 100u * 3u);
+                uint8_t *out_t5a = (uint8_t *)malloc(391u * 100u);
+                if (out_t5 && out_t5a && zc_proc_generate_advtemple5(r_imgs, 11, a_imgs, 4, out_t5, out_t5a)) {
+                    snprintf(dst_p, sizeof(dst_p), "%s\\advtemple5.jpg", img_dir);
+                    snprintf(dst_m, sizeof(dst_m), "%s\\_advtemple5.gif", img_dir);
+                    win_save_rgb24_jpeg(dst_p, 391, 100, out_t5, 95);
+                    win_save_gray8_gif(dst_m, 391, 100, out_t5a);
+                    if (logger) logger("  [OK] Procedurally synthesized advtemple5.jpg & _advtemple5.gif (DP-Seam + 3-Zone Alpha)");
+                }
+                free(out_t5); free(out_t5a);
+            }
+        }
+        if (need_d5 && r_bufs[0].data && r_bufs[1].data && r_bufs[5].data && r_bufs[6].data &&
+            r_bufs[7].data && r_bufs[8].data && r_bufs[9].data && r_bufs[10].data) {
+            ZcProcImg d_imgs[8] = {
+                { r_bufs[5].w,  r_bufs[5].h,  r_bufs[5].data },
+                { r_bufs[6].w,  r_bufs[6].h,  r_bufs[6].data },
+                { r_bufs[7].w,  r_bufs[7].h,  r_bufs[7].data },
+                { r_bufs[8].w,  r_bufs[8].h,  r_bufs[8].data },
+                { r_bufs[9].w,  r_bufs[9].h,  r_bufs[9].data },
+                { r_bufs[10].w, r_bufs[10].h, r_bufs[10].data },
+                { r_bufs[0].w,  r_bufs[0].h,  r_bufs[0].data },
+                { r_bufs[1].w,  r_bufs[1].h,  r_bufs[1].data }
+            };
+            uint8_t *out_d5 = (uint8_t *)malloc(192u * 50u * 3u);
+            if (out_d5 && zc_proc_generate_advdoor5(d_imgs, 8, out_d5)) {
+                snprintf(dst_p, sizeof(dst_p), "%s\\advdoor5.jpg", img_dir);
+                win_save_rgb24_jpeg(dst_p, 192, 50, out_d5, 95);
+                if (logger) logger("  [OK] Procedurally synthesized images\\advdoor5.jpg");
+            }
+            free(out_d5);
+        }
+        for (int i = 0; i < 11; ++i) free(r_bufs[i].data);
+        for (int i = 0; i < 4; ++i)  free(a_bufs[i].data);
+    }
+
+    /* C-proc: outscreen.jpg (480x160 3-theme pure Perlin temple stone strip) */
+    if (!comp_checked || comp_checked[53]) {
+        ZcRawBuffer hb = {0}, hf = {0}, mb = {0}, at1 = {0}, basym = {0};
+        if (win_load_raw_file(img_dir, "helpback.jpg",   false, &hb)  &&
+            win_load_raw_file(img_dir, "helpfront.jpg",  false, &hf)  &&
+            win_load_raw_file(img_dir, "Menubar.jpg",    false, &mb)  &&
+            win_load_raw_file(img_dir, "advtemple1.jpg", false, &at1)) {
+            bool has_sym = win_load_raw_file(img_dir, "_baSymbol.jpg", false, &basym) &&
+                           basym.w >= 384 && basym.h >= 32;
+            ZcProcImg img_hb  = { hb.w,    hb.h,    hb.data };
+            ZcProcImg img_hf  = { hf.w,    hf.h,    hf.data };
+            ZcProcImg img_mb  = { mb.w,    mb.h,    mb.data };
+            ZcProcImg img_at1 = { at1.w,   at1.h,   at1.data };
+            ZcProcImg img_sym = { basym.w, basym.h, basym.data };
+            uint8_t *out_os = (uint8_t *)malloc(480u * 160u * 3u);
+            if (out_os && zc_proc_generate_outscreen_strip(
+                    &img_hb, &img_hf, &img_mb, &img_at1,
+                    has_sym ? &img_sym : NULL, out_os)) {
+                snprintf(dst_p, sizeof(dst_p), "%s\\outscreen.jpg", img_dir);
+                if (win_save_rgb24_jpeg(dst_p, 480, 160, out_os, 94) && logger) {
+                    logger("  [OK] Procedurally synthesized 3-theme images\\outscreen.jpg (480x160 Perlin stone)");
+                }
+            }
+            free(out_os);
+        }
+        free(hb.data); free(hf.data); free(mb.data); free(at1.data); free(basym.data);
+    }
+
     return true;
 }

@@ -20,6 +20,8 @@
 #include <stdarg.h>
 #include <math.h>
 #include "zumablends.h"
+#include "zuma_abi.h"
+#include "zuma_conf_path.h"
 #include "zuma_hook_util.h"
 
 #if defined(__GNUC__) && defined(__i386__)
@@ -37,11 +39,12 @@ typedef void (__stdcall *ZOV_DrawAttachedFn)(void *g, void *img, int x, int y, c
 
 typedef struct SpriteBlendEntry {
     char level_id[64];
+    char when_expr[64];
     int  pri;
     int  blend_mode;
 } SpriteBlendEntry;
 
-#define MAX_BLEND_ENTRIES 256
+#define MAX_BLEND_ENTRIES 1024
 static SpriteBlendEntry g_blend_entries[MAX_BLEND_ENTRIES];
 static int g_num_blend_entries = 0;
 static int g_blend_parsed = 0;
@@ -96,15 +99,13 @@ static void notify_webp_drawn(void *img)
 
 static FILE *open_blends_log(void)
 {
-    char logpath[MAX_PATH];
-    DWORD len = GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    if (len > 0 && len < MAX_PATH) {
-        char *slash = strrchr(logpath, '\\');
-        if (slash && (size_t)(slash + 1 - logpath) + sizeof("zumatest.log") <= MAX_PATH) {
-            strcpy(slash + 1, "zumatest.log");
-            if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) {
-                return fopen(logpath, "a");
-            }
+    char gdir[MAX_PATH] = {0};
+    char logpath[MAX_PATH] = {0};
+    zuma_get_game_dir(gdir, MAX_PATH);
+    if (gdir[0] && strlen(gdir) + 16 < MAX_PATH) {
+        snprintf(logpath, sizeof(logpath), "%s\\zumatest.log", gdir);
+        if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) {
+            return fopen(logpath, "a");
         }
     }
     if (GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
@@ -233,15 +234,14 @@ static int get_active_level_id(char *out, size_t cap)
     out[0] = 0;
     void **app_ptr = zhu_get_app_ptr(logf_);
     if (!app_ptr || IsBadReadPtr(app_ptr, sizeof(void *)) || !*app_ptr) return 0;
-    uint8_t *app = (uint8_t *)*app_ptr;
-    if (IsBadReadPtr(app + 0x5E4, sizeof(void *))) return 0;
-    uint8_t *board = *(uint8_t **)(app + 0x5E4);
-    if (!board || IsBadReadPtr(board, 0x100)) return 0;
+    uint8_t *board = zhu_app_board(*app_ptr);
+    uint32_t wb = zuma_abi_widget_bias();
+    if (!board || IsBadReadPtr(board + wb, 0x100u)) return 0;
 
-    const uint8_t *desc = *(const uint8_t **)(board + 0xF8);
-    const uint8_t *tr = *(const uint8_t **)(board + 0x84);
-    if (tr && !IsBadReadPtr(tr, 0x64) && *(const int *)(tr + 0x60) == 5) {
-        const uint8_t *next_desc = *(const uint8_t **)(board + 0xFC);
+    const uint8_t *desc = *(const uint8_t **)(board + 0xF8u + wb);
+    const uint8_t *tr = *(const uint8_t **)(board + 0x84u + wb);
+    if (tr && !IsBadReadPtr(tr, 0x64u) && *(const int *)(tr + 0x60u) == 5) {
+        const uint8_t *next_desc = *(const uint8_t **)(board + 0xFCu + wb);
         if (next_desc && !IsBadReadPtr(next_desc, 0x30)) {
             desc = next_desc;
         }
@@ -333,11 +333,30 @@ static void parse_levels_xml_blends_locked(void)
                 }
             }
 
+            char when_expr[64] = {0};
+            char *when_attr = strstr(p, "when=\"");
+            char wquote = '"';
+            if (!when_attr || when_attr > tag_end) {
+                when_attr = strstr(p, "when='");
+                wquote = '\'';
+            }
+            if (when_attr && when_attr < tag_end) {
+                when_attr += 6;
+                char *end_w = strchr(when_attr, wquote);
+                if (end_w && end_w < tag_end) {
+                    size_t wlen = (size_t)(end_w - when_attr);
+                    if (wlen >= sizeof(when_expr)) wlen = sizeof(when_expr) - 1;
+                    memcpy(when_expr, when_attr, wlen);
+                    when_expr[wlen] = 0;
+                }
+            }
+
             if (pri >= 0 && blend_name[0] != 0 && g_num_blend_entries < MAX_BLEND_ENTRIES) {
                 int bm = ZBL_ParseBlendName(blend_name);
                 if (bm != ZBL_BLEND_NORMAL) {
                     SpriteBlendEntry *e = &g_blend_entries[g_num_blend_entries++];
                     snprintf(e->level_id, sizeof(e->level_id), "%s", cur_level);
+                    snprintf(e->when_expr, sizeof(e->when_expr), "%s", when_expr);
                     e->pri = pri;
                     e->blend_mode = bm;
                 }
@@ -346,6 +365,58 @@ static void parse_levels_xml_blends_locked(void)
     }
 
     free(buf);
+}
+
+typedef int (__cdecl *ZBL_MatchWhenActiveFn)(const char *when_expr);
+
+static int zbl_default_when_match(const char *when_expr)
+{
+    if (!when_expr || !when_expr[0]) return 1;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%s", when_expr);
+    int has_pos = 0, pos_ok = 0;
+    char *p = buf;
+    while (*p) {
+        while (*p == ',' || *p == '|' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        char *st = p;
+        while (*p && *p != ',' && *p != '|') p++;
+        if (*p) *p++ = '\0';
+        size_t n = strlen(st);
+        while (n > 0 && (st[n - 1] == ' ' || st[n - 1] == '\t')) st[--n] = '\0';
+        if (!n) continue;
+        int neg = (st[0] == '!');
+        const char *v = neg ? st + 1 : st;
+        while (*v == ' ' || *v == '\t') v++;
+        int is_always = (*v == '\0' || _stricmp(v, "default") == 0 || _stricmp(v, "none") == 0 || _stricmp(v, "all") == 0);
+        if (neg) {
+            /* Without zumaextraskin.dll only base/default skin runs, so !skin always matches unless !always (ignored). */
+            (void)is_always;
+        } else {
+            has_pos = 1;
+            if (is_always) pos_ok = 1;
+        }
+    }
+    return has_pos ? pos_ok : 1;
+}
+
+static int zbl_eval_when_expr(const char *when_expr)
+{
+    if (!when_expr || !when_expr[0]) return 1;
+    static ZBL_MatchWhenActiveFn s_fn = NULL;
+    static HMODULE s_last_mod = NULL;
+    HMODULE hMod = GetModuleHandleA("zumaextraskin.dll");
+    if (hMod) {
+        if (hMod != s_last_mod) {
+            s_last_mod = hMod;
+            s_fn = (ZBL_MatchWhenActiveFn)(uintptr_t)GetProcAddress(hMod, "ZEV_MatchWhenForActiveLevel");
+        }
+        if (s_fn) return s_fn(when_expr);
+    } else {
+        s_last_mod = NULL;
+        s_fn = NULL;
+    }
+    return zbl_default_when_match(when_expr);
 }
 
 static int get_blend_mode_for_pri(int pri)
@@ -359,8 +430,24 @@ static int get_blend_mode_for_pri(int pri)
 
     int found = ZBL_BLEND_NORMAL;
     if (active_id[0]) {
-        for (int i = 0; i < g_num_blend_entries; i++) {
-            if (g_blend_entries[i].pri == pri && _stricmp(g_blend_entries[i].level_id, active_id) == 0) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < g_num_blend_entries; i++) {
+                int has_when = (g_blend_entries[i].when_expr[0] != '\0');
+                if ((pass == 0 && !has_when) || (pass == 1 && has_when)) continue;
+                if (g_blend_entries[i].pri == pri && _stricmp(g_blend_entries[i].level_id, active_id) == 0) {
+                    if (!has_when || zbl_eval_when_expr(g_blend_entries[i].when_expr)) {
+                        found = g_blend_entries[i].blend_mode;
+                        LeaveCriticalSection(&g_hw_cs);
+                        return found;
+                    }
+                }
+            }
+        }
+    }
+
+    for (int i = 0; i < g_num_blend_entries; i++) {
+        if (g_blend_entries[i].pri == pri && (!g_blend_entries[i].level_id[0] || !active_id[0])) {
+            if (!g_blend_entries[i].when_expr[0] || zbl_eval_when_expr(g_blend_entries[i].when_expr)) {
                 found = g_blend_entries[i].blend_mode;
                 LeaveCriticalSection(&g_hw_cs);
                 return found;
@@ -368,11 +455,16 @@ static int get_blend_mode_for_pri(int pri)
         }
     }
 
-    for (int i = 0; i < g_num_blend_entries; i++) {
-        if (g_blend_entries[i].pri == pri && (!g_blend_entries[i].level_id[0] || !active_id[0])) {
-            found = g_blend_entries[i].blend_mode;
-            LeaveCriticalSection(&g_hw_cs);
-            return found;
+    /* Safety fallback: if a blended overlay at this pri is drawn in HoleMgr even though its
+     * active skin condition did not match, preserve the level's blend mode rather than
+     * drawing an opaque solid overlay in ZBL_BLEND_NORMAL. */
+    if (active_id[0]) {
+        for (int i = 0; i < g_num_blend_entries; i++) {
+            if (g_blend_entries[i].pri == pri && _stricmp(g_blend_entries[i].level_id, active_id) == 0) {
+                found = g_blend_entries[i].blend_mode;
+                LeaveCriticalSection(&g_hw_cs);
+                return found;
+            }
         }
     }
 
@@ -540,9 +632,14 @@ static inline uint32_t blend_pixel(int mode, uint32_t dst_px, uint32_t src_px) {
         set_lum(&tr, &tg, &tb, lum(dr, dg, db));
         br = (uint8_t)tr; bg = (uint8_t)tg; bb = (uint8_t)tb;
     } else if (mode == ZBL_BLEND_COLOR) {
-        int tr = sr, tg = sg, tb = sb;
-        set_lum(&tr, &tg, &tb, lum(dr, dg, db));
-        br = (uint8_t)tr; bg = (uint8_t)tg; bb = (uint8_t)tb;
+        if (sr == sg && sg == sb) {
+            uint8_t ld = (uint8_t)lum(dr, dg, db);
+            br = ld; bg = ld; bb = ld;
+        } else {
+            int tr = sr, tg = sg, tb = sb;
+            set_lum(&tr, &tg, &tb, lum(dr, dg, db));
+            br = (uint8_t)tr; bg = (uint8_t)tg; bb = (uint8_t)tb;
+        }
     } else if (mode == ZBL_BLEND_LUMINOSITY) {
         int tr = dr, tg = dg, tb = db;
         set_lum(&tr, &tg, &tb, lum(sr, sg, sb));
@@ -684,26 +781,17 @@ int ZBL_API ZBL_HwBlendHook(void *dev) {
 
 static void *resolve_d3d_device(void *dst_img, void *dd_iface)
 {
-    void *dev = *(void **)((char *)dst_img + 0x1C);
-    if (!dev && dd_iface && !IsBadReadPtr(dd_iface, 16)) {
-        void *helper = *(void **)((char *)dd_iface + 8);
-        if (helper && !IsBadReadPtr(helper, 32)) {
-            dev = *(void **)((char *)helper + 0x1C);
-        }
+    void *dev = NULL;
+    if (!zuma_abi_is_vc80() && dst_img && !IsBadReadPtr((char *)dst_img + 0x1C, sizeof(void *))) {
+        dev = *(void **)((char *)dst_img + 0x1C);
+    }
+    if (!dev && dd_iface) {
+        dev = zhu_ddiface_d3d_device(dd_iface);
     }
     if (!dev) {
         void **p_app = zhu_get_app_ptr(logf_);
         if (p_app && !IsBadReadPtr(p_app, sizeof(void *)) && *p_app) {
-            char *app = (char *)*p_app;
-            if (!IsBadReadPtr(app + 0x31C, sizeof(void *))) {
-                char *app_dd = *(char **)(app + 0x31C);
-                if (app_dd && !IsBadReadPtr(app_dd + 8, sizeof(void *))) {
-                    char *helper = *(char **)(app_dd + 8);
-                    if (helper && !IsBadReadPtr(helper + 0x20, sizeof(void *))) {
-                        dev = *(void **)(helper + 0x1C);
-                    }
-                }
-            }
+            dev = zhu_ddiface_d3d_device(zhu_app_dd_iface(*p_app));
         }
     }
     if (!dev && s_dev) dev = s_dev;
@@ -742,15 +830,16 @@ static void compute_clipped_dst_bounds(
     int dst_x, int dst_y, int dst_rw, int dst_rh,
     int *out_x1, int *out_y1, int *out_bw, int *out_bh)
 {
-    int trans_x = *(int *)((char *)g + 8);
-    int trans_y = *(int *)((char *)g + 0xC);
+    int trans_x = 0, trans_y = 0;
+    zhu_gfx_trans_xy(g, &trans_x, &trans_y);
     int draw_x = dst_x + trans_x;
     int draw_y = dst_y + trans_y;
 
-    int clip_x = *(int *)((char *)g + 0x10);
-    int clip_y = *(int *)((char *)g + 0x14);
-    int clip_w = *(int *)((char *)g + 0x18);
-    int clip_h = *(int *)((char *)g + 0x1C);
+    const int *clip = zhu_gfx_clip_rect(g);
+    int clip_x = clip[0];
+    int clip_y = clip[1];
+    int clip_w = clip[2];
+    int clip_h = clip[3];
 
     int min_x = (clip_w > 0) ? clip_x : 0;
     int min_y = (clip_h > 0) ? clip_y : 0;
@@ -972,6 +1061,87 @@ static __attribute__((target("sse2"), noinline)) ZC_ALIGN_STACK void sse2_blend_
     }
 }
 
+static inline __attribute__((target("sse2"), always_inline)) __m128i sse2_lum4_color(
+    __m128i px4, __m128i zero, __m128i w_lum, __m128i c128_32)
+{
+    __m128i p_lo = _mm_madd_epi16(_mm_unpacklo_epi8(px4, zero), w_lum);
+    __m128i p_hi = _mm_madd_epi16(_mm_unpackhi_epi8(px4, zero), w_lum);
+    __m128i s_lo = _mm_add_epi32(p_lo, _mm_shuffle_epi32(p_lo, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m128i s_hi = _mm_add_epi32(p_hi, _mm_shuffle_epi32(p_hi, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m128i sum32 = (__m128i)_mm_shuffle_ps((__m128)s_lo, (__m128)s_hi, _MM_SHUFFLE(2, 0, 2, 0));
+    return _mm_srli_epi32(_mm_add_epi32(sum32, c128_32), 8);
+}
+
+static __attribute__((target("sse2"), noinline)) ZC_ALIGN_STACK void sse2_blend_row_color(
+    uint32_t *dst_row, const uint32_t *src_row, int blit_w, int global_alpha)
+{
+    const __m128i zero       = _mm_setzero_si128();
+    const __m128i ff         = _mm_set1_epi8(-1);
+    const __m128i c128       = _mm_set1_epi16(128);
+    const __m128i c128_32    = _mm_set1_epi32(128);
+    const __m128i c255       = _mm_set1_epi16(255);
+    const __m128i mask_rgb   = _mm_set1_epi32(0x00FFFFFF);
+    const __m128i mask_rg    = _mm_set1_epi32(0x0000FFFF);
+    const __m128i mask_rgb16 = _mm_setr_epi16(-1, -1, -1, 0, -1, -1, -1, 0);
+    const __m128i w_lum      = _mm_setr_epi16(29, 150, 77, 0, 29, 150, 77, 0);
+    const __m128i ga16       = _mm_set1_epi16((short)global_alpha);
+
+    int col = 0;
+    for (; col + 4 <= blit_w; col += 4) {
+        __m128i s4 = _mm_loadu_si128((const __m128i *)(src_row + col));
+        int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+        if (m0 == 0x8888) continue;
+        int m1 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+
+        __m128i d4 = _mm_loadu_si128((const __m128i *)(dst_row + col));
+        __m128i ld = sse2_lum4_color(d4, zero, w_lum, c128_32);
+
+        __m128i b4;
+        __m128i achrom = _mm_and_si128(_mm_xor_si128(s4, _mm_srli_epi32(s4, 8)), mask_rg);
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(achrom, zero)) == 0xFFFF) {
+            b4 = _mm_or_si128(_mm_or_si128(ld, _mm_slli_epi32(ld, 8)), _mm_slli_epi32(ld, 16));
+        } else {
+            __m128i ls      = sse2_lum4_color(s4, zero, w_lum, c128_32);
+            __m128i d_lum32 = _mm_sub_epi32(ld, ls);
+            __m128i d16     = _mm_packs_epi32(d_lum32, d_lum32);
+            __m128i drep    = _mm_unpacklo_epi16(d16, d16);
+            __m128i d_lo    = _mm_and_si128(_mm_unpacklo_epi32(drep, drep), mask_rgb16);
+            __m128i d_hi    = _mm_and_si128(_mm_unpackhi_epi32(drep, drep), mask_rgb16);
+            __m128i s_rgb   = _mm_and_si128(s4, mask_rgb);
+            __m128i t_lo    = _mm_add_epi16(_mm_unpacklo_epi8(s_rgb, zero), d_lo);
+            __m128i t_hi    = _mm_add_epi16(_mm_unpackhi_epi8(s_rgb, zero), d_hi);
+            __m128i oob     = _mm_or_si128(
+                _mm_or_si128(_mm_cmpgt_epi16(zero, t_lo), _mm_cmpgt_epi16(t_lo, c255)),
+                _mm_or_si128(_mm_cmpgt_epi16(zero, t_hi), _mm_cmpgt_epi16(t_hi, c255)));
+            if (_mm_movemask_epi8(oob) != 0) {
+                for (int k = 0; k < 4; k++) {
+                    uint32_t sp = scale_src_alpha(src_row[col + k], global_alpha);
+                    if ((sp >> 24) != 0) dst_row[col + k] = blend_pixel(ZBL_BLEND_COLOR, dst_row[col + k], sp);
+                }
+                continue;
+            }
+            b4 = _mm_packus_epi16(t_lo, t_hi);
+        }
+
+        __m128i out4;
+        if (global_alpha >= 255) {
+            if ((m0 | m1) == 0x8888) {
+                __m128i keep_rgb = (m1 == 0x8888) ? mask_rgb : _mm_srli_epi32(_mm_srai_epi32(s4, 31), 8);
+                out4 = _mm_or_si128(_mm_and_si128(keep_rgb, b4), _mm_andnot_si128(keep_rgb, d4));
+            } else {
+                out4 = sse2_alpha_mix_u8(d4, b4, s4, zero, c128, c255, mask_rgb);
+            }
+        } else {
+            out4 = sse2_alpha_mix_u8_scaled(d4, b4, s4, zero, c128, c255, mask_rgb, ga16);
+        }
+        _mm_storeu_si128((__m128i *)(dst_row + col), out4);
+    }
+    for (; col < blit_w; col++) {
+        uint32_t sp = scale_src_alpha(src_row[col], global_alpha);
+        if ((sp >> 24) != 0) dst_row[col] = blend_pixel(ZBL_BLEND_COLOR, dst_row[col], sp);
+    }
+}
+
 static __attribute__((target("sse2"))) ZC_ALIGN_STACK void sse2_blend_rect_32_fast(
     uint8_t *surf_ptr, LONG pitch, const uint32_t *src_bits, int img_w,
     int x1, int y1, int blit_w, int blit_h, int src_start_x, int src_start_y, int mode, int global_alpha)
@@ -981,6 +1151,12 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void sse2_blend_rect_32_fa
             uint32_t *dst_row = (uint32_t *)(surf_ptr + (y1 + row) * pitch) + x1;
             const uint32_t *src_row = src_bits + (size_t)(src_start_y + row) * img_w + src_start_x;
             sse2_blend_row_hardlight(dst_row, src_row, blit_w, global_alpha);
+        }
+    } else if (mode == ZBL_BLEND_COLOR) {
+        for (int row = 0; row < blit_h; row++) {
+            uint32_t *dst_row = (uint32_t *)(surf_ptr + (y1 + row) * pitch) + x1;
+            const uint32_t *src_row = src_bits + (size_t)(src_start_y + row) * img_w + src_start_x;
+            sse2_blend_row_color(dst_row, src_row, blit_w, global_alpha);
         }
     } else if (mode == ZBL_BLEND_MULTIPLY) {
         for (int row = 0; row < blit_h; row++) {
@@ -997,7 +1173,7 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void sse2_blend_rect_32_fa
     }
 }
 
-static int blend_rect_to_surface_pixels(
+__declspec(dllexport) __attribute__((noinline, regparm(3))) int ZBL_BlendRectToSurfacePixels(
     uint8_t *surf_ptr, LONG pitch, int bpp, int is_565, int surf_w, int surf_h,
     const uint32_t *src_bits, int img_w, int img_h,
     int draw_x, int draw_y, int dst_rw, int dst_rh,
@@ -1027,7 +1203,8 @@ static int blend_rect_to_surface_pixels(
 
     if (bpp == 32) {
         if (one_to_one) {
-            if ((mode == ZBL_BLEND_HARD_LIGHT || mode == ZBL_BLEND_MULTIPLY || mode == ZBL_BLEND_SCREEN) &&
+            if ((mode == ZBL_BLEND_HARD_LIGHT || mode == ZBL_BLEND_MULTIPLY ||
+                 mode == ZBL_BLEND_SCREEN || mode == ZBL_BLEND_COLOR) &&
                 has_sse2_support()) {
                 sse2_blend_rect_32_fast(surf_ptr, pitch, src_bits, img_w, x1, y1, blit_w, blit_h, src_start_x, src_start_y, mode, global_alpha);
                 return 1;
@@ -1105,16 +1282,17 @@ static int blend_to_dd_surface_rect(
 {
     if (!dst_img || !img || !src_bits || !g) return 0;
 
-    int img_w = *(int *)((char *)img + 4);
-    int img_h = *(int *)((char *)img + 8);
-    int dst_w = *(int *)((char *)dst_img + 4);
-    int dst_h = *(int *)((char *)dst_img + 8);
+    int vc80 = zuma_abi_is_vc80();
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
+    int dst_w = zhu_img_width(dst_img);
+    int dst_h = zhu_img_height(dst_img);
     if (img_w <= 0 || img_h <= 0 || dst_w <= 0 || dst_h <= 0 || dst_rw <= 0 || dst_rh <= 0 || src_rw <= 0 || src_rh <= 0) {
         return 1;
     }
 
-    int trans_x = *(int *)((char *)g + 8);
-    int trans_y = *(int *)((char *)g + 0xC);
+    int trans_x = 0, trans_y = 0;
+    zhu_gfx_trans_xy(g, &trans_x, &trans_y);
     int draw_x = dst_x + trans_x;
     int draw_y = dst_y + trans_y;
 
@@ -1122,18 +1300,20 @@ static int blend_to_dd_surface_rect(
     compute_clipped_dst_bounds(g, dst_w, dst_h, dst_x, dst_y, dst_rw, dst_rh, &x1, &y1, &blit_w, &blit_h);
     if (blit_w <= 0 || blit_h <= 0) return 1;
 
-    void *dd_iface = (!IsBadReadPtr((char *)dst_img + 0x44, sizeof(void *))) ? *(void **)((char *)dst_img + 0x44) : NULL;
-    int is_3d = (dd_iface && !IsBadReadPtr((char *)dd_iface + 0x10, 1)) ? (*(uint8_t *)((char *)dd_iface + 0x10) != 0) : 0;
+    void *dd_iface = zhu_ddimg_iface(dst_img);
+    int is_3d = zhu_ddiface_is_3d(dd_iface);
 
     if (!is_3d) {
         void **dd_vt = *(void ***)dst_img;
-        if (!dd_vt || IsBadReadPtr(dd_vt, 0x90)) return 0;
-        fDDLockSurface pfnDDLock = (fDDLockSurface)dd_vt[34];
-        fDDUnlockSurface pfnDDUnlock = (fDDUnlockSurface)dd_vt[35];
+        size_t lock_slot = vc80 ? 47u : 34u;
+        size_t unlock_slot = vc80 ? 48u : 35u;
+        if (!dd_vt || IsBadReadPtr(dd_vt, (unlock_slot + 1u) * sizeof(void *))) return 0;
+        fDDLockSurface pfnDDLock = (fDDLockSurface)dd_vt[lock_slot];
+        fDDUnlockSurface pfnDDUnlock = (fDDUnlockSurface)dd_vt[unlock_slot];
         if (!pfnDDLock || !pfnDDUnlock || !pfnDDLock(dst_img)) return 0;
 
-        ZBL_DDSURFACEDESC2 *desc = (ZBL_DDSURFACEDESC2 *)((char *)dst_img + 0x54);
-        int ok = blend_rect_to_surface_pixels(
+        ZBL_DDSURFACEDESC2 *desc = (ZBL_DDSURFACEDESC2 *)((char *)dst_img + (vc80 ? 0x80 : 0x54));
+        int ok = ZBL_BlendRectToSurfacePixels(
             (uint8_t *)desc->lpSurface, desc->lPitch, (int)desc->ddpfPixelFormat.dwRGBBitCount,
             (desc->ddpfPixelFormat.dwGBitMask == 0x07E0), (int)desc->dwWidth, (int)desc->dwHeight,
             src_bits, img_w, img_h,
@@ -1143,7 +1323,7 @@ static int blend_to_dd_surface_rect(
         return ok;
     }
 
-    void *dds = *(void **)((char *)dst_img + 0x48);
+    void *dds = zhu_ddimg_surface(dst_img);
     void *dev = resolve_d3d_device(dst_img, dd_iface);
     void *rt = NULL;
     HRESULT hr_rt = -1;
@@ -1179,12 +1359,42 @@ static int blend_to_dd_surface_rect(
         return 0;
     }
 
-    int ok = blend_rect_to_surface_pixels(
-        (uint8_t *)desc3d.lpSurface, desc3d.lPitch, (int)desc3d.ddpfPixelFormat.dwRGBBitCount,
-        (desc3d.ddpfPixelFormat.dwGBitMask == 0x07E0), (int)desc3d.dwWidth, (int)desc3d.dwHeight,
-        src_bits, img_w, img_h,
-        draw_x, draw_y, dst_rw, dst_rh, src_x, src_y, src_rw, src_rh,
-        x1, y1, blit_w, blit_h, mode);
+    int ok = 1;
+    if ((int)desc3d.ddpfPixelFormat.dwRGBBitCount == 32 &&
+        dst_rw == src_rw && dst_rh == src_rh &&
+        x1 >= 0 && y1 >= 0 && blit_w > 0 && blit_w <= 2048 && blit_h > 0 &&
+        (x1 + blit_w) <= (int)desc3d.dwWidth &&
+        (y1 + blit_h) <= (int)desc3d.dwHeight &&
+        desc3d.lPitch >= (LONG)((x1 + blit_w) * 4)) {
+        static uint32_t s_vram_strip[4 * 2048];
+        for (int strip_y = 0; strip_y < blit_h; strip_y += 4) {
+            int sh = (blit_h - strip_y < 4) ? (blit_h - strip_y) : 4;
+            size_t row_bytes = (size_t)blit_w * 4u;
+            for (int r = 0; r < sh; r++) {
+                const uint8_t *vrow = (const uint8_t *)desc3d.lpSurface + (size_t)(y1 + strip_y + r) * (size_t)desc3d.lPitch + (size_t)x1 * 4u;
+                memcpy(s_vram_strip + (size_t)r * (size_t)blit_w, vrow, row_bytes);
+            }
+            if (!ZBL_BlendRectToSurfacePixels(
+                    (uint8_t *)s_vram_strip, (LONG)row_bytes, 32, 0, blit_w, sh,
+                    src_bits, img_w, img_h,
+                    draw_x - x1, draw_y - (y1 + strip_y), dst_rw, dst_rh,
+                    src_x, src_y, src_rw, src_rh, 0, 0, blit_w, sh, mode)) {
+                ok = 0;
+                break;
+            }
+            for (int r = 0; r < sh; r++) {
+                uint8_t *vrow = (uint8_t *)desc3d.lpSurface + (size_t)(y1 + strip_y + r) * (size_t)desc3d.lPitch + (size_t)x1 * 4u;
+                memcpy(vrow, s_vram_strip + (size_t)r * (size_t)blit_w, row_bytes);
+            }
+        }
+    } else {
+        ok = ZBL_BlendRectToSurfacePixels(
+            (uint8_t *)desc3d.lpSurface, desc3d.lPitch, (int)desc3d.ddpfPixelFormat.dwRGBBitCount,
+            (desc3d.ddpfPixelFormat.dwGBitMask == 0x07E0), (int)desc3d.dwWidth, (int)desc3d.dwHeight,
+            src_bits, img_w, img_h,
+            draw_x, draw_y, dst_rw, dst_rh, src_x, src_y, src_rw, src_rh,
+            x1, y1, blit_w, blit_h, mode);
+    }
 
     pfnUnlock(target_dds, NULL);
     if (rt) ((fRelease)(*(void ***)rt)[2])(rt);
@@ -1197,10 +1407,10 @@ static void blend_to_mem_image_rect(
     int dst_x, int dst_y, int dst_rw, int dst_rh,
     int src_x, int src_y, int src_rw, int src_rh, int mode)
 {
-    int img_w = *(int *)((uint8_t *)img + 4);
-    int img_h = *(int *)((uint8_t *)img + 8);
-    int dst_w = *(int *)((uint8_t *)dst_img + 4);
-    int dst_h = *(int *)((uint8_t *)dst_img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
+    int dst_w = zhu_img_width(dst_img);
+    int dst_h = zhu_img_height(dst_img);
     if (img_w <= 0 || img_h <= 0 || dst_w <= 0 || dst_h <= 0 || dst_rw <= 0 || dst_rh <= 0 || src_rw <= 0 || src_rh <= 0) return;
 
     if (IsBadReadPtr(src_bits, sizeof(uint32_t)) ||
@@ -1210,8 +1420,8 @@ static void blend_to_mem_image_rect(
         return;
     }
 
-    int trans_x = *(int *)((uint8_t *)g + 8);
-    int trans_y = *(int *)((uint8_t *)g + 0xC);
+    int trans_x = 0, trans_y = 0;
+    zhu_gfx_trans_xy(g, &trans_x, &trans_y);
     int draw_x = dst_x + trans_x;
     int draw_y = dst_y + trans_y;
 
@@ -1219,7 +1429,7 @@ static void blend_to_mem_image_rect(
     compute_clipped_dst_bounds(g, dst_w, dst_h, dst_x, dst_y, dst_rw, dst_rh, &x0, &y0, &bw, &bh);
     if (bw <= 0 || bh <= 0) return;
 
-    blend_rect_to_surface_pixels(
+    ZBL_BlendRectToSurfacePixels(
         (uint8_t *)dst_bits, (LONG)(dst_w * 4), 32, 0, dst_w, dst_h,
         src_bits, img_w, img_h,
         draw_x, draw_y, dst_rw, dst_rh, src_x, src_y, src_rw, src_rh,
@@ -1230,7 +1440,7 @@ static void blend_to_mem_image_rect(
 
 /* ------------------------------ GPU Hardware Blend Acceleration (D3D7) ------------------------------ */
 
-#define MAX_HW_CACHE 8
+#define MAX_HW_CACHE 3
 
 typedef struct HwBlendCacheSlot {
     void     *src_img;
@@ -1241,6 +1451,7 @@ typedef struct HwBlendCacheSlot {
     int       h;
     int       last_mode;
     int       last_has_add;
+    int       last_global_alpha;
     int       in_use;
     int       pending_evict;
     uint32_t  last_bits_changed;
@@ -1306,8 +1517,9 @@ static void *create_managed_dd_image(void *dd_iface, int w, int h)
     if (!dd) return NULL;
 
     void **vt = *(void ***)dd;
-    if (!vt || IsBadReadPtr(vt, 0x60)) return NULL;
-    ZBL_DDImgCreateFn fnCreate = (ZBL_DDImgCreateFn)vt[21]; /* +0x54: DDImage::Create(w, h) */
+    size_t create_slot = zuma_abi_is_vc80() ? 30u : 21u;
+    if (!vt || IsBadReadPtr(vt, (create_slot + 1u) * sizeof(void *))) return NULL;
+    ZBL_DDImgCreateFn fnCreate = (ZBL_DDImgCreateFn)vt[create_slot]; /* DDImage::Create(w, h) */
     if (!fnCreate || IsBadCodePtr((FARPROC)(uintptr_t)fnCreate)) return NULL;
     fnCreate(dd, w, h);
 
@@ -1364,7 +1576,7 @@ static void flush_deferred_destroys(int force_any_thread)
 }
 
 static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_sse2(
-    uint32_t *dst_m, uint32_t *dst_a, const uint32_t *src, size_t n)
+    uint32_t *dst_m, uint32_t *dst_a, const uint32_t *src, size_t n, int global_alpha)
 {
     const __m128i zero   = _mm_setzero_si128();
     const __m128i ff     = _mm_set1_epi8(-1);
@@ -1373,6 +1585,11 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_
     const uint8_t *a255  = s_hl_A[255];
     __m128i acc_add      = zero;
     uint32_t scalar_add  = 0;
+    uint8_t eff_a[256];
+    if (global_alpha < 255) {
+        eff_a[0] = 0;
+        for (int s = 1; s < 256; s++) eff_a[s] = div255_fast(s * global_alpha);
+    }
 
     size_t i = 0;
     for (; i + 4 <= n; i += 4) {
@@ -1384,7 +1601,7 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_
             continue;
         }
         int m1 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
-        if ((m0 | m1) == 0x8888) {
+        if (global_alpha >= 255 && (m0 | m1) == 0x8888) {
             __m128i gt127 = _mm_cmpgt_epi8(zero, s4);
             __m128i sf    = _mm_xor_si128(s4, gt127);
             __m128i m4    = _mm_or_si128(_mm_add_epi8(sf, sf), mask_a);
@@ -1403,17 +1620,18 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_
             for (size_t k = 0; k < 4; k++) {
                 uint32_t p = src[i + k];
                 uint32_t sa = p >> 24;
-                if (sa == 0) {
+                uint32_t eff = (global_alpha >= 255) ? sa : eff_a[sa];
+                if (eff == 0) {
                     dst_m[i + k] = 0xFFFFFFFFu;
                     dst_a[i + k] = 0xFF000000u;
-                } else if (sa == 255) {
+                } else if (eff == 255) {
                     uint32_t r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                     uint32_t av = ((uint32_t)a255[r] << 16) | ((uint32_t)a255[g] << 8) | a255[b];
                     dst_m[i + k] = 0xFF000000u | ((uint32_t)m255[r] << 16) | ((uint32_t)m255[g] << 8) | m255[b];
                     dst_a[i + k] = 0xFF000000u | av;
                     scalar_add |= av;
                 } else {
-                    const uint8_t *ms = s_hl_M[sa], *as = s_hl_A[sa];
+                    const uint8_t *ms = s_hl_M[eff], *as = s_hl_A[eff];
                     uint32_t r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
                     uint32_t av = ((uint32_t)as[r] << 16) | ((uint32_t)as[g] << 8) | as[b];
                     dst_m[i + k] = 0xFF000000u | ((uint32_t)ms[r] << 16) | ((uint32_t)ms[g] << 8) | ms[b];
@@ -1425,11 +1643,12 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_
     }
     for (; i < n; i++) {
         uint32_t p = src[i], sa = p >> 24;
-        if (sa == 0) {
+        uint32_t eff = (global_alpha >= 255) ? sa : eff_a[sa];
+        if (eff == 0) {
             dst_m[i] = 0xFFFFFFFFu;
             dst_a[i] = 0xFF000000u;
         } else {
-            const uint8_t *ms = s_hl_M[sa], *as = s_hl_A[sa];
+            const uint8_t *ms = s_hl_M[eff], *as = s_hl_A[eff];
             uint32_t r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
             uint32_t av = ((uint32_t)as[r] << 16) | ((uint32_t)as[g] << 8) | as[b];
             dst_m[i] = 0xFF000000u | ((uint32_t)ms[r] << 16) | ((uint32_t)ms[g] << 8) | ms[b];
@@ -1441,19 +1660,25 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK int populate_hw_hardlight_
     return (_mm_movemask_epi8(_mm_cmpeq_epi8(acc_add, zero)) != 0xFFFF);
 }
 
-static int populate_hw_hardlight(uint32_t *dst_m, uint32_t *dst_a, const uint32_t *src, size_t n)
+static int populate_hw_hardlight(uint32_t *dst_m, uint32_t *dst_a, const uint32_t *src, size_t n, int global_alpha)
 {
-    if (has_sse2_support()) return populate_hw_hardlight_sse2(dst_m, dst_a, src, n);
+    if (has_sse2_support()) return populate_hw_hardlight_sse2(dst_m, dst_a, src, n, global_alpha);
     const uint8_t *m255 = s_hl_M[255];
     const uint8_t *a255 = s_hl_A[255];
+    uint8_t eff_a[256];
+    if (global_alpha < 255) {
+        eff_a[0] = 0;
+        for (int s = 1; s < 256; s++) eff_a[s] = div255_fast(s * global_alpha);
+    }
     uint32_t any_add = 0;
     for (size_t i = 0; i < n; i++) {
         uint32_t p = src[i];
         uint32_t sa = p >> 24;
-        if (sa == 0) {
+        uint32_t eff = (global_alpha >= 255) ? sa : eff_a[sa];
+        if (eff == 0) {
             dst_m[i] = 0xFFFFFFFFu;
             dst_a[i] = 0xFF000000u;
-        } else if (sa == 255) {
+        } else if (eff == 255) {
             uint32_t r = (p >> 16) & 0xFF;
             uint32_t g = (p >>  8) & 0xFF;
             uint32_t b =  p        & 0xFF;
@@ -1462,8 +1687,8 @@ static int populate_hw_hardlight(uint32_t *dst_m, uint32_t *dst_a, const uint32_
             dst_a[i] = 0xFF000000u | av;
             any_add |= av;
         } else {
-            const uint8_t *ms = s_hl_M[sa];
-            const uint8_t *as = s_hl_A[sa];
+            const uint8_t *ms = s_hl_M[eff];
+            const uint8_t *as = s_hl_A[eff];
             uint32_t r = (p >> 16) & 0xFF;
             uint32_t g = (p >>  8) & 0xFF;
             uint32_t b =  p        & 0xFF;
@@ -1477,11 +1702,17 @@ static int populate_hw_hardlight(uint32_t *dst_m, uint32_t *dst_a, const uint32_
 }
 
 static __attribute__((target("sse2"))) ZC_ALIGN_STACK void populate_hw_single_sse2(
-    uint32_t *dst, const uint32_t *src, size_t n, uint32_t a0_val, const uint8_t lut[256][256])
+    uint32_t *dst, const uint32_t *src, size_t n, uint32_t a0_val, const uint8_t lut[256][256], int global_alpha)
 {
-    const __m128i zero  = _mm_setzero_si128();
-    const __m128i ff    = _mm_set1_epi8(-1);
-    const __m128i v_a0  = _mm_set1_epi32((int)a0_val);
+    const __m128i zero   = _mm_setzero_si128();
+    const __m128i ff     = _mm_set1_epi8(-1);
+    const __m128i v_a0   = _mm_set1_epi32((int)a0_val);
+    const __m128i c128   = _mm_set1_epi16(128);
+    const __m128i c255   = _mm_set1_epi16(255);
+    const __m128i mask_a = _mm_set1_epi32((int)0xFF000000u);
+    const __m128i ga16   = _mm_set1_epi16((short)global_alpha);
+    const int is_screen  = (a0_val == 0xFF000000u);
+
     size_t i = 0;
     for (; i + 4 <= n; i += 4) {
         __m128i s4 = _mm_loadu_si128((const __m128i *)(src + i));
@@ -1491,44 +1722,61 @@ static __attribute__((target("sse2"))) ZC_ALIGN_STACK void populate_hw_single_ss
             continue;
         }
         int m1 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
-        if ((m0 | m1) == 0x8888) {
+        if (global_alpha >= 255 && (m0 | m1) == 0x8888) {
             __m128i keep = (m1 == 0x8888) ? ff : _mm_srai_epi32(s4, 31);
             _mm_storeu_si128((__m128i *)(dst + i), _mm_or_si128(_mm_and_si128(keep, s4), _mm_andnot_si128(keep, v_a0)));
         } else {
-            for (size_t k = 0; k < 4; k++) {
-                uint32_t p = src[i + k], sa = p >> 24;
-                if (sa == 0) dst[i + k] = a0_val;
-                else if (sa == 255) dst[i + k] = p;
-                else {
-                    const uint8_t *t = lut[sa];
-                    dst[i + k] = 0xFF000000u | ((uint32_t)t[(p >> 16) & 0xFF] << 16) | ((uint32_t)t[(p >> 8) & 0xFF] << 8) | t[p & 0xFF];
-                }
+            __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+            __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+            __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            if (global_alpha < 255) {
+                sa_lo = sse2_div255_epu16(_mm_mullo_epi16(sa_lo, ga16), c128);
+                sa_hi = sse2_div255_epu16(_mm_mullo_epi16(sa_hi, ga16), c128);
             }
+            __m128i o_lo, o_hi;
+            if (is_screen) {
+                o_lo = sse2_div255_epu16(_mm_mullo_epi16(s_lo, sa_lo), c128);
+                o_hi = sse2_div255_epu16(_mm_mullo_epi16(s_hi, sa_hi), c128);
+            } else {
+                __m128i inv_lo = _mm_sub_epi16(c255, sa_lo);
+                __m128i inv_hi = _mm_sub_epi16(c255, sa_hi);
+                o_lo = sse2_div255_epu16(_mm_add_epi16(_mm_mullo_epi16(inv_lo, c255), _mm_mullo_epi16(s_lo, sa_lo)), c128);
+                o_hi = sse2_div255_epu16(_mm_add_epi16(_mm_mullo_epi16(inv_hi, c255), _mm_mullo_epi16(s_hi, sa_hi)), c128);
+            }
+            _mm_storeu_si128((__m128i *)(dst + i), _mm_or_si128(_mm_packus_epi16(o_lo, o_hi), mask_a));
         }
     }
     for (; i < n; i++) {
         uint32_t p = src[i], sa = p >> 24;
-        if (sa == 0) dst[i] = a0_val;
-        else if (sa == 255) dst[i] = p;
+        uint32_t eff = (global_alpha >= 255) ? sa : ((sa == 0) ? 0u : (uint32_t)div255_fast((int)sa * global_alpha));
+        if (eff == 0) dst[i] = a0_val;
+        else if (eff == 255) dst[i] = p;
         else {
-            const uint8_t *t = lut[sa];
+            const uint8_t *t = lut[eff];
             dst[i] = 0xFF000000u | ((uint32_t)t[(p >> 16) & 0xFF] << 16) | ((uint32_t)t[(p >> 8) & 0xFF] << 8) | t[p & 0xFF];
         }
     }
 }
 
-static void populate_hw_multiply(uint32_t *dst_m, const uint32_t *src, size_t n)
+static void populate_hw_multiply(uint32_t *dst_m, const uint32_t *src, size_t n, int global_alpha)
 {
-    if (has_sse2_support()) { populate_hw_single_sse2(dst_m, src, n, 0xFFFFFFFFu, s_mul_M); return; }
+    if (has_sse2_support()) { populate_hw_single_sse2(dst_m, src, n, 0xFFFFFFFFu, s_mul_M, global_alpha); return; }
+    uint8_t eff_a[256];
+    if (global_alpha < 255) {
+        eff_a[0] = 0;
+        for (int s = 1; s < 256; s++) eff_a[s] = div255_fast(s * global_alpha);
+    }
     for (size_t i = 0; i < n; i++) {
         uint32_t p = src[i];
         uint32_t sa = p >> 24;
-        if (sa == 0) {
+        uint32_t eff = (global_alpha >= 255) ? sa : eff_a[sa];
+        if (eff == 0) {
             dst_m[i] = 0xFFFFFFFFu;
-        } else if (sa == 255) {
+        } else if (eff == 255) {
             dst_m[i] = p;
         } else {
-            const uint8_t *ms = s_mul_M[sa];
+            const uint8_t *ms = s_mul_M[eff];
             dst_m[i] = 0xFF000000u |
                        ((uint32_t)ms[(p >> 16) & 0xFF] << 16) |
                        ((uint32_t)ms[(p >>  8) & 0xFF] <<  8) |
@@ -1537,18 +1785,24 @@ static void populate_hw_multiply(uint32_t *dst_m, const uint32_t *src, size_t n)
     }
 }
 
-static void populate_hw_screen(uint32_t *dst_p, const uint32_t *src, size_t n)
+static void populate_hw_screen(uint32_t *dst_p, const uint32_t *src, size_t n, int global_alpha)
 {
-    if (has_sse2_support()) { populate_hw_single_sse2(dst_p, src, n, 0xFF000000u, s_premul); return; }
+    if (has_sse2_support()) { populate_hw_single_sse2(dst_p, src, n, 0xFF000000u, s_premul, global_alpha); return; }
+    uint8_t eff_a[256];
+    if (global_alpha < 255) {
+        eff_a[0] = 0;
+        for (int s = 1; s < 256; s++) eff_a[s] = div255_fast(s * global_alpha);
+    }
     for (size_t i = 0; i < n; i++) {
         uint32_t p = src[i];
         uint32_t sa = p >> 24;
-        if (sa == 0) {
+        uint32_t eff = (global_alpha >= 255) ? sa : eff_a[sa];
+        if (eff == 0) {
             dst_p[i] = 0xFF000000u;
-        } else if (sa == 255) {
+        } else if (eff == 255) {
             dst_p[i] = p;
         } else {
-            const uint8_t *ps = s_premul[sa];
+            const uint8_t *ps = s_premul[eff];
             dst_p[i] = 0xFF000000u |
                        ((uint32_t)ps[(p >> 16) & 0xFF] << 16) |
                        ((uint32_t)ps[(p >>  8) & 0xFF] <<  8) |
@@ -1560,7 +1814,7 @@ static void populate_hw_screen(uint32_t *dst_p, const uint32_t *src, size_t n)
 static void invoke_dd_draw_form(void *g, void *draw_img, int x, int y, const ZBL_Rect *dst_r, const ZBL_Rect *src_r)
 {
     if (dst_r && g_draw_dst_src_fn) {
-        ZBL_Rect sr = src_r ? *src_r : (ZBL_Rect){ 0, 0, *(int *)((char *)draw_img + 4), *(int *)((char *)draw_img + 8) };
+        ZBL_Rect sr = src_r ? *src_r : (ZBL_Rect){ 0, 0, zhu_img_width(draw_img), zhu_img_height(draw_img) };
         ((ZBL_DrawImgDstSrcFn)g_draw_dst_src_fn)(g, draw_img, dst_r, &sr);
     } else if (!dst_r && src_r && g_draw_src_fn) {
         ((ZBL_DrawImgSrcFn)g_draw_src_fn)(g, draw_img, x, y, src_r);
@@ -1579,7 +1833,7 @@ static int is_hw_accel_mode(int mode)
 
 static int try_hw_blend_draw(
     void *g, void *dst_img, void *img,
-    int x, int y, const ZBL_Rect *dst_r, const ZBL_Rect *src_r, int mode)
+    int x, int y, const ZBL_Rect *dst_r, const ZBL_Rect *src_r, int mode, int global_alpha)
 {
     static int s_hw_path_logged = 0;
     if (!is_hw_accel_mode(mode) || !g || !dst_img || !img) {
@@ -1590,8 +1844,8 @@ static int try_hw_blend_draw(
         return 0;
     }
 
-    void *dd_iface = (!IsBadReadPtr((char *)dst_img + 0x44, sizeof(void *))) ? *(void **)((char *)dst_img + 0x44) : NULL;
-    int is_3d = (dd_iface && !IsBadReadPtr((char *)dd_iface + 0x10, 1)) ? (*(uint8_t *)((char *)dd_iface + 0x10) != 0) : 0;
+    void *dd_iface = zhu_ddimg_iface(dst_img);
+    int is_3d = zhu_ddiface_is_3d(dd_iface);
     if (!is_3d) {
         if (!s_hw_path_logged) {
             s_hw_path_logged = 1;
@@ -1608,13 +1862,13 @@ static int try_hw_blend_draw(
     if (s_hw_render_tid == 0) s_hw_render_tid = GetCurrentThreadId();
     flush_deferred_destroys(0);
 
-    int img_w = *(const int *)((const uint8_t *)img + 4);
-    int img_h = *(const int *)((const uint8_t *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     if (img_w <= 0 || img_h <= 0) return 0;
 
     const uint32_t *src_bits = zhu_img_get_bits(img);
     if (!src_bits) return 0;
-    uint32_t cur_bc = *(const uint32_t *)((const uint8_t *)img + 0x18);
+    uint32_t cur_bc = zhu_memimg_bits_changed_count(img);
 
     ensure_hw_cs();
     init_hw_luts();
@@ -1658,7 +1912,7 @@ static int try_hw_blend_draw(
         sl->h = img_h;
         need_rebuild = 1;
     } else if (!sl->hw_img_M || (mode == ZBL_BLEND_HARD_LIGHT && !sl->hw_img_A) ||
-               sl->last_mode != mode || sl->last_bits_changed != cur_bc) {
+               sl->last_mode != mode || sl->last_bits_changed != cur_bc || sl->last_global_alpha != global_alpha) {
         need_rebuild = 1;
     }
 
@@ -1671,7 +1925,7 @@ static int try_hw_blend_draw(
 
     use_m = sl->hw_img_M;
     use_a = sl->hw_img_A;
-    int dirty = (sl->last_mode != mode || sl->last_bits_changed != cur_bc || need_rebuild);
+    int dirty = (sl->last_mode != mode || sl->last_bits_changed != cur_bc || sl->last_global_alpha != global_alpha || need_rebuild);
     if (use_m && (mode != ZBL_BLEND_HARD_LIGHT || use_a)) {
         if (dirty) {
             uint32_t *m_bits = zhu_img_get_bits(use_m);
@@ -1679,20 +1933,21 @@ static int try_hw_blend_draw(
             if (m_bits && (mode != ZBL_BLEND_HARD_LIGHT || a_bits)) {
                 size_t npix = (size_t)img_w * (size_t)img_h;
                 if (mode == ZBL_BLEND_HARD_LIGHT) {
-                    sl->last_has_add = populate_hw_hardlight(m_bits, a_bits, src_bits, npix);
+                    sl->last_has_add = populate_hw_hardlight(m_bits, a_bits, src_bits, npix, global_alpha);
                     zhu_img_bits_changed(use_m);
                     if (sl->last_has_add) zhu_img_bits_changed(use_a);
                 } else if (mode == ZBL_BLEND_MULTIPLY) {
                     sl->last_has_add = 0;
-                    populate_hw_multiply(m_bits, src_bits, npix);
+                    populate_hw_multiply(m_bits, src_bits, npix, global_alpha);
                     zhu_img_bits_changed(use_m);
                 } else if (mode == ZBL_BLEND_SCREEN) {
                     sl->last_has_add = 0;
-                    populate_hw_screen(m_bits, src_bits, npix);
+                    populate_hw_screen(m_bits, src_bits, npix, global_alpha);
                     zhu_img_bits_changed(use_m);
                 }
                 sl->last_mode = mode;
                 sl->last_bits_changed = cur_bc;
+                sl->last_global_alpha = global_alpha;
             } else {
                 use_m = NULL;
             }
@@ -1823,7 +2078,7 @@ static int get_graphics_alpha(const void *g)
 {
     if (!g || IsBadReadPtr(g, 0x49)) return 255;
     if (*(const uint8_t *)((const uint8_t *)g + 0x48) == 0) return 255;
-    int a = *(const int *)((const uint8_t *)g + 0x2C);
+    int a = zhu_gfx_color_ptr(g)[3];
     if (a < 0) return 0;
     if (a > 255) return 255;
     return a;
@@ -1853,15 +2108,15 @@ void ZBL_API ZBL_BlendImage(void *g, void *img, int x, int y, int blend_mode)
     }
 
     void *dst_img = *(void **)((uint8_t *)g + 4);
-    int img_w = *(int *)((uint8_t *)img + 4);
-    int img_h = *(int *)((uint8_t *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     if (!dst_img || img_w <= 0 || img_h <= 0) {
         if (g_sites.draw_image) ((ZBL_DrawImgFn)(uintptr_t)g_sites.draw_image)(g, img, x, y);
         return;
     }
 
     int dst_is_dd = zhu_is_ddimage(dst_img, logf_);
-    if (global_alpha == 255 && dst_is_dd && try_hw_blend_draw(g, dst_img, img, x, y, NULL, NULL, blend_mode)) {
+    if (dst_is_dd && try_hw_blend_draw(g, dst_img, img, x, y, NULL, NULL, blend_mode, global_alpha)) {
         return;
     }
 
@@ -1893,8 +2148,8 @@ void ZBL_API ZBL_BlendImageRect(void *g, void *img, const ZBL_Rect *dst_rect, co
     notify_webp_drawn(img);
     if (blend_mode < 0 || blend_mode > ZBL_BLEND_MAX) blend_mode = ZBL_BLEND_NORMAL;
 
-    int img_w = *(int *)((uint8_t *)img + 4);
-    int img_h = *(int *)((uint8_t *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     ZBL_Rect sr = src_rect ? *src_rect : (ZBL_Rect){ 0, 0, img_w, img_h };
     ZBL_Rect dr = dst_rect ? *dst_rect : (ZBL_Rect){ 0, 0, sr.w, sr.h };
 
@@ -1929,7 +2184,7 @@ void ZBL_API ZBL_BlendImageRect(void *g, void *img, const ZBL_Rect *dst_rect, co
     void *dst_img = *(void **)((uint8_t *)g + 4);
     if (dst_img && img_w > 0 && img_h > 0) {
         int dst_is_dd = zhu_is_ddimage(dst_img, logf_);
-        if (global_alpha == 255 && dst_is_dd && try_hw_blend_draw(g, dst_img, img, dr.x, dr.y, dst_rect ? &dr : NULL, src_rect ? &sr : NULL, blend_mode)) {
+        if (dst_is_dd && try_hw_blend_draw(g, dst_img, img, dr.x, dr.y, dst_rect ? &dr : NULL, src_rect ? &sr : NULL, blend_mode, global_alpha)) {
             return;
         }
         uint32_t *src_bits = zhu_img_get_bits(img);

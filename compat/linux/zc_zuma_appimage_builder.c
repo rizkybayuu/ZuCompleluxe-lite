@@ -532,51 +532,49 @@ int zc_linux_build_game_appimage(
             rm_rf_dir(work_appdir);
             return -6;
         }
-        fprintf(af,
-                "#!/usr/bin/env bash\n"
-                "set -euo pipefail\n"
-                "HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
-                "export ZC_APPDIR=\"$HERE\"\n"
-                "export LD_LIBRARY_PATH=\"$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n"
-                "\n"
-                "find_zuma_exe() {\n"
-                "    local d=\"$1\"\n"
-                "    [ -d \"$d\" ] || return 1\n"
-                "    [ -f \"$d/Zuma.exe\" ] || [ -f \"$d/zuma.exe\" ] || [ -f \"$d/ZUMA.EXE\" ]\n"
-                "}\n"
-                "\n"
-                "if [ $# -ge 1 ] && [ \"${1#-}\" = \"$1\" ] && [ -d \"$1\" ]; then\n"
-                "    exec \"$HERE/usr/bin/zucompleluxe-runner\" \"$@\"\n"
-                "fi\n"
-                "\n"
-                "TARGET_DIR=\"\"\n"
-                "if [ -n \"${APPIMAGE:-}\" ]; then\n"
-                "    APP_PARENT=\"$(cd \"$(dirname \"$APPIMAGE\")\" && pwd)\"\n"
-                "    if find_zuma_exe \"$APP_PARENT\"; then\n"
-                "        TARGET_DIR=\"$APP_PARENT\"\n"
-                "    fi\n"
-                "fi\n"
-                "if [ -z \"$TARGET_DIR\" ] && find_zuma_exe \"$PWD\"; then\n"
-                "    TARGET_DIR=\"$PWD\"\n"
-                "fi\n"
-                "if [ -z \"$TARGET_DIR\" ] && [ -f \"$HERE/usr/share/zucompleluxe/game_dir.cfg\" ]; then\n"
-                "    CFG_DIR=\"$(sed -n 's/^game_dir=//p' \"$HERE/usr/share/zucompleluxe/game_dir.cfg\" | head -n1)\"\n"
-                "    if [ -n \"$CFG_DIR\" ] && find_zuma_exe \"$CFG_DIR\"; then\n"
-                "        TARGET_DIR=\"$CFG_DIR\"\n"
-                "    fi\n"
-                "fi\n"
-                "\n"
-                "if [ -z \"$TARGET_DIR\" ]; then\n"
-                "    echo \"[ERROR] Cannot locate Zuma.exe next to Zuma.AppImage or in configured folder.\" >&2\n"
-                "    exit 1\n"
-                "fi\n"
-                "\n"
-                "EXTRA_ARGS=()\n"
-                "if [ -f \"$HERE/usr/share/zucompleluxe/libzuma_aot.so\" ]; then\n"
-                "    EXTRA_ARGS+=(--aot-dir \"$HERE/usr/share/zucompleluxe\")\n"
-                "fi\n"
-                "\n"
-                "exec \"$HERE/usr/bin/zucompleluxe-runner\" \"$TARGET_DIR\" \"${EXTRA_ARGS[@]}\" \"$@\"\n");
+        const char *env_bin = "/usr/bin/env";
+        const char *sh_bin  = "bash";
+        const char *ld_key  = "LD_LIBRARY_PATH";
+        const char *run_bin = "usr/bin/zucompleluxe-runner";
+        const char *cfg_rel = "usr/share/zucompleluxe/game_dir.cfg";
+        const char *aot_rel = "usr/share/zucompleluxe/libzuma_aot.so";
+        fprintf(af, "#!%s %s\nset -euo pipefail\n", env_bin, sh_bin);
+        fprintf(af, "HERE=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n");
+        fprintf(af, "export ZC_APPDIR=\"$HERE\"\n");
+        fprintf(af, "export %s=\"$HERE/usr/lib${%s:+:$%s}\"\n\n", ld_key, ld_key, ld_key);
+        fprintf(af, "find_zuma_exe() {\n"
+                    "    local d=\"$1\"\n"
+                    "    [ -d \"$d\" ] || return 1\n"
+                    "    [ -f \"$d/Zuma.exe\" ] || [ -f \"$d/zuma.exe\" ] || [ -f \"$d/ZUMA.EXE\" ]\n"
+                    "}\n\n");
+        fprintf(af, "if [ $# -ge 1 ] && [ \"${1#-}\" = \"$1\" ] && [ -d \"$1\" ]; then\n"
+                    "    exec \"$HERE/%s\" \"$@\"\n"
+                    "fi\n\n", run_bin);
+        fprintf(af, "TARGET_DIR=\"\"\n"
+                    "if [ -n \"${APPIMAGE:-}\" ]; then\n"
+                    "    APP_PARENT=\"$(cd \"$(dirname \"$APPIMAGE\")\" && pwd)\"\n"
+                    "    if find_zuma_exe \"$APP_PARENT\"; then\n"
+                    "        TARGET_DIR=\"$APP_PARENT\"\n"
+                    "    fi\n"
+                    "fi\n"
+                    "if [ -z \"$TARGET_DIR\" ] && find_zuma_exe \"$PWD\"; then\n"
+                    "    TARGET_DIR=\"$PWD\"\n"
+                    "fi\n");
+        fprintf(af, "if [ -z \"$TARGET_DIR\" ] && [ -f \"$HERE/%s\" ]; then\n"
+                    "    CFG_DIR=\"$(sed -n 's/^game_dir=//p' \"$HERE/%s\" | head -n1)\"\n"
+                    "    if [ -n \"$CFG_DIR\" ] && find_zuma_exe \"$CFG_DIR\"; then\n"
+                    "        TARGET_DIR=\"$CFG_DIR\"\n"
+                    "    fi\n"
+                    "fi\n\n", cfg_rel, cfg_rel);
+        fprintf(af, "if [ -z \"$TARGET_DIR\" ]; then\n"
+                    "    echo \"[ERROR] Cannot locate Zuma.exe next to Zuma.AppImage or in configured folder.\" >&2\n"
+                    "    exit 1\n"
+                    "fi\n\n");
+        fprintf(af, "EXTRA_ARGS=()\n"
+                    "if [ -f \"$HERE/%s\" ]; then\n"
+                    "    EXTRA_ARGS+=(--aot-dir \"$HERE/usr/share/zucompleluxe\")\n"
+                    "fi\n\n", aot_rel);
+        fprintf(af, "exec \"$HERE/%s\" \"$TARGET_DIR\" \"${EXTRA_ARGS[@]}\" \"$@\"\n", run_bin);
         fclose(af);
         chmod(dst_apprun, 0755);
     }

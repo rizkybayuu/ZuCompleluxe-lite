@@ -94,3 +94,6 @@ dist/
 *.egg-info/
 .eggs/
 .venv/
+
+# Local versioned build staging folders
+builds_v*/

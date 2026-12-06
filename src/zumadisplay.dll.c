@@ -300,6 +300,8 @@ static void *FindPatternLiveRam(const char *pattern) {
 static void **GetAppPtr(void) {
     static void **s_app_ptr = NULL;
     if (s_app_ptr) return s_app_ptr;
+    s_app_ptr = (void **)zhu_get_app_ptr(LogF);
+    if (s_app_ptr) return s_app_ptr;
     void *p = FindPattern("A1 ?? ?? ?? ?? 8B 88 C0 04 00 00");
     if (p) s_app_ptr = *(void ***)((char *)p + 1);
     return s_app_ptr;
@@ -309,33 +311,21 @@ static void **GetAppPtr(void) {
 static HCURSOR g_hCustomCursors[8] = {0};
 
 static HCURSOR CreateHardwareCursorFromPopCapImage(void *img) {
-    if (!img || IsBadReadPtr(img, 0x30)) return NULL;
-    int w = *(int *)((char *)img + 4);
-    int h = *(int *)((char *)img + 8);
+    const int vc80 = zuma_abi_is_vc80();
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return NULL;
+    int w = zhu_img_width(img);
+    int h = zhu_img_height(img);
     if (w <= 0 || h <= 0 || w > 256 || h > 256) return NULL;
 
-    uint32_t *src_bits = NULL;
+    uint32_t *src_bits = zhu_img_get_bits(img);
     int allocated = 0;
 
-    /* 1. Try invoking PopCap MemoryImage::GetBits() via vftable[22] (offset +0x58) to unpack paletted images */
-    void **vftable = *(void ***)img;
-    if (vftable && !IsBadReadPtr(vftable, 0x60)) {
-        typedef uint32_t * (THISCALL *GetBitsFn)(void *self);
-        GetBitsFn fnGetBits = (GetBitsFn)vftable[22];
-        if (fnGetBits && !IsBadCodePtr((FARPROC)fnGetBits)) {
-            src_bits = fnGetBits(img);
-        }
-    }
-
-    /* 2. Direct read of mBits if already populated */
+    /* Fallback: manual unpack from paletted buffer */
     if (!src_bits) {
-        src_bits = *(uint32_t **)((char *)img + 0x14);
-    }
-
-    /* 3. Fallback: manual unpack from paletted buffer (mColorTable @ 0x24 + mColorIndices @ 0x28) */
-    if (!src_bits) {
-        uint32_t *pal = *(uint32_t **)((char *)img + 0x24);
-        uint8_t *idx = *(uint8_t **)((char *)img + 0x28);
+        size_t pal_off = vc80 ? 0x4Cu : 0x24u;
+        size_t idx_off = vc80 ? 0x50u : 0x28u;
+        uint32_t *pal = IsBadReadPtr((char *)img + pal_off, sizeof(void *)) ? NULL : *(uint32_t **)((char *)img + pal_off);
+        uint8_t *idx  = IsBadReadPtr((char *)img + idx_off, sizeof(void *)) ? NULL : *(uint8_t **)((char *)img + idx_off);
         if (pal && idx && !IsBadReadPtr(pal, 64 * sizeof(uint32_t)) && !IsBadReadPtr(idx, (size_t)w * h)) {
             src_bits = (uint32_t *)malloc((size_t)w * h * sizeof(uint32_t));
             if (src_bits) {
@@ -422,21 +412,25 @@ static HCURSOR CreateHardwareCursorFromPopCapImage(void *img) {
     return hCursor;
 }
 
+static void (THISCALL *g_pfnEnforceCursor)(void *self) = NULL;
+static void (THISCALL *g_origEnforceCursor)(void *self) = NULL;
+
 static void __cdecl OnRehookCustomCursor(void *app, void *img) {
     if (!app) return;
 
     /* 1. Ensure DDInterface software cursor is completely turned OFF so it NEVER touches primary surface */
-    void *dd = *(void **)((char *)app + 0x31c);
+    void *dd = zhu_app_dd_iface(app);
     if (dd) {
-        *(void **)((char *)dd + 0xcb8) = NULL;      /* mCursorImage = NULL */
-        *(unsigned char *)((char *)dd + 0xcbc) = 0; /* mCursorActive = 0 */
+        size_t cur_img_off = zuma_abi_is_steam() ? 0xD08u : (zuma_abi_is_vc80() ? 0xD1Cu : 0xCB8u);
+        *(void **)((char *)dd + cur_img_off) = NULL;      /* mCursorImage = NULL */
+        *(unsigned char *)((char *)dd + cur_img_off + 4u) = 0; /* mCursorActive = 0 */
     }
 
     /* 2. Read current cursor index */
-    int cursor_num = *(int *)((char *)app + 0x4bc);
+    int cursor_num = *(int *)((char *)app + zhu_app_cursor_num_off());
     if (cursor_num < 0 || cursor_num >= 8) cursor_num = 0;
 
-    void *real_img = img ? img : *(void **)((char *)app + 0x3bc + cursor_num * 4);
+    void *real_img = img ? img : *(void **)((char *)app + zhu_app_custom_cursors_off() + (size_t)cursor_num * 4u);
 
     /* 3. Create or reuse cached hardware cursor */
     if (!g_hCustomCursors[cursor_num] && real_img) {
@@ -458,8 +452,107 @@ static void __cdecl OnRehookCustomCursor(void *app, void *img) {
     }
 }
 
+static void THISCALL hk_EnforceCursor(void *app) {
+    if (!app) return;
+    void *dd = zhu_app_dd_iface(app);
+    if (!dd) return;
+    unsigned char minimized = *(unsigned char *)((char *)app + 0x340u);
+    unsigned char mouse_in  = *(unsigned char *)((char *)app + 0x4CCu);
+    unsigned char cust_en   = *(unsigned char *)((char *)app + zhu_app_custom_cursors_enabled_off());
+    int cnum = *(int *)((char *)app + zhu_app_cursor_num_off());
+    void *cimg = (cnum >= 0 && cnum < 8)
+        ? *(void **)((char *)app + zhu_app_custom_cursors_off() + (size_t)cnum * 4u)
+        : NULL;
+    if (!minimized && mouse_in && cust_en && cimg) {
+        OnRehookCustomCursor(app, cimg);
+        *(unsigned char *)((char *)app + 0x4FFu) = 0;
+        return;
+    }
+    if (g_origEnforceCursor) g_origEnforceCursor(app);
+}
+
 static void InstallCursorHooks(void) {
-    /* 1. Hook SexyAppBase::RehookCursor custom-cursor branch (0x00465001) */
+    if (zuma_abi_is_vc80()) {
+        /* 1. Resolve and hook SexyAppBase::EnforceCursor (6-byte prologue: 83 EC 1C 56 8B F1) */
+        void *pEnforce = NULL;
+        void **app_ptr = GetAppPtr();
+        if (app_ptr && *app_ptr && !IsBadReadPtr(*app_ptr, sizeof(void *))) {
+            void **app_vt = *(void ***)(*app_ptr);
+            if (app_vt && !IsBadReadPtr(app_vt, 13 * sizeof(void *))) {
+                pEnforce = app_vt[12];
+            }
+        }
+        if (!pEnforce) {
+            const int is_stm = zuma_abi_is_steam();
+            pEnforce = zhu_find_unique_pattern(
+                is_stm ? "83 EC 1C 56 8B F1 57 8B BE 6C 03 00 00"
+                       : "83 EC 1C 56 8B F1 8B 8E 6C 03 00 00",
+                "SexyAppBase::EnforceCursor(VC80)", NULL);
+            if (!pEnforce) {
+                pEnforce = zhu_find_unique_pattern(
+                    is_stm ? "83 EC 1C 56 8B F1 8B 8E 6C 03 00 00"
+                           : "83 EC 1C 56 8B F1 57 8B BE 6C 03 00 00",
+                    "SexyAppBase::EnforceCursor(VC80)", LogF);
+            }
+        }
+        if (pEnforce && memcmp(pEnforce, "\x83\xEC\x1C\x56\x8B\xF1", 6) == 0) {
+            uint8_t *stub = (uint8_t *)VirtualAlloc(NULL, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            DWORD old;
+            if (stub && VirtualProtect(pEnforce, 6, PAGE_EXECUTE_READWRITE, &old)) {
+                memcpy(stub, pEnforce, 6);
+                stub[6] = 0xE9;
+                int32_t back_rel = (int32_t)((uintptr_t)pEnforce + 6u - ((uintptr_t)stub + 11u));
+                memcpy(stub + 7, &back_rel, 4);
+                g_origEnforceCursor = (void (THISCALL *)(void *))stub;
+
+                uint8_t patch[6];
+                patch[0] = 0xE9;
+                int32_t hook_rel = (int32_t)((uintptr_t)hk_EnforceCursor - ((uintptr_t)pEnforce + 5u));
+                memcpy(patch + 1, &hook_rel, 4);
+                patch[5] = 0x90;
+                memcpy(pEnforce, patch, 6);
+                VirtualProtect(pEnforce, 6, old, &old);
+                g_pfnEnforceCursor = hk_EnforceCursor;
+                LogF("[Display] Installed VC80 EnforceCursor Hook at %p", pEnforce);
+            }
+        } else {
+            LogF("[Display] WARNING: Could not find VC80 EnforceCursor prologue (%p)", pEnforce);
+        }
+
+        /* 2. Silence DDInterface::SetCursorPos on Steam/PopCap VC80 */
+        if (zuma_abi_is_steam()) {
+            void *pSetCursorPos = zhu_find_unique_pattern(
+                "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 51 55 56 A1 ?? ?? ?? ?? 33 C4 50 8D 44 24 10 64 A3 00 00 00 00 8B F1 80 7E 54 00 89 9E F8 0C 00 00",
+                "DDInterface::SetCursorPos(STM)", LogF);
+            if (pSetCursorPos) {
+                DWORD old;
+                if (VirtualProtect(pSetCursorPos, 1, PAGE_EXECUTE_READWRITE, &old)) {
+                    *(uint8_t *)pSetCursorPos = 0xC3;
+                    VirtualProtect(pSetCursorPos, 1, old, &old);
+                    LogF("[Display] Silenced DDInterface::SetCursorPos(STM) at %p with 'ret'", pSetCursorPos);
+                }
+            }
+        } else {
+            void *pSetCursorPos = zhu_find_unique_pattern(
+                "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 53 55 56 57 A1 ?? ?? ?? ?? 33 C4 50 8D 44 24 14 64 A3 00 00 00 00 8B F1 80 7E 54 00 8B 7C 24 24",
+                "DDInterface::SetCursorPos(GDR)", LogF);
+            if (pSetCursorPos) {
+                DWORD old;
+                if (VirtualProtect(pSetCursorPos, 3, PAGE_EXECUTE_READWRITE, &old)) {
+                    unsigned char ret8[3] = { 0xC2, 0x08, 0x00 };
+                    memcpy(pSetCursorPos, ret8, 3);
+                    VirtualProtect(pSetCursorPos, 3, old, &old);
+                    LogF("[Display] Silenced DDInterface::SetCursorPos(GDR) at %p with 'ret 8'", pSetCursorPos);
+                }
+            }
+        }
+        return;
+    }
+
+    /* VC70: 1. Hook SexyAppBase::RehookCursor custom-cursor branch */
+    g_pfnEnforceCursor = (void (THISCALL *)(void *))zhu_find_unique_pattern(
+        "53 56 8B F1 8B 86 DC 02 00 00 85 C0 B3 01 0F 84 C4 00 00 00",
+        "SexyAppBase::EnforceCursor(VC70)", LogF);
     void *pRehookCustom = FindPattern("51 8B 8E 1C 03 00 00 E8 ?? ?? ?? ?? 6A 00 FF 15 44 E2 4F 00");
     if (pRehookCustom) {
         DWORD old;
@@ -527,11 +620,8 @@ static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
     if (uMsg == WM_SETCURSOR) {
         if (LOWORD(lParam) == HTCLIENT) {
             void **app_ptr = GetAppPtr();
-            if (app_ptr && *app_ptr) {
-                void *app = *app_ptr;
-                typedef void (THISCALL *RehookFn)(void *self);
-                RehookFn rehook = (RehookFn)0x00464FB0;
-                rehook(app);
+            if (app_ptr && *app_ptr && g_pfnEnforceCursor) {
+                g_pfnEnforceCursor(*app_ptr);
                 return TRUE;
             }
         }
@@ -605,10 +695,11 @@ static void ClearFullscreenBorders(void *primary_surface) {
 
 static void ToggleFullscreen(void) {
     g_IsFullscreen = !g_IsFullscreen;
+    const int vc80 = zuma_abi_is_vc80();
     void **app_ptr = GetAppPtr();
     if (app_ptr && *app_ptr) {
         void *app = *app_ptr;
-        *((unsigned char *)app + 0x2F2) = g_IsFullscreen ? 0 : 1;
+        *((unsigned char *)app + zhu_app_is_windowed_off()) = g_IsFullscreen ? 0 : 1;
         /* Note: dd + 0x10 is mIs3D (3D hardware acceleration flag), NOT windowed flag!
          * Never overwrite dd + 0x10 during fullscreen toggle! */
     }
@@ -617,9 +708,9 @@ static void ToggleFullscreen(void) {
         void **app_ptr2 = GetAppPtr();
         if (app_ptr2 && *app_ptr2) {
             void *app = *app_ptr2;
-            void *dd = *(void **)((char *)app + 0x31c);
+            void *dd = zhu_app_dd_iface(app);
             if (dd) {
-                void *p34 = *(void **)((char *)dd + 0x34);
+                void *p34 = *(void **)((char *)dd + (vc80 ? 0x60u : 0x34u));
                 ClearFullscreenBorders(p34);
             }
         }
@@ -634,10 +725,17 @@ static void ApplyWindowGeometry(HWND h, int is_fullscreen) {
     if (s_in_geometry) return;
     s_in_geometry = 1;
 
+    const int vc80 = zuma_abi_is_vc80();
     void **app_ptr = GetAppPtr();
     if (app_ptr && *app_ptr) {
         void *app = *app_ptr;
-        if (*(void **)((char *)app + 0x2dc) == NULL) {
+        if (vc80) {
+            void *dd = zhu_app_dd_iface(app);
+            if (!dd || *(void **)((char *)dd + 0x60u) == NULL) {
+                s_in_geometry = 0;
+                return;
+            }
+        } else if (*(void **)((char *)app + 0x2dc) == NULL) {
             s_in_geometry = 0;
             return;
         }
@@ -824,7 +922,7 @@ __declspec(dllexport) void __cdecl ZDISP_OnDDInit(void *dd, HWND hwnd, int win, 
     }
 
     if (dd) {
-        void *p34 = *(void **)((char *)dd + 0x34);
+        void *p34 = *(void **)((char *)dd + (zuma_abi_is_vc80() ? 0x60u : 0x34u));
         if (p34) HookPrimarySurface(p34);
     }
 
@@ -833,15 +931,16 @@ __declspec(dllexport) void __cdecl ZDISP_OnDDInit(void *dd, HWND hwnd, int win, 
 
 __declspec(dllexport) void __cdecl ZDISP_OnDrawScreen(void *app) {
     if (!app) return;
-    int app_is_win = *(unsigned char *)((char *)app + 0x2F2);
+    const int vc80 = zuma_abi_is_vc80();
+    int app_is_win = *(unsigned char *)((char *)app + zhu_app_is_windowed_off());
     int want_fs = (app_is_win == 0);
     if (g_IsFullscreen != want_fs) {
         g_IsFullscreen = want_fs;
         ApplyWindowGeometry(g_hGameWnd, g_IsFullscreen);
     }
-    void *dd = *(void **)((char *)app + 0x31c);
+    void *dd = zhu_app_dd_iface(app);
     if (dd) {
-        void *p34 = *(void **)((char *)dd + 0x34);
+        void *p34 = *(void **)((char *)dd + (vc80 ? 0x60u : 0x34u));
         if (p34) HookPrimarySurface(p34);
     }
 }

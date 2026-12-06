@@ -17,7 +17,7 @@
 #define ZER_LINE_CAP    512
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.4"
+#define ZUCOMPLELUXE_VERSION "v0.8.1"
 #endif
 
 typedef struct {
@@ -229,17 +229,34 @@ static void zer_declare_summary_row(int idx, const char *label, const char *valu
     }
 }
 
+static size_t zer_url_encoded_char_len(unsigned char ch) {
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+        (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == ' ') {
+        return 1u;
+    }
+    return 3u;
+}
+
+static size_t zer_url_encoded_len(const char *s) {
+    size_t total = 0u;
+    if (!s) return 0u;
+    for (size_t i = 0u; s[i]; ++i) {
+        total += zer_url_encoded_char_len((unsigned char)s[i]);
+    }
+    return total;
+}
+
 static void zer_url_encode(const char *src, char *dst, size_t cap) {
     static const char hex[] = "0123456789ABCDEF";
     size_t j = 0;
-    if (!src || !dst || cap == 0) return;
+    if (!src || !dst || cap < 4) return;
     for (size_t i = 0; src[i] && j + 4 < cap; ++i) {
         unsigned char ch = (unsigned char)src[i];
         if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
             (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
             dst[j++] = (char)ch;
         } else if (ch == ' ') {
-            dst[j++] = '%'; dst[j++] = '2'; dst[j++] = '0';
+            dst[j++] = '+';
         } else {
             dst[j++] = '%';
             dst[j++] = hex[(ch >> 4) & 0xF];
@@ -249,36 +266,87 @@ static void zer_url_encode(const char *src, char *dst, size_t cap) {
     dst[j] = '\0';
 }
 
-static void zer_open_issue_url(const char *title, const char *summary,
+static bool zer_open_issue_url(const char *title, const char *summary,
                                const char *report_text, int is_lite, bool is_github) {
+    const size_t max_url_bytes = 7600u;
     const char *base_url = is_github
         ? (is_lite ? "https://github.com/rizkybayuu/ZuCompleluxe-lite/issues/new"
                    : "https://github.com/rizkybayuu/ZuCompleluxe/issues/new")
         : (is_lite ? "https://gitlab.com/rizkybayuu/ZuCompleluxe-lite/-/issues/new"
                    : "https://gitlab.com/rizkybayuu/ZuCompleluxe/-/issues/new");
+    const char *q_prefix = is_github ? "?title=" : "?issue[title]=";
+    const char *q_mid    = is_github ? "&body="  : "&issue[description]=";
     const char *ed_str = is_lite ? ("ZuCompleluxe Lite " ZUCOMPLELUXE_VERSION)
                                  : ("ZuCompleluxe " ZUCOMPLELUXE_VERSION);
+    const char *src_report = report_text ? report_text : "";
 
     char raw_t[200];
     snprintf(raw_t, sizeof(raw_t), "[Crash Report] %s (%s)", (title && title[0]) ? title : "Fatal Error", ed_str);
 
-    char clipped[950];
-    snprintf(clipped, sizeof(clipped), "%.*s", 900, report_text ? report_text : "");
-    char raw_d[1400];
-    snprintf(raw_d, sizeof(raw_d),
-             "### Environment\n- **Edition**: %s\n- **Platform**: Linux x86_64\n\n"
-             "### Summary\n%s\n\n### Crash Log (`crash.txt`)\n```\n%s%s\n```\n",
-             ed_str, summary ? summary : "", clipped,
-             (report_text && strlen(report_text) > 900) ? "\n... (truncated - paste full crash.txt)" : "");
-
-    char et[640], ed[3200], url[4096];
+    char et[640];
     zer_url_encode(raw_t, et, sizeof(et));
-    zer_url_encode(raw_d, ed, sizeof(ed));
-    if (is_github) {
-        snprintf(url, sizeof(url), "%s?title=%s&body=%s", base_url, et, ed);
-    } else {
-        snprintf(url, sizeof(url), "%s?issue[title]=%s&issue[description]=%s", base_url, et, ed);
+
+    char md_head[768];
+    snprintf(md_head, sizeof(md_head),
+             "### Environment\n- **Edition**: %s\n- **Platform**: Linux x86_64\n\n"
+             "### Summary\n%s\n\n### Crash Log (`crash.txt`)\n```\n",
+             ed_str, summary ? summary : "");
+    const char *md_tail = "\n```\n";
+
+    size_t url_fixed = strlen(base_url) + strlen(q_prefix) + strlen(et) + strlen(q_mid)
+                     + zer_url_encoded_len(md_head) + zer_url_encoded_len(md_tail);
+    size_t avail_enc = (max_url_bytes > url_fixed) ? (max_url_bytes - url_fixed) : 0u;
+
+    const char *trunc_notice = "\n... (truncated due to URL limit - full crash.txt copied to clipboard)";
+    size_t raw_len = strlen(src_report);
+    bool was_truncated = false;
+
+    if (zer_url_encoded_len(src_report) > avail_enc) {
+        was_truncated = true;
+        size_t notice_enc = zer_url_encoded_len(trunc_notice);
+        size_t report_budget = (avail_enc > notice_enc) ? (avail_enc - notice_enc) : 0u;
+        size_t enc = 0u;
+        raw_len = 0u;
+        while (src_report[raw_len]) {
+            size_t cl = zer_url_encoded_char_len((unsigned char)src_report[raw_len]);
+            if (enc + cl > report_budget) break;
+            enc += cl;
+            raw_len++;
+        }
+        while (raw_len > 0u && ((unsigned char)src_report[raw_len] & 0xC0u) == 0x80u) {
+            raw_len--;
+        }
+        size_t search_start = (raw_len > 120u) ? (raw_len - 120u) : 0u;
+        for (size_t k = raw_len; k > search_start; --k) {
+            if (src_report[k - 1u] == '\n') {
+                raw_len = k - 1u;
+                break;
+            }
+        }
     }
+
+    size_t raw_d_cap = strlen(md_head) + raw_len + (was_truncated ? strlen(trunc_notice) : 0u) + strlen(md_tail) + 1u;
+    size_t ed_cap = max_url_bytes + 512u;
+    size_t url_cap = strlen(base_url) + strlen(q_prefix) + strlen(et) + strlen(q_mid) + ed_cap + 64u;
+
+    char *raw_d = (char *)malloc(raw_d_cap);
+    char *ed    = (char *)malloc(ed_cap);
+    char *url   = (char *)malloc(url_cap);
+    if (!raw_d || !ed || !url) {
+        free(raw_d);
+        free(ed);
+        free(url);
+        return false;
+    }
+
+    snprintf(raw_d, raw_d_cap, "%s%.*s%s%s",
+             md_head,
+             (int)raw_len, src_report,
+             was_truncated ? trunc_notice : "",
+             md_tail);
+
+    zer_url_encode(raw_d, ed, ed_cap);
+    snprintf(url, url_cap, "%s%s%s%s%s", base_url, q_prefix, et, q_mid, ed);
 
     pid_t pid = fork();
     if (pid == 0) {
@@ -286,6 +354,11 @@ static void zer_open_issue_url(const char *title, const char *summary,
         execvp("xdg-open", (char *const *)argv);
         _exit(127);
     }
+
+    free(raw_d);
+    free(ed);
+    free(url);
+    return was_truncated;
 }
 
 void zc_linux_show_error_report(const char *title, const char *summary,
@@ -385,6 +458,7 @@ void zc_linux_show_error_report(const char *title, const char *summary,
     float pan_last_x = 0.0f, pan_last_y = 0.0f;
     uint32_t copied_until_ms = 0;
     int frame_no = 0;
+    int followup_frames = 2;
     bool done = false;
 
     while (!done) {
@@ -412,7 +486,21 @@ void zc_linux_show_error_report(const char *title, const char *summary,
         if (h_track_w > 0.0f && h_thumb_w > h_track_w) h_thumb_w = h_track_w;
 
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
+        bool have_ev = (SDL_PollEvent(&ev) != 0);
+        if (!have_ev && followup_frames <= 0 && !drag_v && !drag_h && !drag_pan) {
+            if (!SDL_WaitEventTimeout(&ev, copied_until_ms ? 100 : 250)) {
+                if (copied_until_ms != 0 && (int32_t)(SDL_GetTicks() - copied_until_ms) >= 0) {
+                    copied_until_ms = 0;
+                    followup_frames = 1;
+                } else {
+                    continue;
+                }
+            } else {
+                have_ev = true;
+            }
+        }
+        while (have_ev) {
+            if (followup_frames < 1) followup_frames = 1;
             switch (ev.type) {
                 case SDL_QUIT: done = true; break;
                 case SDL_WINDOWEVENT:
@@ -527,6 +615,7 @@ void zc_linux_show_error_report(const char *title, const char *summary,
                     break;
                 default: break;
             }
+            have_ev = (SDL_PollEvent(&ev) != 0);
         }
         if (done) break;
 
@@ -845,9 +934,15 @@ void zc_linux_show_error_report(const char *title, const char *summary,
                 SDL_SetClipboardText(use_report);
                 copied_until_ms = SDL_GetTicks() + 2000u;
             } else if (zer_pt_hit(CLAY_ID("ZER_BtnGitHub"), click_x, click_y)) {
-                zer_open_issue_url(use_title, use_summary, use_report, is_lite, true);
+                if (zer_open_issue_url(use_title, use_summary, use_report, is_lite, true)) {
+                    SDL_SetClipboardText(use_report);
+                    copied_until_ms = SDL_GetTicks() + 2000u;
+                }
             } else if (zer_pt_hit(CLAY_ID("ZER_BtnGitLab"), click_x, click_y)) {
-                zer_open_issue_url(use_title, use_summary, use_report, is_lite, false);
+                if (zer_open_issue_url(use_title, use_summary, use_report, is_lite, false)) {
+                    SDL_SetClipboardText(use_report);
+                    copied_until_ms = SDL_GetTicks() + 2000u;
+                }
             } else if (zer_pt_hit(CLAY_ID("ZER_BtnClose"), click_x, click_y)) {
                 done = true;
             }
@@ -889,6 +984,11 @@ void zc_linux_show_error_report(const char *title, const char *summary,
         if (frame_no == 0 && !(cap_ppm && cap_ppm[0])) {
             SDL_ShowWindow(win);
             SDL_RaiseWindow(win);
+        }
+        if (clicked) {
+            followup_frames = 1;
+        } else if (followup_frames > 0) {
+            followup_frames--;
         }
         frame_no++;
     }

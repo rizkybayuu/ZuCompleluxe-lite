@@ -14,6 +14,7 @@ extern "C" {
  * injects native ARM64 NEON libwebpdecoder.so hooks via zc_aot_register_native_hook().
  */
 void zc_native_webp_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *img);
+void zc_native_webp_release_disk_cache(void);
 
 #ifdef __cplusplus
 }

@@ -47,6 +47,7 @@ typedef void *(__attribute__((thiscall)) *ZcbSexyGetImgFn)(void *app, void *msvc
 typedef void  (__attribute__((thiscall)) *ZcbDrawImgSrcFn)(void *g, void *img, int x, int y, const int src[4]);
 typedef void  (__attribute__((thiscall)) *ZcbDrawImgRotFn)(void *g, void *img, float x, float y, double angle, const int src[4]);
 typedef void  (__attribute__((thiscall)) *ZcbDrawImgRotPivotFn)(void *g, void *img, float x, float y, double angle, int rcx, int rcy, const int src[4]);
+typedef void  (__attribute__((thiscall)) *ZcbDrawImgRotPivotFFn)(void *g, void *img, float x, float y, double angle, float rcx, float rcy, const int src[4]);
 typedef void  (__attribute__((thiscall)) *ZcbSetColorizeFn)(void *g, uint8_t colorize);
 typedef void  (__attribute__((thiscall)) *ZcbSetDrawModeFn)(void *g, int mode);
 typedef int   (__cdecl *ZdcIsModuleEnabledFn)(const char *dll_name);
@@ -190,11 +191,8 @@ static int query_is_3d_accelerated(void)
 
     void **p_app = zhu_get_app_ptr(logf_);
     if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app) return 0;
-    const uint8_t *app = (const uint8_t *)(*p_app);
-    if (IsBadReadPtr(app + 0x31C, sizeof(void *))) return 0;
-    const uint8_t *dd_iface = *(const uint8_t * const *)(app + 0x31C);
-    if (!dd_iface || IsBadReadPtr(dd_iface + 0x10, 1)) return 0;
-    return dd_iface[0x10] != 0;
+    const void *dd_iface = zhu_app_dd_iface(*p_app);
+    return zhu_ddiface_is_3d(dd_iface);
 }
 
 /* ------------------------------ High-Contrast + Glowing Emblem Synthesis ------------------------------ */
@@ -383,9 +381,9 @@ static float compute_center_fade(float r, int powerup_center_fade)
 static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
                             float rim_scale, float core_scale, int powerup_center_fade)
 {
-    if (!img || IsBadReadPtr(img, 0x40)) return 0;
-    int w = *(const int *)((const uint8_t *)img + 4);
-    int h = *(const int *)((const uint8_t *)img + 8);
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return 0;
+    int w = zhu_img_width(img);
+    int h = zhu_img_height(img);
     if (w < cw * 6 || h != ch || cw > 32 || ch > 32) return 0;
 
     uint32_t *bits = zhu_img_get_bits(img);
@@ -451,9 +449,10 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
         }
     }
 
-    *((uint8_t *)img + 0x2C) = 1; /* mForcedMode */
-    *((uint8_t *)img + 0x2D) = 1; /* mHasTrans   */
-    *((uint8_t *)img + 0x2E) = 1; /* mHasAlpha   */
+    size_t flg_off = zuma_abi_is_vc80() ? 0x50u : 0x2Cu;
+    *((uint8_t *)img + flg_off)      = 1; /* mForcedMode */
+    *((uint8_t *)img + flg_off + 1u) = 1; /* mHasTrans   */
+    *((uint8_t *)img + flg_off + 2u) = 1; /* mHasAlpha   */
     zhu_img_bits_changed(img);
     return 1;
 }
@@ -461,9 +460,9 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
 static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
                             float glow_scale, int powerup_center_fade)
 {
-    if (!img || IsBadReadPtr(img, 0x40)) return 0;
-    int w = *(const int *)((const uint8_t *)img + 4);
-    int h = *(const int *)((const uint8_t *)img + 8);
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return 0;
+    int w = zhu_img_width(img);
+    int h = zhu_img_height(img);
     if (w < cw * 6 || h != ch || cw > 32 || ch > 32) return 0;
 
     uint32_t *bits = zhu_img_get_bits(img);
@@ -524,9 +523,10 @@ static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
         }
     }
 
-    *((uint8_t *)img + 0x2C) = 1; /* mForcedMode */
-    *((uint8_t *)img + 0x2D) = 1; /* mHasTrans   */
-    *((uint8_t *)img + 0x2E) = 1; /* mHasAlpha   */
+    size_t flg_off = zuma_abi_is_vc80() ? 0x50u : 0x2Cu;
+    *((uint8_t *)img + flg_off)      = 1; /* mForcedMode */
+    *((uint8_t *)img + flg_off + 1u) = 1; /* mHasTrans   */
+    *((uint8_t *)img + flg_off + 2u) = 1; /* mHasAlpha   */
     zhu_img_bits_changed(img);
     return 1;
 }
@@ -538,16 +538,16 @@ static void *load_game_image(const char *path)
     if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app || !fn) return NULL;
     ZHU_MsvcString ms;
     zhu_init_temp_msvc_string(&ms, path);
-    return ((ZcbSexyGetImgFn)(uintptr_t)fn)(*p_app, &ms);
+    return zhu_call_sexy_get_image(fn, *p_app, &ms, 1);
 }
 
 static void *load_symbol_sheet_copy(const char *base_path, const char *alpha_path, int cw, int ch)
 {
     void *img = load_game_image(base_path);
     if (!img) img = load_game_image(alpha_path);
-    if (!img || IsBadReadPtr(img, 0x40)) return NULL;
-    int w = *(const int *)((const uint8_t *)img + 4);
-    int h = *(const int *)((const uint8_t *)img + 8);
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return NULL;
+    int w = zhu_img_width(img);
+    int h = zhu_img_height(img);
     if (w < cw * 6 || h != ch) return NULL;
     return img;
 }
@@ -563,12 +563,13 @@ static void ensure_symbols_loaded(void)
         if ((now - s_last_validate) < 2000u) return;
         s_last_validate = now;
 
-        if (IsBadReadPtr(s_img_symbol_core, 0x20))         s_img_symbol_core = NULL;
-        if (IsBadReadPtr(s_img_symbol_powerup, 0x20))      s_img_symbol_powerup = NULL;
-        if (IsBadReadPtr(s_img_symbol_glow, 0x20))         s_img_symbol_glow = NULL;
-        if (IsBadReadPtr(s_img_symbol_powerup_glow, 0x20)) s_img_symbol_powerup_glow = NULL;
-        if (IsBadReadPtr(s_img_dot_core, 0x20))            s_img_dot_core = NULL;
-        if (IsBadReadPtr(s_img_dot_glow, 0x20))            s_img_dot_glow = NULL;
+        size_t min_b = zhu_img_min_bytes();
+        if (IsBadReadPtr(s_img_symbol_core, min_b))         s_img_symbol_core = NULL;
+        if (IsBadReadPtr(s_img_symbol_powerup, min_b))      s_img_symbol_powerup = NULL;
+        if (IsBadReadPtr(s_img_symbol_glow, min_b))         s_img_symbol_glow = NULL;
+        if (IsBadReadPtr(s_img_symbol_powerup_glow, min_b)) s_img_symbol_powerup_glow = NULL;
+        if (IsBadReadPtr(s_img_dot_core, min_b))            s_img_dot_core = NULL;
+        if (IsBadReadPtr(s_img_dot_glow, min_b))            s_img_dot_glow = NULL;
 
         if (s_img_symbol_core && s_img_symbol_powerup && s_img_symbol_glow &&
             s_img_symbol_powerup_glow && s_img_dot_core && s_img_dot_glow) {
@@ -587,7 +588,7 @@ static void ensure_symbols_loaded(void)
         if (img && build_core_sheet(img, 32, 32, 18u, 1.0f, 1.0f, 0)) {
             s_img_symbol_core = img;
             logf_("Baked symbol core sheet -> %p (%dx%d)", img,
-                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+                  zhu_img_width(img), zhu_img_height(img));
         }
     }
     if (!s_img_symbol_powerup) {
@@ -595,7 +596,7 @@ static void ensure_symbols_loaded(void)
         if (img && build_core_sheet(img, 32, 32, 18u, 0.70f, 0.85f, 1)) {
             s_img_symbol_powerup = img;
             logf_("Baked symbol powerup sheet -> %p (%dx%d)", img,
-                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+                  zhu_img_width(img), zhu_img_height(img));
         }
     }
     if (!s_img_symbol_glow) {
@@ -603,7 +604,7 @@ static void ensure_symbols_loaded(void)
         if (img && build_glow_sheet(img, 32, 32, 18u, 1.0f, 0)) {
             s_img_symbol_glow = img;
             logf_("Baked symbol glow sheet -> %p (%dx%d)", img,
-                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+                  zhu_img_width(img), zhu_img_height(img));
         }
     }
     if (!s_img_symbol_powerup_glow) {
@@ -611,7 +612,7 @@ static void ensure_symbols_loaded(void)
         if (img && build_glow_sheet(img, 32, 32, 18u, 0.62f, 1)) {
             s_img_symbol_powerup_glow = img;
             logf_("Baked symbol powerup glow sheet -> %p (%dx%d)", img,
-                  *(int *)((uint8_t *)img + 4), *(int *)((uint8_t *)img + 8));
+                  zhu_img_width(img), zhu_img_height(img));
         }
     }
     if (!s_img_dot_core) {
@@ -619,7 +620,7 @@ static void ensure_symbols_loaded(void)
         if (dimg && build_core_sheet(dimg, 15, 15, 36u, 0.85f, 1.0f, 0)) {
             s_img_dot_core = dimg;
             logf_("Baked dot core sheet -> %p (%dx%d)", dimg,
-                  *(int *)((uint8_t *)dimg + 4), *(int *)((uint8_t *)dimg + 8));
+                  zhu_img_width(dimg), zhu_img_height(dimg));
         }
     }
     if (!s_img_dot_glow) {
@@ -627,7 +628,7 @@ static void ensure_symbols_loaded(void)
         if (dimg && build_glow_sheet(dimg, 15, 15, 36u, 0.55f, 0)) {
             s_img_dot_glow = dimg;
             logf_("Baked dot glow sheet -> %p (%dx%d)", dimg,
-                  *(int *)((uint8_t *)dimg + 4), *(int *)((uint8_t *)dimg + 8));
+                  zhu_img_width(dimg), zhu_img_height(dimg));
         }
     }
 }
@@ -668,7 +669,7 @@ static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle
     void *glow_img = is_powerup ? s_img_symbol_powerup_glow : s_img_symbol_glow;
     if (!g || !core_img) return;
 
-    int img_w = *(const int *)((const uint8_t *)core_img + 4);
+    int img_w = zhu_img_width(core_img);
     color = clamp_color_idx(color);
     int sheet_idx = color;
     if (sheet_idx * 32 + 32 > img_w) sheet_idx %= (img_w / 32);
@@ -714,7 +715,7 @@ static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, i
     void *glow_img = s_img_dot_glow;
     if (!g || !core_img) return;
 
-    int img_w = *(const int *)((const uint8_t *)core_img + 4);
+    int img_w = zhu_img_width(core_img);
     color = clamp_color_idx(color);
     int sheet_idx = color;
     if (sheet_idx * 15 + 15 > img_w) sheet_idx %= (img_w / 15);
@@ -740,11 +741,18 @@ static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, i
         iy2d = (int)(dot_cy - 7.5f + 0.5f);
     }
 
+    int vc80 = zuma_abi_is_vc80();
+
     /* Pass 1: Core + rim (Normal blend) */
     set_gfx_draw_mode(g, 0);
     if (is_3d && s_fn_draw_rot_pivot) {
-        s_fn_draw_rot_pivot(g, core_img, (float)(gx - 7), (float)(gy - 32),
-                            (double)g_angle, 7, 32, src);
+        if (vc80) {
+            ((ZcbDrawImgRotPivotFFn)(uintptr_t)s_fn_draw_rot_pivot)(
+                g, core_img, (float)(gx - 7), (float)(gy - 32), (double)g_angle, 7.0f, 32.0f, src);
+        } else {
+            s_fn_draw_rot_pivot(g, core_img, (float)(gx - 7), (float)(gy - 32),
+                                (double)g_angle, 7, 32, src);
+        }
     } else if (draw_src_fn) {
         draw_src_fn(g, core_img, ix2d, iy2d, src);
     }
@@ -753,8 +761,13 @@ static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, i
     if (glow_img) {
         set_gfx_draw_mode(g, 1);
         if (is_3d && s_fn_draw_rot_pivot) {
-            s_fn_draw_rot_pivot(g, glow_img, (float)(gx - 7), (float)(gy - 32),
-                                (double)g_angle, 7, 32, src);
+            if (vc80) {
+                ((ZcbDrawImgRotPivotFFn)(uintptr_t)s_fn_draw_rot_pivot)(
+                    g, glow_img, (float)(gx - 7), (float)(gy - 32), (double)g_angle, 7.0f, 32.0f, src);
+            } else {
+                s_fn_draw_rot_pivot(g, glow_img, (float)(gx - 7), (float)(gy - 32),
+                                    (double)g_angle, 7, 32, src);
+            }
         } else if (draw_src_fn) {
             draw_src_fn(g, glow_img, ix2d, iy2d, src);
         }
@@ -790,13 +803,14 @@ static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
         ensure_symbols_loaded();
         if (!s_img_symbol_core) return;
     }
-    if (*(const int *)((const uint8_t *)ball + 0x34) != 0) return; /* exploding */
+    uint32_t ball_bias = zuma_abi_is_vc80() ? 4u : 0u;
+    if (*(const int *)((const uint8_t *)ball + 0x34u + ball_bias) != 0) return; /* exploding */
 
     int color      = *(const int *)((const uint8_t *)ball + 0x08);
     float rot      = *(const float *)((const uint8_t *)ball + 0x10);
     float bx       = *(const float *)((const uint8_t *)ball + 0x1C);
     float by       = *(const float *)((const uint8_t *)ball + 0x20);
-    int is_powerup = (*(const int *)((const uint8_t *)ball + 0x60) != 4) ? 1 : 0;
+    int is_powerup = (*(const int *)((const uint8_t *)ball + 0x60u + ball_bias) != 4) ? 1 : 0;
     draw_ball_symbol(g, color, bx, by, rot, is_powerup, get_is_3d_cached());
 }
 
@@ -838,14 +852,15 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
     }
 
     /* 2. Ball inside the frog's mouth (drawn after FrogBodyTop so snout never clips the symbol) */
+    uint32_t ball_bias = zuma_abi_is_vc80() ? 4u : 0u;
     void *cur_ball = *(void * const *)((const uint8_t *)gun + 0x2C);
-    if (cur_ball && !IsBadReadPtr(cur_ball, 0x64) &&
-        *(const int *)((const uint8_t *)cur_ball + 0x34) == 0 &&
+    if (cur_ball && !IsBadReadPtr(cur_ball, 0x64u + ball_bias) &&
+        *(const int *)((const uint8_t *)cur_ball + 0x34u + ball_bias) == 0 &&
         s_img_symbol_core) {
         int color      = *(const int *)((const uint8_t *)cur_ball + 0x08);
         float bx       = *(const float *)((const uint8_t *)cur_ball + 0x1C);
         float by       = *(const float *)((const uint8_t *)cur_ball + 0x20);
-        int is_powerup = (*(const int *)((const uint8_t *)cur_ball + 0x60) != 4) ? 1 : 0;
+        int is_powerup = (*(const int *)((const uint8_t *)cur_ball + 0x60u + ball_bias) != 4) ? 1 : 0;
         draw_ball_symbol(g, color, bx, by, g_angle, is_powerup, is_3d);
     }
 }
@@ -855,33 +870,79 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
 static void init_hooks(void)
 {
     load_initial_conf();
+    int vc80 = zuma_abi_is_vc80();
 
-    s_fn_draw_rot = (ZcbDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 56 8B F1 8B 4D 1C 85 C9 75 37",
-        "Graphics::DrawImageRotated", logf_);
+    if (vc80) {
+        const int is_stm = zuma_abi_is_steam();
+        s_fn_draw_rot = (ZcbDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
+            is_stm ? "55 8B EC 83 E4 C0 8B 45 1C 83 EC 40 85 C0 8B D1 75"
+                   : "8B 44 24 18 85 C0 8B D1 75 66 8B 4C 24 04",
+            "Graphics::DrawImageRotated(VC80)", NULL);
+        if (!s_fn_draw_rot) {
+            s_fn_draw_rot = (ZcbDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
+                is_stm ? "8B 44 24 18 85 C0 8B D1 75 66 8B 4C 24 04"
+                       : "55 8B EC 83 E4 C0 8B 45 1C 83 EC 40 85 C0 8B D1 75",
+                "Graphics::DrawImageRotated(VC80)", logf_);
+        }
 
-    s_fn_draw_rot_pivot = (ZcbDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
-        "Graphics::DrawImageRotatedPivot", logf_);
+        s_fn_draw_rot_pivot = (ZcbDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
+            is_stm ? "55 8B EC 83 E4 C0 8B C1 D9 40 08 83 EC 34 D8 45 0C 53 56 8B 75 24"
+                   : "8B C1 D9 40 08 83 EC 10 D8 44 24 18 53 56 8B 74 24 38",
+            "Graphics::DrawImageRotatedPivot(VC80)", NULL);
+        if (!s_fn_draw_rot_pivot) {
+            s_fn_draw_rot_pivot = (ZcbDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
+                is_stm ? "8B C1 D9 40 08 83 EC 10 D8 44 24 18 53 56 8B 74 24 38"
+                       : "55 8B EC 83 E4 C0 8B C1 D9 40 08 83 EC 34 D8 45 0C 53 56 8B 75 24",
+                "Graphics::DrawImageRotatedPivot(VC80)", logf_);
+        }
 
-    s_fn_set_colorize = (ZcbSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 8A 45 08 88 41 48 5D C2 04 00",
-        "Graphics::SetColorizeImages", logf_);
+        s_fn_set_colorize = (ZcbSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
+            "8A 44 24 04 88 41 48 C2 04 00",
+            "Graphics::SetColorizeImages(VC80)", logf_);
 
-    void *p_ball_draw = zhu_find_unique_pattern(
-        "55 8B EC 56 8B 75 08 57 8B F9 8B 47 34 85 C0 56 74 07",
-        "Ball::Draw", logf_);
-    if (p_ball_draw) {
-        zhu_install_trampoline(&s_hk_ball_draw, p_ball_draw, 7,
-                               (void *)(uintptr_t)hk_Ball_Draw, "Ball::Draw", logf_);
-    }
+        void *p_ball_draw = zhu_find_unique_pattern(
+            "55 8B EC 56 8B 75 08 57 8B F9 83 7F 38 00 56 74 07",
+            "Ball::Draw(VC80)", logf_);
+        if (p_ball_draw) {
+            zhu_install_trampoline(&s_hk_ball_draw, p_ball_draw, 7,
+                                   (void *)(uintptr_t)hk_Ball_Draw, "Ball::Draw", logf_);
+        }
 
-    uint8_t *p_gun_draw = (uint8_t *)zhu_find_unique_pattern(
-        "55 8B EC 83 EC 18 53 56 57 6A 00 8B F1 8B 46 04",
-        "Gun::Draw", logf_);
-    if (p_gun_draw) {
-        zhu_install_trampoline(&s_hk_gun_draw, p_gun_draw, 6,
-                               (void *)(uintptr_t)hk_Gun_Draw, "Gun::Draw", logf_);
+        uint8_t *p_gun_draw = (uint8_t *)zhu_find_unique_pattern(
+            "55 8B EC 83 EC 18 A1 ?? ?? ?? ?? 53 56 57 6A 00 8B F1 D9 46 04",
+            "Gun::Draw(VC80)", logf_);
+        if (p_gun_draw) {
+            zhu_install_trampoline(&s_hk_gun_draw, p_gun_draw, 6,
+                                   (void *)(uintptr_t)hk_Gun_Draw, "Gun::Draw", logf_);
+        }
+    } else {
+        s_fn_draw_rot = (ZcbDrawImgRotFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 56 8B F1 8B 4D 1C 85 C9 75 37",
+            "Graphics::DrawImageRotated", logf_);
+
+        s_fn_draw_rot_pivot = (ZcbDrawImgRotPivotFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
+            "Graphics::DrawImageRotatedPivot", logf_);
+
+        s_fn_set_colorize = (ZcbSetColorizeFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 8A 45 08 88 41 48 5D C2 04 00",
+            "Graphics::SetColorizeImages", logf_);
+
+        void *p_ball_draw = zhu_find_unique_pattern(
+            "55 8B EC 56 8B 75 08 57 8B F9 8B 47 34 85 C0 56 74 07",
+            "Ball::Draw", logf_);
+        if (p_ball_draw) {
+            zhu_install_trampoline(&s_hk_ball_draw, p_ball_draw, 7,
+                                   (void *)(uintptr_t)hk_Ball_Draw, "Ball::Draw", logf_);
+        }
+
+        uint8_t *p_gun_draw = (uint8_t *)zhu_find_unique_pattern(
+            "55 8B EC 83 EC 18 53 56 57 6A 00 8B F1 8B 46 04",
+            "Gun::Draw", logf_);
+        if (p_gun_draw) {
+            zhu_install_trampoline(&s_hk_gun_draw, p_gun_draw, 6,
+                                   (void *)(uintptr_t)hk_Gun_Draw, "Gun::Draw", logf_);
+        }
     }
 
     zhu_get_graphics_fns(logf_);

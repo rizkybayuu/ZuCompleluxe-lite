@@ -322,7 +322,6 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             int x = GET_X_LPARAM(lParam);
             int y = GET_Y_LPARAM(lParam);
             zc_ui_set_mouse(x, y, (wParam & MK_LBUTTON) != 0);
-            InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
 

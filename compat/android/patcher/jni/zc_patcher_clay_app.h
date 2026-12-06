@@ -167,6 +167,8 @@ bool zc_patcher_app_on_back_pressed(void);
 
 /* Render one frame via zc_clay_gles */
 void zc_patcher_app_draw_frame(float dt_sec);
+bool zc_patcher_app_needs_anim_tick(void);
+bool zc_patcher_app_consume_dirty(void);
 
 #ifndef __ANDROID__
 /* Linux desktop separate native OS modal window query & render API */

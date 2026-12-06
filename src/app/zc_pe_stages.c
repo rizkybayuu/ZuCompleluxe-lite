@@ -1,5 +1,6 @@
 #include "zc_pe_stages_int.h"
 #include "zc_x86.h"
+#include "../zuma_abi.h"
 #include <ctype.h>
 
 static uint32_t rd_u32_le(const uint8_t *p) {
@@ -172,7 +173,7 @@ typedef struct {
 
 static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumadllchecker.dll", false, 1, { "ZDC_RunChecker" } },
-    { "zumaextrapath.dll", false, 7, {
+    { "zumaextracurve.dll", false, 7, {
         "ZEP_BindExtras", "ZEP_AddHole", "ZEP_SetHolePercent",
         "ZEP_SetHoleSomething", "ZEP_ExtraCount", "ZEP_GetCurveDesc",
         "ZEP_CheckHolePriority"
@@ -213,6 +214,9 @@ static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumaextraoption.dll", false, 1, { "ZEO_IsActive" } },
     { "zumacolorblind.dll",  false, 1, { "ZCB_IsActive" } },
     { "zumaerrorreport.dll", false, 1, { "ZER_IsActive" } },
+    { "zumaextraskin.dll",   false, 1, { "ZEV_IsActive" } },
+    { "zumacustompath.dll",  false, 1, { "ZCP_IsActive" } },
+    { "zumacolorramp.dll",   false, 1, { "ZCR_IsActive" } },
 };
 
 static bool desc_is_dll_name(const zc_pe_t *pe, uint32_t name_rva, const char *target_dll) {
@@ -451,6 +455,37 @@ bool zc_stage_imports(
     };
     memcpy(zb.buf + 0xC00, cfg, sizeof(cfg));
 
+    ZumaAbiHeader abi;
+    memset(&abi, 0, sizeof(abi));
+    abi.magic          = ZUMA_ABI_MAGIC;
+    abi.version        = ZUMA_ABI_VER;
+    abi.size           = (uint32_t)sizeof(abi);
+    abi.edition        = (uint32_t)sites->edition;
+    abi.flags          = sites->is_vc80 ? (ZUMA_ABI_F_VC80 | ZUMA_ABI_F_SSO_STRING) : 0u;
+    abi.widget_bias    = sites->widget_bias;
+    abi.app_bias       = sites->app_bias;
+    abi.dd_bits_offset = sites->is_vc80 ? 0x70u : 0x48u;
+    abi.str_assign_rva = sites->str_assign ? (sites->str_assign - base) : 0u;
+    abi.zuma_app_rva   = sites->zuma_app_ptr ? (sites->zuma_app_ptr - base) : 0u;
+    abi.sexy_get_image_rva     = sites->abi_sexy_get_image     ? (sites->abi_sexy_get_image     - base) : 0u;
+    abi.operator_new_rva       = sites->stage1_opnew           ? (sites->stage1_opnew           - base) : 0u;
+    abi.ddimage_ctor_rva       = sites->abi_ddimage_ctor       ? (sites->abi_ddimage_ctor       - base) : 0u;
+    abi.ddimage_dtor_rva       = sites->abi_ddimage_dtor       ? (sites->abi_ddimage_dtor       - base) : 0u;
+    abi.ddimage_vtbl_rva       = sites->abi_ddimage_vtbl       ? (sites->abi_ddimage_vtbl       - base) : 0u;
+    abi.imagelib_ctor_rva      = sites->abi_imagelib_ctor      ? (sites->abi_imagelib_ctor      - base) : 0u;
+    abi.imagelib_getimage_rva  = sites->anim_loadimg_va        ? (sites->anim_loadimg_va        - base) : 0u;
+    abi.resmgr_doloadimage_rva = sites->abi_resmgr_doloadimage ? (sites->abi_resmgr_doloadimage - base) : 0u;
+    abi.widgetmgr_drawscreen_rva = sites->abi_widgetmgr_drawscreen ? (sites->abi_widgetmgr_drawscreen - base) : 0u;
+    abi.gfx_draw_xy_rva        = sites->abi_gfx_draw_xy        ? (sites->abi_gfx_draw_xy        - base) : 0u;
+    abi.gfx_draw_src_rva       = sites->abi_gfx_draw_src       ? (sites->abi_gfx_draw_src       - base) : 0u;
+    abi.gfx_draw_dst_src_rva   = sites->abi_gfx_draw_dst_src   ? (sites->abi_gfx_draw_dst_src   - base) : 0u;
+    abi.gfx_draw_fxy_rva       = sites->abi_gfx_draw_fxy       ? (sites->abi_gfx_draw_fxy       - base) : 0u;
+    abi.gfx_set_draw_mode_rva  = sites->abi_gfx_set_draw_mode  ? (sites->abi_gfx_set_draw_mode  - base) : 0u;
+    abi.app_set_cursor_rva     = sites->abi_app_set_cursor     ? (sites->abi_app_set_cursor     - base) : 0u;
+    abi.resmgr_imgmap_offset   = sites->abi_resmgr_imgmap_offset;
+    abi.wm_mouse_y_offset      = sites->abi_wm_mouse_y_offset;
+    memcpy(zb.buf + ZUMA_ABI_ZDATA_OFFSET, &abi, sizeof(abi));
+
     if (zb.oom || !zc_pe_add_section(pe, ".zdata", zb.buf, zb.len, zdata_chars, (DWORD)zdata_reserve)) {
         zc_asm_free(&zb);
         zc_st_err(err, err_sz, "Failed to add .zdata section");
@@ -630,7 +665,29 @@ bool zc_stage_imports(
     zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
     zc_asm_u8(&zl, 0x9D); /* popfd */
     zc_asm_u8(&zl, 0x61); /* popad */
-    zc_asm_bytes(&zl, disp_ep_bytes, displaced_len);
+    {
+        size_t cur = 0;
+        while (cur < displaced_len) {
+            zc_x86_insn_t ins;
+            int ilen = zc_x86_decode(disp_ep_bytes + cur, displaced_len - cur,
+                                     ep_va + (uint32_t)cur, &ins);
+            if (ilen <= 0) {
+                zc_asm_bytes(&zl, disp_ep_bytes + cur, displaced_len - cur);
+                break;
+            }
+            uint32_t ins_va = ep_va + (uint32_t)cur;
+            if (ilen == 5 && disp_ep_bytes[cur] == 0xE8) {
+                zc_asm_call(&zl, ins_va + 5u + (uint32_t)rd_i32_le(disp_ep_bytes + cur + 1));
+            } else if (ilen == 5 && disp_ep_bytes[cur] == 0xE9) {
+                zc_asm_jmp(&zl, ins_va + 5u + (uint32_t)rd_i32_le(disp_ep_bytes + cur + 1));
+            } else if (ilen == 2 && disp_ep_bytes[cur] == 0xEB) {
+                zc_asm_jmp(&zl, ins_va + 2u + (uint32_t)(int32_t)rd_i8_le(disp_ep_bytes + cur + 1));
+            } else {
+                zc_asm_bytes(&zl, disp_ep_bytes + cur, (size_t)ilen);
+            }
+            cur += (size_t)ilen;
+        }
+    }
     zc_asm_jmp(&zl, ep_va + (uint32_t)displaced_len);
 
     zc_asm_patch_jcc32(&zl, jz_fatal1);
@@ -760,14 +817,24 @@ bool zc_stage_extracolor(
 
     static const uint8_t sent_pat[7] = { 0xC7, 0x40, 0x38, 0x04, 0x00, 0x00, 0x00 };
     static const uint8_t sent_new[7] = { 0xC7, 0x40, 0x38, 0x00, 0x00, 0x00, 0x00 };
-    static const uint8_t loop_pat[18] = {
+    static const uint8_t loop_pat_vc70[18] = {
         0x85, 0xC0, 0x7E, 0x0E, 0x81, 0xC7, 0xE4, 0x00, 0x00,
         0x00, 0x89, 0x37, 0x83, 0xC7, 0x7C, 0x48, 0x75, 0xF8
     };
+    static const uint8_t loop_pat_vc80[27] = {
+        0x85, 0xC0, 0x7E, 0x17, 0x81, 0xC7, 0xE4, 0x00, 0x00,
+        0x00, 0x8D, 0xA4, 0x24, 0x00, 0x00, 0x00, 0x00, 0x89,
+        0x17, 0x83, 0xC7, 0x7C, 0x83, 0xE8, 0x01, 0x75, 0xF6
+    };
+    size_t ec_loop_len = sites->ec_loop_len ? sites->ec_loop_len : (sites->is_vc80 ? 27u : 18u);
+    size_t ec_mode_len = sites->ec_mode_len ? sites->ec_mode_len : (sites->is_vc80 ? 7u : 6u);
+    const uint8_t *loop_expect = sites->is_vc80 ? loop_pat_vc80 : loop_pat_vc70;
+    size_t loop_expect_len = sites->is_vc80 ? sizeof(loop_pat_vc80) : sizeof(loop_pat_vc70);
     if (sites->ec_sentinel_off + 7 > pe->size ||
         memcmp(pe->data + sites->ec_sentinel_off, sent_pat, 7) != 0 ||
-        sites->ec_loop_off + 18 > pe->size ||
-        memcmp(pe->data + sites->ec_loop_off, loop_pat, 18) != 0) {
+        ec_loop_len != loop_expect_len ||
+        sites->ec_loop_off + loop_expect_len > pe->size ||
+        memcmp(pe->data + sites->ec_loop_off, loop_expect, loop_expect_len) != 0) {
         zc_st_err(err, err_sz, "ExtraColor sentinel or colors loop validation failed");
         return false;
     }
@@ -828,8 +895,13 @@ bool zc_stage_extracolor(
         memcpy(pe->data + po, pals[p], nslots_bytes);
     }
 
-    uint8_t mode_orig6[6];
-    memcpy(mode_orig6, pe->data + sites->ec_mode_off, 6);
+    uint8_t mode_orig[8];
+    memset(mode_orig, 0, sizeof(mode_orig));
+    if (sites->ec_mode_off + ec_mode_len > pe->size || ec_mode_len > sizeof(mode_orig)) {
+        zc_st_err(err, err_sz, "ExtraColor mode test slice invalid");
+        return false;
+    }
+    memcpy(mode_orig, pe->data + sites->ec_mode_off, ec_mode_len);
 
     /* Build .zcol pure RX code */
     zc_asm_t a;
@@ -856,11 +928,12 @@ bool zc_stage_extracolor(
             0x0B, 0x00, 0x00, 0x00
         };
         zc_asm_bytes(&a, p_head, sizeof(p_head));
-        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, 0x56);
+        const uint8_t p_delta = sites->is_vc80 ? 0x0Du : 0x00u;
+        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, (uint8_t)(0x56 + p_delta));
         size_t j_acc = zc_asm_j8_ph(&a, 0x74);
-        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, 0x5C);
+        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, (uint8_t)(0x5C + p_delta));
         size_t j_bkw = zc_asm_j8_ph(&a, 0x74);
-        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, 0x62);
+        zc_asm_u8(&a, 0x83); zc_asm_u8(&a, 0xF9); zc_asm_u8(&a, (uint8_t)(0x62 + p_delta));
         size_t j_slw = zc_asm_j8_ph(&a, 0x74);
         zc_asm_u16(&a, 0xC801); zc_asm_u8(&a, 0x50);
         zc_asm_call(&a, sites->ec_get_image);
@@ -913,13 +986,21 @@ bool zc_stage_extracolor(
     }
 
     uint32_t va_mode = zc_asm_va(&a);
-    zc_asm_bytes(&a, mode_orig6, 6);
-    zc_asm_u8(&a, 0xA3); zc_asm_u32(&a, va_flag);
-    zc_asm_u8(&a, 0xC3);
+    if (!sites->is_vc80) {
+        zc_asm_bytes(&a, mode_orig, 6);
+        zc_asm_u8(&a, 0xA3); zc_asm_u32(&a, va_flag);
+        zc_asm_u8(&a, 0xC3);
+    } else {
+        /* mode_orig = 83 BE <disp32> 00 (cmp dword ptr [esi+0x1AC], 0) */
+        zc_asm_u16(&a, 0x868B); zc_asm_bytes(&a, mode_orig + 2, 4); /* mov eax, [esi+0x1AC] */
+        zc_asm_u8(&a, 0xA3); zc_asm_u32(&a, va_flag);
+        zc_asm_u16(&a, 0xC085); /* test eax, eax (preserve ZF for following mov+je) */
+        zc_asm_u8(&a, 0xC3);
+    }
     zc_asm_pad16(&a, 0xCC);
 
     uint32_t va_colors = zc_asm_va(&a);
-    uint32_t loop_back_va = sites->ec_loop_va + 18u;
+    uint32_t loop_back_va = sites->ec_loop_va + (uint32_t)ec_loop_len;
     {
         zc_asm_u16(&a, 0x3D83); zc_asm_u32(&a, iat[5]); zc_asm_u8(&a, 0x00);
         size_t j_van = zc_asm_j8_ph(&a, 0x74);
@@ -936,19 +1017,33 @@ bool zc_stage_extracolor(
         zc_asm_jcc32(&a, ZC_CC_LE, loop_back_va);
         static const uint8_t xml_chk[] = { 0x8B, 0x8F, 0xE4, 0x00, 0x00, 0x00, 0x85, 0xC9 };
         zc_asm_bytes(&a, xml_chk, sizeof(xml_chk));
-        size_t jz_esi = zc_asm_j8_ph(&a, 0x74);
-        static const uint8_t clamp_c[] = { 0x89, 0xCE, 0x83, 0xFE, 0x06 };
-        zc_asm_bytes(&a, clamp_c, sizeof(clamp_c));
-        size_t jle_clamp = zc_asm_j8_ph(&a, 0x7E);
-        static const uint8_t mov_esi6[] = { 0xBE, 0x06, 0x00, 0x00, 0x00 };
-        zc_asm_bytes(&a, mov_esi6, sizeof(mov_esi6));
-        zc_asm_patch_j8(&a, jle_clamp);
-        zc_asm_patch_j8(&a, jz_esi);
+        size_t jz_reg = zc_asm_j8_ph(&a, 0x74);
+        if (!sites->is_vc80) {
+            static const uint8_t clamp_c[] = { 0x89, 0xCE, 0x83, 0xFE, 0x06 };
+            zc_asm_bytes(&a, clamp_c, sizeof(clamp_c));
+            size_t jle_clamp = zc_asm_j8_ph(&a, 0x7E);
+            static const uint8_t mov_esi6[] = { 0xBE, 0x06, 0x00, 0x00, 0x00 };
+            zc_asm_bytes(&a, mov_esi6, sizeof(mov_esi6));
+            zc_asm_patch_j8(&a, jle_clamp);
+        } else {
+            static const uint8_t clamp_d[] = { 0x89, 0xCA, 0x83, 0xFA, 0x06 };
+            zc_asm_bytes(&a, clamp_d, sizeof(clamp_d));
+            size_t jle_clamp = zc_asm_j8_ph(&a, 0x7E);
+            static const uint8_t mov_edx6[] = { 0xBA, 0x06, 0x00, 0x00, 0x00 };
+            zc_asm_bytes(&a, mov_edx6, sizeof(mov_edx6));
+            zc_asm_patch_j8(&a, jle_clamp);
+        }
+        zc_asm_patch_j8(&a, jz_reg);
         static const uint8_t add_e4[] = { 0x81, 0xC7, 0xE4, 0x00, 0x00, 0x00 };
         zc_asm_bytes(&a, add_e4, sizeof(add_e4));
         size_t ltop = a.len;
-        static const uint8_t lbody[] = { 0x89, 0x37, 0x83, 0xC7, 0x7C, 0x48 };
-        zc_asm_bytes(&a, lbody, sizeof(lbody));
+        if (!sites->is_vc80) {
+            static const uint8_t lbody[] = { 0x89, 0x37, 0x83, 0xC7, 0x7C, 0x48 };
+            zc_asm_bytes(&a, lbody, sizeof(lbody));
+        } else {
+            static const uint8_t lbody_vc80[] = { 0x89, 0x17, 0x83, 0xC7, 0x7C, 0x83, 0xE8, 0x01 };
+            zc_asm_bytes(&a, lbody_vc80, sizeof(lbody_vc80));
+        }
         size_t jnz_top = zc_asm_j8_ph(&a, 0x75);
         zc_asm_patch_j8_to(&a, jnz_top, ltop);
         zc_asm_jmp(&a, loop_back_va);
@@ -978,8 +1073,8 @@ bool zc_stage_extracolor(
         memcpy(pe->data + off, buf, s->len);
     }
 
-    zc_stage_patch_call(pe, sites->ec_mode_va, va_mode, 6);
-    zc_stage_patch_jmp(pe, sites->ec_loop_va, va_colors, 18);
+    zc_stage_patch_call(pe, sites->ec_mode_va, va_mode, ec_mode_len);
+    zc_stage_patch_jmp(pe, sites->ec_loop_va, va_colors, ec_loop_len);
     memcpy(pe->data + sites->ec_sentinel_off, sent_new, 7);
 
     /* Repoint 4 palettes across .text */
@@ -1017,8 +1112,13 @@ bool zc_stage_extracolor(
         wr_u32_le(pe->data + zc_pe_va_to_offset(pe, sites->ec_purot_ref_vas[i]), va_powerup_rot);
         wr_u32_le(pe->data + zc_pe_va_to_offset(pe, sites->ec_blrot_ref_vas[i]), va_bomblight_rot);
     }
-    static const uint8_t purot_stride[7] = { 0x6B, 0xC0, 0x0C, 0x57, 0x8D, 0x3C, 0x01 };
-    memcpy(pe->data + zc_pe_va_to_offset(pe, sites->ec_purot_stride_va), purot_stride, 7);
+    if (sites->ec_purot_has_push_edi || !sites->is_vc80) {
+        static const uint8_t purot_stride[7] = { 0x6B, 0xC0, 0x0C, 0x57, 0x8D, 0x3C, 0x01 };
+        memcpy(pe->data + zc_pe_va_to_offset(pe, sites->ec_purot_stride_va), purot_stride, 7);
+    } else {
+        static const uint8_t purot_stride_vc80[6] = { 0x6B, 0xC0, 0x0C, 0x8D, 0x3C, 0x01 };
+        memcpy(pe->data + zc_pe_va_to_offset(pe, sites->ec_purot_stride_va), purot_stride_vc80, 6);
+    }
 
     for (int i = 0; i < 2; ++i) {
         wr_u32_le(pe->data + zc_pe_va_to_offset(pe, sites->ec_clean_part_vas[i]), va_particle_balls);
@@ -1231,16 +1331,31 @@ bool zc_stage_extrapath(
         for (uint8_t d = 0x0C; d < 0x28; d += 4) {
             zc_asm_u8(&a, 0x89); zc_asm_u8(&a, 0x43); zc_asm_u8(&a, d);
         }
-        static const uint8_t s3[] = {
-            0x8B, 0x46, 0x5C, 0x89, 0x07,
-            0x8B, 0x46, 0x60, 0x89, 0x47, 0x04,
-            0x8B, 0x46, 0x64, 0x89, 0x47, 0x08,
-            0x8B, 0x46, 0x68, 0x89, 0x03,
-            0x8B, 0x46, 0x6C, 0x89, 0x43, 0x04,
-            0x8B, 0x46, 0x70, 0x89, 0x43, 0x08,
-            0x89, 0x7E, 0x68, 0x89, 0x5E, 0x6C, 0x61, 0x68
-        };
-        zc_asm_bytes(&a, s3, sizeof(s3));
+        if (sites->is_vc80) {
+            static const uint8_t s3_vc80[] = {
+                0x8B, 0x86, 0x8C, 0x00, 0x00, 0x00, 0x89, 0x07,
+                0x8B, 0x86, 0x90, 0x00, 0x00, 0x00, 0x89, 0x47, 0x04,
+                0x8B, 0x86, 0x94, 0x00, 0x00, 0x00, 0x89, 0x47, 0x08,
+                0x8B, 0x86, 0x98, 0x00, 0x00, 0x00, 0x89, 0x03,
+                0x8B, 0x86, 0x9C, 0x00, 0x00, 0x00, 0x89, 0x43, 0x04,
+                0x8B, 0x86, 0xA0, 0x00, 0x00, 0x00, 0x89, 0x43, 0x08,
+                0x89, 0xBE, 0x98, 0x00, 0x00, 0x00,
+                0x89, 0x9E, 0x9C, 0x00, 0x00, 0x00,
+                0x61, 0x68
+            };
+            zc_asm_bytes(&a, s3_vc80, sizeof(s3_vc80));
+        } else {
+            static const uint8_t s3[] = {
+                0x8B, 0x46, 0x5C, 0x89, 0x07,
+                0x8B, 0x46, 0x60, 0x89, 0x47, 0x04,
+                0x8B, 0x46, 0x64, 0x89, 0x47, 0x08,
+                0x8B, 0x46, 0x68, 0x89, 0x03,
+                0x8B, 0x46, 0x6C, 0x89, 0x43, 0x04,
+                0x8B, 0x46, 0x70, 0x89, 0x43, 0x08,
+                0x89, 0x7E, 0x68, 0x89, 0x5E, 0x6C, 0x61, 0x68
+            };
+            zc_asm_bytes(&a, s3, sizeof(s3));
+        }
         zc_asm_u32(&a, ZC_HOLEMGR_BUFFER_SIZE);
         zc_asm_jmp(&a, sites->stage1_ctor_hook + 5u);
     }
@@ -1252,31 +1367,65 @@ bool zc_stage_extrapath(
     }
     zc_asm_free(&a);
 
-    static const uint8_t active_orig[19][3] = {
-        {0x8D,0x56,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x7E,0x5C}, {0x8D,0x5E,0x5C},
-        {0x8D,0x4E,0x5C}, {0x8D,0x56,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x46,0x5C},
-        {0x8D,0x46,0x5C}, {0x8D,0x46,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x7E,0x5C},
-        {0x8D,0x5E,0x5C}, {0x8D,0x7B,0x5C}, {0x83,0xC3,0x5C}, {0x8D,0x4B,0x5C},
-        {0x8D,0x56,0x5C}, {0x8D,0x7E,0x5C}, {0x8D,0x5E,0x5C}
-    };
-    for (int i = 0; i < 19; ++i) {
-        uint8_t nw[3];
-        if (active_orig[i][0] == 0x8D) {
-            nw[0] = 0x8B; nw[1] = active_orig[i][1]; nw[2] = 0x68;
-        } else {
-            nw[0] = 0x8B; nw[1] = 0x5B; nw[2] = 0x68;
+    if (sites->is_vc80) {
+        for (int i = 0; i < 19; ++i) {
+            DWORD off_a = zc_pe_va_to_offset(pe, sites->stage1_active[i]);
+            if (off_a == (DWORD)-1 || (size_t)off_a + 6 > pe->size) {
+                if (err && err_sz) snprintf(err, err_sz, "VC80 STAGE1_ACTIVE[%d] outside PE bounds", i);
+                return false;
+            }
+            const uint8_t *orig = pe->data + off_a;
+            if (orig[0] != 0x8D || ((orig[1] & 0xC7) != 0x86 && (orig[1] & 0xC7) != 0x83) ||
+                rd_u32_le(orig + 2) != 0x8Cu) {
+                if (err && err_sz) snprintf(err, err_sz, "VC80 STAGE1_ACTIVE[%d] byte check mismatch at 0x%08X", i, sites->stage1_active[i]);
+                return false;
+            }
+            uint8_t nw[6] = { 0x8B, orig[1], 0x98, 0x00, 0x00, 0x00 };
+            if (!zc_stage_write_site(pe, "STAGE1_ACTIVE", sites->stage1_active[i],
+                                     orig, 6, nw, 6, err, err_sz)) return false;
         }
-        if (!zc_stage_write_site(pe, "STAGE1_ACTIVE", sites->stage1_active[i],
-                                 active_orig[i], 3, nw, 3, err, err_sz)) return false;
-    }
+        for (int i = 0; i < 3; ++i) {
+            DWORD off_s = zc_pe_va_to_offset(pe, sites->stage1_staging[i]);
+            if (off_s == (DWORD)-1 || (size_t)off_s + 6 > pe->size) {
+                if (err && err_sz) snprintf(err, err_sz, "VC80 STAGE1_STAGING[%d] outside PE bounds", i);
+                return false;
+            }
+            const uint8_t *orig = pe->data + off_s;
+            if (orig[0] != 0x8D || (orig[1] & 0xC7) != 0x86 || rd_u32_le(orig + 2) != 0x98u) {
+                if (err && err_sz) snprintf(err, err_sz, "VC80 STAGE1_STAGING[%d] byte check mismatch at 0x%08X", i, sites->stage1_staging[i]);
+                return false;
+            }
+            uint8_t nw[6] = { 0x8B, orig[1], 0x9C, 0x00, 0x00, 0x00 };
+            if (!zc_stage_write_site(pe, "STAGE1_STAGING", sites->stage1_staging[i],
+                                     orig, 6, nw, 6, err, err_sz)) return false;
+        }
+    } else {
+        static const uint8_t active_orig[19][3] = {
+            {0x8D,0x56,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x7E,0x5C}, {0x8D,0x5E,0x5C},
+            {0x8D,0x4E,0x5C}, {0x8D,0x56,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x46,0x5C},
+            {0x8D,0x46,0x5C}, {0x8D,0x46,0x5C}, {0x8D,0x5E,0x5C}, {0x8D,0x7E,0x5C},
+            {0x8D,0x5E,0x5C}, {0x8D,0x7B,0x5C}, {0x83,0xC3,0x5C}, {0x8D,0x4B,0x5C},
+            {0x8D,0x56,0x5C}, {0x8D,0x7E,0x5C}, {0x8D,0x5E,0x5C}
+        };
+        for (int i = 0; i < 19; ++i) {
+            uint8_t nw[3];
+            if (active_orig[i][0] == 0x8D) {
+                nw[0] = 0x8B; nw[1] = active_orig[i][1]; nw[2] = 0x68;
+            } else {
+                nw[0] = 0x8B; nw[1] = 0x5B; nw[2] = 0x68;
+            }
+            if (!zc_stage_write_site(pe, "STAGE1_ACTIVE", sites->stage1_active[i],
+                                     active_orig[i], 3, nw, 3, err, err_sz)) return false;
+        }
 
-    static const uint8_t stg_orig[3][3] = {
-        {0x8D,0x7E,0x68}, {0x8D,0x46,0x68}, {0x8D,0x5E,0x68}
-    };
-    for (int i = 0; i < 3; ++i) {
-        uint8_t nw[3] = { 0x8B, stg_orig[i][1], 0x6C };
-        if (!zc_stage_write_site(pe, "STAGE1_STAGING", sites->stage1_staging[i],
-                                 stg_orig[i], 3, nw, 3, err, err_sz)) return false;
+        static const uint8_t stg_orig[3][3] = {
+            {0x8D,0x7E,0x68}, {0x8D,0x46,0x68}, {0x8D,0x5E,0x68}
+        };
+        for (int i = 0; i < 3; ++i) {
+            uint8_t nw[3] = { 0x8B, stg_orig[i][1], 0x6C };
+            if (!zc_stage_write_site(pe, "STAGE1_STAGING", sites->stage1_staging[i],
+                                     stg_orig[i], 3, nw, 3, err, err_sz)) return false;
+        }
     }
 
     static const uint8_t dtor_exp[2] = { 0x8B, 0x0F };
@@ -1298,58 +1447,113 @@ bool zc_stage_extrapath(
         return false;
     }
 
-    static const uint8_t e1_e[6] = { 0x8B,0x4D,0x08,0x8B,0x0C,0x01 };
-    static const uint8_t e1_n[6] = { 0x8B,0x48,0x68,0x8B,0x0C,0x99 };
-    static const uint8_t e2_e[9] = { 0x8B,0x56,0x04,0x8B,0x45,0xFC,0x8B,0x0C,0x10 };
-    static const uint8_t e2_n[9] = { 0x8B,0x56,0x04,0x8B,0x52,0x68,0x8B,0x0C,0x9A };
-    static const uint8_t e3b_e[9] = { 0xBB,0x5C,0x00,0x00,0x00,0x8D,0x64,0x24,0x00 };
-    static const uint8_t e3b_n[9] = { 0x8B,0x5E,0x04,0x8B,0x5B,0x68,0x90,0x90,0x90 };
     static const uint8_t e3s1_e[6] = { 0x8B,0x4E,0x04,0x8B,0x0C,0x0B };
     static const uint8_t e3s2_e[6] = { 0x8B,0x56,0x04,0x8B,0x0C,0x13 };
     static const uint8_t e3s_n[6]  = { 0x8B,0x0C,0xBB,0x90,0x90,0x90 };
     static const uint8_t e3s3_e[3] = { 0x83,0xC3,0x04 };
     static const uint8_t nop3[3]   = { 0x90,0x90,0x90 };
-    static const uint8_t e4b_e[7]  = { 0xBF,0x5C,0x00,0x00,0x00,0x8B,0xFF };
-    static const uint8_t e4b_n[7]  = { 0x8B,0x7E,0x04,0x8B,0x7F,0x68,0x90 };
-    static const uint8_t e4s1_e[3] = { 0x83,0xFF,0x5C };
-    static const uint8_t e4s1_n[3] = { 0x83,0xFB,0x00 };
-    static const uint8_t e4s2_e[7] = { 0x8B,0x56,0x04,0x51,0x8B,0x0C,0x3A };
-    static const uint8_t e4s2_n[7] = { 0x51,0x8B,0x0C,0x9F,0x90,0x90,0x90 };
-    static const uint8_t e4s3_e[3] = { 0x83,0xC7,0x04 };
 
-    if (!zc_stage_write_site(pe, "EXTRA1", sites->stage1_extra1, e1_e, 6, e1_n, 6, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA2", sites->stage1_extra2, e2_e, 9, e2_n, 9, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA3_BASE", sites->stage1_extra3_base, e3b_e, 9, e3b_n, 9, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA3_SUB1", sites->stage1_extra3_sub[0], e3s1_e, 6, e3s_n, 6, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA3_SUB2", sites->stage1_extra3_sub[1], e3s2_e, 6, e3s_n, 6, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA3_SUB3", sites->stage1_extra3_sub[2], e3s3_e, 3, nop3, 3, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA4_BASE", sites->stage1_extra4_base, e4b_e, 7, e4b_n, 7, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA4_SUB1", sites->stage1_extra4_sub[0], e4s1_e, 3, e4s1_n, 3, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA4_SUB2", sites->stage1_extra4_sub[1], e4s2_e, 7, e4s2_n, 7, err, err_sz) ||
-        !zc_stage_write_site(pe, "EXTRA4_SUB3", sites->stage1_extra4_sub[2], e4s3_e, 3, nop3, 3, err, err_sz)) {
-        return false;
-    }
+    if (sites->is_vc80) {
+        static const uint8_t e1i_e[10] = { 0xC7,0x45,0x08,0x8C,0x00,0x00,0x00,0x8D,0x49,0x00 };
+        static const uint8_t e1i_n[10] = { 0x8B,0x88,0x98,0x00,0x00,0x00,0x89,0x4D,0x08,0x90 };
+        static const uint8_t e1_e[6]   = { 0x8B,0x4D,0x08,0x8B,0x0C,0x01 };
+        static const uint8_t e1_n[6]   = { 0x8B,0x4D,0x08,0x8B,0x09,0x90 };
+        static const uint8_t e2i_e[11] = { 0xC7,0x45,0xFC,0x8C,0x00,0x00,0x00,0x8D,0x64,0x24,0x00 };
+        static const uint8_t e2i_n[11] = { 0x8B,0x88,0x98,0x00,0x00,0x00,0x89,0x4D,0xFC,0x90,0x90 };
+        static const uint8_t e2_e[9]   = { 0x8B,0x56,0x04,0x8B,0x45,0xFC,0x8B,0x0C,0x10 };
+        static const uint8_t e2_n[9]   = { 0x8B,0x45,0xFC,0x8B,0x08,0x90,0x90,0x90,0x90 };
+        static const uint8_t e3b_e[15] = { 0xBB,0x8C,0x00,0x00,0x00,0xEB,0x08,0x8D,0xA4,0x24,0x00,0x00,0x00,0x00,0x90 };
+        static const uint8_t e3b_n[15] = { 0x8B,0x5E,0x04,0x8B,0x9B,0x98,0x00,0x00,0x00,0x90,0x90,0x90,0x90,0x90,0x90 };
+        static const uint8_t e4b_e[9]  = { 0xBB,0x8C,0x00,0x00,0x00,0x8D,0x64,0x24,0x00 };
+        static const uint8_t e4b_n[9]  = { 0x8B,0x5E,0x04,0x8B,0x9B,0x98,0x00,0x00,0x00 };
+        static const uint8_t e4s2_e[7] = { 0x8B,0x56,0x04,0x51,0x8B,0x0C,0x1A };
+        static const uint8_t e4s2_n[7] = { 0x51,0x8B,0x0C,0xBB,0x90,0x90,0x90 };
 
-    static const uint8_t swap_exp[0x48] = {
-        0x8B,0x56,0x68, 0x8B,0x46,0x5C, 0x89,0x56,0x5C, 0x89,0x46,0x68,
-        0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
-        0x8B,0x56,0x6C, 0x8B,0x46,0x60, 0x89,0x56,0x60, 0x89,0x46,0x6C,
-        0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
-        0x8B,0x56,0x70, 0x8B,0x46,0x64, 0x89,0x56,0x64, 0x89,0x46,0x70,
-        0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78
-    };
-    uint8_t swap_new[0x48];
-    static const uint8_t swap_hdr[] = {
-        0x8B,0x56,0x6C, 0x8B,0x46,0x68, 0x89,0x56,0x68, 0x89,0x46,0x6C,
-        0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
-        0x8B,0x46,0x68, 0x8B,0x08, 0x89,0x4E,0x5C,
-        0x8B,0x48,0x04, 0x89,0x4E,0x60,
-        0x8B,0x48,0x08, 0x89,0x4E,0x64
-    };
-    memset(swap_new, 0x90, sizeof(swap_new));
-    memcpy(swap_new, swap_hdr, sizeof(swap_hdr));
-    if (!zc_stage_write_site(pe, "STAGE1_SWAP", sites->stage1_swap_region, swap_exp, 0x48, swap_new, 0x48, err, err_sz)) {
-        return false;
+        if (!zc_stage_write_site(pe, "EXTRA1_INIT", sites->stage1_extra1_init, e1i_e, 10, e1i_n, 10, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA1", sites->stage1_extra1, e1_e, 6, e1_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA2_INIT", sites->stage1_extra2_init, e2i_e, 11, e2i_n, 11, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA2", sites->stage1_extra2, e2_e, 9, e2_n, 9, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_BASE", sites->stage1_extra3_base, e3b_e, 15, e3b_n, 15, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB1", sites->stage1_extra3_sub[0], e3s1_e, 6, e3s_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB2", sites->stage1_extra3_sub[1], e3s2_e, 6, e3s_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB3", sites->stage1_extra3_sub[2], e3s3_e, 3, nop3, 3, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_BASE", sites->stage1_extra4_base, e4b_e, 9, e4b_n, 9, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_SUB2", sites->stage1_extra4_sub[1], e4s2_e, 7, e4s2_n, 7, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_SUB3", sites->stage1_extra4_sub[2], e3s3_e, 3, nop3, 3, err, err_sz)) {
+            return false;
+        }
+
+        static const uint8_t swap_exp_vc80[0x90] = {
+            0x8B,0x96,0x98,0x00,0x00,0x00, 0x8B,0x86,0x8C,0x00,0x00,0x00, 0x89,0x96,0x8C,0x00,0x00,0x00, 0x89,0x86,0x98,0x00,0x00,0x00,
+            0x8B,0x8E,0xA8,0x00,0x00,0x00, 0x8B,0x86,0xA4,0x00,0x00,0x00, 0x89,0x8E,0xA4,0x00,0x00,0x00, 0x89,0x86,0xA8,0x00,0x00,0x00,
+            0x8B,0x96,0x9C,0x00,0x00,0x00, 0x8B,0x86,0x90,0x00,0x00,0x00, 0x89,0x96,0x90,0x00,0x00,0x00, 0x89,0x86,0x9C,0x00,0x00,0x00,
+            0x8B,0x8E,0xA8,0x00,0x00,0x00, 0x8B,0x86,0xA4,0x00,0x00,0x00, 0x89,0x8E,0xA4,0x00,0x00,0x00, 0x89,0x86,0xA8,0x00,0x00,0x00,
+            0x8B,0x86,0x94,0x00,0x00,0x00, 0x8B,0x96,0xA0,0x00,0x00,0x00, 0x89,0x96,0x94,0x00,0x00,0x00, 0x89,0x86,0xA0,0x00,0x00,0x00,
+            0x8B,0x8E,0xA8,0x00,0x00,0x00, 0x8B,0x86,0xA4,0x00,0x00,0x00, 0x89,0x8E,0xA4,0x00,0x00,0x00, 0x89,0x86,0xA8,0x00,0x00,0x00
+        };
+        uint8_t swap_new_vc80[0x90];
+        static const uint8_t swap_hdr_vc80[] = {
+            0x8B,0x96,0x9C,0x00,0x00,0x00, 0x8B,0x86,0x98,0x00,0x00,0x00, 0x89,0x96,0x98,0x00,0x00,0x00, 0x89,0x86,0x9C,0x00,0x00,0x00,
+            0x8B,0x8E,0xA8,0x00,0x00,0x00, 0x8B,0x86,0xA4,0x00,0x00,0x00, 0x89,0x8E,0xA4,0x00,0x00,0x00, 0x89,0x86,0xA8,0x00,0x00,0x00,
+            0x8B,0x86,0x98,0x00,0x00,0x00,
+            0x8B,0x08, 0x89,0x8E,0x8C,0x00,0x00,0x00,
+            0x8B,0x48,0x04, 0x89,0x8E,0x90,0x00,0x00,0x00,
+            0x8B,0x48,0x08, 0x89,0x8E,0x94,0x00,0x00,0x00
+        };
+        memset(swap_new_vc80, 0x90, sizeof(swap_new_vc80));
+        memcpy(swap_new_vc80, swap_hdr_vc80, sizeof(swap_hdr_vc80));
+        if (!zc_stage_write_site(pe, "STAGE1_SWAP", sites->stage1_swap_region, swap_exp_vc80, 0x90, swap_new_vc80, 0x90, err, err_sz)) {
+            return false;
+        }
+    } else {
+        static const uint8_t e1_e[6] = { 0x8B,0x4D,0x08,0x8B,0x0C,0x01 };
+        static const uint8_t e1_n[6] = { 0x8B,0x48,0x68,0x8B,0x0C,0x99 };
+        static const uint8_t e2_e[9] = { 0x8B,0x56,0x04,0x8B,0x45,0xFC,0x8B,0x0C,0x10 };
+        static const uint8_t e2_n[9] = { 0x8B,0x56,0x04,0x8B,0x52,0x68,0x8B,0x0C,0x9A };
+        static const uint8_t e3b_e[9] = { 0xBB,0x5C,0x00,0x00,0x00,0x8D,0x64,0x24,0x00 };
+        static const uint8_t e3b_n[9] = { 0x8B,0x5E,0x04,0x8B,0x5B,0x68,0x90,0x90,0x90 };
+        static const uint8_t e4b_e[7]  = { 0xBF,0x5C,0x00,0x00,0x00,0x8B,0xFF };
+        static const uint8_t e4b_n[7]  = { 0x8B,0x7E,0x04,0x8B,0x7F,0x68,0x90 };
+        static const uint8_t e4s1_e[3] = { 0x83,0xFF,0x5C };
+        static const uint8_t e4s1_n[3] = { 0x83,0xFB,0x00 };
+        static const uint8_t e4s2_e[7] = { 0x8B,0x56,0x04,0x51,0x8B,0x0C,0x3A };
+        static const uint8_t e4s2_n[7] = { 0x51,0x8B,0x0C,0x9F,0x90,0x90,0x90 };
+        static const uint8_t e4s3_e[3] = { 0x83,0xC7,0x04 };
+
+        if (!zc_stage_write_site(pe, "EXTRA1", sites->stage1_extra1, e1_e, 6, e1_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA2", sites->stage1_extra2, e2_e, 9, e2_n, 9, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_BASE", sites->stage1_extra3_base, e3b_e, 9, e3b_n, 9, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB1", sites->stage1_extra3_sub[0], e3s1_e, 6, e3s_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB2", sites->stage1_extra3_sub[1], e3s2_e, 6, e3s_n, 6, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA3_SUB3", sites->stage1_extra3_sub[2], e3s3_e, 3, nop3, 3, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_BASE", sites->stage1_extra4_base, e4b_e, 7, e4b_n, 7, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_SUB1", sites->stage1_extra4_sub[0], e4s1_e, 3, e4s1_n, 3, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_SUB2", sites->stage1_extra4_sub[1], e4s2_e, 7, e4s2_n, 7, err, err_sz) ||
+            !zc_stage_write_site(pe, "EXTRA4_SUB3", sites->stage1_extra4_sub[2], e4s3_e, 3, nop3, 3, err, err_sz)) {
+            return false;
+        }
+
+        static const uint8_t swap_exp[0x48] = {
+            0x8B,0x56,0x68, 0x8B,0x46,0x5C, 0x89,0x56,0x5C, 0x89,0x46,0x68,
+            0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
+            0x8B,0x56,0x6C, 0x8B,0x46,0x60, 0x89,0x56,0x60, 0x89,0x46,0x6C,
+            0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
+            0x8B,0x56,0x70, 0x8B,0x46,0x64, 0x89,0x56,0x64, 0x89,0x46,0x70,
+            0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78
+        };
+        uint8_t swap_new[0x48];
+        static const uint8_t swap_hdr[] = {
+            0x8B,0x56,0x6C, 0x8B,0x46,0x68, 0x89,0x56,0x68, 0x89,0x46,0x6C,
+            0x8B,0x4E,0x78, 0x8B,0x46,0x74, 0x89,0x4E,0x74, 0x89,0x46,0x78,
+            0x8B,0x46,0x68, 0x8B,0x08, 0x89,0x4E,0x5C,
+            0x8B,0x48,0x04, 0x89,0x4E,0x60,
+            0x8B,0x48,0x08, 0x89,0x4E,0x64
+        };
+        memset(swap_new, 0x90, sizeof(swap_new));
+        memcpy(swap_new, swap_hdr, sizeof(swap_hdr));
+        if (!zc_stage_write_site(pe, "STAGE1_SWAP", sites->stage1_swap_region, swap_exp, 0x48, swap_new, 0x48, err, err_sz)) {
+            return false;
+        }
     }
 
     uint8_t ctor_jmp[5] = { 0xE9, 0, 0, 0, 0 };
@@ -1384,9 +1588,9 @@ bool zc_stage_extrapath_stage2(
     };
     uint32_t iat[7];
     for (int i = 0; i < 7; ++i) {
-        iat[i] = zc_stage_find_iat(pe, "zumaextrapath.dll", zep_names[i]);
+        iat[i] = zc_stage_find_iat(pe, "zumaextracurve.dll", zep_names[i]);
         if (!iat[i]) {
-            zc_st_err(err, err_sz, "Missing zumaextrapath.dll IAT slots");
+            zc_st_err(err, err_sz, "Missing zumaextracurve.dll IAT slots");
             return false;
         }
     }
@@ -1413,27 +1617,46 @@ bool zc_stage_extrapath_stage2(
     static const uint8_t desc3_exp[7] = { 0x8D, 0x9C, 0x02, 0xAC, 0x00, 0x00, 0x00 };
     static const uint8_t clamp_ecx_exp[6] = { 0x8B, 0x8E, 0x8C, 0x00, 0x00, 0x00 };
     static const uint8_t clamp_eax_exp[6] = { 0x8B, 0x86, 0x8C, 0x00, 0x00, 0x00 };
+    static const uint8_t cmp_edx_bc_exp[6] = { 0x3B, 0x96, 0xBC, 0x00, 0x00, 0x00 };
+    static const uint8_t cmp_eax_bc_exp[6] = { 0x3B, 0x86, 0xBC, 0x00, 0x00, 0x00 };
     static const uint8_t ovl_exp[6] = { 0x55, 0x8B, 0xEC, 0x8B, 0x45, 0x0C };
     static const uint8_t hbg_exp[5] = { 0x8B, 0x47, 0x74, 0x33, 0xDB };
+    static const uint8_t hbg_exp_vc80[5] = { 0x33, 0xDB, 0x39, 0x5F, 0x74 };
     static const uint8_t adv_exp[5] = { 0x8B, 0x7E, 0x68, 0x8B, 0xFF };
+    static const uint8_t adv_exp_vc80[6] = { 0x8B, 0xBE, 0x98, 0x00, 0x00, 0x00 };
     static const uint8_t hloop_pfx[4] = { 0x53, 0x56, 0x8B, 0xCF };
     uint32_t advance_sync_va = sites->stage1_active[11];
+
+    const uint8_t *hbg_cur = sites->is_vc80 ? hbg_exp_vc80 : hbg_exp;
+    const uint8_t *clamp_main_exp = sites->is_vc80 ? cmp_edx_bc_exp : clamp_ecx_exp;
+    bool ok_adv = sites->is_vc80
+        ? (memcmp(pe->data + zc_pe_va_to_offset(pe, advance_sync_va), adv_exp_vc80, 6) == 0)
+        : (memcmp(pe->data + zc_pe_va_to_offset(pe, advance_sync_va), adv_exp, 5) == 0);
+    if (sites->is_vc80) {
+        if (memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_treasure_clamp_b), cmp_eax_bc_exp, 6) != 0 ||
+            memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_descreset_clamp_b), cmp_edx_bc_exp, 6) != 0) {
+            zc_st_err(err, err_sz, "Stage 2 VC80 clamp pattern verification failed");
+            return false;
+        }
+    }
 
     if (memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_bind_va), bind_exp, 5) != 0 ||
         memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_desc_site1), desc1_exp, 7) != 0 ||
         memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_desc_site2), desc2_exp, 7) != 0 ||
         memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_desc_site3), desc3_exp, 7) != 0 ||
-        memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_clamp_site), clamp_ecx_exp, 6) != 0 ||
+        memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_clamp_site), clamp_main_exp, 6) != 0 ||
         memcmp(pe->data + zc_pe_va_to_offset(pe, sites->stage2_overlay_draw), ovl_exp, 6) != 0 ||
-        memcmp(pe->data + off_bg, hbg_exp, 5) != 0 ||
+        memcmp(pe->data + off_bg, hbg_cur, 5) != 0 ||
         memcmp(pe->data + off_loop, hloop_pfx, 4) != 0 ||
         pe->data[off_loop + 4] != 0xE8 || pe->data[off_stat] != 0xE9 ||
-        memcmp(pe->data + zc_pe_va_to_offset(pe, advance_sync_va), adv_exp, 5) != 0) {
+        !ok_adv) {
         zc_st_err(err, err_sz, "Stage 2 pattern verification failed");
         return false;
     }
 
-    uint32_t epilogue_va = (sites->stage2_hole_bg_end + 9u) + (uint32_t)(int32_t)rd_i8_le(pe->data + off_bg + 8);
+    uint32_t epilogue_va = sites->is_vc80
+        ? ((sites->stage2_hole_bg_end + 7u) + (uint32_t)(int32_t)rd_i8_le(pe->data + off_bg + 6))
+        : ((sites->stage2_hole_bg_end + 9u) + (uint32_t)(int32_t)rd_i8_le(pe->data + off_bg + 8));
     uint32_t draw_single_hole_va = (sites->stage2_hole_draw_loop + 9u) + (uint32_t)rd_i32_le(pe->data + off_loop + 5);
     uint32_t skip_hole_va = (sites->stage2_hole_draw_loop + 17u) + (uint32_t)(int32_t)rd_i8_le(pe->data + off_loop + 16);
     uint32_t draw_bg_va = (sites->stage2_static_board_draw + 5u) + (uint32_t)rd_i32_le(pe->data + off_stat + 1);
@@ -1472,8 +1695,10 @@ bool zc_stage_extrapath_stage2(
         zc_asm_u16(&a, 0x9C60);
         zc_asm_u16(&a, 0x3D83); zc_asm_u32(&a, iat[0]); zc_asm_u8(&a, 0x00);
         size_t jz_b = zc_asm_j8_ph(&a, 0x74);
-        static const uint8_t pb[] = { 0xFF, 0xB6, 0xFC, 0x00, 0x00, 0x00, 0x56, 0xFF, 0x15 };
-        zc_asm_bytes(&a, pb, sizeof(pb));
+        zc_asm_u16(&a, 0xB6FF);
+        zc_asm_u32(&a, 0xFCu + sites->widget_bias);
+        static const uint8_t pb_tail[] = { 0x56, 0xFF, 0x15 };
+        zc_asm_bytes(&a, pb_tail, sizeof(pb_tail));
         zc_asm_u32(&a, iat[0]);
         static const uint8_t ab[] = { 0x83, 0xC4, 0x08 };
         zc_asm_bytes(&a, ab, sizeof(ab));
@@ -1544,26 +1769,60 @@ bool zc_stage_extrapath_stage2(
         zc_asm_pad16(&a, 0xCC);
     }
 
-    /* Cave F & F2: va_clamp_ecx / va_clamp_eax */
-    uint32_t va_clamp_ecx = zc_asm_va(&a);
-    {
-        zc_asm_bytes(&a, clamp_ecx_exp, 6);
-        static const uint8_t c1[] = { 0x83, 0xF9, 0x03 }; zc_asm_bytes(&a, c1, 3);
-        size_t jle_c = zc_asm_j8_ph(&a, 0x7E);
-        static const uint8_t mc[] = { 0xB9, 0x03, 0x00, 0x00, 0x00 }; zc_asm_bytes(&a, mc, 5);
-        zc_asm_patch_j8(&a, jle_c);
-        zc_asm_u8(&a, 0xC3);
-        zc_asm_pad16(&a, 0xCC);
-    }
-    uint32_t va_clamp_eax = zc_asm_va(&a);
-    {
-        zc_asm_bytes(&a, clamp_eax_exp, 6);
-        static const uint8_t c2[] = { 0x83, 0xF8, 0x03 }; zc_asm_bytes(&a, c2, 3);
-        size_t jle_a = zc_asm_j8_ph(&a, 0x7E);
-        static const uint8_t ma[] = { 0xB8, 0x03, 0x00, 0x00, 0x00 }; zc_asm_bytes(&a, ma, 5);
-        zc_asm_patch_j8(&a, jle_a);
-        zc_asm_u8(&a, 0xC3);
-        zc_asm_pad16(&a, 0xCC);
+    /* Cave F & F2: clamp caves */
+    uint32_t va_clamp_1 = 0, va_clamp_2 = 0;
+    if (sites->is_vc80) {
+        va_clamp_1 = zc_asm_va(&a); /* va_clamp_cmp_edx */
+        {
+            static const uint8_t cd[] = {
+                0x50,
+                0x8B, 0x86, 0xBC, 0x00, 0x00, 0x00,
+                0x83, 0xF8, 0x03,
+                0x7E, 0x05,
+                0xB8, 0x03, 0x00, 0x00, 0x00,
+                0x3B, 0xD0,
+                0x58,
+                0xC3
+            };
+            zc_asm_bytes(&a, cd, sizeof(cd));
+            zc_asm_pad16(&a, 0xCC);
+        }
+        va_clamp_2 = zc_asm_va(&a); /* va_clamp_cmp_eax */
+        {
+            static const uint8_t ca[] = {
+                0x52,
+                0x8B, 0x96, 0xBC, 0x00, 0x00, 0x00,
+                0x83, 0xFA, 0x03,
+                0x7E, 0x05,
+                0xBA, 0x03, 0x00, 0x00, 0x00,
+                0x3B, 0xC2,
+                0x5A,
+                0xC3
+            };
+            zc_asm_bytes(&a, ca, sizeof(ca));
+            zc_asm_pad16(&a, 0xCC);
+        }
+    } else {
+        va_clamp_1 = zc_asm_va(&a); /* va_clamp_ecx */
+        {
+            zc_asm_bytes(&a, clamp_ecx_exp, 6);
+            static const uint8_t c1[] = { 0x83, 0xF9, 0x03 }; zc_asm_bytes(&a, c1, 3);
+            size_t jle_c = zc_asm_j8_ph(&a, 0x7E);
+            static const uint8_t mc[] = { 0xB9, 0x03, 0x00, 0x00, 0x00 }; zc_asm_bytes(&a, mc, 5);
+            zc_asm_patch_j8(&a, jle_c);
+            zc_asm_u8(&a, 0xC3);
+            zc_asm_pad16(&a, 0xCC);
+        }
+        va_clamp_2 = zc_asm_va(&a); /* va_clamp_eax */
+        {
+            zc_asm_bytes(&a, clamp_eax_exp, 6);
+            static const uint8_t c2[] = { 0x83, 0xF8, 0x03 }; zc_asm_bytes(&a, c2, 3);
+            size_t jle_a = zc_asm_j8_ph(&a, 0x7E);
+            static const uint8_t ma[] = { 0xB8, 0x03, 0x00, 0x00, 0x00 }; zc_asm_bytes(&a, ma, 5);
+            zc_asm_patch_j8(&a, jle_a);
+            zc_asm_u8(&a, 0xC3);
+            zc_asm_pad16(&a, 0xCC);
+        }
     }
 
     /* Cave G: HoleMgr::AddHole dispatch (hole_hook3) */
@@ -1625,7 +1884,7 @@ bool zc_stage_extrapath_stage2(
     {
         static const uint8_t j2[] = { 0x55,0x8B,0xEC,0x83,0xEC,0x10,0x53,0x56,0x8B,0x75,0x08,0x57,0x8B,0xF9 };
         zc_asm_bytes(&a, j2, sizeof(j2));
-        zc_asm_bytes(&a, hbg_exp, 5);
+        zc_asm_bytes(&a, hbg_cur, 5);
         zc_asm_jmp(&a, sites->stage2_hole_bg_end + 5u);
         zc_asm_pad16(&a, 0xCC);
     }
@@ -1698,7 +1957,7 @@ bool zc_stage_extrapath_stage2(
     {
         zc_asm_u16(&a, 0x3D83); zc_asm_u32(&a, iat[6]); zc_asm_u8(&a, 0x00);
         size_t jnz_s = zc_asm_j8_ph(&a, 0x75);
-        zc_asm_bytes(&a, hbg_exp, 5);
+        zc_asm_bytes(&a, hbg_cur, 5);
         zc_asm_jmp(&a, sites->stage2_hole_bg_end + 5u);
         zc_asm_patch_j8(&a, jnz_s);
         zc_asm_jmp(&a, epilogue_va);
@@ -1710,15 +1969,23 @@ bool zc_stage_extrapath_stage2(
         zc_asm_u16(&a, 0x9C60);
         zc_asm_u16(&a, 0x3D83); zc_asm_u32(&a, iat[5]); zc_asm_u8(&a, 0x00);
         size_t jz_s = zc_asm_j8_ph(&a, 0x74);
-        static const uint8_t na[] = { 0x6A,0x03,0xFF,0xB6,0xF8,0x00,0x00,0x00,0xFF,0x15 };
-        zc_asm_bytes(&a, na, sizeof(na));
+        static const uint8_t na_pfx[] = { 0x6A,0x03,0xFF,0xB6 };
+        zc_asm_bytes(&a, na_pfx, sizeof(na_pfx));
+        zc_asm_u32(&a, 0xF8u + sites->widget_bias);
+        static const uint8_t na_call[] = { 0xFF,0x15 };
+        zc_asm_bytes(&a, na_call, sizeof(na_call));
         zc_asm_u32(&a, iat[5]);
         static const uint8_t nb[] = { 0x83,0xC4,0x08 };
         zc_asm_bytes(&a, nb, sizeof(nb));
         zc_asm_patch_j8(&a, jz_s);
-        static const uint8_t nc[] = { 0x9D,0x61,0x8B,0x7E,0x68 };
-        zc_asm_bytes(&a, nc, sizeof(nc));
-        zc_asm_jmp(&a, advance_sync_va + 5u);
+        zc_asm_u16(&a, 0x619D);
+        if (sites->is_vc80) {
+            zc_asm_bytes(&a, adv_exp_vc80, 6);
+            zc_asm_jmp(&a, advance_sync_va + 6u);
+        } else {
+            zc_asm_bytes(&a, adv_exp, 5);
+            zc_asm_jmp(&a, advance_sync_va + 5u);
+        }
         zc_asm_pad16(&a, 0xCC);
     }
 
@@ -1736,63 +2003,114 @@ bool zc_stage_extrapath_stage2(
     zc_stage_patch_call(pe, sites->stage2_desc_site1, va_desc1, 7);
     zc_stage_patch_call(pe, sites->stage2_desc_site2, va_desc2, 7);
     zc_stage_patch_call(pe, sites->stage2_desc_site3, va_desc3, 7);
-    zc_stage_patch_call(pe, sites->stage2_clamp_site, va_clamp_ecx, 6);
-    zc_stage_patch_call(pe, sites->stage2_treasure_clamp_a, va_clamp_ecx, 6);
-    zc_stage_patch_call(pe, sites->stage2_treasure_clamp_b, va_clamp_eax, 6);
-    zc_stage_patch_call(pe, sites->stage2_descreset_clamp_a, va_clamp_ecx, 6);
-    zc_stage_patch_call(pe, sites->stage2_descreset_clamp_b, va_clamp_eax, 6);
+    zc_stage_patch_call(pe, sites->stage2_clamp_site, va_clamp_1, 6);
+    if (sites->stage2_treasure_clamp_a) {
+        zc_stage_patch_call(pe, sites->stage2_treasure_clamp_a, va_clamp_1, 6);
+    }
+    zc_stage_patch_call(pe, sites->stage2_treasure_clamp_b, va_clamp_2, 6);
+    if (sites->stage2_descreset_clamp_a) {
+        zc_stage_patch_call(pe, sites->stage2_descreset_clamp_a, va_clamp_1, 6);
+        zc_stage_patch_call(pe, sites->stage2_descreset_clamp_b, va_clamp_2, 6);
+    } else {
+        zc_stage_patch_call(pe, sites->stage2_descreset_clamp_b, va_clamp_1, 6);
+    }
     for (int hi = 0; hi < 3; ++hi) {
         zc_stage_patch_jmp(pe, hole_vas[hi], va_hole[hi], 6);
     }
 
-    static const uint8_t bset_exp[32] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x55,0x08,0x89,0x84,0x91,0x9C,0x00,0x00,0x00,
-        0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t bset_new[32] = {
-        0x55,0x8B,0xEC,0x8B,0x55,0x08,0x83,0xFA,0x03,0x73,0x0A,0x8B,0x45,0x0C,0x89,0x84,
-        0x91,0x9C,0x00,0x00,0x00,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t bget_exp[32] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x08,0x8B,0x84,0x81,0x9C,0x00,0x00,0x00,0x5D,0xC2,0x04,
-        0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t bget_new[32] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x08,0x83,0xF8,0x03,0x73,0x0B,0x8B,0x84,0x81,0x9C,0x00,
-        0x00,0x00,0x5D,0xC2,0x04,0x00,0x31,0xC0,0x5D,0xC2,0x04,0x00,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t sp1_exp[47] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x14,0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,
-        0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,
-        0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t sp1_new[47] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x14,
-        0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,
-        0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t sp2_exp[47] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x54,0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,
-        0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,
-        0x00,0x5E,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
-    };
-    static const uint8_t sp2_new[47] = {
-        0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x54,
-        0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,
-        0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,0x00,0x5E,0x5D,0xC2,0x08,0x00,0x90
-    };
-    if (!zc_stage_write_site(pe, "BALL_SET_WP", sites->stage2_ball_set_waypoint, bset_exp, 32, bset_new, 32, err, err_sz) ||
-        !zc_stage_write_site(pe, "BALL_GET_WP", sites->stage2_ball_get_waypoint, bget_exp, 32, bget_new, 32, err, err_sz) ||
-        !zc_stage_write_site(pe, "SPATIAL_ADD1", sites->stage2_spatial_add1, sp1_exp, 47, sp1_new, 47, err, err_sz) ||
-        !zc_stage_write_site(pe, "SPATIAL_ADD2", sites->stage2_spatial_add2, sp2_exp, 47, sp2_new, 47, err, err_sz)) {
-        return false;
+    if (sites->is_vc80) {
+        static const uint8_t bset_exp_vc80[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x55,0x08,0x89,0x84,0x91,0xA0,0x00,0x00,0x00,
+            0x5D,0xC2,0x08,0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t bset_new_vc80[32] = {
+            0x55,0x8B,0xEC,0x8B,0x55,0x08,0x83,0xFA,0x03,0x73,0x0A,0x8B,0x45,0x0C,0x89,0x84,
+            0x91,0xA0,0x00,0x00,0x00,0x5D,0xC2,0x08,0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t bget_exp_vc80[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x08,0x8B,0x84,0x81,0xA0,0x00,0x00,0x00,0x5D,0xC2,0x04,
+            0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t bget_new_vc80[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x08,0x83,0xF8,0x03,0x73,0x0B,0x8B,0x84,0x81,0xA0,0x00,
+            0x00,0x00,0x5D,0xC2,0x04,0x00,0x31,0xC0,0x5D,0xC2,0x04,0x00,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t sp1_exp_vc80[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x14,0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,
+            0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,
+            0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t sp1_new_vc80[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x14,
+            0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,
+            0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t sp2_exp_vc80[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x54,0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,
+            0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,
+            0x00,0x5E,0x5D,0xC2,0x08,0x00,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC,0xCC
+        };
+        static const uint8_t sp2_new_vc80[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x54,
+            0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,
+            0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,0x00,0x5E,0x5D,0xC2,0x08,0x00,0xCC
+        };
+        if (!zc_stage_write_site(pe, "BALL_SET_WP", sites->stage2_ball_set_waypoint, bset_exp_vc80, 32, bset_new_vc80, 32, err, err_sz) ||
+            !zc_stage_write_site(pe, "BALL_GET_WP", sites->stage2_ball_get_waypoint, bget_exp_vc80, 32, bget_new_vc80, 32, err, err_sz) ||
+            !zc_stage_write_site(pe, "SPATIAL_ADD1", sites->stage2_spatial_add1, sp1_exp_vc80, 47, sp1_new_vc80, 47, err, err_sz) ||
+            !zc_stage_write_site(pe, "SPATIAL_ADD2", sites->stage2_spatial_add2, sp2_exp_vc80, 47, sp2_new_vc80, 47, err, err_sz)) {
+            return false;
+        }
+    } else {
+        static const uint8_t bset_exp[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x55,0x08,0x89,0x84,0x91,0x9C,0x00,0x00,0x00,
+            0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t bset_new[32] = {
+            0x55,0x8B,0xEC,0x8B,0x55,0x08,0x83,0xFA,0x03,0x73,0x0A,0x8B,0x45,0x0C,0x89,0x84,
+            0x91,0x9C,0x00,0x00,0x00,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t bget_exp[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x08,0x8B,0x84,0x81,0x9C,0x00,0x00,0x00,0x5D,0xC2,0x04,
+            0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t bget_new[32] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x08,0x83,0xF8,0x03,0x73,0x0B,0x8B,0x84,0x81,0x9C,0x00,
+            0x00,0x00,0x5D,0xC2,0x04,0x00,0x31,0xC0,0x5D,0xC2,0x04,0x00,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t sp1_exp[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x14,0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,
+            0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,
+            0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t sp1_new[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x14,
+            0x81,0x56,0x8D,0x72,0x01,0x89,0x34,0x81,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,
+            0x89,0x54,0x81,0x28,0x5E,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t sp2_exp[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x8B,0x54,0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,
+            0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,
+            0x00,0x5E,0x5D,0xC2,0x08,0x00,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+        };
+        static const uint8_t sp2_new[47] = {
+            0x55,0x8B,0xEC,0x8B,0x45,0x0C,0x83,0xF8,0x04,0x76,0x03,0x6A,0x04,0x58,0x8B,0x54,
+            0x81,0x14,0x56,0x8D,0x72,0x01,0x89,0x74,0x81,0x14,0xC1,0xE0,0x0A,0x03,0xC2,0x8B,
+            0x55,0x08,0x89,0x94,0x81,0x28,0x50,0x00,0x00,0x5E,0x5D,0xC2,0x08,0x00,0x90
+        };
+        if (!zc_stage_write_site(pe, "BALL_SET_WP", sites->stage2_ball_set_waypoint, bset_exp, 32, bset_new, 32, err, err_sz) ||
+            !zc_stage_write_site(pe, "BALL_GET_WP", sites->stage2_ball_get_waypoint, bget_exp, 32, bget_new, 32, err, err_sz) ||
+            !zc_stage_write_site(pe, "SPATIAL_ADD1", sites->stage2_spatial_add1, sp1_exp, 47, sp1_new, 47, err, err_sz) ||
+            !zc_stage_write_site(pe, "SPATIAL_ADD2", sites->stage2_spatial_add2, sp2_exp, 47, sp2_new, 47, err, err_sz)) {
+            return false;
+        }
     }
 
     zc_stage_patch_jmp(pe, sites->stage2_overlay_draw, va_draw_prio_layer, 6);
     zc_stage_patch_jmp(pe, sites->stage2_hole_bg_end, va_cave_hole_bg_end, 5);
     zc_stage_patch_jmp(pe, sites->stage2_hole_draw_loop, va_hole_loop_check, 9);
     zc_stage_patch_jmp(pe, sites->stage2_static_board_draw, va_draw_static_board, 5);
-    zc_stage_patch_jmp(pe, advance_sync_va, va_advance_sync, 5);
+    zc_stage_patch_jmp(pe, advance_sync_va, va_advance_sync, sites->is_vc80 ? 6 : 5);
 
     if (logger) logger("  [OK] .zep2 Stage 2 applied (22 sites)");
     return true;
@@ -1808,19 +2126,23 @@ typedef struct {
 } zc_engine_hotfix_t;
 
 static void zc_stage_engine_bugfixes(zc_pe_t *pe, zc_upx_log_fn logger) {
-    static const uint8_t p_addscore[]  = { 0x8B,0x47,0x28, 0x8B,0x4A,0x28, 0x3B,0xC1, 0x74,0xFC, 0x3B,0xD3, 0x74,0x18 };
-    static const uint8_t r_addscore[]  = { 0x90,0x90 };
-    static const uint8_t p_star_brd[]  = { 0x83,0xF8,0x53, 0x75,0x0E, 0x8B,0x76,0x74, 0x8A,0x46,0x5A, 0x84,0xC0, 0x0F,0x94,0xC0, 0x88,0x46,0x5A };
-    static const uint8_t p_star_stg[]  = { 0x83,0xF8,0x73, 0x75,0x0E, 0x8B,0x46,0x6C, 0x8A,0x48,0x5A, 0x84,0xC9, 0x0F,0x94,0xC1, 0x88,0x48,0x5A };
-    static const uint8_t r_jmp_short[] = { 0xEB };
-    static const uint8_t p_vol_db[]    = { 0x3D,0x30,0xF8,0xFF,0xFF, 0x7D,0x05, 0xB8,0xF0,0xD8,0xFF,0xFF };
-    static const uint8_t r_vol_db[]    = { 0x04,0xF7,0xFF,0xFF }; /* -2300 mB instead of -2000 mB */
+    static const uint8_t p_addscore[]       = { 0x8B,0x47,0x28, 0x8B,0x4A,0x28, 0x3B,0xC1, 0x74,0xFC, 0x3B,0xD3, 0x74,0x18 };
+    static const uint8_t r_addscore[]       = { 0x90,0x90 };
+    static const uint8_t p_star_brd[]       = { 0x83,0xF8,0x53, 0x75,0x0E, 0x8B,0x76,0x74, 0x8A,0x46,0x5A, 0x84,0xC0, 0x0F,0x94,0xC0, 0x88,0x46,0x5A };
+    static const uint8_t p_star_stg[]       = { 0x83,0xF8,0x73, 0x75,0x0E, 0x8B,0x46,0x6C, 0x8A,0x48,0x5A, 0x84,0xC9, 0x0F,0x94,0xC1, 0x88,0x48,0x5A };
+    static const uint8_t p_star_brd_vc80[]  = { 0x83,0xF8,0x53, 0x75,0x10, 0x8B,0xB6,0xA4,0x00,0x00,0x00, 0x80,0x7E,0x5A,0x00, 0x0F,0x94,0xC1, 0x88,0x4E,0x5A };
+    static const uint8_t p_star_stg_vc80[]  = { 0x83,0xF8,0x73, 0x75,0x10, 0x8B,0x86,0x9C,0x00,0x00,0x00, 0x80,0x78,0x5A,0x00, 0x0F,0x94,0xC1, 0x88,0x48,0x5A };
+    static const uint8_t r_jmp_short[]      = { 0xEB };
+    static const uint8_t p_vol_db[]         = { 0x3D,0x30,0xF8,0xFF,0xFF, 0x7D,0x05, 0xB8,0xF0,0xD8,0xFF,0xFF };
+    static const uint8_t r_vol_db[]         = { 0x04,0xF7,0xFF,0xFF }; /* -2300 mB instead of -2000 mB */
 
     static const zc_engine_hotfix_t fixes[] = {
-        { "HighScoreMgr::AddScore tie-loop", p_addscore, sizeof(p_addscore), 8, r_addscore,  sizeof(r_addscore) },
-        { "Board::KeyChar star toggle",      p_star_brd, sizeof(p_star_brd), 3, r_jmp_short, sizeof(r_jmp_short) },
-        { "StageScreen::KeyChar star toggle",p_star_stg, sizeof(p_star_stg), 3, r_jmp_short, sizeof(r_jmp_short) },
-        { "VolumeToDB low-SFX threshold",    p_vol_db,   sizeof(p_vol_db),   1, r_vol_db,    sizeof(r_vol_db) }
+        { "HighScoreMgr::AddScore tie-loop",        p_addscore,      sizeof(p_addscore),      8, r_addscore,  sizeof(r_addscore) },
+        { "Board::KeyChar star toggle",             p_star_brd,      sizeof(p_star_brd),      3, r_jmp_short, sizeof(r_jmp_short) },
+        { "StageScreen::KeyChar star toggle",       p_star_stg,      sizeof(p_star_stg),      3, r_jmp_short, sizeof(r_jmp_short) },
+        { "Board::KeyChar star toggle (VC80)",      p_star_brd_vc80, sizeof(p_star_brd_vc80), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { "StageScreen::KeyChar star toggle (VC80)",p_star_stg_vc80, sizeof(p_star_stg_vc80), 3, r_jmp_short, sizeof(r_jmp_short) },
+        { "VolumeToDB low-SFX threshold",           p_vol_db,        sizeof(p_vol_db),        1, r_vol_db,    sizeof(r_vol_db) }
     };
 
     IMAGE_SECTION_HEADER *text = zc_pe_find_section(pe, ".text");

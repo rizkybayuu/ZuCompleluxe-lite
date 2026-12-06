@@ -16,6 +16,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <png.h>
 #include <poll.h>
 #include <pthread.h>
@@ -43,6 +46,9 @@ static int                   g_modal_w = 0;
 static int                   g_modal_h = 0;
 static bool                  g_modal_positioned = false;
 static bool                  g_main_win_dirty = true;
+static bool                  g_modal_win_dirty = false;
+static int                   g_main_warmup_frames = 2;
+static int                   g_modal_warmup_frames = 0;
 static char                  g_assets_dir[1152] = {0};
 static char                  g_self_dir[1024] = {0};
 static pid_t                 g_game_pid = 0;
@@ -59,6 +65,7 @@ static bool                  g_browse_need_inline = false;
 static char                  g_browse_picked[1024] = {0};
 static char                  g_browse_fallback_cur[512] = {0};
 static volatile int          g_quit_game_busy = 0;
+static volatile int          g_worker_busy = 0;
 static SDL_Cursor           *g_sys_cursors[3] = { NULL, NULL, NULL };
 static int                   g_last_cursor_type = -1;
 
@@ -120,7 +127,10 @@ static void destroy_modal_window(void) {
     g_modal_w = 0;
     g_modal_h = 0;
     g_modal_positioned = false;
+    g_modal_win_dirty = false;
+    g_modal_warmup_frames = 0;
     g_main_win_dirty = true;
+    g_main_warmup_frames = 1;
 }
 
 static uint64_t now_ms_monotonic(void) {
@@ -673,6 +683,7 @@ static void install_user_desktop_shortcut(const char *dir_path, const char *app_
 }
 
 static void *patch_worker_main(void *arg) {
+    __atomic_add_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
     bool need_elevated_kill = (arg != NULL);
     char dir_path[512] = {0};
     bool is_lite = false, full_game_mode = false, official_spheres = false;
@@ -735,6 +746,7 @@ static void *patch_worker_main(void *arg) {
             play_alert_sound(true);
         }
         zc_patcher_app_set_busy(false, NULL);
+        __atomic_sub_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
         return NULL;
     }
 
@@ -757,6 +769,7 @@ static void *patch_worker_main(void *arg) {
         zc_patcher_app_set_status(3, res.message[0] ? res.message : "PE patching failed");
         play_alert_sound(true);
         zc_patcher_app_set_busy(false, NULL);
+        __atomic_sub_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
         return NULL;
     }
 
@@ -824,10 +837,12 @@ static void *patch_worker_main(void *arg) {
     zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     play_alert_sound(false);
     zc_patcher_app_set_busy(false, NULL);
+    __atomic_sub_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }
 
 static void *restore_worker_main(void *arg) {
+    __atomic_add_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
     bool need_elevated_kill = (arg != NULL);
     char dir_path[512] = {0};
     char app_name[128] = {0};
@@ -861,6 +876,7 @@ static void *restore_worker_main(void *arg) {
             play_alert_sound(true);
         }
         zc_patcher_app_set_busy(false, NULL);
+        __atomic_sub_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
         return NULL;
     }
 
@@ -886,6 +902,7 @@ static void *restore_worker_main(void *arg) {
         play_alert_sound(true);
     }
     zc_patcher_app_set_busy(false, NULL);
+    __atomic_sub_fetch(&g_worker_busy, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }
 
@@ -1533,7 +1550,7 @@ static void poll_running_game_status(bool force, bool is_startup) {
     zc_patcher_app_get_patch_params(dir_path, sizeof(dir_path), NULL, NULL, NULL, NULL, NULL, NULL);
     bool dir_changed = (strcmp(dir_path, g_last_polled_dir) != 0);
     uint64_t now_ms = now_ms_monotonic();
-    if (!force && !dir_changed && (now_ms - g_last_game_poll_ms) < 250u) {
+    if (!force && !dir_changed && (now_ms - g_last_game_poll_ms) < 1500u) {
         return;
     }
     g_last_game_poll_ms = now_ms;
@@ -1958,6 +1975,10 @@ static int detect_system_dark_hint(void) {
 }
 
 int main(int argc, char **argv) {
+#if defined(__GLIBC__)
+    mallopt(M_ARENA_MAX, 2);
+    mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+#endif
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("ZuCompleluxe Native Linux Patcher GUI (%s)\n", ZC_EDITION_NAME);
@@ -2153,7 +2174,7 @@ int main(int argc, char **argv) {
     zc_patcher_app_set_permissions(true, true);
     zc_patcher_app_set_system_dark(detect_system_dark_hint() != 0);
     zc_linux_updater_set_conf_dir(cfg_dir);
-    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.0.4");
+    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.1");
     zc_linux_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
     if (zc_patcher_app_get_auto_update_mode() > 0) {
         zc_linux_updater_check_async(false);
@@ -2188,11 +2209,62 @@ int main(int argc, char **argv) {
             left_down = false;
         }
 
+        bool active_work = (__atomic_load_n(&g_worker_busy, __ATOMIC_ACQUIRE) > 0) ||
+                           browse_modal ||
+                           (__atomic_load_n(&g_elev_open, __ATOMIC_ACQUIRE) > 0) ||
+                           (__atomic_load_n(&g_quit_game_busy, __ATOMIC_ACQUIRE) != 0) ||
+                           zc_patcher_app_is_text_edit_active() ||
+                           zc_patcher_app_is_inline_wh_editing();
+        bool anim_tick = zc_patcher_app_needs_anim_tick();
+        if (zc_patcher_app_consume_dirty()) {
+            g_main_win_dirty = true;
+            if (g_modal_win) g_modal_win_dirty = true;
+        }
+
+        Uint32 wf = SDL_GetWindowFlags(g_win);
+        bool bg_idle = !g_modal_win && !active_work && !anim_tick && !left_down &&
+                       !g_main_win_dirty && g_main_warmup_frames <= 0 &&
+                       ((wf & SDL_WINDOW_MINIMIZED) || !(wf & SDL_WINDOW_INPUT_FOCUS));
+
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
+        bool have_ev = false;
+        if (bg_idle) {
+            if (!SDL_WaitEventTimeout(&ev, 200)) {
+                poll_running_game_status(false, false);
+                if (zc_patcher_app_consume_dirty()) g_main_win_dirty = true;
+                if (!g_main_win_dirty) continue;
+            } else {
+                have_ev = true;
+                g_main_win_dirty = true;
+            }
+        } else {
+            have_ev = (SDL_PollEvent(&ev) != 0);
+            if (!have_ev && !left_down && !anim_tick && !g_main_win_dirty &&
+                !(g_modal_win && g_modal_win_dirty) &&
+                g_main_warmup_frames <= 0 && g_modal_warmup_frames <= 0) {
+                if (!SDL_WaitEventTimeout(&ev, active_work ? 33 : 200)) {
+                    poll_running_game_status(false, false);
+                    if (zc_patcher_app_consume_dirty()) {
+                        g_main_win_dirty = true;
+                        if (g_modal_win) g_modal_win_dirty = true;
+                    }
+                    anim_tick = zc_patcher_app_needs_anim_tick();
+                    if (!anim_tick && !g_main_win_dirty && !(g_modal_win && g_modal_win_dirty)) {
+                        continue;
+                    }
+                } else {
+                    have_ev = true;
+                }
+            }
+        }
+
+        while (have_ev) {
             if (browse_modal && ev.type != SDL_QUIT && ev.type != SDL_WINDOWEVENT) {
+                have_ev = (SDL_PollEvent(&ev) != 0);
                 continue;
             }
+            if (g_modal_win) g_modal_win_dirty = true;
+            else             g_main_win_dirty = true;
             switch (ev.type) {
                 case SDL_QUIT:
                     if (!g_modal_win) {
@@ -2219,6 +2291,7 @@ int main(int argc, char **argv) {
                                ev.window.event == SDL_WINDOWEVENT_SHOWN) {
                         if (ev.window.windowID == main_id) {
                             g_main_win_dirty = true;
+                            if (g_main_warmup_frames < 2) g_main_warmup_frames = 2;
                             if (!g_modal_win) {
                                 int ndw = 860, ndh = 740, nww = 860, nwh = 740;
                                 SDL_GL_GetDrawableSize(g_win, &ndw, &ndh);
@@ -2227,6 +2300,8 @@ int main(int argc, char **argv) {
                                 zc_clay_gles_resize(ndw, ndh, dens);
                             }
                         } else if (g_modal_win && ev.window.windowID == modal_id) {
+                            g_modal_win_dirty = true;
+                            if (g_modal_warmup_frames < 2) g_modal_warmup_frames = 2;
                             int ndw = 480, ndh = 220, nww = 480, nwh = 220;
                             SDL_GL_GetDrawableSize(g_modal_win, &ndw, &ndh);
                             SDL_GetWindowSize(g_modal_win, &nww, &nwh);
@@ -2355,6 +2430,7 @@ int main(int argc, char **argv) {
                 }
                 default: break;
             }
+            have_ev = (SDL_PollEvent(&ev) != 0);
         }
 
         bool browse_just_closed = false;
@@ -2407,6 +2483,12 @@ int main(int argc, char **argv) {
         prev_ticks = now;
         if (dt <= 0.0f || dt > 0.25f) dt = 0.016f;
 
+        if (zc_patcher_app_consume_dirty()) {
+            g_main_win_dirty = true;
+            if (g_modal_win) g_modal_win_dirty = true;
+        }
+        anim_tick = zc_patcher_app_needs_anim_tick();
+
         int spec_kind = 0, spec_w = 0, spec_h = 0;
         char spec_title[128] = {0};
         bool want_modal = zc_patcher_app_get_modal_spec(&spec_kind, spec_title, sizeof(spec_title), &spec_w, &spec_h);
@@ -2422,6 +2504,7 @@ int main(int argc, char **argv) {
                 zc_clay_gles_set_sdl_window(g_win);
                 zc_patcher_app_draw_frame(dt);
                 g_main_win_dirty = false;
+                if (g_main_warmup_frames > 0) g_main_warmup_frames--;
 
                 int exact_h = zc_patcher_app_measure_modal_height(spec_w, max_mh);
                 if (exact_h > max_mh) exact_h = max_mh;
@@ -2442,6 +2525,8 @@ int main(int argc, char **argv) {
                     g_modal_h = exact_h;
                     center_modal_on_parent(g_modal_win, g_win, g_modal_w, g_modal_h);
                     g_modal_positioned = true;
+                    g_modal_win_dirty = true;
+                    g_modal_warmup_frames = 2;
                     SDL_RaiseWindow(g_modal_win);
                     SDL_PumpEvents();
                 }
@@ -2454,14 +2539,19 @@ int main(int argc, char **argv) {
                     g_main_win_dirty = false;
                 }
 
-                zc_clay_gles_set_sdl_window(g_modal_win);
-                int measured_h = 0;
-                zc_patcher_app_draw_modal_frame(dt, max_mh, &measured_h);
-                if (measured_h >= 120 && abs(measured_h - g_modal_h) > 6) {
-                    g_modal_h = measured_h;
-                    SDL_SetWindowSize(g_modal_win, g_modal_w, g_modal_h);
+                if (g_modal_win_dirty || anim_tick || g_modal_warmup_frames > 0 || left_down) {
                     zc_clay_gles_set_sdl_window(g_modal_win);
-                    zc_patcher_app_draw_modal_frame(0.0f, max_mh, &measured_h);
+                    int measured_h = 0;
+                    zc_patcher_app_draw_modal_frame(dt, max_mh, &measured_h);
+                    g_modal_win_dirty = false;
+                    if (g_modal_warmup_frames > 0) g_modal_warmup_frames--;
+                    if (measured_h >= 120 && abs(measured_h - g_modal_h) > 6) {
+                        g_modal_h = measured_h;
+                        SDL_SetWindowSize(g_modal_win, g_modal_w, g_modal_h);
+                        zc_clay_gles_set_sdl_window(g_modal_win);
+                        zc_patcher_app_draw_modal_frame(0.0f, max_mh, &measured_h);
+                        g_modal_warmup_frames = 1;
+                    }
                 }
 
                 if (!zc_patcher_app_get_modal_spec(NULL, NULL, 0, NULL, NULL)) {
@@ -2471,10 +2561,13 @@ int main(int argc, char **argv) {
                     SDL_RaiseWindow(g_win);
                     zc_patcher_app_draw_frame(0.0f);
                     g_main_win_dirty = false;
+                    g_main_warmup_frames = 1;
                 }
-            } else {
+            } else if (g_main_win_dirty || anim_tick || g_main_warmup_frames > 0 || left_down) {
                 zc_clay_gles_set_sdl_window(g_win);
                 zc_patcher_app_draw_frame(dt);
+                g_main_win_dirty = false;
+                if (g_main_warmup_frames > 0) g_main_warmup_frames--;
             }
         } else {
             if (g_modal_win) {
@@ -2483,9 +2576,12 @@ int main(int argc, char **argv) {
                 zc_clay_gles_set_sdl_window(g_win);
                 SDL_RaiseWindow(g_win);
             }
-            zc_clay_gles_set_sdl_window(g_win);
-            zc_patcher_app_draw_frame(dt);
-            g_main_win_dirty = false;
+            if (g_main_win_dirty || anim_tick || g_main_warmup_frames > 0 || left_down) {
+                zc_clay_gles_set_sdl_window(g_win);
+                zc_patcher_app_draw_frame(dt);
+                g_main_win_dirty = false;
+                if (g_main_warmup_frames > 0) g_main_warmup_frames--;
+            }
         }
     }
 

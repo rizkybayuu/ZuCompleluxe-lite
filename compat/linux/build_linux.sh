@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_BUILD_DIR="$SCRIPT_DIR/build"
-VERSION="v0.8.0.4"
+VERSION="v0.8.1"
 
 mkdir -p "$REPO_BUILD_DIR"
 WORK_PROBE="$REPO_BUILD_DIR/.exec_probe_$$"
@@ -92,15 +92,15 @@ stage_runtime_assets() {
         "zumatestingkit.dll" "zumadisplay.dll" "zumareshandler.dll"
         "zumapriority.dll" "zumablends.dll" "zumapathattr.dll"
         "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
-        "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll"
-        "zumatransition.dll" "zumaextrapath.dll" "zumaextracolor.dll"
+        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll"
+        "zumatransition.dll" "zumaextracurve.dll" "zumaextracolor.dll"
     )
     local DLL_LIST_LITE=(
         "zumadllchecker.dll" "zumacustommap.dll" "zumacplxcredit.dll"
         "zumatestingkit.dll" "zumadisplay.dll" "zumareshandler.dll"
         "zumapriority.dll" "zumablends.dll" "zumapathattr.dll"
         "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
-        "zumaextrapath.dll" "zumaextracolor.dll"
+        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaextracurve.dll" "zumaextracolor.dll"
     )
 
     local -a WANTED=()
@@ -128,14 +128,6 @@ stage_runtime_assets() {
     else
         local LITE_PO=(
             "properties/layout.xml"
-            "images/advdoor5.jpg"
-            "images/advtemple5.jpg"
-            "images/_advtemple5.gif"
-            "images/helpback_dev.jpg"
-            "images/helpfront_dev.jpg"
-            "images/_helpfront_dev.gif"
-            "images/tut_mouse_m.jpg"
-            "images/outscreen.jpg"
             "images/_baSymbol.jpg"
             "images/_baDotSymbol.jpg"
             "images/zumacompleluxelogo.png"
@@ -156,14 +148,6 @@ stage_runtime_assets() {
             if [ -n "$po_src" ]; then
                 mkdir -p "$ASSETS_OUT/patch-only/$(dirname "$rel")"
                 cp "$po_src" "$ASSETS_OUT/patch-only/$rel"
-            fi
-        done
-        for mdir in "$REPO_ROOT/assets/patch-only/images" "$REPO_ROOT/assets/patch-only/media"; do
-            if [ -d "$mdir" ]; then
-                mkdir -p "$ASSETS_OUT/patch-only/images"
-                for f in "$mdir"/menubar_*.png "$mdir"/_menubar_*.png; do
-                    [ -f "$f" ] && [ ! -f "$ASSETS_OUT/patch-only/images/$(basename "$f")" ] && cp "$f" "$ASSETS_OUT/patch-only/images/"
-                done
             fi
         done
         # Stage Lite Full-Game assets (levels/ + PNG static loadingscreen/mmscreen, no WebP/transitions)
@@ -412,34 +396,65 @@ Categories=Game;Utility;
 StartupNotify=true
 EOF
 
-    cat > "$APPDIR/AppRun" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export ZC_APPDIR="$HERE"
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    cat > "$BUILD_BASE/AppRun.c" <<'EOF'
+#define _GNU_SOURCE
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-cmd="${1:-}"
-case "$cmd" in
-    patch|info|aot|restore|kill-game|replace-self)
-        exec "$HERE/usr/bin/zucompleluxe-patcher" "$@"
-        ;;
-    run)
-        shift
-        exec "$HERE/usr/bin/zucompleluxe-runner" "$@"
-        ;;
-    --cli)
-        shift
-        exec "$HERE/usr/bin/zucompleluxe-patcher" "$@"
-        ;;
-    *)
-        exec "$HERE/usr/bin/zucompleluxe-gui" "$@"
-        ;;
-esac
+int main(int argc, char **argv) {
+    char self[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (n <= 0) return 127;
+    self[n] = '\0';
+    char *slash = strrchr(self, '/');
+    if (!slash) return 127;
+    *slash = '\0';
+
+    setenv("ZC_APPDIR", self, 1);
+
+    const char *old_ld = getenv("LD_LIBRARY_PATH");
+    char ld_buf[PATH_MAX * 2];
+    if (old_ld && old_ld[0]) {
+        snprintf(ld_buf, sizeof(ld_buf), "%s/usr/lib:%s", self, old_ld);
+    } else {
+        snprintf(ld_buf, sizeof(ld_buf), "%s/usr/lib", self);
+    }
+    setenv("LD_LIBRARY_PATH", ld_buf, 1);
+
+    char target[PATH_MAX + 64];
+    char **exec_argv = argv;
+    if (argc > 1) {
+        const char *cmd = argv[1];
+        if (strcmp(cmd, "patch") == 0 || strcmp(cmd, "info") == 0 ||
+            strcmp(cmd, "aot") == 0 || strcmp(cmd, "restore") == 0 ||
+            strcmp(cmd, "kill-game") == 0 || strcmp(cmd, "replace-self") == 0) {
+            snprintf(target, sizeof(target), "%s/usr/bin/zucompleluxe-patcher", self);
+        } else if (strcmp(cmd, "run") == 0) {
+            snprintf(target, sizeof(target), "%s/usr/bin/zucompleluxe-runner", self);
+            exec_argv = argv + 1;
+        } else if (strcmp(cmd, "--cli") == 0) {
+            snprintf(target, sizeof(target), "%s/usr/bin/zucompleluxe-patcher", self);
+            exec_argv = argv + 1;
+        } else {
+            snprintf(target, sizeof(target), "%s/usr/bin/zucompleluxe-gui", self);
+        }
+    } else {
+        snprintf(target, sizeof(target), "%s/usr/bin/zucompleluxe-gui", self);
+    }
+    exec_argv[0] = target;
+    execv(target, exec_argv);
+    perror("AppRun: execv failed");
+    return 127;
+}
 EOF
+    gcc -O2 -s -Wl,-z,relro,-z,now "$BUILD_BASE/AppRun.c" -o "$APPDIR/AppRun"
+    rm -f "$BUILD_BASE/AppRun.c"
     chmod 0755 "$APPDIR/AppRun"
 
-    mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -comp zstd -Xcompression-level 19 -b 1M >/dev/null
+    mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -comp zstd -Xcompression-level 12 -b 256K >/dev/null
     cat "$RUNTIME_BIN" "$SQUASH" > "$OUT_APPIMAGE"
     chmod 0755 "$OUT_APPIMAGE"
     rm -f "$SQUASH"

@@ -1,0 +1,4 @@
+LIBRARY zumacolorramp
+EXPORTS
+    ZCR_IsActive
+    ZCR_OnApplyLevel

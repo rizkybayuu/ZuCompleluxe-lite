@@ -9,6 +9,9 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 #define TAG "ZC_AOT"
 
@@ -32,8 +35,76 @@ static int              g_aot_active = 0;
 
 /* 2-level O(1) dispatch directory passed to native loop trampoline */
 static void           **g_zc_aot_block_pages[ZC_NUM_PAGES] = {0};
-/* Guest block length per compiled VA for exact-overlap invalidation */
-static uint16_t        *g_zc_aot_len_pages[ZC_NUM_PAGES] = {0};
+
+#define ZC_AOT_SLAB_BYTES (2u * 1024u * 1024u)
+#define ZC_AOT_MAX_SLABS  64u
+
+typedef struct ZcAotSlab {
+    uint8_t *base;
+    size_t   len;
+    size_t   used;
+} ZcAotSlab;
+
+static ZcAotSlab g_aot_slabs[ZC_AOT_MAX_SLABS] = {{0}};
+static uint32_t  g_aot_slab_count = 0u;
+
+static void **zc_aot_alloc_block_page(void) {
+    const size_t page_bytes = 4096u * sizeof(void *);
+    if (g_aot_slab_count > 0u) {
+        ZcAotSlab *cur = &g_aot_slabs[g_aot_slab_count - 1u];
+        if (cur->base && cur->used + page_bytes <= cur->len) {
+            void **ret = (void **)(void *)(cur->base + cur->used);
+            cur->used += page_bytes;
+            return ret;
+        }
+    }
+    if (g_aot_slab_count < ZC_AOT_MAX_SLABS) {
+        void *m = mmap(NULL, ZC_AOT_SLAB_BYTES, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m != MAP_FAILED) {
+            ZcAotSlab *cur = &g_aot_slabs[g_aot_slab_count++];
+            cur->base = (uint8_t *)m;
+            cur->len  = ZC_AOT_SLAB_BYTES;
+            cur->used = page_bytes;
+            return (void **)m; /* Demand-paged zero pages from kernel */
+        }
+    }
+    return (void **)calloc(4096u, sizeof(void *));
+}
+
+static void zc_aot_free_all_block_pages(void) {
+    for (uint32_t i = 0u; i < ZC_NUM_PAGES; ++i) {
+        void *p = g_zc_aot_block_pages[i];
+        if (!p) continue;
+        int in_slab = 0;
+        for (uint32_t s = 0u; s < g_aot_slab_count; ++s) {
+            const uint8_t *sb = g_aot_slabs[s].base;
+            if (sb && (const uint8_t *)p >= sb && (const uint8_t *)p < sb + g_aot_slabs[s].len) {
+                in_slab = 1;
+                break;
+            }
+        }
+        if (!in_slab) free(p);
+    }
+    memset(g_zc_aot_block_pages, 0, sizeof(g_zc_aot_block_pages));
+    for (uint32_t s = 0u; s < g_aot_slab_count; ++s) {
+        if (g_aot_slabs[s].base) munmap(g_aot_slabs[s].base, g_aot_slabs[s].len);
+        g_aot_slabs[s].base = NULL;
+        g_aot_slabs[s].len  = 0u;
+        g_aot_slabs[s].used = 0u;
+    }
+    g_aot_slab_count = 0u;
+}
+/* Compact per-module block lengths for exact-overlap invalidation (~6 B/block vs 8 KB/page) */
+typedef struct ZcAotModLens {
+    uint32_t  min_va;
+    uint32_t  max_va;
+    uint32_t  count;
+    uint32_t *vas;
+    uint16_t *lens;
+} ZcAotModLens;
+static ZcAotModLens     g_aot_mod_lens[ZC_AOT_MAX_MODULES] = {{0}};
+static uint32_t         g_aot_mod_len_count = 0u;
 
 static uint32_t expected_host_arch(void) {
 #if defined(__aarch64__)
@@ -47,15 +118,17 @@ static uint32_t expected_host_arch(void) {
 
 void zc_aot_loader_reset(void) {
     pthread_mutex_lock(&g_aot_mtx);
-    for (uint32_t i = 0u; i < ZC_NUM_PAGES; ++i) {
-        if (g_zc_aot_block_pages[i]) {
-            free(g_zc_aot_block_pages[i]);
-            g_zc_aot_block_pages[i] = NULL;
-        }
-        if (g_zc_aot_len_pages[i]) {
-            free(g_zc_aot_len_pages[i]);
-            g_zc_aot_len_pages[i] = NULL;
-        }
+    zc_aot_free_all_block_pages();
+    uint32_t mlc = __atomic_load_n(&g_aot_mod_len_count, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_aot_mod_len_count, 0u, __ATOMIC_RELEASE);
+    for (uint32_t i = 0u; i < mlc && i < ZC_AOT_MAX_MODULES; ++i) {
+        free(g_aot_mod_lens[i].vas);
+        free(g_aot_mod_lens[i].lens);
+        g_aot_mod_lens[i].vas = NULL;
+        g_aot_mod_lens[i].lens = NULL;
+        g_aot_mod_lens[i].count = 0u;
+        g_aot_mod_lens[i].min_va = 0u;
+        g_aot_mod_lens[i].max_va = 0u;
     }
     for (uint32_t i = 0u; i < g_aot_dl_count; ++i) {
         if (g_aot_dls[i]) {
@@ -99,25 +172,24 @@ void zc_aot_loader_invalidate_range(uint32_t va, uint32_t size) {
     if (end64 > 0x80000000ULL) end64 = 0x80000000ULL;
     uint32_t end = (uint32_t)end64;
 
-    /* Blocks are contained within a single 4 KB page, so only pages [va>>12 .. (end-1)>>12]
-     * can have overlapping blocks (each block <= 15*64 bytes inside its page).
-     */
-    uint32_t p0 = va >> 12;
-    uint32_t p1 = (end - 1u) >> 12;
-    for (uint32_t pg = p0; pg <= p1; ++pg) {
-        void **ptrs = g_zc_aot_block_pages[pg];
-        uint16_t *lens = g_zc_aot_len_pages[pg];
-        if (!ptrs) continue;
-        uint32_t base_va = pg << 12;
-        uint32_t rel_end = (pg < p1) ? 4096u : (end - base_va);
-        for (uint32_t off = 0u; off < rel_end; ++off) {
-            void *fn = __atomic_load_n(&ptrs[off], __ATOMIC_RELAXED);
-            if (!fn) continue;
-            uint32_t blk_s = base_va + off;
-            uint32_t blk_len = lens ? (uint32_t)lens[off] : 1u;
-            if (blk_len == 0u) blk_len = 1u;
+    uint32_t mlc = __atomic_load_n(&g_aot_mod_len_count, __ATOMIC_ACQUIRE);
+    for (uint32_t m = 0u; m < mlc && m < ZC_AOT_MAX_MODULES; ++m) {
+        const ZcAotModLens *ml = &g_aot_mod_lens[m];
+        if (ml->count == 0u || ml->max_va <= va || ml->min_va >= end) continue;
+        const uint32_t *vas  = ml->vas;
+        const uint16_t *lens = ml->lens;
+        if (!vas || !lens) continue;
+        for (uint32_t i = 0u; i < ml->count; ++i) {
+            uint32_t blk_s = vas[i];
+            uint32_t blk_len = lens[i] ? (uint32_t)lens[i] : 1u;
             if (blk_s < end && blk_s + blk_len > va) {
-                __atomic_store_n(&ptrs[off], NULL, __ATOMIC_RELEASE);
+                void **ptrs = g_zc_aot_block_pages[blk_s >> 12];
+                if (ptrs) {
+                    uint32_t off = blk_s & 0xFFFu;
+                    if (__atomic_load_n(&ptrs[off], __ATOMIC_RELAXED) != NULL) {
+                        __atomic_store_n(&ptrs[off], NULL, __ATOMIC_RELEASE);
+                    }
+                }
             }
         }
     }
@@ -138,7 +210,11 @@ static int register_aot_tables(const ZcAotBundleHeader *hdr,
         pthread_mutex_unlock(&g_aot_mtx);
         return -11;
     }
-    uint32_t registered = 0u;
+    uint32_t *mod_vas  = hdr->block_count ? (uint32_t *)malloc((size_t)hdr->block_count * sizeof(uint32_t)) : NULL;
+    uint16_t *mod_lens = hdr->block_count ? (uint16_t *)malloc((size_t)hdr->block_count * sizeof(uint16_t)) : NULL;
+    uint32_t  min_va = 0xFFFFFFFFu;
+    uint32_t  max_va = 0u;
+    uint32_t  registered = 0u;
     for (uint32_t i = 0u; i < hdr->block_count; ++i) {
         uint32_t va = blks[i].guest_va;
         uint32_t off = blks[i].code_offset;
@@ -146,13 +222,33 @@ static int register_aot_tables(const ZcAotBundleHeader *hdr,
         if (zc_aot_is_native_hook(va)) continue;
         uint32_t pg = va >> 12;
         if (!g_zc_aot_block_pages[pg]) {
-            g_zc_aot_block_pages[pg] = (void **)calloc(4096u, sizeof(void *));
-            g_zc_aot_len_pages[pg]   = (uint16_t *)calloc(4096u, sizeof(uint16_t));
-            if (!g_zc_aot_block_pages[pg] || !g_zc_aot_len_pages[pg]) continue;
+            g_zc_aot_block_pages[pg] = zc_aot_alloc_block_page();
+            if (!g_zc_aot_block_pages[pg]) continue;
         }
         g_zc_aot_block_pages[pg][va & 0xFFFu] = (void *)(uintptr_t)(code_base + off);
-        g_zc_aot_len_pages[pg][va & 0xFFFu]   = blks[i].guest_bytes;
+        if (mod_vas && mod_lens) {
+            uint16_t gbytes = blks[i].guest_bytes;
+            uint32_t end_va = va + (gbytes ? (uint32_t)gbytes : 1u);
+            mod_vas[registered]  = va;
+            mod_lens[registered] = gbytes;
+            if (va < min_va) min_va = va;
+            if (end_va > max_va) max_va = end_va;
+        }
         registered++;
+    }
+    if (mod_vas && mod_lens && registered > 0u && g_aot_mod_len_count < ZC_AOT_MAX_MODULES) {
+        uint32_t *shrunk_vas  = (uint32_t *)realloc(mod_vas,  (size_t)registered * sizeof(uint32_t));
+        uint16_t *shrunk_lens = (uint16_t *)realloc(mod_lens, (size_t)registered * sizeof(uint16_t));
+        uint32_t m_idx = g_aot_mod_len_count;
+        g_aot_mod_lens[m_idx].min_va = min_va;
+        g_aot_mod_lens[m_idx].max_va = max_va;
+        g_aot_mod_lens[m_idx].count  = registered;
+        g_aot_mod_lens[m_idx].vas    = shrunk_vas  ? shrunk_vas  : mod_vas;
+        g_aot_mod_lens[m_idx].lens   = shrunk_lens ? shrunk_lens : mod_lens;
+        __atomic_store_n(&g_aot_mod_len_count, m_idx + 1u, __ATOMIC_RELEASE);
+    } else {
+        free(mod_vas);
+        free(mod_lens);
     }
 
     if (dl_handle) g_aot_dls[g_aot_dl_count++] = dl_handle;
@@ -170,6 +266,9 @@ static int register_aot_tables(const ZcAotBundleHeader *hdr,
         g_aot_block_count += registered;
     }
     pthread_mutex_unlock(&g_aot_mtx);
+#if defined(__GLIBC__)
+    malloc_trim(0);
+#endif
 
     ZC_LOGI(TAG, "Loaded %s AOT module (%s, arch=%s, blocks=%u/%u, code=%u KB)",
             mods[0].name[0] ? mods[0].name : "module",

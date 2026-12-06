@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #ifndef ZC_COMP_COUNT
-#define ZC_COMP_COUNT 141
+#define ZC_COMP_COUNT 144
 #endif
 
 typedef struct {

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ZC_COMP_COUNT 141
+#define ZC_COMP_COUNT 144
 #define ZC_COMP_CAT_COUNT 4
 
 typedef enum {
@@ -29,8 +29,8 @@ static const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Core DLL Checker - Validates integrity and prerequisites for all loaded sidecars." },
     { "zumaextracolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "12-Ball Color Expansion Module - Enables 6 extra ball colors and corresponding powerups." },
-    { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Extra Path Track Engine - Unlocks multi-track and custom path curve loading." },
+    { "zumaextracurve.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Extra Curve Track Engine - Unlocks multi-track and custom curve loading." },
     { "zumapriority.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Priority Layer Engine (0..20) - Renders sprites, cutouts, curves, balls & sparkles across priorities 0..20 with Earthquake Bake." },
     { "zumacustommap.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
@@ -306,7 +306,13 @@ static const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumacompleluxelogo.png", "images/", 2, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 5,
       "Child of zumacplxcredit.dll - Zuma Compleluxe logo banner rendered on the Credits screen." },
     { "zumaerrorreport.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Modern Clay Error & Crash Reporter - Replaces legacy Win32 crash dialogs with an adaptive Light/Dark UI, generates crash.txt, and provides Copy & GitHub/GitLab issue reporting." }
+      "Modern Clay Error & Crash Reporter - Replaces legacy Win32 crash dialogs with an adaptive Light/Dark UI, generates crash.txt, and provides Copy & GitHub/GitLab issue reporting." },
+    { "zumaextraskin.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Parameterized Level Variants & Skins - Enables conditional when= sprites/cutouts/bgalphas/treasurepoints per StageProgression varN, per-profile Adventure unlocks, Gauntlet stone skin switcher, and Random-within-Random." },
+    { "zumacustompath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Relative Level Asset Path Engine - Enables forward/backward relative paths (./, ../, /, @/) for id, dir, image, curve, sprite, cutout, bgalpha, and skin assets clamped to the game root." },
+    { "zumacolorramp.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Dynamic Color Ramp-Up & Balance Engine - Gradually ramps active ball colors from 4..12 with Zuma Bar progress, scales repeat/single pairs, and balances high-stage pacing in RAM across Full & Patch-Only modes." }
 };
 
 static const struct {

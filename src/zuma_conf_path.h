@@ -68,17 +68,58 @@ static inline int zuma_conf_resolve_exe_dir(char *out, size_t cap)
         return 0;
     }
     char mod[MAX_PATH] = {0};
+
+    /* 1. Prefer an already-loaded sidecar inside <game_dir>\modules\ (immune to Steam %TEMP%\popcapgame1.exe) */
+    HMODULE hMod = GetModuleHandleA("zumadllchecker.dll");
+    if (!hMod) hMod = GetModuleHandleA("zumareshandler.dll");
+    if (hMod != NULL) {
+        DWORD mlen = GetModuleFileNameA(hMod, mod, sizeof(mod));
+        if (mlen > 0 && mlen < sizeof(mod)) {
+            char *sl = strrchr(mod, '\\');
+            if (!sl) sl = strrchr(mod, '/');
+            if (sl) {
+                *sl = '\0';
+                char *sl2 = strrchr(mod, '\\');
+                if (!sl2) sl2 = strrchr(mod, '/');
+                if (sl2 && _stricmp(sl2 + 1, "modules") == 0) {
+                    *sl2 = '\0';
+                }
+                if (mod[0] != '\0') {
+                    snprintf(out, cap, "%s", mod);
+                    out[cap - 1] = '\0';
+                    return 1;
+                }
+            }
+        }
+    }
+
+    /* 2. Host executable path, skipping %TEMP%\popcapgame*.exe unless <dir>\modules or <dir>\main.pak exists */
     DWORD len = GetModuleFileNameA(NULL, mod, sizeof(mod));
     if (len > 0 && len < sizeof(mod)) {
         char *sl = strrchr(mod, '\\');
         if (!sl) sl = strrchr(mod, '/');
         if (sl) {
+            const char *base_name = sl + 1;
+            int skip_mod = 0;
             *sl = '\0';
-            snprintf(out, cap, "%s", mod);
-            out[cap - 1] = '\0';
-            return 1;
+            if (_strnicmp(base_name, "popcapgame", 10) == 0) {
+                char probe_mod[MAX_PATH], probe_pak[MAX_PATH];
+                snprintf(probe_mod, sizeof(probe_mod), "%s\\modules", mod);
+                snprintf(probe_pak, sizeof(probe_pak), "%s\\main.pak", mod);
+                if (GetFileAttributesA(probe_mod) == INVALID_FILE_ATTRIBUTES &&
+                    GetFileAttributesA(probe_pak) == INVALID_FILE_ATTRIBUTES) {
+                    skip_mod = 1;
+                }
+            }
+            if (!skip_mod) {
+                snprintf(out, cap, "%s", mod);
+                out[cap - 1] = '\0';
+                return 1;
+            }
         }
     }
+
+    /* 3. Working directory fallback (Steam sets lpCurrentDirectory = <game_dir>) */
     DWORD clen = GetCurrentDirectoryA((DWORD)cap, out);
     if (clen > 0 && clen < cap) {
         zuma_conf_strip_trailing_slashes(out);
@@ -86,6 +127,11 @@ static inline int zuma_conf_resolve_exe_dir(char *out, size_t cap)
     }
     out[0] = '\0';
     return 0;
+}
+
+static inline int zuma_get_game_dir(char *out, size_t cap)
+{
+    return zuma_conf_resolve_exe_dir(out, cap);
 }
 
 static inline void zuma_conf_make_primary_path(const char *zuma_dir, int ensure_dir, char *out, size_t cap)

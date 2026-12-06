@@ -107,10 +107,11 @@ bool zc_asset_patch_xml_and_media(
     create_dir_if_missing(prop_dir);
     create_dir_if_missing(img_dir);
 
-    /* 1. Extract all embedded media, balls, powerups, and layout.xml */
+    /* 1. Extract remaining embedded media, balls, and layout.xml */
     zc_resource_extract_assets(target_zuma_dir, is_lite, official_spheres, comp_checked, logger);
 
-    /* 2. Procedurally generate derived visual assets via pure mathematical calculation */
+    /* 2. Procedurally synthesize PopCap-derived media & derived visual assets strictly from retail assets */
+    zc_generate_procedural_retail_assets(target_zuma_dir, comp_checked, logger);
     zc_generate_dialog_button_locked(target_zuma_dir, logger);
     zc_generate_advtemple5_tut(target_zuma_dir, logger);
     zc_generate_badotz_extra(target_zuma_dir, logger);
@@ -184,8 +185,8 @@ bool zc_asset_patch_xml_and_media(
         if (next) { free(cur_xml); cur_xml = next; }
     }
 
-    /* Full-Game Composite MainMenu Button & Trigger Mask (1200x675 only, Full & Lite) */
-    if (full_game_mode && target_w == 1200 && target_h == 675 &&
+    /* Full-Game Composite MainMenu Button & Trigger Mask (Full & Lite) */
+    if (full_game_mode &&
         zc_fullgame_is_overridden_customres("mmbutton") &&
         !strstr(cur_xml, "id=\"MM_BUTTON\"")) {
         const char *mm_comp_tags =
@@ -942,6 +943,8 @@ bool zc_generate_populated_layout_xml(
     fprintf(f_out, "        <MainMenu x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_mm_x), ZC_SC(coords.gaunt_btn_mm_y));
     fprintf(f_out, "        <Survival x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_surv_x), ZC_SC(coords.gaunt_btn_surv_y));
     fprintf(f_out, "        <Practice x=\"%d\" y=\"%d\" visible=\"true\" />\r\n", ZC_SC(coords.gaunt_btn_prac_x), ZC_SC(coords.gaunt_btn_prac_y));
+    fprintf(f_out, "        <SkinSwitcher x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n",
+            ZC_SC(coords.gaunt_btn_mm_x), ZC_SC(coords.gaunt_btn_mm_y - 30), ZC_SC(141), ZC_SC(24));
     fprintf(f_out, "    </GauntletButtons>\r\n\r\n");
 
     /* 7. Gauntlet Screen UI Labels & Stats */

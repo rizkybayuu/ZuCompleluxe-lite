@@ -10,6 +10,7 @@ extern "C" {
 typedef void (*zc_android_scaler_log_fn)(const char *msg);
 
 /* Generates derived UI & game media in <target_dir>/images/ */
+bool zc_android_generate_procedural_retail_assets(const char *target_dir, const bool *comp_checked, zc_android_scaler_log_fn logger);
 bool zc_android_generate_dialog_button_locked(const char *target_dir, zc_android_scaler_log_fn logger);
 bool zc_android_generate_advtemple5_tut(const char *target_dir, zc_android_scaler_log_fn logger);
 bool zc_android_generate_badotz_extra(const char *target_dir, zc_android_scaler_log_fn logger);

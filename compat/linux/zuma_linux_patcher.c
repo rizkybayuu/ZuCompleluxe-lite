@@ -307,7 +307,7 @@ static void sync_target_zucomplexconf(const char *game_dir, const bool comp[ZC_A
         const char *dll_name;
     } k_sidecar_map[] = {
         {   1, "zumaextracolor.dll"  },
-        {   2, "zumaextrapath.dll"   },
+        {   2, "zumaextracurve.dll"  },
         {   3, "zumapriority.dll"    },
         {   4, "zumacustommap.dll"   },
         {   5, "zumacplxcredit.dll"  },
@@ -322,7 +322,10 @@ static void sync_target_zucomplexconf(const char *game_dir, const bool comp[ZC_A
         { 133, "zumatransition.dll"  },
         { 135, "zumaextraoption.dll" },
         { 136, "zumacolorblind.dll"  },
-        { 140, "zumaerrorreport.dll" }
+        { 140, "zumaerrorreport.dll" },
+        { 141, "zumaextraskin.dll"   },
+        { 142, "zumacustompath.dll"  },
+        { 143, "zumacolorramp.dll"   }
     };
     if (!game_dir || !game_dir[0] || !comp) return;
     char prop_dir[1152], inf_path[1200], legacy_inf[1200];
@@ -881,11 +884,15 @@ static int cmd_patch(int argc, char **argv) {
     if (appimage_out[0]) chmod(appimage_out, 0755);
     if (exec_path[0]) chmod(exec_path, 0755);
 
-    /* Clean up legacy Play_Zuma_Linux.sh if upgrading from earlier build */
+    /* Clean up legacy Play_Zuma_Linux.sh and stale zumaextravar.dll / zumaextrapath.dll if upgrading from earlier build */
     {
-        char legacy_sh[1152];
+        char legacy_sh[1152], legacy_ev[1152], legacy_ep[1152];
         snprintf(legacy_sh, sizeof(legacy_sh), "%s/Play_Zuma_Linux.sh", game_dir);
         unlink(legacy_sh);
+        snprintf(legacy_ev, sizeof(legacy_ev), "%s/modules/zumaextravar.dll", game_dir);
+        unlink(legacy_ev);
+        snprintf(legacy_ep, sizeof(legacy_ep), "%s/modules/zumaextrapath.dll", game_dir);
+        unlink(legacy_ep);
     }
 
     /* 4. Optional XDG .desktop entry installation */

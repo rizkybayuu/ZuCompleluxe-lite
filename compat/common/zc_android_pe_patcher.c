@@ -6,6 +6,7 @@
 #include "zc_site_resolver.h"
 #include "zc_pe_stages.h"
 #include "zc_pe_verifier.h"
+#include "../../src/zuma_abi.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -545,32 +546,74 @@ static bool backup_native_alpha_legacy_masks(ZcBakCtx *ctx, const char *src_file
     return true;
 }
 
+static bool is_img_ext_posix(const char *name) {
+    return has_ci_ext(name, ".webp") || has_ci_ext(name, ".png") ||
+           has_ci_ext(name, ".jpg")  || has_ci_ext(name, ".jpeg") ||
+           has_ci_ext(name, ".gif");
+}
+
+static void extract_img_stem_lc_posix(const char *name, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!name || !*name) return;
+    const char *dot = strrchr(name, '.');
+    size_t len = (dot && dot != name) ? (size_t)(dot - name) : strlen(name);
+    if (len >= cap) len = cap - 1;
+    for (size_t i = 0; i < len; ++i) {
+        out[i] = (char)tolower((unsigned char)name[i]);
+    }
+    out[len] = '\0';
+}
+
 /* Removes or backs up any case-insensitive sibling file in abs_dir whose name
- * differs in case from keep_name (prevents POSIX duplicate case-variants). */
+ * differs in case from keep_name (prevents POSIX duplicate case-variants), and
+ * when ctx != NULL + keep_name is an image, also backs up/removes any pre-existing
+ * image sharing the same stem across extensions (.webp/.png/.jpg/.jpeg/.gif). */
 static bool remove_ci_sibling_files(ZcBakCtx *ctx, const char *abs_dir, const char *rel_dir, const char *keep_name) {
     if (!abs_dir || !keep_name || !*keep_name) return true;
     DIR *d = opendir(abs_dir);
     if (!d) return true;
+
+    char keep_stem[128] = {0};
+    if (ctx && is_img_ext_posix(keep_name)) {
+        extract_img_stem_lc_posix(keep_name, keep_stem, sizeof(keep_stem));
+    }
+
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strcasecmp(ent->d_name, keep_name) == 0 && strcmp(ent->d_name, keep_name) != 0) {
-            char sib_abs[ZC_PATH_MAX];
-            snprintf(sib_abs, sizeof(sib_abs), "%s/%s", abs_dir, ent->d_name);
-            struct stat st;
+        if (strcmp(ent->d_name, keep_name) == 0) continue;
+
+        bool is_case_dup = (strcasecmp(ent->d_name, keep_name) == 0);
+        bool is_stem_conflict = false;
+        if (!is_case_dup && ctx && keep_stem[0] && is_img_ext_posix(ent->d_name)) {
+            char cand_stem[128];
+            extract_img_stem_lc_posix(ent->d_name, cand_stem, sizeof(cand_stem));
+            if (cand_stem[0] && strcasecmp(cand_stem, keep_stem) == 0) {
+                is_stem_conflict = true;
+            }
+        }
+        if (!is_case_dup && !is_stem_conflict) continue;
+
+        char sib_abs[ZC_PATH_MAX];
+        snprintf(sib_abs, sizeof(sib_abs), "%s/%s", abs_dir, ent->d_name);
+        struct stat st;
+        if (stat(sib_abs, &st) == 0 && S_ISREG(st.st_mode)) {
+            char sib_rel[ZC_PATH_MAX];
+            if (rel_dir && rel_dir[0]) snprintf(sib_rel, sizeof(sib_rel), "%s/%s", rel_dir, ent->d_name);
+            else                       snprintf(sib_rel, sizeof(sib_rel), "%s", ent->d_name);
+            if (!is_case_dup && ctx && zc_strlist_contains_ci(&ctx->deployed_files, sib_rel)) {
+                /* Preserve same-patch dual-format image pairs (e.g. overlay.png + overlay.webp). */
+                continue;
+            }
+            if (ctx) {
+                if (!backup_existing_file_once(ctx, sib_rel, true)) {
+                    closedir(d);
+                    return false;
+                }
+            }
             if (stat(sib_abs, &st) == 0 && S_ISREG(st.st_mode)) {
-                if (ctx) {
-                    char sib_rel[ZC_PATH_MAX];
-                    if (rel_dir && rel_dir[0]) snprintf(sib_rel, sizeof(sib_rel), "%s/%s", rel_dir, ent->d_name);
-                    else                       snprintf(sib_rel, sizeof(sib_rel), "%s", ent->d_name);
-                    if (!backup_existing_file_once(ctx, sib_rel, true)) {
-                        closedir(d);
-                        return false;
-                    }
-                }
-                if (stat(sib_abs, &st) == 0 && S_ISREG(st.st_mode)) {
-                    unlink(sib_abs);
-                }
+                unlink(sib_abs);
             }
         }
     }
@@ -946,17 +989,19 @@ static const char *const k_legacy_rm_xmls[4] = {
     "properties/transitions.xml"
 };
 
-static const char *const k_sidecar_dlls[18] = {
+static const char *const k_sidecar_dlls[21] = {
     "zumadllchecker.dll", "zumacustommap.dll", "zumacplxcredit.dll",
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll",
     "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
-    "zumatransition.dll", "zumaextrapath.dll", "zumaextracolor.dll"
+    "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll"
 };
 
-static const char *const k_legacy_dlls[4] = {
-    "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll", "zumablindcolor.dll"
+static const char *const k_legacy_dlls[6] = {
+    "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll", "zumablindcolor.dll",
+    "zumaextravar.dll", "zumaextrapath.dll"
 };
 
 /* Reverts deployed patch assets, sidecars, and manifests back to vanilla using <dir>/bak/.
@@ -1080,7 +1125,7 @@ static bool restore_assets_from_bak_internal(const char *dir_path, const char *b
     char mod_actual[128] = {0};
     bool mod_is_dir = false;
     if (path_exists_ci_entry(dir_path, "modules", mod_actual, sizeof(mod_actual), &mod_is_dir) && mod_is_dir) {
-        for (size_t i = 0; i < 17; ++i) {
+        for (size_t i = 0; i < sizeof(k_sidecar_dlls) / sizeof(k_sidecar_dlls[0]); ++i) {
             char rel_dll[256];
             snprintf(rel_dll, sizeof(rel_dll), "%s/%s", mod_actual, k_sidecar_dlls[i]);
             if (!has_bak_entry(bak_dir, rel_dll, NULL, 0, NULL)) {
@@ -1089,7 +1134,7 @@ static bool restore_assets_from_bak_internal(const char *dir_path, const char *b
                 unlink(abs_dll);
             }
         }
-        for (size_t i = 0; i < 4; ++i) {
+        for (size_t i = 0; i < sizeof(k_legacy_dlls) / sizeof(k_legacy_dlls[0]); ++i) {
             char rel_dll[256];
             snprintf(rel_dll, sizeof(rel_dll), "%s/%s", mod_actual, k_legacy_dlls[i]);
             if (!has_bak_entry(bak_dir, rel_dll, NULL, 0, NULL)) {
@@ -1162,6 +1207,14 @@ static void inspect_pe_patch_state(const char *exe_path, bool *out_patched, bool
     *out_h = 480;
     zc_pe_t pe;
     if (!zc_pe_load(exe_path, &pe)) return;
+    size_t cont_off = 0, cont_len = 0;
+    if (zuma_slice_popcap_container_pe(pe.data, pe.size, &cont_off, &cont_len) && cont_off > 0) {
+        zc_pe_t inner_pe;
+        if (zc_pe_load_memory(pe.data + cont_off, cont_len, &inner_pe)) {
+            zc_pe_free(&pe);
+            pe = inner_pe;
+        }
+    }
     const IMAGE_SECTION_HEADER *zdata = zc_pe_find_section(&pe, ".zdata");
     const IMAGE_SECTION_HEADER *zres = zc_pe_find_section(&pe, ".zres");
     if (zdata || zres) {
@@ -1179,7 +1232,23 @@ static void inspect_pe_patch_state(const char *exe_path, bool *out_patched, bool
         }
         *out_lite = !has_webp_loader;
     }
-    if (zres && zres->PointerToRawData + 0x50 <= pe.size) {
+    bool got_zres_dim = false;
+    if (zdata && zdata->SizeOfRawData >= 0x1850 && zdata->PointerToRawData + 0x1850 <= pe.size) {
+        const uint8_t *zt = pe.data + zdata->PointerToRawData + 0x1800;
+        uint32_t magic = 0;
+        memcpy(&magic, zt, 4);
+        if (magic == 0x53455A52U) { /* 'RZES' */
+            int32_t w = 0, h = 0;
+            memcpy(&w, zt + 0x48, 4);
+            memcpy(&h, zt + 0x4C, 4);
+            if (w >= 320 && h >= 240 && w <= 16384 && h <= 16384) {
+                *out_w = w;
+                *out_h = h;
+                got_zres_dim = true;
+            }
+        }
+    }
+    if (!got_zres_dim && zres && zres->PointerToRawData + 0x50 <= pe.size) {
         const uint8_t *zr = pe.data + zres->PointerToRawData;
         uint32_t magic = 0;
         memcpy(&magic, zr, 4);
@@ -1358,6 +1427,26 @@ static bool prepare_generated_assets_backups(ZcBakCtx *ctx, const zc_android_pat
         }
     }
 
+    static const struct {
+        const char *rel_path;
+        int comp_idx;
+    } proc_media[8] = {
+        { "images/advdoor5.jpg",       45 },
+        { "images/advtemple5.jpg",     46 },
+        { "images/_advtemple5.gif",    46 },
+        { "images/helpback_dev.jpg",   49 },
+        { "images/helpfront_dev.jpg",  50 },
+        { "images/_helpfront_dev.gif", 50 },
+        { "images/tut_mouse_m.jpg",    51 },
+        { "images/outscreen.jpg",      53 }
+    };
+    for (size_t i = 0; i < 8; ++i) {
+        if (opts->comp_checked && !opts->comp_checked[proc_media[i].comp_idx]) continue;
+        if (!prepare_deploy_target_path(ctx, proc_media[i].rel_path, dummy_res, sizeof(dummy_res))) {
+            return false;
+        }
+    }
+
     {
         static const char *const dst_cols[6] = { "Orange", "Navy", "Cyan", "Black", "Cream", "Brown" };
         static const char *const pwr_types[5] = { "Accuracy", "Backwards", "Bomb", "Light", "Slow" };
@@ -1465,11 +1554,16 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         return false;
     }
 
+    uint8_t *container_prefix = NULL;
+    size_t container_prefix_len = 0;
+    bool has_container = zc_pe_extract_container_envelope(pe.data, pe.size, &container_prefix, &container_prefix_len);
+
     bool was_upx = false;
     if (!zc_pe_ensure_unpacked(&pe, logger, &was_upx)) {
         const char *err = "Failed to unpack UPX-compressed vanilla executable.";
         if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
         logger("[ERROR] UPX unpacking failed on vanilla executable.");
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -1484,6 +1578,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         }
         snprintf(log_buf, sizeof(log_buf), "[ERROR] Signature scan failed: %.240s", stage_err);
         logger(log_buf);
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -1504,6 +1599,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         }
         snprintf(log_buf, sizeof(log_buf), "[ERROR] Stage patching failed: %.240s", stage_err);
         logger(log_buf);
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -1514,6 +1610,24 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
     snprintf(log_buf, sizeof(log_buf), "  [OK] PE Checksum recalculated: 0x%08X", (unsigned int)new_checksum);
     logger(log_buf);
 
+    uint8_t *wrapped_buf = NULL;
+    size_t wrapped_len = 0;
+    const uint8_t *write_ptr = pe.data;
+    size_t write_sz = pe.size;
+    if (has_container) {
+        if (!zc_pe_rewrap_container(container_prefix, container_prefix_len, &pe, &wrapped_buf, &wrapped_len)) {
+            free(container_prefix);
+            zc_pe_free(&pe);
+            logger("[ERROR] Failed to re-wrap patched inner PE32 into Steam DRM container.");
+            return false;
+        }
+        write_ptr = wrapped_buf;
+        write_sz = wrapped_len;
+        logger("  [OK] Re-wrapped patched engine PE32 inside preserved Steam DRM container.");
+    }
+    free(container_prefix);
+    container_prefix = NULL;
+
     /* 5. Atomic write to target exe */
     char tmp_dst[ZC_PATH_MAX];
     snprintf(tmp_dst, sizeof(tmp_dst), "%s/%s.tmp_patch", opts->target_dir, st_info.exe_name);
@@ -1523,12 +1637,15 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
                  errno, strerror(errno));
         if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", log_buf);
         logger("[ERROR] Failed to write patched PE binary to storage.");
+        free(wrapped_buf);
         zc_pe_free(&pe);
         return false;
     }
-    bool write_ok = (fwrite(pe.data, 1, pe.size, fo) == pe.size);
+    bool write_ok = (fwrite(write_ptr, 1, write_sz, fo) == write_sz);
     if (fflush(fo) != 0) write_ok = false;
     if (fclose(fo) != 0) write_ok = false;
+    free(wrapped_buf);
+    wrapped_buf = NULL;
     zc_pe_free(&pe);
 
     if (!write_ok || rename(tmp_dst, target_exe_path) != 0) {
@@ -1634,6 +1751,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         return false;
     }
 
+    zc_android_generate_procedural_retail_assets(opts->target_dir, opts->comp_checked, logger);
     zc_android_generate_dialog_button_locked(opts->target_dir, logger);
     zc_android_generate_advtemple5_tut(opts->target_dir, logger);
     zc_android_generate_badotz_extra(opts->target_dir, logger);
@@ -1675,11 +1793,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         }
     }
 
-    char fg_layout_chk[ZC_PATH_MAX];
-    snprintf(fg_layout_chk, sizeof(fg_layout_chk), "%s/properties/layout.xml", opts->target_dir);
-    bool keep_fullgame_1200_layout = (opts->full_game_mode && target_w == 1200 && target_h == 675 &&
-                                      stat(fg_layout_chk, &fst) == 0 && S_ISREG(fst.st_mode) && fst.st_size > 8192);
-    if (!keep_fullgame_1200_layout) {
+    if (!opts->full_game_mode) {
         char dummy_res[ZC_PATH_MAX];
         if (!prepare_deploy_target_path(&bak_ctx, "properties/layout.xml", dummy_res, sizeof(dummy_res))) {
             zc_bak_ctx_free(&bak_ctx);
@@ -1690,7 +1804,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
             generate_layout_xml_file(opts->target_dir, target_w, target_h, logger);
         }
     } else {
-        logger("  [OK] Preserved Full-Game 1200x675 properties/layout.xml (with composite MainMenu buttons).");
+        logger("  [OK] Preserved Full-Game properties/layout.xml (fixed hardcoded Full-Game layout).");
     }
 
     /* Deploy bundled sidecar DLLs from assets_root_dir/modules/ into <target_dir>/modules/ */
@@ -1698,7 +1812,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         const char *name;
         bool full_only;
         int comp_idx;
-    } sidecars[18] = {
+    } sidecars[21] = {
         { "zumadllchecker.dll",  false, 0   },
         { "zumacustommap.dll",   false, 4   },
         { "zumacplxcredit.dll",  false, 5   },
@@ -1711,11 +1825,14 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         { "zumaextraoption.dll", false, 135 },
         { "zumacolorblind.dll",  false, 136 },
         { "zumaerrorreport.dll", false, 140 },
+        { "zumaextraskin.dll",   false, 141 },
+        { "zumacustompath.dll",  false, 142 },
+        { "zumacolorramp.dll",   false, 143 },
         { "zumawebploader.dll",  true,  10  },
         { "zumawebpplayer.dll",  true,  11  },
         { "zumaoverlay.dll",     true,  130 },
         { "zumatransition.dll",  true,  133 },
-        { "zumaextrapath.dll",   false, 2   },
+        { "zumaextracurve.dll",  false, 2   },
         { "zumaextracolor.dll",  false, 1   },
     };
 
@@ -1728,13 +1845,13 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
                 if (out_result) snprintf(out_result->message, sizeof(out_result->message), "Failed to create modules/ directory.");
                 return false;
             }
-            for (size_t i = 0; i < 4; ++i) {
+            for (size_t i = 0; i < sizeof(k_legacy_dlls) / sizeof(k_legacy_dlls[0]); ++i) {
                 char leg[ZC_PATH_MAX];
                 snprintf(leg, sizeof(leg), "%s/modules/%s", opts->target_dir, k_legacy_dlls[i]);
                 unlink(leg);
             }
             int deployed_dlls = 0;
-            for (size_t i = 0; i < 18; ++i) {
+            for (size_t i = 0; i < sizeof(sidecars) / sizeof(sidecars[0]); ++i) {
                 char src_dll[ZC_PATH_MAX], rel_dll[256], resolved_dll[ZC_PATH_MAX], dst_dll[ZC_PATH_MAX];
                 snprintf(src_dll, sizeof(src_dll), "%s/%s", src_mod_root, sidecars[i].name);
                 snprintf(rel_dll, sizeof(rel_dll), "modules/%s", sidecars[i].name);
@@ -1783,7 +1900,10 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
     bool v_ok = zc_pe_load(target_exe_path, &verified_pe);
     bool b_ok = zc_pe_load(bak_path, &vanilla_pe);
     if (v_ok && b_ok) {
-        if (was_upx) {
+        if (has_container) {
+            zc_pe_ensure_unpacked(&verified_pe, NULL, NULL);
+        }
+        if (was_upx || has_container) {
             zc_pe_ensure_unpacked(&vanilla_pe, NULL, NULL);
         }
         zc_verify_result_t vres;

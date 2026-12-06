@@ -21,7 +21,7 @@
 #include "zumaerrorreport.h"
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.0.4"
+#define ZUCOMPLELUXE_VERSION "v0.8.1"
 #endif
 
 #if defined(__GNUC__) && defined(__i386__)
@@ -180,13 +180,11 @@ static bool zer_pt_in_rc(const RECT *rc, int x, int y) {
 
 static bool zer_get_exe_dir(char *out, size_t cap) {
     if (!out || cap < 4) return false;
-    DWORD n = GetModuleFileNameA(NULL, out, (DWORD)cap);
-    if (n == 0 || n >= cap) {
+    zuma_get_game_dir(out, cap);
+    if (!out[0]) {
         snprintf(out, cap, ".");
         return false;
     }
-    char *sl = strrchr(out, '\\');
-    if (sl) *sl = '\0';
     return true;
 }
 
@@ -356,6 +354,23 @@ static void zer_to_crlf(const char *src, char *dst, size_t cap) {
     dst[j] = '\0';
 }
 
+static size_t zer_url_encoded_char_len(unsigned char c) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == ' ') {
+        return 1u;
+    }
+    return 3u;
+}
+
+static size_t zer_url_encoded_len(const char *s) {
+    size_t total = 0u;
+    if (!s) return 0u;
+    for (size_t i = 0u; s[i]; ++i) {
+        total += zer_url_encoded_char_len((unsigned char)s[i]);
+    }
+    return total;
+}
+
 static void zer_url_encode(const char *src, char *dst, size_t cap) {
     static const char hex[] = "0123456789ABCDEF";
     size_t j = 0;
@@ -366,7 +381,7 @@ static void zer_url_encode(const char *src, char *dst, size_t cap) {
             (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
             dst[j++] = (char)c;
         } else if (c == ' ') {
-            dst[j++] = '%'; dst[j++] = '2'; dst[j++] = '0';
+            dst[j++] = '+';
         } else {
             dst[j++] = '%';
             dst[j++] = hex[(c >> 4) & 0xF];
@@ -406,41 +421,104 @@ static void zer_copy_to_clipboard(HWND hwnd, const char *text) {
     if (crlf) free(crlf);
 }
 
-static void zer_open_issue_url(bool is_github) {
+static bool zer_open_issue_url(HWND hwnd, bool is_github) {
+    DWORD os_maj = (DWORD)(GetVersion() & 0xFFu);
+    size_t max_url_bytes = (os_maj < 6u) ? 2000u : 7600u;
+
+    const char *base_url = is_github ? ZER_GITHUB_NEW_ISSUE_URL : ZER_GITLAB_NEW_ISSUE_URL;
+    const char *q_prefix = is_github ? "?title=" : "?issue[title]=";
+    const char *q_mid    = is_github ? "&body="  : "&issue[description]=";
+
     char raw_title[180];
     snprintf(raw_title, sizeof(raw_title), "[Crash Report] %s (%s)",
              g_title[0] ? g_title : "Fatal Error", ZER_EDITION_LABEL);
 
-    char clipped[900];
-    snprintf(clipped, sizeof(clipped), "%.*s", 850, g_report_buf);
-    char raw_desc[1200];
-    snprintf(raw_desc, sizeof(raw_desc),
+    char enc_title[600];
+    zer_url_encode(raw_title, enc_title, sizeof(enc_title));
+
+    char md_head[768];
+    snprintf(md_head, sizeof(md_head),
              "### Environment\n"
              "- **Edition**: %s\n"
              "- **Platform**: Windows\n"
              "- **Module/Location**: `%s`\n\n"
              "### Summary\n%s\n\n"
-             "### Crash Log (`crash.txt`)\n```\n%s%s\n```\n",
+             "### Crash Log (`crash.txt`)\n```\n",
              ZER_EDITION_LABEL,
              g_module_loc[0] ? g_module_loc : "Unknown",
-             g_summary,
-             clipped,
-             (strlen(g_report_buf) > 850) ? "\n... (truncated - please paste full crash.txt)" : "");
+             g_summary);
+    const char *md_tail = "\n```\n";
 
-    char enc_title[600];
-    char enc_desc[2400];
-    zer_url_encode(raw_title, enc_title, sizeof(enc_title));
-    zer_url_encode(raw_desc, enc_desc, sizeof(enc_desc));
+    size_t url_fixed = strlen(base_url) + strlen(q_prefix) + strlen(enc_title) + strlen(q_mid)
+                     + zer_url_encoded_len(md_head) + zer_url_encoded_len(md_tail);
+    size_t avail_enc = (max_url_bytes > url_fixed) ? (max_url_bytes - url_fixed) : 0u;
 
-    char url[3200];
-    if (is_github) {
-        snprintf(url, sizeof(url), "%s?title=%s&body=%s",
-                 ZER_GITHUB_NEW_ISSUE_URL, enc_title, enc_desc);
-    } else {
-        snprintf(url, sizeof(url), "%s?issue[title]=%s&issue[description]=%s",
-                 ZER_GITLAB_NEW_ISSUE_URL, enc_title, enc_desc);
+    const char *trunc_notice = "\n... (truncated due to URL limit - full crash.txt copied to clipboard)";
+    size_t report_full_len = strlen(g_report_buf);
+    size_t raw_len = report_full_len;
+    bool was_truncated = false;
+
+    if (zer_url_encoded_len(g_report_buf) > avail_enc) {
+        was_truncated = true;
+        size_t notice_enc = zer_url_encoded_len(trunc_notice);
+        size_t report_budget = (avail_enc > notice_enc) ? (avail_enc - notice_enc) : 0u;
+        size_t enc = 0u;
+        raw_len = 0u;
+        while (g_report_buf[raw_len]) {
+            size_t cl = zer_url_encoded_char_len((unsigned char)g_report_buf[raw_len]);
+            if (enc + cl > report_budget) break;
+            enc += cl;
+            raw_len++;
+        }
+        while (raw_len > 0u && ((unsigned char)g_report_buf[raw_len] & 0xC0u) == 0x80u) {
+            raw_len--;
+        }
+        size_t search_start = (raw_len > 120u) ? (raw_len - 120u) : 0u;
+        for (size_t k = raw_len; k > search_start; --k) {
+            if (g_report_buf[k - 1u] == '\n') {
+                raw_len = k - 1u;
+                break;
+            }
+        }
     }
+
+    size_t head_len = strlen(md_head);
+    size_t notice_len = was_truncated ? strlen(trunc_notice) : 0u;
+    size_t tail_len = strlen(md_tail);
+    size_t raw_desc_cap = head_len + raw_len + notice_len + tail_len + 1u;
+    size_t enc_desc_cap = max_url_bytes + 512u;
+    size_t url_cap = strlen(base_url) + strlen(q_prefix) + strlen(enc_title) + strlen(q_mid) + enc_desc_cap + 64u;
+
+    char *raw_desc = (char *)malloc(raw_desc_cap);
+    char *enc_desc = (char *)malloc(enc_desc_cap);
+    char *url      = (char *)malloc(url_cap);
+    if (!raw_desc || !enc_desc || !url) {
+        free(raw_desc);
+        free(enc_desc);
+        free(url);
+        return false;
+    }
+
+    snprintf(raw_desc, raw_desc_cap, "%s%.*s%s%s",
+             md_head,
+             (int)raw_len, g_report_buf,
+             was_truncated ? trunc_notice : "",
+             md_tail);
+
+    zer_url_encode(raw_desc, enc_desc, enc_desc_cap);
+    snprintf(url, url_cap, "%s%s%s%s%s",
+             base_url, q_prefix, enc_title, q_mid, enc_desc);
+
+    if (was_truncated && hwnd) {
+        zer_copy_to_clipboard(hwnd, g_report_buf);
+    }
+
     ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
+
+    free(raw_desc);
+    free(enc_desc);
+    free(url);
+    return was_truncated;
 }
 
 static void zer_write_crash_file(const char *report) {
@@ -1148,9 +1226,15 @@ static LRESULT CALLBACK ZER_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM 
                 g_justCopied = true;
                 SetTimer(hwnd, IDT_ZER_COPIED, 2000, NULL);
             } else if (zer_pt_in_rc(&g_rc_btn_github, x, y)) {
-                zer_open_issue_url(true);
+                if (zer_open_issue_url(hwnd, true)) {
+                    g_justCopied = true;
+                    SetTimer(hwnd, IDT_ZER_COPIED, 2000, NULL);
+                }
             } else if (zer_pt_in_rc(&g_rc_btn_gitlab, x, y)) {
-                zer_open_issue_url(false);
+                if (zer_open_issue_url(hwnd, false)) {
+                    g_justCopied = true;
+                    SetTimer(hwnd, IDT_ZER_COPIED, 2000, NULL);
+                }
             } else if (zer_pt_in_rc(&g_rc_btn_close, x, y)) {
                 DestroyWindow(hwnd);
                 return 0;
@@ -1260,6 +1344,14 @@ static LRESULT CALLBACK ZER_WndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM 
     return DefWindowProcA(hwnd, uMsg, wParam, lParam);
 }
 
+static BOOL CALLBACK zer_hide_hwnd_cb(HWND hwnd, LPARAM lp) {
+    (void)lp;
+    if (IsWindowVisible(hwnd)) {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    return TRUE;
+}
+
 static void zer_run_modal_dialog(void) {
     if (InterlockedCompareExchange(&g_showing_dialog, 1, 0) != 0) return;
 
@@ -1267,6 +1359,15 @@ static void zer_run_modal_dialog(void) {
     zer_split_report_lines(g_report_buf);
     g_scroll_line = 0;
     g_scroll_x = 0;
+
+    ReleaseCapture();
+    ClipCursor(NULL);
+    ShowCursor(TRUE);
+    EnumThreadWindows(GetCurrentThreadId(), zer_hide_hwnd_cb, 0);
+    {
+        MSG qm;
+        while (PeekMessageA(&qm, NULL, WM_QUIT, WM_QUIT, PM_REMOVE)) {}
+    }
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof(wc));
@@ -1292,6 +1393,9 @@ static void zer_run_modal_dialog(void) {
         NULL, NULL, wc.hInstance, NULL);
 
     if (g_hWndMain) {
+        ShowWindow(g_hWndMain, SW_SHOWNORMAL);
+        UpdateWindow(g_hWndMain);
+        SetForegroundWindow(g_hWndMain);
         MSG msg;
         while (GetMessageA(&msg, NULL, 0, 0) > 0) {
             TranslateMessage(&msg);
@@ -1406,7 +1510,6 @@ static LONG WINAPI ZER_ALIGN_STACK zer_unhandled_filter(EXCEPTION_POINTERS *ep) 
         return EXCEPTION_CONTINUE_SEARCH;
     }
     zer_format_seh_report(ep);
-    zer_write_crash_file(g_report_buf);
     zer_run_modal_dialog();
     ExitProcess(1);
     return EXCEPTION_EXECUTE_HANDLER;

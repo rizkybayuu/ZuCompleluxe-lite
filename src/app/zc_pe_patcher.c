@@ -467,12 +467,14 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
     static const char *sidecar_dlls[] = {
         "zumadllchecker.dll",
         "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll", "zumatransition.dll",
-        "zumaextrapath.dll", "zumaextracolor.dll", "zumacustommap.dll",
+        "zumaextracurve.dll", "zumaextracolor.dll", "zumacustommap.dll",
         "zumacplxcredit.dll", "zumatestingkit.dll", "zumadisplay.dll",
         "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
         "zumaextraoption.dll", "zumacolorblind.dll", "zumablindcolor.dll",
-        "zumaerrorreport.dll",
-        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll"
+        "zumaerrorreport.dll", "zumaextraskin.dll", "zumacustompath.dll",
+        "zumacolorramp.dll",
+        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll",
+        "zumaextrapath.dll"
     };
     for (size_t i = 0; i < sizeof(sidecar_dlls) / sizeof(sidecar_dlls[0]); ++i) {
         char dll_path[MAX_PATH];
@@ -617,11 +619,16 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         return false;
     }
 
+    uint8_t *container_prefix = NULL;
+    size_t container_prefix_len = 0;
+    bool has_container = zc_pe_extract_container_envelope(pe.data, pe.size, &container_prefix, &container_prefix_len);
+
     bool was_upx = false;
     if (!zc_pe_ensure_unpacked(&pe, logger, &was_upx)) {
         const char *err = "Failed to unpack UPX-compressed vanilla executable.";
         if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
         logger("[ERROR] UPX unpacking failed on vanilla executable.");
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -634,6 +641,7 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
                                  stage_err[0] ? stage_err : "Dynamic site resolution failed.");
         snprintf(log_buf, sizeof(log_buf), "[ERROR] Signature scan failed: %.180s", stage_err);
         logger(log_buf);
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -653,6 +661,7 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
                                  stage_err[0] ? stage_err : "Dynamic PE patching failed.");
         snprintf(log_buf, sizeof(log_buf), "[ERROR] Stage patching failed: %.180s", stage_err);
         logger(log_buf);
+        free(container_prefix);
         zc_pe_free(&pe);
         return false;
     }
@@ -662,6 +671,24 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
     DWORD new_checksum = pe.nt->OptionalHeader.CheckSum;
     snprintf(log_buf, sizeof(log_buf), "  [OK] PE Checksum recalculated: 0x%08X", (unsigned int)new_checksum);
     logger(log_buf);
+
+    uint8_t *wrapped_buf = NULL;
+    size_t wrapped_len = 0;
+    const uint8_t *write_ptr = pe.data;
+    size_t write_sz = pe.size;
+    if (has_container) {
+        if (!zc_pe_rewrap_container(container_prefix, container_prefix_len, &pe, &wrapped_buf, &wrapped_len)) {
+            free(container_prefix);
+            zc_pe_free(&pe);
+            logger("[ERROR] Failed to re-wrap patched inner PE32 into Steam DRM container.");
+            return false;
+        }
+        write_ptr = wrapped_buf;
+        write_sz = wrapped_len;
+        logger("  [OK] Re-wrapped patched engine PE32 inside preserved Steam DRM container.");
+    }
+    free(container_prefix);
+    container_prefix = NULL;
 
     // 5. Deploy patched executable atomically
     char tmp_dst[MAX_PATH];
@@ -685,11 +712,14 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
         char err_line[600];
         snprintf(err_line, sizeof(err_line), "[ERROR] %s", err_msg);
         logger(err_line);
+        free(wrapped_buf);
         zc_pe_free(&pe);
         return false;
     }
-    fwrite(pe.data, 1, pe.size, f_out);
+    fwrite(write_ptr, 1, write_sz, f_out);
     fclose(f_out);
+    free(wrapped_buf);
+    wrapped_buf = NULL;
 
     if (!MoveFileExA(tmp_dst, target_exe_path, MOVEFILE_REPLACE_EXISTING)) {
         // Fallback: delete target then move
@@ -745,21 +775,10 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
     logger("[ASSETS] Deploying game XML definitions and visual assets...");
     zc_asset_patch_xml_and_media(opts->target_zuma_dir, opts->is_lite, opts->official_spheres, opts->comp_checked, opts->full_game_mode, allow_customres, target_w, target_h, logger);
 
-    bool keep_fullgame_1200_layout = false;
-    if (opts->full_game_mode && target_w == 1200 && target_h == 675) {
-        char fg_layout_chk[MAX_PATH];
-        snprintf(fg_layout_chk, sizeof(fg_layout_chk), "%s\\properties\\layout.xml", opts->target_zuma_dir);
-        WIN32_FILE_ATTRIBUTE_DATA fad;
-        if (GetFileAttributesExA(fg_layout_chk, GetFileExInfoStandard, &fad) &&
-            !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
-            fad.nFileSizeLow > 8192) {
-            keep_fullgame_1200_layout = true;
-        }
-    }
-    if (!keep_fullgame_1200_layout) {
+    if (!opts->full_game_mode) {
         zc_generate_populated_layout_xml(opts->target_zuma_dir, target_w, target_h, logger);
     } else {
-        logger("[ASSETS] Preserved Full-Game 1200x675 properties\\layout.xml (with composite MainMenu buttons).");
+        logger("[ASSETS] Preserved Full-Game properties\\layout.xml (fixed hardcoded Full-Game layout).");
     }
 
     if (allow_customres) {
@@ -791,7 +810,10 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
     bool vanilla_loaded  = zc_pe_load(bak_path, &vanilla_pe);
 
     if (verified_loaded && vanilla_loaded) {
-        if (was_upx) {
+        if (has_container) {
+            zc_pe_ensure_unpacked(&verified_pe, NULL, NULL);
+        }
+        if (was_upx || has_container) {
             zc_pe_ensure_unpacked(&vanilla_pe, NULL, NULL);
         }
         zc_verify_result_t vres;

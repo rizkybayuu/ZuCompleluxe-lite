@@ -86,6 +86,26 @@ bool zc_resource_extract_to_file(int res_id, const char *dest_path) {
     return ok;
 }
 
+typedef struct {
+    char *name;
+    uint16_t method;
+    uint32_t crc;
+    uint32_t comp_sz;
+    uint32_t uncomp_sz;
+    uint32_t local_off;
+} ZCZipEntry;
+
+typedef struct {
+    FILE *fp;
+    uint64_t zip_base;
+    ZCZipEntry *entries;
+    size_t count;
+} ZCZipOverlay;
+
+static bool zc_zip_overlay_open(ZCZipOverlay *z);
+static void zc_zip_overlay_close(ZCZipOverlay *z);
+static bool zc_zip_overlay_extract(const ZCZipOverlay *z, const char *zip_name, const char *dest_path);
+
 bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, const bool *comp_checked, zc_log_fn logger) {
     if (!target_zuma_dir) return false;
     char modules_dir[MAX_PATH];
@@ -110,23 +130,31 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_EXTRAOPTION, "zumaextraoption.dll", false, 135 },
         { IDR_DLL_COLORBLIND,  "zumacolorblind.dll",  false, 136 },
         { IDR_DLL_ERRORREPORT, "zumaerrorreport.dll", false, 140 },
+        { IDR_DLL_EXTRASKIN,   "zumaextraskin.dll",  false, 141 },
+        { IDR_DLL_CUSTOMPATH,  "zumacustompath.dll", false, 142 },
+        { IDR_DLL_COLORRAMP,   "zumacolorramp.dll",  false, 143 },
         { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
         { IDR_DLL_TRANSITION, "zumatransition.dll",  true,  133 },
-        { IDR_DLL_EXTRAPATH,  "zumaextrapath.dll",   false, 2 },
+        { IDR_DLL_EXTRACURVE, "zumaextracurve.dll",  false, 2 },
         { IDR_DLL_EXTRACOLOR, "zumaextracolor.dll",  false, 1 },
     };
 
     /* Also clean legacy split/merged DLL names if upgrading an older patch directory */
     static const char *legacy_dlls[] = {
-        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll", "zumablindcolor.dll"
+        "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll", "zumablindcolor.dll",
+        "zumaextrapath.dll"
     };
     for (size_t i = 0; i < sizeof(legacy_dlls) / sizeof(legacy_dlls[0]); ++i) {
         char old_path[MAX_PATH];
         snprintf(old_path, sizeof(old_path), "%s\\%s", modules_dir, legacy_dlls[i]);
         DeleteFileA(old_path);
     }
+
+    ZCZipOverlay zov;
+    memset(&zov, 0, sizeof(zov));
+    int zov_state = 0; /* 0 = untested, 1 = open, -1 = unavailable */
 
     char log_buf[256];
     for (size_t i = 0; i < sizeof(sidecars) / sizeof(sidecars[0]); ++i) {
@@ -138,7 +166,18 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         }
         if (comp_checked && !comp_checked[sidecars[i].comp_idx]) continue;
 
-        if (zc_resource_extract_to_file(sidecars[i].id, out_path)) {
+        bool ok = zc_resource_extract_to_file(sidecars[i].id, out_path);
+        if (!ok) {
+            if (zov_state == 0) {
+                zov_state = zc_zip_overlay_open(&zov) ? 1 : -1;
+            }
+            if (zov_state == 1) {
+                char zip_entry[MAX_PATH];
+                snprintf(zip_entry, sizeof(zip_entry), "assets/modules/%s", sidecars[i].name);
+                ok = zc_zip_overlay_extract(&zov, zip_entry, out_path);
+            }
+        }
+        if (ok) {
             if (logger) {
                 snprintf(log_buf, sizeof(log_buf), "  [OK] Extracted modules\\%s", sidecars[i].name);
                 logger(log_buf);
@@ -151,6 +190,7 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         }
     }
 
+    if (zov_state == 1) zc_zip_overlay_close(&zov);
     return true;
 }
 
@@ -192,14 +232,6 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
         const char *name;
         int comp_idx;
     } common_media[] = {
-        { IDR_ASSET_ADVDOOR5,        "advdoor5.jpg",           45 /* Temple 5 Door */ },
-        { IDR_ASSET_ADVTEMPLE5,      "advtemple5.jpg",          46 /* Temple 5 Island */ },
-        { IDR_ASSET_ADVTEMPLE5_MASK, "_advtemple5.gif",         46 /* Temple 5 Island */ },
-        { IDR_ASSET_HELPBACK,        "helpback_dev.jpg",        49 /* Dev help back */ },
-        { IDR_ASSET_HELPFRONT,       "helpfront_dev.jpg",       50 /* Dev help front */ },
-        { IDR_ASSET_HELPFRONT_MASK,  "_helpfront_dev.gif",      50 /* Dev help front */ },
-        { IDR_ASSET_TUT_MOUSE,       "tut_mouse_m.jpg",         51 /* Dev help tut */ },
-        { IDR_ASSET_OUTSCREEN,       "outscreen.jpg",           53 /* Outscreen */ },
         { IDR_ASSET_BASYMBOL,        "_baSymbol.jpg",           137 /* Colorblind ball symbol alpha sheet */ },
         { IDR_ASSET_BADOTSYMBOL,     "_baDotSymbol.jpg",        138 /* Colorblind frog dot symbol alpha sheet */ },
         { IDR_ASSET_ZCLOGO,          "zumacompleluxelogo.png",  139 /* Credits logo banner */ },
@@ -207,7 +239,6 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
 
     char log_buf[256];
     for (size_t i = 0; i < sizeof(common_media) / sizeof(common_media[0]); ++i) {
-        // outscreen.jpg is active in Lite too
         if (comp_checked && !comp_checked[common_media[i].comp_idx]) continue;
         char dst[MAX_PATH];
         snprintf(dst, sizeof(dst), "%s\\%s", img_dir, common_media[i].name);
@@ -689,9 +720,9 @@ bool zc_resource_backup_fullgame_conflicts(const char *target_zuma_dir, bool all
         rel_to_win_parent_dir(it->rel_path, rel_dir_bs, sizeof(rel_dir_bs), exact_fname, sizeof(exact_fname));
 
         if (_stricmp(it->domain, "levels") == 0) {
-            if (!it->sub_dir || !it->sub_dir[0]) {
-                backup_dir_conflicts(target_zuma_dir, rel_dir_bs, rel_dir_bs, it->stem, it->is_image, exact_fname);
-            } else if (_stricmp(it->sub_dir, "cached_thumbnails") == 0 || _stricmp(it->sub_dir, "perm_thumbnails") == 0) {
+            if (!it->sub_dir || !it->sub_dir[0] ||
+                _stricmp(it->sub_dir, "cached_thumbnails") == 0 ||
+                _stricmp(it->sub_dir, "perm_thumbnails") == 0) {
                 backup_dir_conflicts(target_zuma_dir, rel_dir_bs, rel_dir_bs, it->stem, it->is_image, exact_fname);
             } else {
                 bool seen = false;
@@ -764,18 +795,369 @@ bool zc_resource_backup_fullgame_conflicts(const char *target_zuma_dir, bool all
     return true;
 }
 
+static uint16_t zc_rd16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t zc_rd32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void zc_zip_overlay_close(ZCZipOverlay *z) {
+    if (!z) return;
+    if (z->fp) fclose(z->fp);
+    if (z->entries) {
+        for (size_t i = 0; i < z->count; ++i) free(z->entries[i].name);
+        free(z->entries);
+    }
+    memset(z, 0, sizeof(*z));
+}
+
+static bool zc_zip_overlay_open(ZCZipOverlay *z) {
+    if (!z) return false;
+    memset(z, 0, sizeof(*z));
+    char exe_path[MAX_PATH];
+    if (GetModuleFileNameA(NULL, exe_path, MAX_PATH) == 0) return false;
+
+    FILE *fp = fopen(exe_path, "rb");
+    if (!fp) return false;
+    if (_fseeki64(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
+    __int64 fsz_i = _ftelli64(fp);
+    if (fsz_i < 22) { fclose(fp); return false; }
+    uint64_t fsz = (uint64_t)fsz_i;
+
+    /* If Authenticode-signed (e.g. SignPath / signtool), WIN_CERTIFICATE sits at EOF
+     * after optional 8-byte alignment zero-padding. Bound ZIP EOCD scan before it. */
+    uint64_t zip_end = fsz;
+    bool has_authenticode = false;
+    {
+        uint8_t hdr[4096];
+        size_t hdr_read = (fsz < sizeof(hdr)) ? (size_t)fsz : sizeof(hdr);
+        if (hdr_read >= 0x100 && _fseeki64(fp, 0, SEEK_SET) == 0 && fread(hdr, 1, hdr_read, fp) == hdr_read) {
+            if (hdr[0] == 'M' && hdr[1] == 'Z') {
+                uint32_t pe_off = zc_rd32(hdr + 0x3C);
+                if (pe_off <= hdr_read - 26u && memcmp(hdr + pe_off, "PE\0\0", 4) == 0) {
+                    uint16_t magic = zc_rd16(hdr + pe_off + 24);
+                    uint32_t num_rva_off = 0, dd_off = 0;
+                    if (magic == 0x010Bu) {
+                        num_rva_off = pe_off + 24u + 92u;
+                        dd_off = pe_off + 24u + 96u;
+                    } else if (magic == 0x020Bu) {
+                        num_rva_off = pe_off + 24u + 108u;
+                        dd_off = pe_off + 24u + 112u;
+                    }
+                    if (dd_off > 0 && num_rva_off + 4u <= hdr_read && dd_off + 40u <= hdr_read) {
+                        uint32_t num_rva = zc_rd32(hdr + num_rva_off);
+                        if (num_rva > 4u) {
+                            uint32_t cert_off = zc_rd32(hdr + dd_off + 32u);
+                            uint32_t cert_sz = zc_rd32(hdr + dd_off + 36u);
+                            if (cert_off >= 22u && cert_sz > 0 &&
+                                (uint64_t)cert_off < fsz &&
+                                (uint64_t)cert_off + (uint64_t)cert_sz <= fsz) {
+                                zip_end = (uint64_t)cert_off;
+                                has_authenticode = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    size_t tail_sz = (zip_end > 66000u) ? 66000u : (size_t)zip_end;
+    uint8_t *tail = (uint8_t *)malloc(tail_sz);
+    if (!tail) { fclose(fp); return false; }
+    if (_fseeki64(fp, (__int64)(zip_end - tail_sz), SEEK_SET) != 0 ||
+        fread(tail, 1, tail_sz, fp) != tail_sz) {
+        free(tail);
+        fclose(fp);
+        return false;
+    }
+
+    size_t eocd_rel = SIZE_MAX;
+    for (size_t i = tail_sz - 22; ; --i) {
+        if (zc_rd32(tail + i) == 0x06054B50u) {
+            uint16_t comm_len = zc_rd16(tail + i + 20);
+            size_t eocd_end = i + 22u + (size_t)comm_len;
+            if (eocd_end == tail_sz) {
+                eocd_rel = i;
+                break;
+            }
+            if (has_authenticode && eocd_end <= tail_sz && (tail_sz - eocd_end) <= 8u) {
+                bool zeros_only = true;
+                for (size_t k = eocd_end; k < tail_sz; ++k) {
+                    if (tail[k] != 0) { zeros_only = false; break; }
+                }
+                if (zeros_only) {
+                    eocd_rel = i;
+                    break;
+                }
+            }
+        }
+        if (i == 0) break;
+    }
+    if (eocd_rel == SIZE_MAX) {
+        free(tail);
+        fclose(fp);
+        return false;
+    }
+
+    uint16_t tot_entries = zc_rd16(tail + eocd_rel + 10);
+    uint32_t cd_sz = zc_rd32(tail + eocd_rel + 12);
+    uint32_t cd_off = zc_rd32(tail + eocd_rel + 16);
+    free(tail);
+
+    uint64_t eocd_abs = (zip_end - tail_sz) + (uint64_t)eocd_rel;
+    if ((uint64_t)cd_sz + (uint64_t)cd_off > eocd_abs) {
+        fclose(fp);
+        return false;
+    }
+    uint64_t zip_base = eocd_abs - (uint64_t)cd_sz - (uint64_t)cd_off;
+    uint64_t cd_abs = zip_base + (uint64_t)cd_off;
+
+    uint8_t *cd = (uint8_t *)malloc(cd_sz ? cd_sz : 1);
+    if (!cd) { fclose(fp); return false; }
+    if (_fseeki64(fp, (__int64)cd_abs, SEEK_SET) != 0 ||
+        (cd_sz > 0 && fread(cd, 1, cd_sz, fp) != cd_sz)) {
+        free(cd);
+        fclose(fp);
+        return false;
+    }
+
+    ZCZipEntry *entries = (ZCZipEntry *)calloc(tot_entries ? tot_entries : 1, sizeof(ZCZipEntry));
+    if (!entries) { free(cd); fclose(fp); return false; }
+
+    size_t pos = 0;
+    size_t parsed = 0;
+    while (pos + 46 <= cd_sz && parsed < tot_entries) {
+        if (zc_rd32(cd + pos) != 0x02014B50u) break;
+        uint16_t method = zc_rd16(cd + pos + 10);
+        uint32_t crc = zc_rd32(cd + pos + 16);
+        uint32_t comp_sz = zc_rd32(cd + pos + 20);
+        uint32_t uncomp_sz = zc_rd32(cd + pos + 24);
+        uint16_t nlen = zc_rd16(cd + pos + 28);
+        uint16_t exlen = zc_rd16(cd + pos + 30);
+        uint16_t cmlen = zc_rd16(cd + pos + 32);
+        uint32_t local_off = zc_rd32(cd + pos + 42);
+        if (pos + 46 + nlen + exlen + cmlen > cd_sz) break;
+
+        char *nm = (char *)malloc((size_t)nlen + 1);
+        if (!nm) break;
+        memcpy(nm, cd + pos + 46, nlen);
+        nm[nlen] = '\0';
+
+        entries[parsed].name = nm;
+        entries[parsed].method = method;
+        entries[parsed].crc = crc;
+        entries[parsed].comp_sz = comp_sz;
+        entries[parsed].uncomp_sz = uncomp_sz;
+        entries[parsed].local_off = local_off;
+        parsed++;
+        pos += 46 + nlen + exlen + cmlen;
+    }
+    free(cd);
+
+    if (parsed == 0) {
+        free(entries);
+        fclose(fp);
+        return false;
+    }
+
+    z->fp = fp;
+    z->zip_base = zip_base;
+    z->entries = entries;
+    z->count = parsed;
+    return true;
+}
+
+static bool zc_zip_overlay_extract(const ZCZipOverlay *z, const char *zip_name, const char *dest_path) {
+    if (!z || !z->fp || !zip_name || !dest_path) return false;
+    const ZCZipEntry *found = NULL;
+    for (size_t i = 0; i < z->count; ++i) {
+        if (_stricmp(z->entries[i].name, zip_name) == 0) {
+            found = &z->entries[i];
+            break;
+        }
+    }
+    if (!found) return false;
+
+    uint8_t lfh[30];
+    if (_fseeki64(z->fp, (__int64)(z->zip_base + (uint64_t)found->local_off), SEEK_SET) != 0 ||
+        fread(lfh, 1, 30, z->fp) != 30 ||
+        zc_rd32(lfh) != 0x04034B50u) {
+        return false;
+    }
+    uint16_t l_nlen = zc_rd16(lfh + 26);
+    uint16_t l_exlen = zc_rd16(lfh + 28);
+    uint64_t data_off = z->zip_base + (uint64_t)found->local_off + 30u + (uint64_t)l_nlen + (uint64_t)l_exlen;
+    if (_fseeki64(z->fp, (__int64)data_off, SEEK_SET) != 0) return false;
+
+    if (found->comp_sz > 64u * 1024u * 1024u || found->uncomp_sz > 64u * 1024u * 1024u) return false;
+    uint8_t *comp = (uint8_t *)malloc(found->comp_sz ? found->comp_sz : 1);
+    if (!comp) return false;
+    if (found->comp_sz > 0 && fread(comp, 1, found->comp_sz, z->fp) != found->comp_sz) {
+        free(comp);
+        return false;
+    }
+
+    uint8_t *raw = NULL;
+    if (found->method == 0) {
+        if (found->comp_sz != found->uncomp_sz) { free(comp); return false; }
+        raw = comp;
+    } else if (found->method == 8) {
+        raw = (uint8_t *)malloc(found->uncomp_sz ? found->uncomp_sz : 1);
+        if (!raw) { free(comp); return false; }
+        z_stream zs;
+        memset(&zs, 0, sizeof(zs));
+        if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+            free(raw);
+            free(comp);
+            return false;
+        }
+        zs.next_in = comp;
+        zs.avail_in = found->comp_sz;
+        zs.next_out = raw;
+        zs.avail_out = found->uncomp_sz;
+        int zrc = inflate(&zs, Z_FINISH);
+        uLong got = zs.total_out;
+        inflateEnd(&zs);
+        free(comp);
+        if (zrc != Z_STREAM_END || got != found->uncomp_sz) {
+            free(raw);
+            return false;
+        }
+    } else {
+        free(comp);
+        return false;
+    }
+
+    uint32_t actual_crc = (uint32_t)crc32(0L, raw, found->uncomp_sz);
+    if (actual_crc != found->crc) {
+        free(raw);
+        return false;
+    }
+
+    char dir[MAX_PATH];
+    strncpy(dir, dest_path, sizeof(dir) - 1);
+    dir[sizeof(dir) - 1] = '\0';
+    for (char *p = dir; *p; ++p) {
+        if (*p == '/') *p = '\\';
+    }
+    char *slash = strrchr(dir, '\\');
+    if (slash) {
+        *slash = '\0';
+        ensure_directory_exists(dir);
+    }
+
+    FILE *out = fopen(dest_path, "wb");
+    bool ok = false;
+    if (out) {
+        ok = (found->uncomp_sz == 0 || fwrite(raw, 1, found->uncomp_sz, out) == found->uncomp_sz);
+        fclose(out);
+        if (!ok) DeleteFileA(dest_path);
+    }
+    free(raw);
+    return ok;
+}
+
+static void append_manifest_line_unique(const char *manifest_path, const char *line) {
+    if (!manifest_path || !*manifest_path || !line || !*line) return;
+    FILE *fr = fopen(manifest_path, "rb");
+    if (fr) {
+        char buf[MAX_PATH * 2];
+        while (fgets(buf, sizeof(buf), fr)) {
+            size_t len = strlen(buf);
+            while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) buf[--len] = '\0';
+            if (_stricmp(buf, line) == 0) {
+                fclose(fr);
+                return;
+            }
+        }
+        fclose(fr);
+    }
+    FILE *fa = fopen(manifest_path, "ab");
+    if (fa) {
+        fprintf(fa, "%s\n", line);
+        fclose(fa);
+    }
+}
+
+static void track_new_parent_dirs_win(const char *target_zuma_dir, const char *dirs_manifest, const char *rel_path) {
+    if (!target_zuma_dir || !dirs_manifest || !rel_path) return;
+    char rel_norm[MAX_PATH];
+    snprintf(rel_norm, sizeof(rel_norm), "%s", rel_path);
+    for (char *p = rel_norm; *p; ++p) {
+        if (*p == '\\') *p = '/';
+    }
+
+    for (char *p = rel_norm; *p; ++p) {
+        if (*p == '/' && p != rel_norm) {
+            *p = '\0';
+            char win_sub[MAX_PATH], abs_sub[MAX_PATH];
+            snprintf(win_sub, sizeof(win_sub), "%s", rel_norm);
+            for (char *q = win_sub; *q; ++q) {
+                if (*q == '/') *q = '\\';
+            }
+            snprintf(abs_sub, sizeof(abs_sub), "%s\\%s", target_zuma_dir, win_sub);
+            if (GetFileAttributesA(abs_sub) == INVALID_FILE_ATTRIBUTES) {
+                if (CreateDirectoryA(abs_sub, NULL) || GetFileAttributesA(abs_sub) != INVALID_FILE_ATTRIBUTES) {
+                    append_manifest_line_unique(dirs_manifest, rel_norm);
+                }
+            }
+            *p = '/';
+        }
+    }
+}
+
 bool zc_resource_extract_fullgame(const char *target_zuma_dir, bool allow_customres, zc_log_fn logger) {
     if (!target_zuma_dir) return false;
     char path[MAX_PATH];
     int extracted = 0;
+    ZCZipOverlay zip_ov;
+    bool zip_opened = false;
+    bool zip_tried = false;
+
+    char bak_dir[MAX_PATH], files_manifest[MAX_PATH], dirs_manifest[MAX_PATH];
+    snprintf(bak_dir, sizeof(bak_dir), "%s\\bak", target_zuma_dir);
+    ensure_directory_exists(bak_dir);
+    snprintf(files_manifest, sizeof(files_manifest), "%s\\.zc_deployed_manifest.txt", bak_dir);
+    snprintf(dirs_manifest, sizeof(dirs_manifest), "%s\\.zc_created_dirs.txt", bak_dir);
 
     for (size_t i = 0; i < ZC_FULLGAME_ITEM_COUNT; ++i) {
         const ZCFullGameItem *it = &ZC_FULLGAME_ITEMS[i];
         if (!it->rel_path || it->res_id == 0) continue;
         if (!allow_customres && it->domain && _stricmp(it->domain, "imagescustomres") == 0) continue;
 
+        track_new_parent_dirs_win(target_zuma_dir, dirs_manifest, it->rel_path);
+        {
+            char rel_bs[MAX_PATH], bak_check[MAX_PATH];
+            snprintf(rel_bs, sizeof(rel_bs), "%s", it->rel_path);
+            for (char *p = rel_bs; *p; ++p) {
+                if (*p == '/') *p = '\\';
+            }
+            snprintf(bak_check, sizeof(bak_check), "%s\\%s", bak_dir, rel_bs);
+            if (GetFileAttributesA(bak_check) == INVALID_FILE_ATTRIBUTES) {
+                append_manifest_line_unique(files_manifest, it->rel_path);
+            }
+        }
+
         snprintf(path, sizeof(path), "%s/%s", target_zuma_dir, it->rel_path);
-        if (!zc_resource_extract_to_file(it->res_id, path)) {
+        bool ok = false;
+        if (FindResourceA(GetModuleHandle(NULL), MAKEINTRESOURCEA(it->res_id), RT_RCDATA) != NULL) {
+            ok = zc_resource_extract_to_file(it->res_id, path);
+        } else {
+            if (!zip_tried) {
+                zip_tried = true;
+                zip_opened = zc_zip_overlay_open(&zip_ov);
+            }
+            if (zip_opened) {
+                char zname[1024];
+                snprintf(zname, sizeof(zname), "assets/full-game/%s", it->rel_path);
+                ok = zc_zip_overlay_extract(&zip_ov, zname, path);
+            }
+        }
+        if (!ok) {
+            if (zip_opened) zc_zip_overlay_close(&zip_ov);
             char err[MAX_PATH + 64];
             snprintf(err, sizeof(err), "[ERROR] Failed to extract Full-Game asset: %s", it->rel_path);
             if (logger) logger(err);
@@ -784,10 +1166,10 @@ bool zc_resource_extract_fullgame(const char *target_zuma_dir, bool allow_custom
         extracted++;
     }
 
+    if (zip_opened) zc_zip_overlay_close(&zip_ov);
+
     /* Record Full-Game deployment marker so Restore / mode transitions know Full-Game assets were deployed */
-    char bak_dir[MAX_PATH], marker[MAX_PATH];
-    snprintf(bak_dir, sizeof(bak_dir), "%s\\bak", target_zuma_dir);
-    ensure_directory_exists(bak_dir);
+    char marker[MAX_PATH];
     snprintf(marker, sizeof(marker), "%s\\.fullgame_deployed", bak_dir);
     FILE *fm = fopen(marker, "wb");
     if (fm) {
@@ -848,17 +1230,29 @@ bool zc_resource_restore_fullgame_domains(const char *target_zuma_dir, zc_log_fn
             snprintf(dir_p, sizeof(dir_p), "%s\\%s", target_zuma_dir, rel_dir_bs);
             if (GetFileAttributesA(dir_p) != INVALID_FILE_ATTRIBUTES) {
                 delete_matching_image_stems_in_dir(dir_p, it->stem);
+                RemoveDirectoryA(dir_p);
             }
         } else {
-            char dst_p[MAX_PATH];
+            char dst_p[MAX_PATH], dir_p[MAX_PATH];
             snprintf(dst_p, sizeof(dst_p), "%s\\%s\\%s", target_zuma_dir, rel_dir_bs, exact_fname);
             SetFileAttributesA(dst_p, FILE_ATTRIBUTE_NORMAL);
             DeleteFileA(dst_p);
+            snprintf(dir_p, sizeof(dir_p), "%s\\%s", target_zuma_dir, rel_dir_bs);
+            RemoveDirectoryA(dir_p);
         }
     }
     }
 
     DeleteFileA(fg_marker);
+    {
+        char meta_p[MAX_PATH];
+        snprintf(meta_p, sizeof(meta_p), "%s\\bak\\.zc_deployed_manifest.txt", target_zuma_dir);
+        DeleteFileA(meta_p);
+        snprintf(meta_p, sizeof(meta_p), "%s\\bak\\.zc_created_dirs.txt", target_zuma_dir);
+        DeleteFileA(meta_p);
+        snprintf(meta_p, sizeof(meta_p), "%s\\bak\\.zc_backed_level_dirs.txt", target_zuma_dir);
+        DeleteFileA(meta_p);
+    }
 
     /* Clean legacy levels_zcplx.xml if present */
     char old_zcplx_xml[MAX_PATH];

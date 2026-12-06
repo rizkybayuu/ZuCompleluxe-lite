@@ -7,3 +7,4 @@ EXPORTS
     ZBL_DrawNode
     ZBL_BlendImage
     ZBL_BlendImageRect
+    ZBL_BlendRectToSurfacePixels

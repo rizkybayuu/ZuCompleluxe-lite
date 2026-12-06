@@ -28,11 +28,23 @@
 enum { K_BALL, K_ACCURACY, K_BACKWARDS, K_SLOW, K_BOMB, K_LIGHT };
 
 #include <windows.h>
+#include "zuma_abi.h"
+#include "zuma_conf_path.h"
+#include "zuma_hook_util.h"
 
 static void zec_log(const char *fmt, ...)
 {
-    if (GetFileAttributesA("zumatest.log") == INVALID_FILE_ATTRIBUTES) return;
-    FILE *f = fopen("zumatest.log", "a");
+    char gdir[MAX_PATH] = {0};
+    char logpath[MAX_PATH] = {0};
+    zuma_get_game_dir(gdir, MAX_PATH);
+    FILE *f = NULL;
+    if (gdir[0] && strlen(gdir) + 16 < MAX_PATH) {
+        snprintf(logpath, sizeof(logpath), "%s\\zumatest.log", gdir);
+        if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) f = fopen(logpath, "a");
+    }
+    if (!f && GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
+        f = fopen("zumatest.log", "a");
+    }
     if (!f) return;
     fprintf(f, "[%8lu][ExtraColor] ", (unsigned long)GetTickCount());
     va_list ap;
@@ -87,33 +99,112 @@ static void zec_install_runtime_hooks(void)
     if (!hExe) return;
 
     /* Determine which extra manifest exists on disk */
+    char gdir[MAX_PATH] = {0};
+    char full_extra[MAX_PATH] = {0};
+    zuma_get_game_dir(gdir, MAX_PATH);
     const char *target_manifest = NULL;
-    if (GetFileAttributesA(s_res_extra) != INVALID_FILE_ATTRIBUTES) {
+    if (gdir[0] && strlen(gdir) + sizeof(s_res_extra) + 2 < MAX_PATH) {
+        snprintf(full_extra, sizeof(full_extra), "%s\\%s", gdir, s_res_extra);
+        if (GetFileAttributesA(full_extra) != INVALID_FILE_ATTRIBUTES) {
+            target_manifest = s_res_extra;
+        }
+    }
+    if (!target_manifest && GetFileAttributesA(s_res_extra) != INVALID_FILE_ATTRIBUTES) {
         target_manifest = s_res_extra;
     }
 
-    if (target_manifest) {
-        /* 1. Redirect properties\resources.xml in FUN_0046e3b0 */
-        uint32_t *pMov  = (uint32_t *)((char *)hExe + 0x6E3CC);
-        uint32_t *pPush = (uint32_t *)((char *)hExe + 0x6E3F4);
-        DWORD old_prot;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)hExe;
+    const IMAGE_NT_HEADERS *nt = (dos && dos->e_magic == IMAGE_DOS_SIGNATURE)
+        ? (const IMAGE_NT_HEADERS *)((const uint8_t *)hExe + dos->e_lfanew) : NULL;
 
-        if (VirtualProtect(pMov, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-            *pMov = (uint32_t)target_manifest;
-            VirtualProtect(pMov, sizeof(uint32_t), old_prot, &old_prot);
-            zec_log("[ZEC] Redirected FUN_0046e3b0 mov eax -> %s\n", target_manifest);
+    if (target_manifest && nt && nt->Signature == IMAGE_NT_SIGNATURE) {
+        /* 1. Redirect properties\resources.xml dynamically across .rdata + .text */
+        const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+        uint32_t orig_str_va = 0;
+        const char orig_res[] = "properties\\resources.xml";
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+            const uint8_t *sd = (const uint8_t *)hExe + sec[i].VirtualAddress;
+            uint32_t ssz = sec[i].Misc.VirtualSize;
+            for (uint32_t j = 0; j + sizeof(orig_res) <= ssz; ++j) {
+                if (memcmp(sd + j, orig_res, sizeof(orig_res)) == 0) {
+                    orig_str_va = (uint32_t)(uintptr_t)(sd + j);
+                    break;
+                }
+            }
+            if (orig_str_va) break;
         }
-        if (VirtualProtect(pPush, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-            *pPush = (uint32_t)target_manifest;
-            VirtualProtect(pPush, sizeof(uint32_t), old_prot, &old_prot);
-            zec_log("[ZEC] Redirected FUN_0046e3b0 push -> %s\n", target_manifest);
+        if (orig_str_va) {
+            uint8_t *tbase = NULL;
+            size_t tsize = 0;
+            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+                if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+                    tbase = (uint8_t *)hExe + sec[i].VirtualAddress;
+                    tsize = sec[i].Misc.VirtualSize;
+                    break;
+                }
+            }
+            uint32_t new_va = (uint32_t)(uintptr_t)target_manifest;
+            int patched = 0;
+            if (tbase && tsize >= 8u) {
+                for (size_t j = 0; j + 5u <= tsize; ++j) {
+                    if ((tbase[j] == 0x68u || tbase[j] == 0xB8u) &&
+                        memcmp(tbase + j + 1u, &orig_str_va, 4) == 0) {
+                        DWORD old_prot = 0;
+                        /* If VC80 pushed folded strlen 24 (`6A 18`), update to strlen(resources_extra.xml) == 30 */
+                        if (tbase[j] == 0x68u) {
+                            for (size_t back = 2u; back <= 8u && j >= back; ++back) {
+                                if (tbase[j - back] == 0x6Au && tbase[j - back + 1u] == 0x18u) {
+                                    if (VirtualProtect(tbase + j - back, 2u, PAGE_EXECUTE_READWRITE, &old_prot)) {
+                                        tbase[j - back + 1u] = (uint8_t)(sizeof(s_res_extra) - 1u);
+                                        VirtualProtect(tbase + j - back, 2u, old_prot, &old_prot);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                        if (VirtualProtect(tbase + j + 1u, 4u, PAGE_EXECUTE_READWRITE, &old_prot)) {
+                            memcpy(tbase + j + 1u, &new_va, 4u);
+                            VirtualProtect(tbase + j + 1u, 4u, old_prot, &old_prot);
+                            patched++;
+                        }
+                    }
+                }
+            }
+            zec_log("[ZEC] Redirected resources.xml (orig=0x%08X -> %s, sites=%d)\n",
+                    orig_str_va, target_manifest, patched);
         }
     }
 
-    /* 2. Dynamically patch frog-dots divisor DIV6 / DIV11 -> DIV12 at 0x0040499E */
-    unsigned char *pDiv = (unsigned char *)((char *)hExe + 0x499E);
-    if ((pDiv[0] == 0xB8 && pDiv[1] == 0xAB && pDiv[2] == 0xAA && pDiv[3] == 0xAA && pDiv[4] == 0x2A) ||
-        (pDiv[0] == 0x8B && pDiv[1] == 0xC2 && pDiv[2] == 0x99 && pDiv[3] == 0x51 && (pDiv[4] == 0x6A && (pDiv[5] == 0x0B || pDiv[5] == 0x0C)))) {
+    /* 2. Dynamically patch frog-dots divisor DIV6 / DIV11 -> DIV12 in Ball::Draw */
+    unsigned char *pDiv = NULL;
+    if (nt && nt->Signature == IMAGE_NT_SIGNATURE) {
+        const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+            if (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) {
+                uint8_t *tbase = (uint8_t *)hExe + sec[i].VirtualAddress;
+                size_t tsize = sec[i].Misc.VirtualSize;
+                const uint8_t *hit = zhu_find_pattern_in_range(tbase, tsize,
+                    "8B 51 ?? B8 AB AA AA 2A F7 EA 8B C2 C1 E8 1F 03 ?? 8B 51");
+                if (!hit) {
+                    hit = zhu_find_pattern_in_range(tbase, tsize,
+                        "8B 51 ?? B8 AB AA AA 2A F7 EA 8B C2 C1 E8 1F 03 ?? 8B 41");
+                }
+                if (!hit) {
+                    hit = zhu_find_pattern_in_range(tbase, tsize,
+                        "8B 51 ?? 8B C2 99 51 6A");
+                }
+                if (hit) pDiv = (unsigned char *)(hit + 3);
+                break;
+            }
+        }
+    }
+    if (!pDiv && !zuma_abi_is_vc80()) {
+        pDiv = (unsigned char *)((char *)hExe + 0x499E);
+    }
+    if (pDiv &&
+        ((pDiv[0] == 0xB8 && pDiv[1] == 0xAB && pDiv[2] == 0xAA && pDiv[3] == 0xAA && pDiv[4] == 0x2A) ||
+         (pDiv[0] == 0x8B && pDiv[1] == 0xC2 && pDiv[2] == 0x99 && pDiv[3] == 0x51 && (pDiv[4] == 0x6A && (pDiv[5] == 0x0B || pDiv[5] == 0x0C))))) {
         DWORD old_prot;
         if (VirtualProtect(pDiv, sizeof(s_div12_code), PAGE_EXECUTE_READWRITE, &old_prot)) {
             memcpy(pDiv, s_div12_code, sizeof(s_div12_code));
@@ -145,7 +236,11 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 #define N_KEYRES(n) (*(uint32_t *)((n) + 0x24))
 #define N_KEY(n)    (N_KEYRES(n) < 16 ? (const char *)((n) + 0x10) : *(const char **)((n) + 0x10))
 #define N_RES(n)    (*(uint8_t **)((n) + 0x28))
-#define RES_IMAGE(r) (*(uint32_t *)((r) + 0x40))
+static uint32_t zec_res_get_image(const uint8_t *r)
+{
+    return (uint32_t)(uintptr_t)zhu_imgres_get_ddimage(r);
+}
+#define RES_IMAGE(r) zec_res_get_image(r)
 
 static int classify(const char *k, int *color, int *kind)
 {
@@ -202,7 +297,10 @@ ZEC_API void __cdecl ZEC_ExtractAll(void *resMgr, const ZecBlock *blk)
         }
     }
     zec_log("[ZEC] Vanilla globals copied successfully\n");
-    head = *(uint8_t **)((uint8_t *)resMgr + 8);
+    const ZumaAbiHeader *abi = zuma_get_abi();
+    uint32_t map_off = (abi && abi->size >= (uint32_t)sizeof(ZumaAbiHeader) && abi->resmgr_imgmap_offset)
+        ? abi->resmgr_imgmap_offset : (zuma_abi_is_vc80() ? 0x14u : 0x08u);
+    head = *(uint8_t **)((uint8_t *)resMgr + map_off);
     zec_log("[ZEC] head=%p\n", head);
     if (!head) return;
     root = *(uint8_t **)(head + 4);
@@ -232,13 +330,12 @@ ZEC_API void *__cdecl ZEC_GetLightImage(int color) { return pick(K_LIGHT, color)
  * cdecl (color, baseId), so this stays a normal exported function. */
 ZEC_API void *__cdecl ZEC_GetPowerupImage(int color, int baseId)
 {
+    const int p_delta = zuma_abi_is_vc80() ? 0x0D : 0x00;
     color = clamp_color(color);
-    switch (baseId) {
-    case 0x56: return pick(K_ACCURACY,  color);
-    case 0x5C: return pick(K_BACKWARDS, color);
-    case 0x62: return pick(K_SLOW,      color);
-    default:   return g_blk ? AT(GetImageFn, g_blk->game_get_image)(color + baseId) : NULL;
-    }
+    if (baseId == 0x56 + p_delta) return pick(K_ACCURACY,  color);
+    if (baseId == 0x5C + p_delta) return pick(K_BACKWARDS, color);
+    if (baseId == 0x62 + p_delta) return pick(K_SLOW,      color);
+    return g_blk ? AT(GetImageFn, g_blk->game_get_image)(color + baseId) : NULL;
 }
 
 /* ---- 3. Color progression --------------------------------------------------------------- */
@@ -302,6 +399,26 @@ ZEC_API void __cdecl ZEC_ApplyColors(uint8_t *level, int count, int isGauntlet)
     int i, n, stage, sub, xml_colors;
     if (!level || count <= 0) return;
 
+    /* Delegate to zumacolorramp.dll when loaded and active */
+    typedef int (__cdecl *ZcrApplyFn)(uint8_t *, int, int);
+    static ZcrApplyFn s_pZcrApply = NULL;
+    static int s_zcrLookupDone = 0;
+    if (!s_zcrLookupDone) {
+        HMODULE hZcr = GetModuleHandleA("zumacolorramp.dll");
+        if (hZcr) {
+            s_pZcrApply = (ZcrApplyFn)(uintptr_t)GetProcAddress(hZcr, "ZCR_OnApplyLevel");
+        }
+        s_zcrLookupDone = 1;
+    }
+    if (s_pZcrApply) {
+        int start_c = s_pZcrApply(level, count, isGauntlet);
+        if (start_c > 0) {
+            zec_log("[ZEC] Delegated level colors to zumacolorramp.dll (start=%d, curves=%d)\n",
+                    start_c, count);
+            return;
+        }
+    }
+
     stage = *(int *)(level + 0xA4);
     sub   = *(int *)(level + 0xA8);
     xml_colors = *(int *)(level + 0xE4);
@@ -319,7 +436,7 @@ ZEC_API void __cdecl ZEC_ApplyColors(uint8_t *level, int count, int isGauntlet)
     static ZepSyncFn s_pZepSync = NULL;
     static int s_zepLookupDone = 0;
     if (!s_zepLookupDone) {
-        HMODULE hZep = GetModuleHandleA("zumaextrapath.dll");
+        HMODULE hZep = GetModuleHandleA("zumaextracurve.dll");
         if (hZep) {
             s_pZepSync = (ZepSyncFn)GetProcAddress(hZep, "ZEP_SyncLevelDesc");
         }

@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define ZC_ANDROID_COMP_COUNT 140
+#define ZC_ANDROID_COMP_COUNT 144
 
 typedef void (*zc_android_log_fn)(const char *msg);
 

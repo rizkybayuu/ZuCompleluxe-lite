@@ -17,7 +17,7 @@ extern "C" {
 typedef struct {
     uint32_t va;
     uint8_t  len;
-    uint8_t  prefix[4];
+    uint8_t  prefix[8];
     uint8_t  prefix_len;
     uint8_t  kind; /* 0=ball, 1=bomb, 2=light, 3=powerup */
 } zc_ec_img_site_t;
@@ -46,12 +46,22 @@ typedef struct {
     uint32_t orig_call;
 } zc_pl_site_t;
 
+typedef enum {
+    ZC_EDITION_VC70_1001        = 0,
+    ZC_EDITION_VC80_STEAM       = 1,
+    ZC_EDITION_VC80_POPCAP_1100 = 2
+} zc_engine_edition_t;
+
 typedef struct {
     /* PE & GARR/zumares classification */
     uint32_t image_base;
     uint32_t oep_crt; /* WinMainCRTStartup resolved via AOB */
     bool     has_garr;
     bool     has_zumares_import;
+    zc_engine_edition_t edition;
+    bool                is_vc80;
+    uint32_t            widget_bias; /* 0x00 on VC70, 0x30 on VC80 */
+    uint32_t            app_bias;    /* 0x00 on VC70, 0x154 on Steam VC80, 0x15C on PopCap 1.1.0.0 */
 
     /* --- 81 Baseline Engine & Stage 1/2/Credits Sites --- */
     uint32_t stage2_desc_site1;
@@ -82,7 +92,9 @@ typedef struct {
     uint32_t stage1_holemgr_eh_ctor;
     uint32_t stage1_holemgr_eh_dtor;
     uint32_t stage1_extra1;
+    uint32_t stage1_extra1_init; /* VC80 pre-loop init at stage1_extra1 - 10 */
     uint32_t stage1_extra2;
+    uint32_t stage1_extra2_init; /* VC80 pre-loop init at stage1_extra2 - 11 */
     uint32_t stage1_extra3_base;
     uint32_t stage1_extra4_base;
 
@@ -142,6 +154,9 @@ typedef struct {
     uint32_t ec_clean_purot_va;
     uint32_t ec_clean_stride_byte_va;
     uint32_t ec_clean_cmp_byte_va;
+    uint8_t  ec_mode_len;
+    uint8_t  ec_loop_len;
+    bool     ec_purot_has_push_edi;
 
     /* --- AnimHook & Image Hierarchy --- */
     bool     has_animhook;
@@ -257,7 +272,27 @@ typedef struct {
     uint32_t cr_drag_tail;
     uint32_t cr_board_h;
     uint32_t cr_board_resize;
-    uint32_t cr_initdx_vtbl_offs[2];
+    uint32_t cr_initdx_vtbl_offs[3];
+    uint8_t  cr_initdx_vtbl_count;
+    uint32_t cr_remap_mouse;
+    uint8_t  cr_remap_mouse_len;
+
+    /* Core engine RVAs / offsets exported into ZumaAbiHeader (.zdata+0x10) */
+    uint32_t abi_sexy_get_image;
+    uint32_t abi_ddimage_ctor;
+    uint32_t abi_ddimage_dtor;
+    uint32_t abi_ddimage_vtbl;
+    uint32_t abi_imagelib_ctor;
+    uint32_t abi_resmgr_doloadimage;
+    uint32_t abi_widgetmgr_drawscreen;
+    uint32_t abi_gfx_draw_xy;
+    uint32_t abi_gfx_draw_src;
+    uint32_t abi_gfx_draw_dst_src;
+    uint32_t abi_gfx_draw_fxy;
+    uint32_t abi_gfx_set_draw_mode;
+    uint32_t abi_app_set_cursor;
+    uint32_t abi_resmgr_imgmap_offset;
+    uint32_t abi_wm_mouse_y_offset;
 } zc_resolved_sites_t;
 
 bool zc_resolve_all_sites(

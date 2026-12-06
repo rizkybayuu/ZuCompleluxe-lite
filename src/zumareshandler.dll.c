@@ -103,8 +103,139 @@ typedef void *(FC *fGfxCtor)(void *g, void *edx, void *img);
 typedef void  (FC *fFill)(void *g, void *edx, int x, int y, int w, int h);
 typedef unsigned char (FC *fDrawScreen)(void *wm, void *edx);
 
-#define APP_W(a)   (*(int *)((char *)(a) + 0x5C))
-#define APP_H(a)   (*(int *)((char *)(a) + 0x60))
+static inline int zrh_is_vc80(void) { return zuma_abi_is_vc80(); }
+static inline int zrh_is_steam(void) {
+    const ZumaAbiHeader *h = zuma_get_abi();
+    return h && h->edition == ZUMA_ED_VC80_STEAM;
+}
+static inline uint32_t zrh_wb(void) { return zuma_abi_widget_bias(); }
+static inline uint32_t zrh_ab(void) { return zuma_abi_app_bias(); }
+
+#define APP_W(a)   (*(int *)((char *)(a) + (zrh_is_vc80() ? 0xC0 : 0x5C)))
+#define APP_H(a)   (*(int *)((char *)(a) + (zrh_is_vc80() ? 0xC4 : 0x60)))
+
+static inline void *zrh_app_board(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5D8u + zrh_ab()) : 0x5E4u));
+}
+static inline void *zrh_app_mm(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5DCu + zrh_ab()) : 0x5E8u));
+}
+static inline void *zrh_app_gaunt(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5E0u + zrh_ab()) : 0x5ECu));
+}
+static inline void *zrh_app_adv(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5E4u + zrh_ab()) : 0x5F0u));
+}
+static inline void *zrh_app_help(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5E8u + zrh_ab()) : 0x5F4u));
+}
+static inline void *zrh_app_moregames(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5ECu + zrh_ab()) : 0x5F8u));
+}
+static inline void *zrh_app_loading(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5F0u + zrh_ab()) : 0x5FCu));
+}
+static inline void *zrh_app_credits(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? (0x5F4u + zrh_ab()) : 0x600u));
+}
+static inline void *zrh_app_wm(const void *a) { return zhu_app_widget_mgr(a); }
+static inline void *zrh_app_dialog_map_head(const void *a) {
+    if (!a) return NULL;
+    return *(void * const *)((const char *)a + (zrh_is_vc80() ? 0x328u : 0x2E4u));
+}
+
+static inline void *zrh_wm_app(const void *wm) {
+    if (!wm) return NULL;
+    return *(void * const *)((const char *)wm + (zrh_is_vc80() ? 0x5Cu : 0x0Cu));
+}
+static inline unsigned *zrh_wm_list_head(const void *wm) {
+    if (!wm) return NULL;
+    return *(unsigned * const *)((const char *)wm + (zrh_is_vc80() ? 0x08u : 0x34u));
+}
+static inline int *zrh_wm_w_ptr(void *wm) {
+    return (int *)((char *)wm + (zrh_is_vc80() ? 0x38u : 0x1Cu));
+}
+static inline int *zrh_wm_h_ptr(void *wm) {
+    return (int *)((char *)wm + (zrh_is_vc80() ? 0x3Cu : 0x20u));
+}
+static inline int *zrh_w_x_ptr(void *w) {
+    return (int *)((char *)w + (zrh_is_vc80() ? 0x30u : 0x08u));
+}
+static inline int *zrh_w_y_ptr(void *w) {
+    return (int *)((char *)w + (zrh_is_vc80() ? 0x34u : 0x0Cu));
+}
+static inline int *zrh_w_w_ptr(void *w) {
+    return (int *)((char *)w + (zrh_is_vc80() ? 0x38u : 0x10u));
+}
+static inline int *zrh_w_h_ptr(void *w) {
+    return (int *)((char *)w + (zrh_is_vc80() ? 0x3Cu : 0x14u));
+}
+static inline void *zrh_w_parent(const void *w) {
+    if (!w) return NULL;
+    return *(void * const *)((const char *)w + (zrh_is_vc80() ? 0x14u : 0x20u));
+}
+
+static inline int zrh_off_dirty(void)         { return zrh_is_vc80() ? 0x2C : 0x18; }
+static inline int zrh_off_visible(void)       { return zrh_is_vc80() ? 0x54 : 0x19; }
+static inline int zrh_off_mouse_visible(void) { return zrh_is_vc80() ? 0x55 : 0x1A; }
+static inline int zrh_off_clip(void)          { return zrh_is_vc80() ? 0x41 : 0x1B; }
+static inline int zrh_off_has_trans(void)     { return zrh_is_vc80() ? 0x5A : 0x1C; }
+static inline int zrh_off_disabled(void)      { return zrh_is_vc80() ? 0x56 : 0x1D; }
+static inline int zrh_off_is_down(void)       { return zrh_is_vc80() ? 0x58 : 0x1F; }
+static inline int zrh_off_is_over(void)       { return zrh_is_vc80() ? 0x59 : 0x20; }
+
+static inline size_t zrh_vt_set_visible(void)    { return zrh_is_vc80() ? (0x7Cu / 4u)  : (0x10u / 4u); }
+static inline size_t zrh_vt_resize(void)         { return zrh_is_vc80() ? (0xA0u / 4u)  : (0x34u / 4u); }
+static inline size_t zrh_vt_draw(void)           { return zrh_is_vc80() ? (0x68u / 4u)  : (0x40u / 4u); }
+static inline size_t zrh_vt_mark_dirty(void)     { return zrh_is_vc80() ? (0x4Cu / 4u)  : (0xACu / 4u); }
+static inline size_t zrh_vt_is_pt_vis(void)      { return zrh_is_vc80() ? (0xF0u / 4u)  : (0x78u / 4u); }
+static inline size_t zrh_vt_write_centered(void) { return zrh_is_vc80() ? (0xF8u / 4u)  : (0x80u / 4u); }
+static inline size_t zrh_vt_word_wrap(void)      { return zrh_is_vc80() ? (0x100u / 4u) : (0x88u / 4u); }
+
+static inline int *zrh_gfx_clip(void *g) {
+    return (int *)((char *)g + (zrh_is_vc80() ? 0x20u : 0x10u));
+}
+static inline int *zrh_gfx_color(void *g) {
+    return (int *)((char *)g + (zrh_is_vc80() ? 0x30u : 0x20u));
+}
+static inline int zrh_gfx_get_trans_x(const void *g) {
+    if (!g) return 0;
+    return zrh_is_vc80() ? (int)(*(const float *)((const char *)g + 0x08))
+                         : *(const int *)((const char *)g + 0x08);
+}
+static inline int zrh_gfx_get_trans_y(const void *g) {
+    if (!g) return 0;
+    return zrh_is_vc80() ? (int)(*(const float *)((const char *)g + 0x0C))
+                         : *(const int *)((const char *)g + 0x0C);
+}
+static inline void zrh_gfx_set_trans(void *g, int tx, int ty) {
+    if (!g) return;
+    if (zrh_is_vc80()) {
+        *(float *)((char *)g + 0x08) = (float)tx;
+        *(float *)((char *)g + 0x0C) = (float)ty;
+    } else {
+        *(int *)((char *)g + 0x08) = tx;
+        *(int *)((char *)g + 0x0C) = ty;
+    }
+}
+static inline void zrh_gfx_add_trans(void *g, int dx, int dy) {
+    if (!g) return;
+    if (zrh_is_vc80()) {
+        *(float *)((char *)g + 0x08) += (float)dx;
+        *(float *)((char *)g + 0x0C) += (float)dy;
+    } else {
+        *(int *)((char *)g + 0x08) += dx;
+        *(int *)((char *)g + 0x0C) += dy;
+    }
+}
 
 static void Offsets(int W, int H, int *xo, int *yo, int *cw, int *ch)
 {
@@ -162,20 +293,16 @@ static void **GetAppPtr(void);
 static void **GetAppPtr(void) {
     static void **s_app_ptr = NULL;
     if (s_app_ptr) return s_app_ptr;
+    s_app_ptr = zhu_get_app_ptr(LogF);
+    if (s_app_ptr) return s_app_ptr;
     void *p = FindPattern("A1 ?? ?? ?? ?? 8B 88 C0 04 00 00");
     if (p) s_app_ptr = *(void ***)((char *)p + 1);
     return s_app_ptr;
 }
 
 typedef void (THISCALL *fWidgetResize)(void *this, int x, int y, int w, int h);
-
-static fWidgetResize GetDialogResizeFn(void) {
-    static fWidgetResize s_fn = NULL;
-    if (s_fn) return s_fn;
-    void *p = FindPattern("55 8B EC 8B 45 14 8B 55 0C 53 56 57 50 8B 45 08 8B F1 8B 4D 10 51 52 50 8B CE E8 ?? ?? ?? ?? 8B 4E 60 85 C9");
-    if (p) s_fn = (fWidgetResize)p;
-    return s_fn;
-}
+static fWidgetResize g_orig_DialogVirtualResize = NULL;
+static void THISCALL hk_dialog_virtual_resize(void *this, int x, int y, int w, int h);
 
 static void **GetDialogResizeSlot(void) {
     static void **s_slot = NULL;
@@ -183,18 +310,37 @@ static void **GetDialogResizeSlot(void) {
     void *p = FindPattern("8A 45 28 84 C0 C7 45 FC 00 00 00 00 C7 06");
     if (p) {
         void **vt = *(void ***)((char *)p + 14);
-        if (vt) s_slot = &vt[0x34 / 4];
+        if (vt) s_slot = &vt[zrh_vt_resize()];
     }
     return s_slot;
+}
+
+static fWidgetResize GetDialogResizeFn(void) {
+    static fWidgetResize s_fn = NULL;
+    if (s_fn) return s_fn;
+    if (zrh_is_vc80()) {
+        if (g_orig_DialogVirtualResize) {
+            s_fn = g_orig_DialogVirtualResize;
+        } else {
+            void **slot = GetDialogResizeSlot();
+            if (slot && *slot && *slot != (void *)hk_dialog_virtual_resize) {
+                s_fn = (fWidgetResize)*slot;
+            }
+        }
+        return s_fn;
+    }
+    void *p = FindPattern("55 8B EC 8B 45 14 8B 55 0C 53 56 57 50 8B 45 08 8B F1 8B 4D 10 51 52 50 8B CE E8 ?? ?? ?? ?? 8B 4E 60 85 C9");
+    if (p) s_fn = (fWidgetResize)p;
+    return s_fn;
 }
 
 static void UpdateScreenOffsets(void *wm)
 {
     void **app_ptr = GetAppPtr();
-    void *app = wm ? *(void **)((char *)wm + 0x0C) : (app_ptr ? *app_ptr : NULL);
-    void *board = app ? *(void **)((char *)app + 0x5E4) : NULL;
-    void *help = app ? *(void **)((char *)app + 0x5F4) : NULL;
-    void *credits = app ? *(void **)((char *)app + 0x600) : NULL;
+    void *app = wm ? zrh_wm_app(wm) : (app_ptr ? *app_ptr : NULL);
+    void *board = zrh_app_board(app);
+    void *help = zrh_app_help(app);
+    void *credits = zrh_app_credits(app);
 
     int W = g_W > 0 ? g_W : TARGET_W;
     int H = g_H > 0 ? g_H : TARGET_H;
@@ -252,48 +398,126 @@ static int FC hk_initdx(void *app, void *edx)
     return r;
 }
 
-#include "outscreen_data.h"
-
 typedef void (THISCALL *fMemCtor)(void *this, void *app);
 static fMemCtor GetMemoryImageCtor(void) {
     static fMemCtor s_ctor = NULL;
     if (s_ctor) return s_ctor;
+    if (zrh_is_vc80()) {
+        const ZumaAbiHeader *abi = zuma_get_abi();
+        if (abi && abi->size >= (uint32_t)sizeof(ZumaAbiHeader) && abi->ddimage_ctor_rva) {
+            uint8_t *ddc = (uint8_t *)zhu_abi_rva_ptr(abi->ddimage_ctor_rva);
+            if (ddc && !IsBadReadPtr(ddc, 0x50)) {
+                for (int i = 0; i <= 0x48; ++i) {
+                    if (ddc[i] == 0x8B && ddc[i + 1] == 0x47 && ddc[i + 2] == 0x2C &&
+                        ddc[i + 3] == 0x50 && ddc[i + 4] == 0xE8) {
+                        int32_t rel = *(const int32_t *)(ddc + i + 5);
+                        s_ctor = (fMemCtor)(void *)(ddc + i + 9 + rel);
+                        break;
+                    }
+                }
+            }
+        }
+        return s_ctor;
+    }
     void *p = FindPattern("8B 4D 08 33 C0 56 89 45 FC C7 06 ?? ?? ?? ?? 89 4E 40");
     if (p) s_ctor = (fMemCtor)((char *)p - 0x24);
     return s_ctor;
 }
 
-static void *s_pOutscreenImg = NULL;
-static void *InitOutscreenImage(void) {
-    if (s_pOutscreenImg) return s_pOutscreenImg;
+static void *CreateOutscreenTileFromSlice(void *app, const uint32_t *src_bits, int src_w, int x_off) {
+    if (!app) return NULL;
+    fMemCtor fnMemCtor = GetMemoryImageCtor();
+    if (!fnMemCtor) return NULL;
+
+    void *mem = malloc(0x80);
+    if (!mem) return NULL;
+    memset(mem, 0, 0x80);
+    typedef void (THISCALL *fMemCreate)(void *this, int w, int h);
+
+    fnMemCtor(mem, app);
+    void **vt = *(void ***)mem;
+    ((fMemCreate)vt[zrh_is_vc80() ? (0x78 / 4) : (0x54 / 4)])(mem, 160, 160);
+    uint32_t *bits = zhu_img_get_bits(mem);
+
+    if (bits) {
+        if (src_bits && src_w >= x_off + 160) {
+            for (int y = 0; y < 160; ++y) {
+                const uint32_t *srow = src_bits + (size_t)y * (size_t)src_w + (size_t)x_off;
+                uint32_t *drow = bits + (size_t)y * 160u;
+                for (int x = 0; x < 160; ++x) {
+                    drow[x] = 0xFF000000u | (srow[x] & 0x00FFFFFFu);
+                }
+            }
+        } else {
+            /* Deterministic dark basalt fallback when outscreen.jpg is absent or disabled */
+            for (int y = 0; y < 160; ++y) {
+                for (int x = 0; x < 160; ++x) {
+                    uint32_t h = ((uint32_t)x * 374761393u + (uint32_t)y * 668265263u) ^ 0x5BF03635u;
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    int r_row = y % 40;
+                    int ox = ((y / 40) & 1) ? ((x + 20) % 40) : (x % 40);
+                    int seam = (r_row == 0 || r_row == 39 || ox == 0 || ox == 39);
+                    uint32_t v = seam ? 18u : (42u + ((h >> 24) & 15u));
+                    bits[(size_t)y * 160u + (size_t)x] = 0xFF000000u | (v << 16) | ((v + 4u) << 8) | v;
+                }
+            }
+        }
+    }
+    zhu_img_bits_changed(mem);
+    *(int *)((char *)mem + (zrh_is_vc80() ? 0x3C : 0x18)) += 1;
+    *(char *)((char *)mem + (zrh_is_vc80() ? 0x51 : 0x3C)) = 1;
+    return mem;
+}
+
+static void *s_pOutscreenTiles[3] = { NULL, NULL, NULL };
+static bool InitOutscreenImages(void) {
+    if (s_pOutscreenTiles[0] && !IsBadReadPtr(s_pOutscreenTiles[0], 0x20)) {
+        return true;
+    }
+    s_pOutscreenTiles[0] = s_pOutscreenTiles[1] = s_pOutscreenTiles[2] = NULL;
+
     void **app_ptr = GetAppPtr();
-    if (!app_ptr || !*app_ptr) return NULL;
+    if (!app_ptr || !*app_ptr) return false;
     void *app = *app_ptr;
 
-    void *mem = malloc(0x60);
-    if (!mem) return NULL;
-    memset(mem, 0, 0x60);
-    typedef void (THISCALL *fMemCreate)(void *this, int w, int h);
-    typedef uint32_t *(THISCALL *fMemGetBits)(void *this);
-    typedef void (THISCALL *fMemBitsChanged)(void *this);
+    void *fn_get_img = zhu_get_sexy_get_image(LogF);
+    void *loaded = NULL;
+    int lw = 0, lh = 0;
+    const uint32_t *src_bits = NULL;
+    if (fn_get_img) {
+        ZHU_MsvcString ms;
+        zhu_init_temp_msvc_string(&ms, "images/outscreen");
+        loaded = zhu_call_sexy_get_image(fn_get_img, app, &ms, 0);
+        if (loaded && !IsBadReadPtr(loaded, zhu_img_min_bytes())) {
+            lw = zhu_img_width(loaded);
+            lh = zhu_img_height(loaded);
+            src_bits = zhu_img_get_bits(loaded);
+        }
+    }
 
-    fMemCtor fnMemCtor = GetMemoryImageCtor();
-    if (fnMemCtor) fnMemCtor(mem, app);
-    void **vt = *(void ***)mem;
-    ((fMemCreate)vt[0x54 / 4])(mem, 160, 160);
-    uint32_t *bits = ((fMemGetBits)vt[0x58 / 4])(mem);
-    if (!bits) {
-        bits = *(uint32_t **)((char *)mem + 0x14);
+    if (src_bits && lw >= 480 && lh >= 160) {
+        s_pOutscreenTiles[0] = CreateOutscreenTileFromSlice(app, src_bits, lw, 0);
+        s_pOutscreenTiles[1] = CreateOutscreenTileFromSlice(app, src_bits, lw, 160);
+        s_pOutscreenTiles[2] = CreateOutscreenTileFromSlice(app, src_bits, lw, 320);
+        if (s_pOutscreenTiles[0] && s_pOutscreenTiles[1] && s_pOutscreenTiles[2]) {
+            LogF("[ZRES] InitOutscreenImages: loaded 3-theme 480x160 outscreen strip (%dx%d -> 3x160x160).", lw, lh);
+            return true;
+        }
+    } else if (src_bits && lw >= 160 && lh >= 160) {
+        s_pOutscreenTiles[0] = CreateOutscreenTileFromSlice(app, src_bits, lw, 0);
+        s_pOutscreenTiles[1] = s_pOutscreenTiles[0];
+        s_pOutscreenTiles[2] = s_pOutscreenTiles[0];
+        if (s_pOutscreenTiles[0]) {
+            LogF("[ZRES] InitOutscreenImages: loaded single 160x160 outscreen (%dx%d).", lw, lh);
+            return true;
+        }
     }
-    if (bits) {
-        memcpy(bits, s_outscreen_pixels, 160 * 160 * sizeof(uint32_t));
-    }
-    ((fMemBitsChanged)vt[0x40 / 4])(mem);
-    *(int *)((char *)mem + 0x18) += 1;
-    *(char *)((char *)mem + 0x3c) = 1;
-    s_pOutscreenImg = mem;
-    LogF("[ZRES] InitOutscreenImage: successfully created 160x160 MemoryImage @ %p", s_pOutscreenImg);
-    return s_pOutscreenImg;
+
+    s_pOutscreenTiles[0] = CreateOutscreenTileFromSlice(app, NULL, 0, 0);
+    s_pOutscreenTiles[1] = s_pOutscreenTiles[0];
+    s_pOutscreenTiles[2] = s_pOutscreenTiles[0];
+    LogF("[ZRES] InitOutscreenImages: images/outscreen missing (%dx%d), using dark basalt fallback.", lw, lh);
+    return s_pOutscreenTiles[0] != NULL;
 }
 
 #ifndef THISCALL
@@ -310,85 +534,73 @@ static fDrawImageStretch g_pfnDrawImageStretch = NULL;
 static fDrawString       g_pfnDrawString = NULL;
 
 static void EnsureGraphicsFns(void) {
+    const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(LogF);
     if (!g_pfnDrawImage) {
-        g_pfnDrawImage        = (fDrawImage)FindPattern("55 8B EC 83 EC 20 53 56 8B F1 8B 5E 08 8B 56 0C");
+        if (gf && gf->draw_xy) {
+            g_pfnDrawImage = (fDrawImage)gf->draw_xy;
+        } else if (!zrh_is_vc80()) {
+            g_pfnDrawImage = (fDrawImage)FindPattern("55 8B EC 83 EC 20 53 56 8B F1 8B 5E 08 8B 56 0C");
+        }
     }
     if (!g_pfnDrawImageStretch) {
-        g_pfnDrawImageStretch = (fDrawImageStretch)FindPattern("55 8B EC 83 EC 50 8B 45 0C 53 8B 18 56 8B F1 8B 56 0C");
+        if (gf && gf->draw_dst_src) {
+            g_pfnDrawImageStretch = (fDrawImageStretch)gf->draw_dst_src;
+        } else if (!zrh_is_vc80()) {
+            g_pfnDrawImageStretch = (fDrawImageStretch)FindPattern("55 8B EC 83 EC 50 8B 45 0C 53 8B 18 56 8B F1 8B 56 0C");
+        }
     }
     if (!g_pfnDrawString) {
-        g_pfnDrawString       = (fDrawString)FindPattern("55 8B EC 8B C1 8B 48 40 85 C9 74 1C 8B 11 56 8D 70 10");
+        g_pfnDrawString = (fDrawString)FindPattern(zrh_is_vc80()
+            ? "8B C1 83 78 40 00 74 ?? 8B 48 40 8B 11 56 8D 70 20 56 8D 70 30"
+            : "55 8B EC 8B C1 8B 48 40 85 C9 74 1C 8B 11 56 8D 70 10");
     }
-    if (!g_pfnWMResize) {
-        g_pfnWMResize         = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
+    if (!g_pfnWMResize && !zrh_is_vc80()) {
+        g_pfnWMResize = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
+    }
+}
+
+static void DrawOutscreenClippedRect(void *g, int rx, int ry, int rw, int rh) {
+    if (rw <= 0 || rh <= 0) return;
+    if (rx < 0) { rw += rx; rx = 0; }
+    if (ry < 0) { rh += ry; ry = 0; }
+    if (rw <= 0 || rh <= 0) return;
+
+    int *clip = zrh_gfx_clip(g);
+    clip[0] = rx;
+    clip[1] = ry;
+    clip[2] = rw;
+    clip[3] = rh;
+
+    int gx0 = (rx / 160) * 160;
+    int gy0 = (ry / 160) * 160;
+    for (int y = gy0; y < ry + rh; y += 160) {
+        uint32_t ty = (uint32_t)(y / 160);
+        for (int x = gx0; x < rx + rw; x += 160) {
+            uint32_t tx = (uint32_t)(x / 160);
+            uint32_t idx = ((tx * 73856093u) ^ (ty * 19349663u) ^ ((tx + 2u * ty) * 83492791u)) % 3u;
+            void *tile = s_pOutscreenTiles[idx];
+            if (tile) g_pfnDrawImage(g, tile, x, y);
+        }
     }
 }
 
 static void DrawOutscreenBorders(void *g, int W, int H, int xo, int yo, int cw, int ch) {
-    void *img = InitOutscreenImage();
     EnsureGraphicsFns();
-    if (!g || !img || !g_pfnDrawImage) return;
+    if (!g || !g_pfnDrawImage || !InitOutscreenImages()) return;
 
     /* Save original clip rect */
     int orig_clip[4];
-    memcpy(orig_clip, (char *)g + 0x10, 16);
+    int *clip = zrh_gfx_clip(g);
+    memcpy(orig_clip, clip, 16);
 
-    /* Left border (0..xo) */
-    if (xo > 0) {
-        *(int *)((char *)g + 0x10) = 0;
-        *(int *)((char *)g + 0x14) = 0;
-        *(int *)((char *)g + 0x18) = xo;
-        *(int *)((char *)g + 0x1C) = H;
-        for (int x = 0; x < xo; x += 160) {
-            for (int y = 0; y < H; y += 160) {
-                g_pfnDrawImage(g, img, x, y);
-            }
-        }
-    }
-
-    /* Right border (xo+cw .. W) */
-    if (W > xo + cw) {
-        int rw = W - (xo + cw);
-        *(int *)((char *)g + 0x10) = xo + cw;
-        *(int *)((char *)g + 0x14) = 0;
-        *(int *)((char *)g + 0x18) = rw;
-        *(int *)((char *)g + 0x1C) = H;
-        for (int x = xo + cw; x < W; x += 160) {
-            for (int y = 0; y < H; y += 160) {
-                g_pfnDrawImage(g, img, x, y);
-            }
-        }
-    }
-
-    /* Top border (xo .. xo+cw, 0 .. yo) */
-    if (yo > 0) {
-        *(int *)((char *)g + 0x10) = xo;
-        *(int *)((char *)g + 0x14) = 0;
-        *(int *)((char *)g + 0x18) = cw;
-        *(int *)((char *)g + 0x1C) = yo;
-        for (int y = 0; y < yo; y += 160) {
-            for (int x = xo; x < xo + cw; x += 160) {
-                g_pfnDrawImage(g, img, x, y);
-            }
-        }
-    }
-
-    /* Bottom border (xo .. xo+cw, yo+ch .. H) */
-    if (H > yo + ch) {
-        int bh = H - (yo + ch);
-        *(int *)((char *)g + 0x10) = xo;
-        *(int *)((char *)g + 0x14) = yo + ch;
-        *(int *)((char *)g + 0x18) = cw;
-        *(int *)((char *)g + 0x1C) = bh;
-        for (int y = yo + ch; y < H; y += 160) {
-            for (int x = xo; x < xo + cw; x += 160) {
-                g_pfnDrawImage(g, img, x, y);
-            }
-        }
-    }
+    /* Left, Right, Top, Bottom borders locked to unified 160x160 grid */
+    if (xo > 0)          DrawOutscreenClippedRect(g, 0,       0,       xo,            H);
+    if (W > xo + cw)     DrawOutscreenClippedRect(g, xo + cw, 0,       W - (xo + cw), H);
+    if (yo > 0)          DrawOutscreenClippedRect(g, xo,      0,       cw,            yo);
+    if (H > yo + ch)     DrawOutscreenClippedRect(g, xo,      yo + ch, cw,            H - (yo + ch));
 
     /* Restore original clip rect */
-    memcpy((char *)g + 0x10, orig_clip, 16);
+    memcpy(clip, orig_clip, 16);
 }
 
 static void **g_pImgLoadingScreen   = NULL; /* DAT_00547f1c (IMAGE_LOADING_SCREEN) */
@@ -401,18 +613,9 @@ static void **g_pImgHelpFront       = NULL; /* DAT_00548058 (IMAGE_HELP_FRONT) *
 static void **g_pImgHelpBack        = NULL; /* DAT_00548044 (IMAGE_HELP_BACK) */
 #define IMG_ADVTEMPLE1  (g_pImgAdvTemple1 ? *g_pImgAdvTemple1 : NULL)
 
-/* H1b: DDInterface::Init (3 call sites) */
-static int FC hk_ddinit(void *dd, void *edx, HWND h, int win)
+/* H1b: DDInterface::Init (VC70: 3 call sites) / SexyAppBase::InitDDInterface (VC80: 3 call sites) */
+static void NotifyDisplayOrCenterWindow(void *dd, HWND h, int win)
 {
-    void *app = *(void **)((char *)dd + 4);
-    int r = 0;
-    (void)edx;
-
-    ApplyMode(1);
-    APP_W(app) = g_W; APP_H(app) = g_H;
-
-    r = ((fDDInit)P->ddinit)(dd, 0, h, 1);
-
     HMODULE hDisp = GetModuleHandleA("zumadisplay.dll");
     if (!hDisp) hDisp = LoadLibraryA("modules\\zumadisplay.dll");
     if (hDisp) {
@@ -428,18 +631,80 @@ static int FC hk_ddinit(void *dd, void *edx, HWND h, int win)
         int wy = (sh - wh) / 2; if (wy < 0) wy = 0;
         SetWindowPos(h, HWND_NOTOPMOST, wx, wy, ww, wh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
+}
+
+static int FC hk_ddinit(void *dd, void *edx, HWND h, int win)
+{
+    void *app = *(void **)((char *)dd + 4);
+    int r = 0;
+    (void)edx;
+
+    ApplyMode(1);
+    APP_W(app) = g_W; APP_H(app) = g_H;
+
+    r = ((fDDInit)P->ddinit)(dd, 0, h, 1);
+    NotifyDisplayOrCenterWindow(dd, h, win);
     return r;
+}
+
+static int __cdecl hk_ddinit_vc80_c(void *app)
+{
+    int r = 0;
+    ApplyMode(1);
+    if (app) {
+        APP_W(app) = g_W;
+        APP_H(app) = g_H;
+        *(unsigned char *)((char *)app + 0x344) = 1; /* mIsWindowed = true */
+    }
+    if (P && P->ddinit) {
+        if (zrh_is_steam()) {
+            __asm__ volatile (
+                "call *%2"
+                : "=a"(r)
+                : "S"(app), "r"(P->ddinit)
+                : "ecx", "edx", "cc", "memory"
+            );
+        } else {
+            typedef int (THISCALL *fInitDD80)(void *app);
+            r = ((fInitDD80)P->ddinit)(app);
+        }
+    }
+    if (app) {
+        HWND h = *(HWND *)((char *)app + 0x350);
+        void *dd = *(void **)((char *)app + 0x36C);
+        NotifyDisplayOrCenterWindow(dd, h, 1);
+    }
+    return r;
+}
+
+static int THISCALL hk_ddinit_gdr(void *app)
+{
+    return hk_ddinit_vc80_c(app);
+}
+
+static int (__cdecl * const s_fn_ddinit_vc80)(void *) = hk_ddinit_vc80_c;
+__attribute__((naked)) static void hk_ddinit_stm(void)
+{
+    __asm__ __volatile__ (
+        "pushl %%esi\n\t"
+        "call *%[fn]\n\t"
+        "addl $4, %%esp\n\t"
+        "ret\n\t"
+        :
+        : [fn] "m" (s_fn_ddinit_vc80)
+    );
 }
 
 static int IsWidgetVisibleInWM(void *wm, void *target_w) {
     if (!wm || !target_w) return 0;
-    unsigned *sent = *(unsigned **)((char *)wm + 0x34);
+    unsigned *sent = zrh_wm_list_head(wm);
     if (!sent) return 0;
+    int off_vis = zrh_off_visible();
     int guard = 0;
     for (unsigned *nd = (unsigned *)sent[0]; nd && nd != sent && guard < 64; nd = (unsigned *)nd[0], guard++) {
         char *w = *(char **)(nd + 2);
         if (w == (char *)target_w) {
-            return (w[0x19] != 0); /* mVisible */
+            return (w[off_vis] != 0); /* mVisible */
         }
     }
     return 0;
@@ -447,10 +712,10 @@ static int IsWidgetVisibleInWM(void *wm, void *target_w) {
 
 static int IsMoreGamesActive(void *app, void *wm) {
     if (!app) return 0;
-    void *mg = *(void **)((char *)app + 0x5F8);
-    if (!mg || IsBadReadPtr(mg, 0x60)) return 0;
+    void *mg = zrh_app_moregames(app);
+    if (!mg || IsBadReadPtr(mg, 0x70)) return 0;
     if (IsWidgetVisibleInWM(wm, mg)) return 1;
-    if (*(unsigned char *)((char *)mg + 0x19) != 0 && *(void **)((char *)mg + 0x20) != NULL) return 1;
+    if (*(unsigned char *)((char *)mg + zrh_off_visible()) != 0 && zrh_w_parent(mg) != NULL) return 1;
     return 0;
 }
 
@@ -464,12 +729,12 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
     void **app_ptr = GetAppPtr();
     void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
     if (app) {
-        void *wm      = *(void **)((char *)app + 0x2DC);
-        void *mm      = *(void **)((char *)app + 0x5E8);
-        void *gaunt   = *(void **)((char *)app + 0x5EC);
-        void *adv     = *(void **)((char *)app + 0x5F0);
-        void *help    = *(void **)((char *)app + 0x5F4);
-        void *loading = *(void **)((char *)app + 0x5FC);
+        void *wm      = zrh_app_wm(app);
+        void *mm      = zrh_app_mm(app);
+        void *gaunt   = zrh_app_gaunt(app);
+        void *adv     = zrh_app_adv(app);
+        void *help    = zrh_app_help(app);
+        void *loading = zrh_app_loading(app);
 
         /* 1. Modal dialogs: HelpScreen (Instruction) -> adaptive backdrop (DevTester or Normal) */
         if (IsWidgetVisibleInWM(wm, help)) {
@@ -490,13 +755,14 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
             if (!bg_img) {
                 void *hf = (g_pImgHelpFront && *g_pImgHelpFront) ? *g_pImgHelpFront : NULL;
                 void *hb = (g_pImgHelpBack  && *g_pImgHelpBack)  ? *g_pImgHelpBack  : NULL;
-                if (hf && !IsBadReadPtr(hf, 0x10)) bg_img = hf;
-                if (hb && !IsBadReadPtr(hb, 0x10)) {
+                size_t img_sz = zhu_img_min_bytes();
+                if (hf && !IsBadReadPtr(hf, img_sz)) bg_img = hf;
+                if (hb && !IsBadReadPtr(hb, img_sz)) {
                     if (!bg_img) {
                         bg_img = hb;
                     } else {
-                        int fw = *(int *)((char *)bg_img + 4);
-                        int bw = *(int *)((char *)hb + 4);
+                        int fw = zhu_img_width(bg_img);
+                        int bw = zhu_img_width(hb);
                         if (bw > fw) bg_img = hb;
                     }
                 }
@@ -539,17 +805,18 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
         }
 
         int raw_w = 0, raw_h = 0;
-        if (bg_img && !IsBadReadPtr(bg_img, 0x10)) {
-            raw_w = *(int *)((char *)bg_img + 4);
-            raw_h = *(int *)((char *)bg_img + 8);
+        size_t img_sz = zhu_img_min_bytes();
+        if (bg_img && !IsBadReadPtr(bg_img, img_sz)) {
+            raw_w = zhu_img_width(bg_img);
+            raw_h = zhu_img_height(bg_img);
             if (raw_w > 0) {
                 vis_w = (raw_w > W) ? W : raw_w;
             }
             if (raw_h > 0 && !is_adv) {
                 vis_h = (raw_h > H) ? H : raw_h;
             }
-            if (is_adv && IMG_ADVTEMPLE1 && !IsBadReadPtr(IMG_ADVTEMPLE1, 0x10)) {
-                int t1_w = *(int *)((char *)IMG_ADVTEMPLE1 + 4);
+            if (is_adv && IMG_ADVTEMPLE1 && !IsBadReadPtr(IMG_ADVTEMPLE1, img_sz)) {
+                int t1_w = zhu_img_width(IMG_ADVTEMPLE1);
                 if (t1_w > 0 && t1_w < vis_w) {
                     vis_w = t1_w;
                 }
@@ -600,9 +867,9 @@ static void *FC hk_rootgfx(void *g, void *edx, void *img)
     int cw = W - 2 * xo, ch = H - 2 * yo;
 
     /* Clamp against actual destination surface dimensions to prevent 2D software blitter overflows */
-    if (img && !IsBadReadPtr(img, 0x10)) {
-        int img_w = *(int *)((char *)img + 4);
-        int img_h = *(int *)((char *)img + 8);
+    if (img && !IsBadReadPtr(img, zhu_img_min_bytes())) {
+        int img_w = zhu_img_width(img);
+        int img_h = zhu_img_height(img);
         if (img_w > 0 && img_h > 0) {
             if (W > img_w) W = img_w;
             if (H > img_h) H = img_h;
@@ -623,10 +890,11 @@ static void *FC hk_rootgfx(void *g, void *edx, void *img)
 
         /* Fill ONLY letterbox margins outside visible backdrop canvas (never wipe active game canvas!) */
         if (g) {
-            *(int *)((char *)g + 0x20) = 0;
-            *(int *)((char *)g + 0x24) = 0;
-            *(int *)((char *)g + 0x28) = 0;
-            *(int *)((char *)g + 0x2C) = 255;
+            int *col = zrh_gfx_color(g);
+            col[0] = 0;
+            col[1] = 0;
+            col[2] = 0;
+            col[3] = 255;
             if (clip_xo > 0) {
                 FillBlack((unsigned char *)g, 0, 0, clip_xo, H);
             }
@@ -644,20 +912,20 @@ static void *FC hk_rootgfx(void *g, void *edx, void *img)
         if (clip_xo > 0 || clip_yo > 0) {
             DrawOutscreenBorders(g, W, H, clip_xo, clip_yo, vis_w, vis_h);
         }
-        *(int *)((char *)g + 0x08) += xo;
-        *(int *)((char *)g + 0x0C) += yo;
-        *(int *)((char *)g + 0x10) = clip_xo;
-        *(int *)((char *)g + 0x14) = clip_yo;
-        *(int *)((char *)g + 0x18) = vis_w;
-        *(int *)((char *)g + 0x1C) = vis_h;
+        zrh_gfx_add_trans(g, xo, yo);
+        int *clip = zrh_gfx_clip(g);
+        clip[0] = clip_xo;
+        clip[1] = clip_yo;
+        clip[2] = vis_w;
+        clip[3] = vis_h;
     } else if (g) {
         /* Fullscreen board span without offset: ensure clip rect spans full W x H */
-        *(int *)((char *)g + 0x08) = 0;
-        *(int *)((char *)g + 0x0C) = 0;
-        *(int *)((char *)g + 0x10) = 0;
-        *(int *)((char *)g + 0x14) = 0;
-        *(int *)((char *)g + 0x18) = W;
-        *(int *)((char *)g + 0x1C) = H;
+        zrh_gfx_set_trans(g, 0, 0);
+        int *clip = zrh_gfx_clip(g);
+        clip[0] = 0;
+        clip[1] = 0;
+        clip[2] = W;
+        clip[3] = H;
     }
     return g;
 }
@@ -672,14 +940,14 @@ static int g_dlg_widget_count = 0;
 static int IsKnownTopLevelScreen(void *app, const void *w)
 {
     if (!app || !w) return 0;
-    return w == *(void **)((char *)app + 0x5E4) ||
-           w == *(void **)((char *)app + 0x5E8) ||
-           w == *(void **)((char *)app + 0x5EC) ||
-           w == *(void **)((char *)app + 0x5F0) ||
-           w == *(void **)((char *)app + 0x5F4) ||
-           w == *(void **)((char *)app + 0x5F8) ||
-           w == *(void **)((char *)app + 0x5FC) ||
-           w == *(void **)((char *)app + 0x600);
+    return w == zrh_app_board(app)     ||
+           w == zrh_app_mm(app)        ||
+           w == zrh_app_gaunt(app)     ||
+           w == zrh_app_adv(app)       ||
+           w == zrh_app_help(app)      ||
+           w == zrh_app_moregames(app) ||
+           w == zrh_app_loading(app)   ||
+           w == zrh_app_credits(app);
 }
 
 static int IsActivePopupDialogWidget(const void *w)
@@ -693,8 +961,9 @@ static int IsActivePopupDialogWidget(const void *w)
 
 static int CollectPopupDialogRoots(void *app, void **roots, int max_roots)
 {
-    if (!app || !roots || max_roots <= 0 || IsBadReadPtr(app, 0x2E8)) return 0;
-    void *head = *(void **)((char *)app + 0x2E4);
+    size_t map_min = zrh_is_vc80() ? 0x32Cu : 0x2E8u;
+    if (!app || !roots || max_roots <= 0 || IsBadReadPtr(app, map_min)) return 0;
+    void *head = zrh_app_dialog_map_head(app);
     if (!head || IsBadReadPtr(head, 0x18)) return 0;
     void *root = ((void **)head)[1];
     if (!root || root == head) return 0;
@@ -710,7 +979,7 @@ static int CollectPopupDialogRoots(void *app, void **roots, int max_roots)
         if (*(unsigned char *)((char *)nd + 0x15) != 0) continue;
 
         void *dlg = ((void **)nd)[4];
-        if (dlg && !IsBadReadPtr(dlg, 0x110) && !IsKnownTopLevelScreen(app, dlg)) {
+        if (dlg && !IsBadReadPtr(dlg, 0x110 + zrh_wb()) && !IsKnownTopLevelScreen(app, dlg)) {
             int dup = 0;
             for (int k = 0; k < count; k++) {
                 if (roots[k] == dlg) { dup = 1; break; }
@@ -731,10 +1000,10 @@ static int CollectPopupDialogRoots(void *app, void **roots, int max_roots)
 static void CollectAndPromotePopupDialogs(void *wm)
 {
     g_dlg_widget_count = 0;
-    if (!wm || IsBadReadPtr(wm, 0x38)) return;
+    if (!wm || IsBadReadPtr(wm, zrh_is_vc80() ? 0x60u : 0x38u)) return;
 
     void **app_ptr = GetAppPtr();
-    void *app = *(void **)((char *)wm + 0x0C);
+    void *app = zrh_wm_app(wm);
     if (!app && app_ptr) app = *app_ptr;
     if (!app) return;
 
@@ -742,7 +1011,7 @@ static void CollectAndPromotePopupDialogs(void *wm)
     int n_roots = CollectPopupDialogRoots(app, roots, 32);
     if (n_roots == 0) return;
 
-    unsigned *sent = *(unsigned **)((char *)wm + 0x34);
+    unsigned *sent = zrh_wm_list_head(wm);
     if (!sent || IsBadReadPtr(sent, 8)) return;
 
     unsigned *nodes[MAX_WM_WIDGETS];
@@ -764,11 +1033,14 @@ static void CollectAndPromotePopupDialogs(void *wm)
     int truncated = (nd != sent);
     if (nw == 0) return;
 
-    void *help = !IsBadReadPtr(app, 0x5F8) ? *(void **)((char *)app + 0x5F4) : NULL;
+    int off_vis = zrh_off_visible();
+    uint32_t wb = zrh_wb();
+    void *help = zrh_app_help(app);
     int help_idx = -1;
     if (help) {
         for (int i = 0; i < nw; i++) {
-            if (widgets[i] == help && !IsBadReadPtr(widgets[i], 0x20) && ((char *)widgets[i])[0x19] != 0) {
+            if (widgets[i] == help && !IsBadReadPtr(widgets[i], (size_t)off_vis + 4u) &&
+                ((char *)widgets[i])[off_vis] != 0) {
                 help_idx = i;
                 break;
             }
@@ -788,6 +1060,7 @@ static void CollectAndPromotePopupDialogs(void *wm)
         }
     }
 
+    int vc80 = zrh_is_vc80();
     for (int pass = 0; pass < 4; pass++) {
         int changed = 0;
         for (int i = 0; i < nw; i++) {
@@ -795,12 +1068,13 @@ static void CollectAndPromotePopupDialogs(void *wm)
             char *p = (char *)widgets[i];
             size_t max_off = 0;
             if (is_root[i]) {
-                if (!IsBadReadPtr(p, 0x14C)) max_off = 0x148;
-                else if (!IsBadReadPtr(p, 0x110)) max_off = 0x10C;
+                if (vc80 && !IsBadReadPtr(p, 0x184u)) max_off = 0x180u;
+                else if (!IsBadReadPtr(p, 0x14Cu + wb)) max_off = 0x148u + wb;
+                else if (!IsBadReadPtr(p, 0x110u + wb)) max_off = 0x10Cu + wb;
             } else {
-                if (!IsBadReadPtr(p, 0x6C)) max_off = 0x68;
+                if (!IsBadReadPtr(p, 0x6Cu + wb)) max_off = 0x68u + wb;
             }
-            for (size_t off = 0x5C; off <= max_off; off += 4) {
+            for (size_t off = 0x5Cu + wb; off <= max_off; off += 4) {
                 void *cand = *(void **)(p + off);
                 if (!cand || cand == p) continue;
                 for (int j = 0; j < nw; j++) {
@@ -811,15 +1085,17 @@ static void CollectAndPromotePopupDialogs(void *wm)
                     }
                 }
             }
+            size_t max_listener_off = vc80 ? 0x120u : (0xC4u + wb);
             for (int j = 0; j < nw; j++) {
                 if (help_idx >= 0 && j <= help_idx) continue;
                 if (is_dlg[j] || !widgets[j] || IsKnownTopLevelScreen(app, widgets[j])) continue;
                 char *w = (char *)widgets[j];
-                if (IsBadReadPtr(w, 0xC8)) continue;
-                for (size_t off = 0x58; off <= 0xC4; off += 4) {
+                if (IsBadReadPtr(w, max_listener_off + 4u)) continue;
+                for (size_t off = 0x58u + wb; off <= max_listener_off; off += 4) {
                     uintptr_t ptr = *(uintptr_t *)(w + off);
-                    if (ptr == (uintptr_t)p || ptr == (uintptr_t)(p + 0x58) ||
-                        (is_root[i] && (ptr == (uintptr_t)(p + 0x114) || ptr == (uintptr_t)(p + 0x118)))) {
+                    if (ptr == (uintptr_t)p || ptr == (uintptr_t)(p + 0x58u + wb) ||
+                        (is_root[i] && (ptr == (uintptr_t)(p + 0x114u + wb) || ptr == (uintptr_t)(p + 0x118u + wb) ||
+                                        (vc80 && (ptr == (uintptr_t)(p + 0x154u) || ptr == (uintptr_t)(p + 0x158u)))))) {
                         is_dlg[j] = 1;
                         changed = 1;
                         break;
@@ -863,29 +1139,30 @@ static void FC hk_draw_widget_proxy(void *w, void *g)
     if (!w) return;
     typedef void (THISCALL *fWidgetDraw)(void *this, void *g);
     void **vt = *(void ***)w;
-    fWidgetDraw fnDraw = vt ? (fWidgetDraw)vt[0x40 / sizeof(void *)] : NULL;
+    fWidgetDraw fnDraw = vt ? (fWidgetDraw)vt[zrh_vt_draw()] : NULL;
     if (!fnDraw) return;
 
     if (g && IsActivePopupDialogWidget(w)) {
         int saved_clip[4];
-        memcpy(saved_clip, (char *)g + 0x10, sizeof(saved_clip));
+        int *clip = zrh_gfx_clip(g);
+        memcpy(saved_clip, clip, sizeof(saved_clip));
         int full_w = g_W > 0 ? g_W : TARGET_W;
         int full_h = g_H > 0 ? g_H : TARGET_H;
         void *img = *(void **)((char *)g + 4);
-        if (img && !IsBadReadPtr(img, 0x0C)) {
-            int iw = *(int *)((char *)img + 4);
-            int ih = *(int *)((char *)img + 8);
+        if (img && !IsBadReadPtr(img, zhu_img_min_bytes())) {
+            int iw = zhu_img_width(img);
+            int ih = zhu_img_height(img);
             if (iw > 0 && ih > 0) {
                 full_w = iw;
                 full_h = ih;
             }
         }
-        *(int *)((char *)g + 0x10) = 0;
-        *(int *)((char *)g + 0x14) = 0;
-        *(int *)((char *)g + 0x18) = full_w;
-        *(int *)((char *)g + 0x1C) = full_h;
+        clip[0] = 0;
+        clip[1] = 0;
+        clip[2] = full_w;
+        clip[3] = full_h;
         fnDraw(w, g);
-        memcpy((char *)g + 0x10, saved_clip, sizeof(saved_clip));
+        memcpy(clip, saved_clip, sizeof(saved_clip));
         return;
     }
 
@@ -894,26 +1171,30 @@ static void FC hk_draw_widget_proxy(void *w, void *g)
 
 static int Unclip(void *wm, Saved *sv, int max)
 {
-    unsigned *sent = *(unsigned **)((char *)wm + 0x34), *nd;
+    unsigned *sent = zrh_wm_list_head(wm), *nd;
     int n = 0, guard = 0;
     if (!sent) return 0;
+    int off_dirty = zrh_off_dirty();
+    int off_vis   = zrh_off_visible();
+    int off_clip  = zrh_off_clip();
+    int off_trans = zrh_off_has_trans();
     for (nd = (unsigned *)sent[0]; nd && nd != sent && guard < MAX_WM_WIDGETS; nd = (unsigned *)nd[0], guard++) {
         char *w = *(char **)(nd + 2);
         if (!w) continue;
-        /* 1. Ensure all visible widgets (w[0x19]) are marked dirty (w[0x18] = 1)
+        /* 1. Ensure all visible widgets are marked dirty
               so screens (like LoadingScreen before cursor hovers Click to Play)
               are not skipped by DrawScreen! */
-        if (w[0x19]) {
-            w[0x18] = 1;
+        if (w[off_vis]) {
+            w[off_dirty] = 1;
         }
-        /* 2. Temporarily disable mClip (w[0x1B]) so WidgetManager doesn't force-clip
+        /* 2. Temporarily disable mClip so WidgetManager doesn't force-clip
               root widgets to 900x675 (cw x ch) when backdrop > 900px */
-        if (w[0x1B] && n < max) {
-            sv[n].w = w; sv[n].off = 0x1B; sv[n].old = w[0x1B]; w[0x1B] = 0; n++;
+        if (w[off_clip] && n < max) {
+            sv[n].w = w; sv[n].off = off_clip; sv[n].old = w[off_clip]; w[off_clip] = 0; n++;
         }
-        /* 3. Matikan sementara mHasTransparencies (w[0x1C]) agar menggambar langsung ke root_gfx */
-        if (w[0x1C] && n < max) {
-            sv[n].w = w; sv[n].off = 0x1C; sv[n].old = w[0x1C]; w[0x1C] = 0; n++;
+        /* 3. Matikan sementara mHasTransparencies agar menggambar langsung ke root_gfx */
+        if (w[off_trans] && n < max) {
+            sv[n].w = w; sv[n].off = off_trans; sv[n].old = w[off_trans]; w[off_trans] = 0; n++;
         }
     }
     return n;
@@ -922,16 +1203,25 @@ static int Unclip(void *wm, Saved *sv, int max)
 
 
 /* H7: unclip, call original DrawScreen, then restore flag */
-static unsigned char FC hk_drawscreen(void *wm, void *edx)
+static unsigned char hk_drawscreen_impl(void *wm)
 {
-    if (!g_pfnWMResize) {
-        g_pfnWMResize = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
-    }
-    if (wm && g_pfnWMResize) {
-        int cur_w = *(int *)((char *)wm + 0x1C);
-        int cur_h = *(int *)((char *)wm + 0x20);
-        if (cur_w != g_W || cur_h != g_H) {
-            g_pfnWMResize(wm, g_W, g_H);
+    if (!zrh_is_vc80()) {
+        if (!g_pfnWMResize) {
+            g_pfnWMResize = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
+        }
+        if (wm && g_pfnWMResize) {
+            int cur_w = *zrh_wm_w_ptr(wm);
+            int cur_h = *zrh_wm_h_ptr(wm);
+            if (cur_w != g_W || cur_h != g_H) {
+                g_pfnWMResize(wm, g_W, g_H);
+            }
+        }
+    } else if (wm) {
+        int *pw = zrh_wm_w_ptr(wm);
+        int *ph = zrh_wm_h_ptr(wm);
+        if (*pw != g_W || *ph != g_H) {
+            *pw = g_W;
+            *ph = g_H;
         }
     }
 
@@ -940,73 +1230,112 @@ static unsigned char FC hk_drawscreen(void *wm, void *edx)
     void **app_ptr = GetAppPtr();
     if (app_ptr && *app_ptr) {
         void *app = *app_ptr;
-        void *board = *(void **)((char *)app + 0x5E4);
+        void *board = zrh_app_board(app);
         if (board) {
             void **bvt = *(void ***)board;
-            if (bvt && bvt[0xAC / 4]) {
+            size_t slot_md = zrh_vt_mark_dirty();
+            if (bvt && bvt[slot_md]) {
                 typedef void (THISCALL *fMarkDirty)(void *this);
-                ((fMarkDirty)bvt[0xAC / 4])(board);
+                ((fMarkDirty)bvt[slot_md])(board);
             }
         }
-        HMODULE hDisp = GetModuleHandleA("zumadisplay.dll");
-        if (hDisp) {
-            typedef void (__cdecl *fZDISP_OnDrawScreen)(void *app);
-            fZDISP_OnDrawScreen fn = (fZDISP_OnDrawScreen)GetProcAddress(hDisp, "ZDISP_OnDrawScreen");
-            if (fn) fn(app);
+        typedef void (__cdecl *fZDISP_OnDrawScreen)(void *app);
+        static fZDISP_OnDrawScreen s_fnDispOnDraw = NULL;
+        static int s_disp_checked = 0;
+        if (!s_disp_checked) {
+            HMODULE hDisp = GetModuleHandleA("zumadisplay.dll");
+            if (hDisp) {
+                s_fnDispOnDraw = (fZDISP_OnDrawScreen)GetProcAddress(hDisp, "ZDISP_OnDrawScreen");
+                s_disp_checked = 1;
+            }
         }
+        if (s_fnDispOnDraw) s_fnDispOnDraw(app);
     }
 
     static Saved sv[512];
     int n = 0, i;
-    unsigned char r;
-    (void)edx;
+    unsigned char r = 0;
     CollectAndPromotePopupDialogs(wm);
     n = Unclip(wm, sv, 512);
-    r = ((fDrawScreen)P->drawscreen)(wm, 0);
+    if (P && P->drawscreen) {
+        if (zrh_is_steam()) {
+            __asm__ volatile (
+                "call *%2"
+                : "=a"(r)
+                : "D"(wm), "r"(P->drawscreen)
+                : "ecx", "edx", "cc", "memory"
+            );
+        } else {
+            r = ((fDrawScreen)P->drawscreen)(wm, 0);
+        }
+    }
     for (i = 0; i < n; i++) sv[i].w[sv[i].off] = sv[i].old;
     g_dlg_widget_count = 0;
 
     static int s_done_thumb_gen = 0;
     static int s_frame_count = 0;
     s_frame_count++;
-    if (!s_done_thumb_gen && s_frame_count > 90 && GetFileAttributesA("gen_thumbs.flag") != INVALID_FILE_ATTRIBUTES) {
+    if (!s_done_thumb_gen && s_frame_count > 90) {
         s_done_thumb_gen = 1;
-        DeleteFileA("gen_thumbs.flag");
-        void **app_ptr = GetAppPtr();
-        if (app_ptr && *app_ptr) {
-            void *app = *app_ptr;
-            LogF("[ZRES] gen_thumbs.flag detected: Triggering safe thumbnail generation with temporary Board...");
-            void* pLevelMgr = *(void**)((char*)app + 0x608);
-            if (pLevelMgr) {
-                char* pDescStart = *(char**)((char*)pLevelMgr + 0x2C);
-                char* pDescEnd   = *(char**)((char*)pLevelMgr + 0x30);
-                if (pDescStart && pDescEnd && pDescEnd > pDescStart) {
-                    int totalLevels = (int)((pDescEnd - pDescStart) / 0x220);
-                    LogF("[ZRES] LevelMgr has %d levels. Iterating to generate missing cached thumbnails...", totalLevels);
-                    void *temp_board = malloc(0x400);
-                    if (temp_board) {
-                        memset(temp_board, 0, 0x400);
-                        typedef void* (THISCALL *fBoardCtor)(void *board, void *app);
-                        void *pBC = FindPattern("89 75 F0 E8 ?? ?? ?? ?? 33 DB C7 46 58 ?? ?? ?? ?? 89 5D FC C7 06");
-                        if (pBC) ((fBoardCtor)((char *)pBC - 31))(temp_board, app);
+        if (!zrh_is_vc80() && GetFileAttributesA("gen_thumbs.flag") != INVALID_FILE_ATTRIBUTES) {
+            DeleteFileA("gen_thumbs.flag");
+            void **app_ptr = GetAppPtr();
+            if (app_ptr && *app_ptr) {
+                void *app = *app_ptr;
+                LogF("[ZRES] gen_thumbs.flag detected: Triggering safe thumbnail generation with temporary Board...");
+                void* pLevelMgr = zhu_app_level_mgr(app);
+                if (pLevelMgr) {
+                    char* pDescStart = *(char**)((char*)pLevelMgr + 0x2C);
+                    char* pDescEnd   = *(char**)((char*)pLevelMgr + 0x30);
+                    if (pDescStart && pDescEnd && pDescEnd > pDescStart) {
+                        int totalLevels = (int)((pDescEnd - pDescStart) / 0x220);
+                        LogF("[ZRES] LevelMgr has %d levels. Iterating to generate missing cached thumbnails...", totalLevels);
+                        void *temp_board = malloc(0x400);
+                        if (temp_board) {
+                            memset(temp_board, 0, 0x400);
+                            typedef void* (THISCALL *fBoardCtor)(void *board, void *app);
+                            void *pBC = FindPattern("89 75 F0 E8 ?? ?? ?? ?? 33 DB C7 46 58 ?? ?? ?? ?? 89 5D FC C7 06");
+                            if (pBC) ((fBoardCtor)((char *)pBC - 31))(temp_board, app);
 
-                        typedef void (THISCALL *fCreateCachedThumb)(void *board);
-                        void *pCT = FindPattern("8B 86 88 00 00 00 33 DB 3B C3 0F 85 ?? ?? ?? ?? 8B 86 FC 00 00 00 8D 48 64");
-                        fCreateCachedThumb pfnCreateThumb = pCT ? (fCreateCachedThumb)((char *)pCT - 31) : NULL;
+                            typedef void (THISCALL *fCreateCachedThumb)(void *board);
+                            void *pCT = FindPattern("8B 86 88 00 00 00 33 DB 3B C3 0F 85 ?? ?? ?? ?? 8B 86 FC 00 00 00 8D 48 64");
+                            fCreateCachedThumb pfnCreateThumb = pCT ? (fCreateCachedThumb)((char *)pCT - 31) : NULL;
 
-                        for (int i = 0; i < totalLevels; i++) {
-                            char *pDesc = pDescStart + i * 0x220;
-                            *(void **)((char *)temp_board + 0xfc) = pDesc;
-                            *(int *)((char *)temp_board + 0x88) = 0;
-                            pfnCreateThumb(temp_board);
+                            if (pfnCreateThumb) {
+                                for (int i = 0; i < totalLevels; i++) {
+                                    char *pDesc = pDescStart + i * 0x220;
+                                    *(void **)((char *)temp_board + 0xfc) = pDesc;
+                                    *(int *)((char *)temp_board + 0x88) = 0;
+                                    pfnCreateThumb(temp_board);
+                                }
+                            }
+                            LogF("[ZRES] All %d levels processed! Missing thumbnails generated successfully.", totalLevels);
                         }
-                        LogF("[ZRES] All %d levels processed! Missing thumbnails generated successfully.", totalLevels);
                     }
                 }
             }
         }
     }
     return r;
+}
+
+static unsigned char FC hk_drawscreen(void *wm, void *edx)
+{
+    (void)edx;
+    return hk_drawscreen_impl(wm);
+}
+
+static unsigned char (* const s_fn_drawscreen_impl)(void *) = hk_drawscreen_impl;
+__attribute__((naked)) static void hk_drawscreen_stm(void)
+{
+    __asm__ __volatile__ (
+        "pushl %%edi\n\t"
+        "call *%[fn]\n\t"
+        "addl $4, %%esp\n\t"
+        "ret\n\t"
+        :
+        : [fn] "m" (s_fn_drawscreen_impl)
+    );
 }
 
 static int LoadTable(void)
@@ -1061,8 +1390,8 @@ static void THISCALL hk_DrawHappyEnding(void *g, void *img, int x, int y)
     FillBlack((unsigned char *)g, 0, 0, W, H);
     DrawOutscreenBorders(g, W, H, xo, yo, content_w, content_h);
 
-    int img_w = *(int *)((char *)img + 4);
-    int img_h = *(int *)((char *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     if (img_w <= 0 || img_h <= 0) return;
 
     if (g_pfnDrawImageStretch) {
@@ -1700,9 +2029,9 @@ static fDrawImageRotated g_pfnDrawImageRotated = NULL;
 
 static void ApplyWidgetVisibility(void *w, int visible) {
     if (!w || visible) return;
-    (*(fWidgetSetVisible *)(*(void ***)w + 0x10 / 4))(w, 0);
-    *(char *)((char *)w + 0x19) = 0; /* mVisible */
-    *(char *)((char *)w + 0x1A) = 0; /* mMouseVisible */
+    (*(fWidgetSetVisible *)(*(void ***)w + zrh_vt_set_visible()))(w, 0);
+    *(char *)((char *)w + zrh_off_visible()) = 0;       /* mVisible */
+    *(char *)((char *)w + zrh_off_mouse_visible()) = 0; /* mMouseVisible */
 }
 
 /* g_pImgAdvTemple1 defined above */
@@ -1741,7 +2070,7 @@ struct AdventureDoor {
 
 static void PopulateAdventureDoors(void *this) {
     if (!this) return;
-    struct AdventureDoor *d = (struct AdventureDoor *)((char *)this + 0x68);
+    struct AdventureDoor *d = (struct AdventureDoor *)((char *)this + 0x68 + zrh_wb());
 
     for (int i = 0; i < 12; i++) {
         d[i].mX1 = ProjectCoord1to1X(g_layout.adv_doors[i].x1, g_eng.adv_doors[i].x1);
@@ -1774,7 +2103,7 @@ struct GauntletDoor {
 
 static void PopulateGauntletDoors(void *this) {
     if (!this) return;
-    struct GauntletDoor *gd = (struct GauntletDoor *)((char *)this + 0x9C);
+    struct GauntletDoor *gd = (struct GauntletDoor *)((char *)this + (zrh_is_vc80() ? 0xD0 : 0x9C));
     for (int i = 0; i < 4; i++) {
         gd[i].mX = ProjectCoord1to1X(g_layout.gaunt_doors[i].x, g_eng.gaunt_doors[i].x);
         gd[i].mY = ProjectCoord1to1Y(g_layout.gaunt_doors[i].y, g_eng.gaunt_doors[i].y);
@@ -1800,8 +2129,8 @@ static void DrawCenteredScreenBackdrop(void *g, void *img, int base_x, int base_
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int img_w = *(int *)((char *)img + 4);
-    int img_h = *(int *)((char *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     int dx = base_x;
     int dy = base_y;
     if (img_w > 0) {
@@ -1859,7 +2188,7 @@ static void THISCALL hk_DrawHelpScreenBack(void *g, void *img, int x, int y) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int img_w = *(int *)((char *)img + 4);
+    int img_w = zhu_img_width(img);
     if (img_w > cw) {
         DrawCenteredScreenBackdrop(g, img, 0, 0, 1);
         return;
@@ -1869,7 +2198,7 @@ static void THISCALL hk_DrawHelpScreenBack(void *g, void *img, int x, int y) {
 
 static void DrawBoundedSkyTiledRange(void *g, void *img, int x, int y, int local_min_x, int local_max_x) {
     if (!g || !img) return;
-    int sw = *(int *)((char *)img + 4);
+    int sw = zhu_img_width(img);
     if (sw <= 0) return;
     EnsureGraphicsFns();
     if (!g_pfnDrawImage) return;
@@ -1886,9 +2215,10 @@ static void DrawBoundedSkyTiledRange(void *g, void *img, int x, int y, int local
 
     /* Save original clip rect */
     int orig_clip[4];
-    memcpy(orig_clip, (char *)g + 0x10, 16);
+    int *clip = zrh_gfx_clip(g);
+    memcpy(orig_clip, clip, 16);
 
-    int trans_x = *(int *)((char *)g + 0x08);
+    int trans_x = zrh_gfx_get_trans_x(g);
 
     int screen_x1 = trans_x + local_min_x;
     int screen_x2 = trans_x + local_max_x;
@@ -1902,10 +2232,10 @@ static void DrawBoundedSkyTiledRange(void *g, void *img, int x, int y, int local
 
     if (clip_x2 <= clip_x1 || clip_y2 <= clip_y1) return;
 
-    *(int *)((char *)g + 0x10) = clip_x1;
-    *(int *)((char *)g + 0x14) = clip_y1;
-    *(int *)((char *)g + 0x18) = clip_x2 - clip_x1;
-    *(int *)((char *)g + 0x1C) = clip_y2 - clip_y1;
+    clip[0] = clip_x1;
+    clip[1] = clip_y1;
+    clip[2] = clip_x2 - clip_x1;
+    clip[3] = clip_y2 - clip_y1;
 
     /* Tile cleanly across the entire local range */
     int cur_x = x;
@@ -1916,7 +2246,7 @@ static void DrawBoundedSkyTiledRange(void *g, void *img, int x, int y, int local
     }
 
     /* Restore original clip rect */
-    memcpy((char *)g + 0x10, orig_clip, 16);
+    memcpy(clip, orig_clip, 16);
 }
 
 static void THISCALL hk_DrawAdvSkyTiled(void *g, void *img, int x, int y) {
@@ -1925,7 +2255,7 @@ static void THISCALL hk_DrawAdvSkyTiled(void *g, void *img, int x, int y) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int trans_x = *(int *)((char *)g + 0x08);
+    int trans_x = zrh_gfx_get_trans_x(g);
 
     if (trans_x == 0) {
         /* Static Screen: Tile seamlessly across the entire widescreen canvas */
@@ -2083,13 +2413,13 @@ static void EnsureCompositeLoaded(int ci) {
 
     ZHU_MsvcString ms;
     zhu_init_temp_msvc_string(&ms, img_path);
-    rt->dd_img = fnGetImg(app, &ms);
-    if (!rt->dd_img) {
+    rt->dd_img = zhu_call_sexy_get_image((void *)(uintptr_t)fnGetImg, app, &ms, 0);
+    if (!rt->dd_img || IsBadReadPtr(rt->dd_img, zhu_img_min_bytes())) {
         LogF("[ZRES_COMP] ERROR: GetImage failed for '%s'", img_path);
         return;
     }
-    rt->img_w  = *(int *)((char *)rt->dd_img + 4);
-    rt->img_h  = *(int *)((char *)rt->dd_img + 8);
+    rt->img_w  = zhu_img_width(rt->dd_img);
+    rt->img_h  = zhu_img_height(rt->dd_img);
     rt->cell_w = (comp->cols > 0) ? (rt->img_w / comp->cols) : rt->img_w;
     rt->cell_h = rt->img_h;
 
@@ -2101,10 +2431,10 @@ static void EnsureCompositeLoaded(int ci) {
             snprintf(trig_path, sizeof(trig_path), "images/%s", comp->trigger);
 
         zhu_init_temp_msvc_string(&ms, trig_path);
-        rt->trig_dd_img = fnGetImg(app, &ms);
-        if (rt->trig_dd_img) {
-            int tw = *(int *)((char *)rt->trig_dd_img + 4);
-            int th = *(int *)((char *)rt->trig_dd_img + 8);
+        rt->trig_dd_img = zhu_call_sexy_get_image((void *)(uintptr_t)fnGetImg, app, &ms, 0);
+        if (rt->trig_dd_img && !IsBadReadPtr(rt->trig_dd_img, zhu_img_min_bytes())) {
+            int tw = zhu_img_width(rt->trig_dd_img);
+            int th = zhu_img_height(rt->trig_dd_img);
             uint32_t *bits = zhu_img_get_bits(rt->trig_dd_img);
             if (bits && tw > 0 && th > 0) {
                 size_t total = (size_t)tw * (size_t)th;
@@ -2159,13 +2489,17 @@ static void THISCALL hk_ZumaBtnDraw(void *this, void *g) {
     if (frame < 1 || frame > comp->cols) frame = 1;
 
     int found_down = 0;
+    int off_vis  = zrh_off_visible();
+    int off_dis  = zrh_off_disabled();
+    int off_over = zrh_off_is_over();
+    int off_down = zrh_off_is_down();
     for (int p = 0; p < comp->part_count; p++) {
         void *mw = rt->member_widgets[p];
         if (!mw) continue;
-        if (*(unsigned char *)((char *)mw + 0x19) == 0) continue; /* mVisible */
-        if (*(unsigned char *)((char *)mw + 0x1D) != 0) continue; /* mDisabled */
-        int is_over = (*(unsigned char *)((char *)mw + 0x20) != 0);
-        int is_down = (*(unsigned char *)((char *)mw + 0x1F) != 0 && is_over);
+        if (*(unsigned char *)((char *)mw + off_vis) == 0) continue;  /* mVisible */
+        if (*(unsigned char *)((char *)mw + off_dis) != 0) continue;  /* mDisabled */
+        int is_over = (*(unsigned char *)((char *)mw + off_over) != 0);
+        int is_down = (*(unsigned char *)((char *)mw + off_down) != 0 && is_over);
         if (is_down && comp->parts[p].down_idx >= 1 && comp->parts[p].down_idx <= comp->cols) {
             frame = comp->parts[p].down_idx;
             found_down = 1;
@@ -2215,17 +2549,19 @@ static void HookZumaButtonVTable(void *w) {
     void **vt = *(void ***)w;
     if (!vt) return;
 
+    size_t slot_draw = zrh_vt_draw();
+    size_t slot_hit  = zrh_vt_is_pt_vis();
     DWORD old_prot;
-    if (VirtualProtect(vt, 0x80, PAGE_EXECUTE_READWRITE, &old_prot)) {
+    if (VirtualProtect(vt, 0x100, PAGE_EXECUTE_READWRITE, &old_prot)) {
         g_orig_ZumaBtnDtor           = (fZumaBtnDtor)vt[0x00 / 4];
-        g_orig_ZumaBtnDraw           = (fZumaBtnDraw)vt[0x40 / 4];
-        g_orig_ZumaBtnIsPointVisible = (fZumaBtnIsPointVisible)vt[0x78 / 4];
+        g_orig_ZumaBtnDraw           = (fZumaBtnDraw)vt[slot_draw];
+        g_orig_ZumaBtnIsPointVisible = (fZumaBtnIsPointVisible)vt[slot_hit];
 
-        vt[0x00 / 4] = (void *)hk_ZumaBtnDtor;
-        vt[0x40 / 4] = (void *)hk_ZumaBtnDraw;
-        vt[0x78 / 4] = (void *)hk_ZumaBtnIsPointVisible;
+        vt[0x00 / 4]  = (void *)hk_ZumaBtnDtor;
+        vt[slot_draw] = (void *)hk_ZumaBtnDraw;
+        vt[slot_hit]  = (void *)hk_ZumaBtnIsPointVisible;
 
-        VirtualProtect(vt, 0x80, old_prot, &old_prot);
+        VirtualProtect(vt, 0x100, old_prot, &old_prot);
         g_zumabtn_vt_hooked = 1;
         LogF("[ZRES_COMP] Hooked ZumaButton vtable @ %p (dtor=%p draw=%p hit=%p)",
              vt, g_orig_ZumaBtnDtor, g_orig_ZumaBtnDraw, g_orig_ZumaBtnIsPointVisible);
@@ -2248,9 +2584,9 @@ static void RegisterMMButtonForComposite(int slot, void *w) {
             rt->last_draw_gen = 0xFFFFFFFFu;
             rt->last_draw_frame = -1;
 
-            int bx = (comp->x != ZRH_COORD_AUTO) ? MainMenuSpaceX(comp->x, 0) : *(int *)((char *)w + 8);
-            int by = (comp->y != ZRH_COORD_AUTO) ? MainMenuSpaceY(comp->y, 0) : *(int *)((char *)w + 12);
-            (*(fWidgetResize *)(*(void ***)w + 0x34 / 4))(w, bx, by, rt->cell_w, rt->cell_h);
+            int bx = (comp->x != ZRH_COORD_AUTO) ? MainMenuSpaceX(comp->x, 0) : *zrh_w_x_ptr(w);
+            int by = (comp->y != ZRH_COORD_AUTO) ? MainMenuSpaceY(comp->y, 0) : *zrh_w_y_ptr(w);
+            (*(fWidgetResize *)(*(void ***)w + zrh_vt_resize()))(w, bx, by, rt->cell_w, rt->cell_h);
             if (!comp->visible) {
                 ApplyWidgetVisibility(w, 0);
             }
@@ -2261,33 +2597,38 @@ static void RegisterMMButtonForComposite(int slot, void *w) {
     }
 }
 
-static void THISCALL hk_AddMMBtn1(void *container, void *w) {
+static void zrh_call_add_widget(void *container, void *w) {
     if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    else if (container) ((fAddWidget)(*(void ***)container)[3])(container, w);
+}
+
+static void THISCALL hk_AddMMBtn1(void *container, void *w) {
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_btn1_visible);
     RegisterMMButtonForComposite(0, w);
 }
 static void THISCALL hk_AddMMBtn2(void *container, void *w) {
-    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_btn2_visible);
     RegisterMMButtonForComposite(1, w);
 }
 static void THISCALL hk_AddMMBtn3(void *container, void *w) {
-    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_btn3_visible);
     RegisterMMButtonForComposite(2, w);
 }
 static void THISCALL hk_AddMMBtn4(void *container, void *w) {
-    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_btn4_visible);
     RegisterMMButtonForComposite(3, w);
 }
 static void THISCALL hk_AddMMBtn5(void *container, void *w) {
-    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_btn5_visible);
     RegisterMMButtonForComposite(4, w);
 }
 static void THISCALL hk_AddMMUserSwitch(void *container, void *w) {
-    if (g_pfnAddWidget) g_pfnAddWidget(container, w);
+    zrh_call_add_widget(container, w);
     ApplyWidgetVisibility(w, g_layout.mm_user_switch_visible);
 }
 
@@ -2352,8 +2693,8 @@ static void THISCALL hk_adv_draw_temple2(void *this, void *g) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int unlock = *(int *)((char *)this + 0x1D4);
-    int stage  = *(int *)((char *)this + 0x64);
+    int unlock = *(int *)((char *)this + (zrh_is_vc80() ? 0x208 : 0x1D4));
+    int stage  = *(int *)((char *)this + 0x64 + zrh_wb());
     if (unlock != 2) {
         if (stage < 3) {
             if (g_layout.adv_temple2v_visible && IMG_ADVTEMPLE2V) DrawImg(g, IMG_ADVTEMPLE2V, AdvTemple2VX(), AdvTemple2VY());
@@ -2365,7 +2706,7 @@ static void THISCALL hk_adv_draw_temple2(void *this, void *g) {
         }
         return;
     }
-    int trans = *(int *)((char *)this + 0x1DC);
+    int trans = *(int *)((char *)this + (zrh_is_vc80() ? 0x210 : 0x1DC));
     int alpha = (trans * 255) / 100;
     if (alpha < 0) alpha = 0;
     if (alpha > 255) alpha = 255;
@@ -2390,8 +2731,8 @@ static void THISCALL hk_adv_draw_temple3(void *this, void *g) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int unlock = *(int *)((char *)this + 0x1D4);
-    int stage  = *(int *)((char *)this + 0x64);
+    int unlock = *(int *)((char *)this + (zrh_is_vc80() ? 0x208 : 0x1D4));
+    int stage  = *(int *)((char *)this + 0x64 + zrh_wb());
     if (unlock != 3) {
         if (stage < 6) {
             if (g_layout.adv_temple3v_visible && IMG_ADVTEMPLE3V) DrawImg(g, IMG_ADVTEMPLE3V, AdvTemple3VX(), AdvTemple3VY());
@@ -2403,7 +2744,7 @@ static void THISCALL hk_adv_draw_temple3(void *this, void *g) {
         }
         return;
     }
-    int trans = *(int *)((char *)this + 0x1DC);
+    int trans = *(int *)((char *)this + (zrh_is_vc80() ? 0x210 : 0x1DC));
     int alpha = (trans * 255) / 100;
     if (alpha < 0) alpha = 0;
     if (alpha > 255) alpha = 255;
@@ -2428,8 +2769,8 @@ static void THISCALL hk_adv_draw_temple4(void *this, void *g) {
     int xo = 0, yo = 0, cw = W, ch = H;
     Offsets(W, H, &xo, &yo, &cw, &ch);
 
-    int unlock = *(int *)((char *)this + 0x1D4);
-    int stage  = *(int *)((char *)this + 0x64);
+    int unlock = *(int *)((char *)this + (zrh_is_vc80() ? 0x208 : 0x1D4));
+    int stage  = *(int *)((char *)this + 0x64 + zrh_wb());
     if (unlock != 4) {
         if (stage < 9) return;
         if (g_layout.adv_temple4_visible) {
@@ -2439,14 +2780,14 @@ static void THISCALL hk_adv_draw_temple4(void *this, void *g) {
         if (g_layout.adv_middle_visible && IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
         return;
     }
-    int trans = *(int *)((char *)this + 0x1DC);
+    int trans = *(int *)((char *)this + (zrh_is_vc80() ? 0x210 : 0x1DC));
     if (trans < 0) {
         if (g_layout.adv_middle_visible && IMG_ADVMIDDLE) DrawImg(g, IMG_ADVMIDDLE, AdvMiddleX(), AdvMiddleY());
         return;
     }
     int diff = 300 - trans;
     int shift = (int)((((unsigned long long)(diff * diff)) * 0x1B4E81B5ULL) >> 37);
-    int transX = *(int *)((char *)this + 0x1D0);
+    int transX = *(int *)((char *)this + (zrh_is_vc80() ? 0x204 : 0x1D0));
     TranslateG(g, transX, shift);
     if (g_layout.adv_temple4_visible) {
         if (IMG_ADVTEMPLE4) DrawImg(g, IMG_ADVTEMPLE4, AdvTemple4X(), AdvTemple4Y());
@@ -2459,11 +2800,12 @@ static void THISCALL hk_adv_draw_temple4(void *this, void *g) {
 static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h) {
     WidgetResize(this, x, y, w, h);
 
-    void *t0 = *(void **)((char *)this + 0x5C);
-    void *t1 = *(void **)((char *)this + 0x60);
-    void *t2 = *(void **)((char *)this + 0x64);
-    void *t3 = *(void **)((char *)this + 0x68);
-    void *btn = *(void **)((char *)this + 0x6C);
+    uint32_t wb = zrh_wb();
+    void *t0 = *(void **)((char *)this + 0x5C + wb);
+    void *t1 = *(void **)((char *)this + 0x60 + wb);
+    void *t2 = *(void **)((char *)this + 0x64 + wb);
+    void *t3 = *(void **)((char *)this + 0x68 + wb);
+    void *btn = *(void **)((char *)this + 0x6C + wb);
 
     int t0_x = MoreGamesX(g_layout.mg_t0_x);
     int t0_y = MoreGamesY(g_layout.mg_t0_y);
@@ -2487,8 +2829,8 @@ static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h)
 
     int btn_x = MoreGamesX(g_layout.mg_btn_back_x);
     int btn_y = MoreGamesY(g_layout.mg_btn_back_y);
-    int bw = btn ? *(int *)((char *)btn + 0x10) : 0;
-    int bh = btn ? *(int *)((char *)btn + 0x14) : 0;
+    int bw = btn ? *zrh_w_w_ptr(btn) : 0;
+    int bh = btn ? *zrh_w_h_ptr(btn) : 0;
 
     static int s_slide_call_cnt = 0;
     static int s_seen_negative_x = 0;
@@ -2512,11 +2854,12 @@ static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h)
         LogF("[MG_RUNTIME] BtnBack: x=%d y=%d w=%d h=%d", btn_x, btn_y, bw, bh);
     }
 
-    if (t0) { (*(fWidgetResize *)(*(void ***)t0 + 0x34/4))(t0, x + t0_x, y + t0_y, t0_w, t0_h); ApplyWidgetVisibility(t0, g_layout.mg_t0_visible); }
-    if (t1) { (*(fWidgetResize *)(*(void ***)t1 + 0x34/4))(t1, x + t1_x, y + t1_y, t1_w, t1_h); ApplyWidgetVisibility(t1, g_layout.mg_t1_visible); }
-    if (t2) { (*(fWidgetResize *)(*(void ***)t2 + 0x34/4))(t2, x + t2_x, y + t2_y, t2_w, t2_h); ApplyWidgetVisibility(t2, g_layout.mg_t2_visible); }
-    if (t3) { (*(fWidgetResize *)(*(void ***)t3 + 0x34/4))(t3, x + t3_x, y + t3_y, t3_w, t3_h); ApplyWidgetVisibility(t3, g_layout.mg_t3_visible); }
-    if (btn) { (*(fWidgetResize *)(*(void ***)btn + 0x34/4))(btn, x + btn_x, y + btn_y, bw, bh); ApplyWidgetVisibility(btn, g_layout.mg_btn_back_visible); }
+    size_t slot_res = zrh_vt_resize();
+    if (t0)  { (*(fWidgetResize *)(*(void ***)t0  + slot_res))(t0,  x + t0_x,  y + t0_y,  t0_w, t0_h); ApplyWidgetVisibility(t0, g_layout.mg_t0_visible); }
+    if (t1)  { (*(fWidgetResize *)(*(void ***)t1  + slot_res))(t1,  x + t1_x,  y + t1_y,  t1_w, t1_h); ApplyWidgetVisibility(t1, g_layout.mg_t1_visible); }
+    if (t2)  { (*(fWidgetResize *)(*(void ***)t2  + slot_res))(t2,  x + t2_x,  y + t2_y,  t2_w, t2_h); ApplyWidgetVisibility(t2, g_layout.mg_t2_visible); }
+    if (t3)  { (*(fWidgetResize *)(*(void ***)t3  + slot_res))(t3,  x + t3_x,  y + t3_y,  t3_w, t3_h); ApplyWidgetVisibility(t3, g_layout.mg_t3_visible); }
+    if (btn) { (*(fWidgetResize *)(*(void ***)btn + slot_res))(btn, x + btn_x, y + btn_y, bw,   bh);   ApplyWidgetVisibility(btn, g_layout.mg_btn_back_visible); }
 }
 
 static inline int GetGauntletFrameW(void) {
@@ -2576,15 +2919,12 @@ static void *get_cached_scaled_gaunt_thumb(void *img, int img_w, int img_h, cons
 {
     void **src_vt = *(void ***)img;
     if (!src_vt || IsBadReadPtr(src_vt, 0x60)) return NULL;
-    typedef uint32_t *(THISCALL *fMemGetBits)(void *this);
     typedef void (THISCALL *fMemCreate)(void *this, int w, int h);
-    typedef void (THISCALL *fMemBitsChanged)(void *this);
 
-    uint32_t *sbits = ((fMemGetBits)src_vt[0x58 / 4])(img);
-    if (!sbits) sbits = *(uint32_t **)((char *)img + 0x14);
+    uint32_t *sbits = zhu_img_get_bits(img);
     if (!sbits || IsBadReadPtr(sbits, (size_t)img_w * img_h * 4)) return NULL;
 
-    uint32_t sig = (uint32_t)*(int *)((char *)img + 0x18);
+    uint32_t sig = zhu_memimg_bits_changed_count(img);
     int total = img_w * img_h;
     int step = total > 16 ? total / 16 : 1;
     for (int i = 0; i < total; i += step) sig = sig * 16777619u ^ sbits[i];
@@ -2599,29 +2939,28 @@ static void *get_cached_scaled_gaunt_thumb(void *img, int img_w, int img_h, cons
         if (!app_ptr || !*app_ptr) return NULL;
         fMemCtor fnMemCtor = GetMemoryImageCtor();
         if (!fnMemCtor) return NULL;
-        void *mem = malloc(0x60);
+        void *mem = malloc(0x80);
         if (!mem) return NULL;
-        memset(mem, 0, 0x60);
+        memset(mem, 0, 0x80);
         fnMemCtor(mem, *app_ptr);
         s_pCachedGauntThumb = mem;
     }
 
     void **tvt = *(void ***)s_pCachedGauntThumb;
-    if (!tvt || IsBadReadPtr(tvt, 0x60)) return NULL;
+    if (!tvt || IsBadReadPtr(tvt, 0x80)) return NULL;
     if (s_thumb_cw != fw || s_thumb_ch != fh) {
-        ((fMemCreate)tvt[0x54 / 4])(s_pCachedGauntThumb, fw, fh);
+        ((fMemCreate)tvt[zrh_is_vc80() ? (0x78 / 4) : (0x54 / 4)])(s_pCachedGauntThumb, fw, fh);
         s_thumb_cw = fw;
         s_thumb_ch = fh;
     }
-    uint32_t *dbits = ((fMemGetBits)tvt[0x58 / 4])(s_pCachedGauntThumb);
-    if (!dbits) dbits = *(uint32_t **)((char *)s_pCachedGauntThumb + 0x14);
+    uint32_t *dbits = zhu_img_get_bits(s_pCachedGauntThumb);
     if (!dbits) return NULL;
 
     bilinear_stretch_crop(sbits, img_w, src[0], src[1], src[2], src[3], dbits, fw, fh);
-    *(char *)((char *)s_pCachedGauntThumb + 0x3c) = 0;
-    *(char *)((char *)s_pCachedGauntThumb + 0x3d) = 0;
-    ((fMemBitsChanged)tvt[0x40 / 4])(s_pCachedGauntThumb);
-    *(int *)((char *)s_pCachedGauntThumb + 0x18) += 1;
+    *(char *)((char *)s_pCachedGauntThumb + (zrh_is_vc80() ? 0x51 : 0x3c)) = 0;
+    *(char *)((char *)s_pCachedGauntThumb + (zrh_is_vc80() ? 0x52 : 0x3d)) = 0;
+    zhu_img_bits_changed(s_pCachedGauntThumb);
+    *(int *)((char *)s_pCachedGauntThumb + (zrh_is_vc80() ? 0x3C : 0x18)) += 1;
 
     s_thumb_last_src = img;
     s_thumb_last_sig = sig;
@@ -2636,8 +2975,8 @@ __declspec(dllexport) void * const ZRH_GauntletDimsAddrs[2] = {
 __declspec(dllexport) __attribute__((noinline)) void THISCALL ZRH_DrawGauntletThumbnail(void *g, void *img, int x, int y) {
     if (!g_pfnDrawImage || !g_pfnDrawImageStretch) EnsureGraphicsFns();
     if (!g || !img) return;
-    int img_w = *(int *)((char *)img + 4);
-    int img_h = *(int *)((char *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     if (img_w <= 0 || img_h <= 0) return;
 
     if (g_pfnDrawImageStretch) {
@@ -2671,9 +3010,10 @@ __declspec(dllexport) __attribute__((noinline)) void THISCALL ZRH_DrawGauntletTh
                 src[3] = sch;
             }
         }
-        int cx = *(int *)((char *)g + 0x10), cy = *(int *)((char *)g + 0x14);
-        int cw = *(int *)((char *)g + 0x18), ch = *(int *)((char *)g + 0x1c);
-        int tx = *(int *)((char *)g + 8), ty = *(int *)((char *)g + 0xc);
+        int *clip = zrh_gfx_clip(g);
+        int cx = clip[0], cy = clip[1];
+        int cw = clip[2], ch = clip[3];
+        int tx = zrh_gfx_get_trans_x(g), ty = zrh_gfx_get_trans_y(g);
         static int s_logged_gaunt_thumb = 0;
         if (s_logged_gaunt_thumb < 2) {
             s_logged_gaunt_thumb++;
@@ -2732,11 +3072,31 @@ static fThumbGetImage  s_pfnThumbGetImage  = NULL;
 static fThumbZumaFree  s_pfnThumbZumaFree  = NULL;
 
 static void * __stdcall hk_GetLevelThumbnail(const void *pLevelIdStdStr) {
-    if (!pLevelIdStdStr || !s_pfnThumbStrConcat || !s_ppThumbApp || !s_pfnThumbGetImage) {
+    if (!pLevelIdStdStr || !s_pfnThumbStrConcat || !s_ppThumbApp) {
         return NULL;
     }
     void *app = *s_ppThumbApp;
     if (!app) return NULL;
+
+    void *fn_gi = (void *)(uintptr_t)s_pfnThumbGetImage;
+    if (!fn_gi && zrh_is_vc80()) {
+        void **vt = *(void ***)app;
+        if (vt && !IsBadReadPtr(vt + (0x104u / 4u), sizeof(void *))) {
+            fn_gi = vt[0x104u / 4u];
+        }
+    }
+    if (!fn_gi) return NULL;
+
+    char raw_id[256] = {0};
+    char san_id[256] = {0};
+    ZHU_MsvcString san_str;
+    const void *effective_id_str = pLevelIdStdStr;
+    if (zhu_read_msvc_string(pLevelIdStdStr, raw_id, sizeof(raw_id)) &&
+        (strchr(raw_id, '/') || strchr(raw_id, '\\') || strstr(raw_id, "..")) &&
+        zhu_zcp_sanitize_thumb_id(raw_id, san_id, (int)sizeof(san_id))) {
+        zhu_init_temp_msvc_string(&san_str, san_id);
+        effective_id_str = &san_str;
+    }
 
     static const char *const kThumbTiers[3] = {
         "levels/perm_thumbnails/",
@@ -2744,13 +3104,14 @@ static void * __stdcall hk_GetLevelThumbnail(const void *pLevelIdStdStr) {
         "levels/cached_thumbnails/"
     };
 
+    const int commit_flag = zrh_is_vc80() ? 1 : 0;
     for (int i = 0; i < 3; ++i) {
-        unsigned char tmp_str[28];
+        unsigned char tmp_str[32];
         memset(tmp_str, 0, sizeof(tmp_str));
-        void *constructed = s_pfnThumbStrConcat(tmp_str, kThumbTiers[i], pLevelIdStdStr);
-        void *img = s_pfnThumbGetImage(app, constructed ? constructed : (const void *)tmp_str);
+        void *constructed = s_pfnThumbStrConcat(tmp_str, kThumbTiers[i], effective_id_str);
+        void *img = zhu_call_sexy_get_image(fn_gi, app, constructed ? constructed : (const void *)tmp_str, commit_flag);
 
-        /* MSVC 7.1 std::string cleanup: capacity at +0x18 >= 16 heap-allocates buffer at +0x04 */
+        /* MSVC 7.1/8.0 std::string cleanup: capacity at +0x18 >= 16 heap-allocates buffer at +0x04 */
         unsigned int cap = *(unsigned int *)(tmp_str + 0x18);
         if (cap >= 0x10U && s_pfnThumbZumaFree) {
             void *heap_buf = *(void **)(tmp_str + 0x04);
@@ -2767,55 +3128,57 @@ static void THISCALL hk_cached_thumbnail_scale(void *g, void *img, const int *de
 
     /* Render <Sprite> / <Cutout> layers (pri=0..9, excluding pri>=10 overlays & blend modes)
      * interleaved with rotated golden skull hole(s) onto canvas before downscaling to thumbnail */
-    void *caller_ebp = (char *)img + 0x100;
-    char *level = *(char **)((char *)caller_ebp + 8);
-    void *gCanvas = (void *)((char *)caller_ebp - 0x1B0);
-    int num_holes = level ? *(int *)(level + 0x74) : 0;
+    if (!zrh_is_vc80()) {
+        void *caller_ebp = (char *)img + 0x100;
+        char *level = *(char **)((char *)caller_ebp + 8);
+        void *gCanvas = (void *)((char *)caller_ebp - 0x1B0);
+        int num_holes = level ? *(int *)(level + 0x74) : 0;
 
-    if (level && gCanvas) {
-        typedef void (THISCALL *LevelDrawHoleFn)(void *level, void *g, int hole_idx);
-        void *pDH = FindPattern("55 8B EC 83 EC 10 8B 45 0C 6B C0 38 56 8D B4 08 84 00 00 00");
-        LevelDrawHoleFn pfnDrawHole = (LevelDrawHoleFn)pDH;
+        if (level && gCanvas) {
+            typedef void (THISCALL *LevelDrawHoleFn)(void *level, void *g, int hole_idx);
+            void *pDH = FindPattern("55 8B EC 83 EC 10 8B 45 0C 6B C0 38 56 8D B4 08 84 00 00 00");
+            LevelDrawHoleFn pfnDrawHole = (LevelDrawHoleFn)pDH;
 
-        HMODULE hZpr = GetModuleHandleA("zumapriority.dll");
-        ZPRGetListFn pfnZprGetList = NULL;
-        if (hZpr) {
-            pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList");
-            if (!pfnZprGetList) pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList@8");
-        }
+            HMODULE hZpr = GetModuleHandleA("zumapriority.dll");
+            ZPRGetListFn pfnZprGetList = NULL;
+            if (hZpr) {
+                pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList");
+                if (!pfnZprGetList) pfnZprGetList = (ZPRGetListFn)(uintptr_t)GetProcAddress(hZpr, "ZPR_GetList@8");
+            }
 
-        HMODULE hZep = GetModuleHandleA("zumaextrapath.dll");
-        ZEPCheckHolePrioFn pfnCheckHolePrio = hZep ? (ZEPCheckHolePrioFn)(uintptr_t)GetProcAddress(hZep, "ZEP_CheckHolePriority") : NULL;
+            HMODULE hZep = GetModuleHandleA("zumaextracurve.dll");
+            ZEPCheckHolePrioFn pfnCheckHolePrio = hZep ? (ZEPCheckHolePrioFn)(uintptr_t)GetProcAddress(hZep, "ZEP_CheckHolePriority") : NULL;
 
-        int max_pri = pfnZprGetList ? 9 : 4;
-        uint32_t drawn_holes_mask = 0;
-        int total_sprites = 0;
+            int max_pri = pfnZprGetList ? 9 : 4;
+            uint32_t drawn_holes_mask = 0;
+            int total_sprites = 0;
 
-        for (int pri = 0; pri <= max_pri; pri++) {
-            total_sprites += DrawThumbSpritesAtPriority(level, gCanvas, pri, pfnZprGetList);
-            if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
-                for (int i = 0; i < num_holes; i++) {
-                    int match = pfnCheckHolePrio ? (pfnCheckHolePrio(level, i, pri) != 0) : (pri == 0);
-                    if (match) {
-                        pfnDrawHole(level, gCanvas, i);
-                        drawn_holes_mask |= (1u << i);
+            for (int pri = 0; pri <= max_pri; pri++) {
+                total_sprites += DrawThumbSpritesAtPriority(level, gCanvas, pri, pfnZprGetList);
+                if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
+                    for (int i = 0; i < num_holes; i++) {
+                        int match = pfnCheckHolePrio ? (pfnCheckHolePrio(level, i, pri) != 0) : (pri == 0);
+                        if (match) {
+                            pfnDrawHole(level, gCanvas, i);
+                            drawn_holes_mask |= (1u << i);
+                        }
                     }
                 }
             }
-        }
-        if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
-            for (int i = 0; i < num_holes; i++) {
-                if (!(drawn_holes_mask & (1u << i))) {
-                    pfnDrawHole(level, gCanvas, i);
+            if (pfnDrawHole && num_holes > 0 && num_holes <= 32) {
+                for (int i = 0; i < num_holes; i++) {
+                    if (!(drawn_holes_mask & (1u << i))) {
+                        pfnDrawHole(level, gCanvas, i);
+                    }
                 }
             }
+            LogF("[ZRES] hk_cached_thumbnail_scale: img=%p, level=%p, num_holes=%d, sprites_drawn=%d (max_pri=%d)",
+                 img, level, num_holes, total_sprites, max_pri);
         }
-        LogF("[ZRES] hk_cached_thumbnail_scale: img=%p, level=%p, num_holes=%d, sprites_drawn=%d (max_pri=%d)",
-             img, level, num_holes, total_sprites, max_pri);
     }
 
-    int img_w = *(int *)((char *)img + 4);
-    int img_h = *(int *)((char *)img + 8);
+    int img_w = zhu_img_width(img);
+    int img_h = zhu_img_height(img);
     int crop_src[4] = { 0, 0, img_w, img_h };
     if (srcRect) {
         crop_src[0] = srcRect[0];
@@ -2855,16 +3218,17 @@ static void THISCALL hk_draw_gauntlet_card(void *g, void *card_img, int x, int y
         DrawImg(g, card_img, x, y);
         return;
     }
-    int dest_w = *(int *)((char *)dest_img + 4);
-    int dest_h = *(int *)((char *)dest_img + 8);
-    int src_w  = *(int *)((char *)card_img + 4);
-    int src_h  = *(int *)((char *)card_img + 8);
+    int dest_w = zhu_img_width(dest_img);
+    int dest_h = zhu_img_height(dest_img);
+    int src_w  = zhu_img_width(card_img);
+    int src_h  = zhu_img_height(card_img);
     if (dest_w > 0 && dest_h > 0 && src_w > 0 && src_h > 0) {
         int destRect[4] = { 0, 0, dest_w, dest_h };
         int srcRect[4]  = { 0, 0, src_w,  src_h  };
-        int cx = *(int *)((char *)g + 0x10), cy = *(int *)((char *)g + 0x14);
-        int cw = *(int *)((char *)g + 0x18), ch = *(int *)((char *)g + 0x1c);
-        int tx = *(int *)((char *)g + 8), ty = *(int *)((char *)g + 0xc);
+        int *clip = zrh_gfx_clip(g);
+        int cx = clip[0], cy = clip[1];
+        int cw = clip[2], ch = clip[3];
+        int tx = zrh_gfx_get_trans_x(g), ty = zrh_gfx_get_trans_y(g);
         LogF("[GAUNT_RUNTIME] GauntCard: dest_img=%dx%d card_img=%dx%d destRect={%d,%d,%d,%d} srcRect={%d,%d,%d,%d} clip={%d,%d,%d,%d} trans={%d,%d}",
              dest_w, dest_h, src_w, src_h, destRect[0], destRect[1], destRect[2], destRect[3], srcRect[0], srcRect[1], srcRect[2], srcRect[3], cx, cy, cw, ch, tx, ty);
         g_pfnDrawImageStretch(g, card_img, destRect, srcRect);
@@ -3061,7 +3425,7 @@ static void THISCALL hk_GauntletWordWrap(void *g, void *font, int *rect, void *s
     }
     int ls = g_layout.gaunt_infobox_line_spacing ? GauntLabelsDim(g_layout.gaunt_infobox_line_spacing) : line_spacing;
     void **vtable = *(void ***)g;
-    fDrawStringWordWrap orig = (fDrawStringWordWrap)(vtable[0x88 / sizeof(void*)]);
+    fDrawStringWordWrap orig = (fDrawStringWordWrap)(vtable[zrh_vt_word_wrap()]);
     orig(g, font, rect, str, ls, max_lines);
 }
 
@@ -3080,7 +3444,7 @@ static void THISCALL hk_AdventureWordWrap(void *g, void *font, int *rect, void *
         LogF("[ADV_RUNTIME] AdvInfoBox: x=%d y=%d w=%d h=%d ls=%d", rect[0], rect[1], rect[2], rect[3], ls);
     }
     void **vtable = *(void ***)g;
-    fDrawStringWordWrap orig = (fDrawStringWordWrap)(vtable[0x88 / sizeof(void*)]);
+    fDrawStringWordWrap orig = (fDrawStringWordWrap)(vtable[zrh_vt_word_wrap()]);
     orig(g, font, rect, str, ls, max_lines);
 }
 
@@ -3091,12 +3455,13 @@ static void THISCALL hk_gauntlet_resize(void *this, int x, int y, int w, int h) 
 
     PopulateGauntletDoors(this);
 
-    void *btn_next     = *(void **)((char *)this + 0x5C);
-    void *btn_back     = *(void **)((char *)this + 0x60);
-    void *btn_play     = *(void **)((char *)this + 0x64);
-    void *btn_mainmenu = *(void **)((char *)this + 0x68);
-    void *btn_practice = *(void **)((char *)this + 0x6C);
-    void *btn_survival = *(void **)((char *)this + 0x70);
+    uint32_t wb = zrh_wb();
+    void *btn_next     = *(void **)((char *)this + 0x5C + wb);
+    void *btn_back     = *(void **)((char *)this + 0x60 + wb);
+    void *btn_play     = *(void **)((char *)this + 0x64 + wb);
+    void *btn_mainmenu = *(void **)((char *)this + 0x68 + wb);
+    void *btn_practice = *(void **)((char *)this + 0x6C + wb);
+    void *btn_survival = *(void **)((char *)this + 0x70 + wb);
 
     static int s_logged_gaunt_buttons = 0;
     if (!s_logged_gaunt_buttons) {
@@ -3115,28 +3480,29 @@ static void THISCALL hk_gauntlet_resize(void *this, int x, int y, int w, int h) 
         LogF("[GAUNT_RUNTIME] BtnPractice: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_practice_x), GauntButtonsY(g_layout.gaunt_btn_practice_y));
     }
 
+    size_t slot_res = zrh_vt_resize();
     if (btn_back) {
-        (*(fWidgetResize *)(*(void ***)btn_back + 0x34/4))(btn_back, x + GauntButtonsX(g_layout.gaunt_btn_back_x), y + GauntButtonsY(g_layout.gaunt_btn_back_y), *(int*)((char*)btn_back+16), *(int*)((char*)btn_back+20));
+        (*(fWidgetResize *)(*(void ***)btn_back + slot_res))(btn_back, x + GauntButtonsX(g_layout.gaunt_btn_back_x), y + GauntButtonsY(g_layout.gaunt_btn_back_y), *zrh_w_w_ptr(btn_back), *zrh_w_h_ptr(btn_back));
         ApplyWidgetVisibility(btn_back, g_layout.gaunt_btn_back_visible);
     }
     if (btn_play) {
-        (*(fWidgetResize *)(*(void ***)btn_play + 0x34/4))(btn_play, x + GauntButtonsX(g_layout.gaunt_btn_play_x), y + GauntButtonsY(g_layout.gaunt_btn_play_y), *(int*)((char*)btn_play+16), *(int*)((char*)btn_play+20));
+        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + GauntButtonsX(g_layout.gaunt_btn_play_x), y + GauntButtonsY(g_layout.gaunt_btn_play_y), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
         ApplyWidgetVisibility(btn_play, g_layout.gaunt_btn_play_visible);
     }
     if (btn_next) {
-        (*(fWidgetResize *)(*(void ***)btn_next + 0x34/4))(btn_next, x + GauntButtonsX(g_layout.gaunt_btn_next_x), y + GauntButtonsY(g_layout.gaunt_btn_next_y), *(int*)((char*)btn_next+16), *(int*)((char*)btn_next+20));
+        (*(fWidgetResize *)(*(void ***)btn_next + slot_res))(btn_next, x + GauntButtonsX(g_layout.gaunt_btn_next_x), y + GauntButtonsY(g_layout.gaunt_btn_next_y), *zrh_w_w_ptr(btn_next), *zrh_w_h_ptr(btn_next));
         ApplyWidgetVisibility(btn_next, g_layout.gaunt_btn_next_visible);
     }
     if (btn_mainmenu) {
-        (*(fWidgetResize *)(*(void ***)btn_mainmenu + 0x34/4))(btn_mainmenu, x + GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), y + GauntButtonsY(g_layout.gaunt_btn_mainmenu_y), *(int*)((char*)btn_mainmenu+16), *(int*)((char*)btn_mainmenu+20));
+        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), y + GauntButtonsY(g_layout.gaunt_btn_mainmenu_y), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
         ApplyWidgetVisibility(btn_mainmenu, g_layout.gaunt_btn_mainmenu_visible);
     }
     if (btn_survival) {
-        (*(fWidgetResize *)(*(void ***)btn_survival + 0x34/4))(btn_survival, x + GauntButtonsX(g_layout.gaunt_btn_survival_x), y + GauntButtonsY(g_layout.gaunt_btn_survival_y), *(int*)((char*)btn_survival+16), *(int*)((char*)btn_survival+20));
+        (*(fWidgetResize *)(*(void ***)btn_survival + slot_res))(btn_survival, x + GauntButtonsX(g_layout.gaunt_btn_survival_x), y + GauntButtonsY(g_layout.gaunt_btn_survival_y), *zrh_w_w_ptr(btn_survival), *zrh_w_h_ptr(btn_survival));
         ApplyWidgetVisibility(btn_survival, g_layout.gaunt_btn_survival_visible);
     }
     if (btn_practice) {
-        (*(fWidgetResize *)(*(void ***)btn_practice + 0x34/4))(btn_practice, x + GauntButtonsX(g_layout.gaunt_btn_practice_x), y + GauntButtonsY(g_layout.gaunt_btn_practice_y), *(int*)((char*)btn_practice+16), *(int*)((char*)btn_practice+20));
+        (*(fWidgetResize *)(*(void ***)btn_practice + slot_res))(btn_practice, x + GauntButtonsX(g_layout.gaunt_btn_practice_x), y + GauntButtonsY(g_layout.gaunt_btn_practice_y), *zrh_w_w_ptr(btn_practice), *zrh_w_h_ptr(btn_practice));
         ApplyWidgetVisibility(btn_practice, g_layout.gaunt_btn_practice_visible);
     }
 }
@@ -3146,8 +3512,9 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
 
     PopulateAdventureDoors(this);
 
-    void *btn_mainmenu = *(void **)((char *)this + 0x5C);
-    void *btn_play     = *(void **)((char *)this + 0x60);
+    uint32_t wb = zrh_wb();
+    void *btn_mainmenu = *(void **)((char *)this + 0x5C + wb);
+    void *btn_play     = *(void **)((char *)this + 0x60 + wb);
 
     static int s_logged_buttons = 0;
     if (!s_logged_buttons) {
@@ -3158,16 +3525,19 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
 
     char vis_mm = (x == 0 && g_layout.adv_btn_mainmenu_visible) ? 1 : 0;
     char vis_pl = (x == 0 && g_layout.adv_btn_play_visible) ? 1 : 0;
+    size_t slot_res = zrh_vt_resize();
+    int off_dirty = zrh_off_dirty();
+    int off_vis   = zrh_off_visible();
     if (btn_mainmenu) {
-        (*(fWidgetResize *)(*(void ***)btn_mainmenu + 0x34/4))(btn_mainmenu, x + AdvButtonsX(g_layout.adv_btn_mainmenu_x), y + AdvButtonsY(g_layout.adv_btn_mainmenu_y), *(int*)((char*)btn_mainmenu+16), *(int*)((char*)btn_mainmenu+20));
-        *(char *)((char *)btn_mainmenu + 0x18) = vis_mm;
-        *(char *)((char *)btn_mainmenu + 0x19) = vis_mm;
+        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + AdvButtonsX(g_layout.adv_btn_mainmenu_x), y + AdvButtonsY(g_layout.adv_btn_mainmenu_y), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
+        *(char *)((char *)btn_mainmenu + off_dirty) = vis_mm;
+        *(char *)((char *)btn_mainmenu + off_vis)   = vis_mm;
         if (!g_layout.adv_btn_mainmenu_visible) ApplyWidgetVisibility(btn_mainmenu, 0);
     }
     if (btn_play) {
-        (*(fWidgetResize *)(*(void ***)btn_play + 0x34/4))(btn_play, x + AdvButtonsX(g_layout.adv_btn_play_x), y + AdvButtonsY(g_layout.adv_btn_play_y), *(int*)((char*)btn_play+16), *(int*)((char*)btn_play+20));
-        *(char *)((char *)btn_play + 0x18) = vis_pl;
-        *(char *)((char *)btn_play + 0x19) = vis_pl;
+        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + AdvButtonsX(g_layout.adv_btn_play_x), y + AdvButtonsY(g_layout.adv_btn_play_y), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
+        *(char *)((char *)btn_play + off_dirty) = vis_pl;
+        *(char *)((char *)btn_play + off_vis)   = vis_pl;
         if (!g_layout.adv_btn_play_visible) ApplyWidgetVisibility(btn_play, 0);
     }
 }
@@ -3175,9 +3545,9 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
 static void GetActiveScreenOrigin(int W, int H, int *out_xo, int *out_yo) {
     void **app_ptr = GetAppPtr();
     void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
-    void *board = app ? *(void **)((char *)app + 0x5E4) : NULL;
-    void *help = app ? *(void **)((char *)app + 0x5F4) : NULL;
-    void *credits = app ? *(void **)((char *)app + 0x600) : NULL;
+    void *board = zrh_app_board(app);
+    void *help = zrh_app_help(app);
+    void *credits = zrh_app_credits(app);
 
     if ((board != NULL && help == NULL) || credits != NULL) {
         if (out_xo) *out_xo = 0;
@@ -3208,9 +3578,16 @@ static DWORD FloatToDwordBits(float f) {
     return dw;
 }
 
-static fWidgetResize g_orig_DialogVirtualResize = NULL;
 static void THISCALL hk_dialog_virtual_resize(void *this, int x, int y, int w, int h) {
-    if (this && *(int *)((char *)this + 0x100) == 999) {
+    int is_dev_dlg = 0;
+    if (this) {
+        if (zrh_is_vc80()) {
+            is_dev_dlg = (*(int *)((char *)this + 0x90) == 999 || *(int *)((char *)this + 0x13C) == 999);
+        } else {
+            is_dev_dlg = (*(int *)((char *)this + 0x100) == 999);
+        }
+    }
+    if (is_dev_dlg) {
         int W = g_W > 0 ? g_W : TARGET_W;
         int H = g_H > 0 ? g_H : TARGET_H;
         int xo = 0, yo = 0;
@@ -3254,7 +3631,7 @@ static void THISCALL hk_setup_dialog_resize(void *this, int x, int y, int w, int
         if (y < min_top) y = min_top;
     }
     void **vt = *(void ***)this;
-    fWidgetResize resize = (fWidgetResize)vt[0x34 / 4];
+    fWidgetResize resize = (fWidgetResize)vt[zrh_vt_resize()];
     resize(this, x, y, w, h);
 }
 
@@ -3277,9 +3654,14 @@ typedef void (THISCALL *fBoardMouseDown)(void *this, int x, int y, int btnCount)
 static fBoardMouseDown g_orig_BoardMouseDown = NULL;
 
 static void THISCALL hk_board_mousedown(void *this, int x, int y, int btnCount) {
+    /* VC80 ProcessDeferredMessages dispatches WM_MBUTTONDOWN with btnCount=+3 (or -3 on double-click),
+     * which Board::MouseDown treats as >= 0 (fire ball). Suppress middle mouse clicks on Board so
+     * VC80 matches VC70 behavior and DevVIP middle-click never fires a ball. */
+    if (btnCount == 3 || btnCount == -3) return;
     void **app_ptr = GetAppPtr();
     void *app = (app_ptr && *app_ptr) ? *app_ptr : NULL;
-    if (app && !IsBadReadPtr(app, 0x5F8) && *(void **)((char *)app + 0x5F4) != NULL) {
+    if (app && !IsBadReadPtr(app, zrh_is_vc80() ? (0x600u + zrh_ab()) : 0x5F8u) &&
+        zrh_app_help(app) != NULL) {
         return;
     }
     if (g_orig_BoardMouseDown) g_orig_BoardMouseDown(this, x, y, btnCount);
@@ -3297,8 +3679,8 @@ static void hk_draw_checkbox(void *g, void *text, void *cb) {
         return;
     }
 
-    int *px = (int *)((char *)cb + 8);
-    int *py = (int *)((char *)cb + 12);
+    int *px = zrh_w_x_ptr(cb);
+    int *py = zrh_w_y_ptr(cb);
     *px += xo;
     *py += yo;
 
@@ -3322,44 +3704,47 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
         g_orig_HelpResize(this, 0, 0, cw, ch);
     }
 
-    /* Resize w4 (+0x6C) background backing to full 4:3 content frame */
-    void *w4 = *(void **)((char *)this + 0x6C);
+    uint32_t wb = zrh_wb();
+    size_t slot_res = zrh_vt_resize();
+
+    /* Resize w4 background backing to full 4:3 content frame */
+    void *w4 = *(void **)((char *)this + 0x6C + wb);
     if (w4) {
         void **vt = *(void ***)w4;
-        ((fWidgetResize)vt[0x34 / 4])(w4, 0, 0, cw, ch);
+        ((fWidgetResize)vt[slot_res])(w4, 0, 0, cw, ch);
     }
 
-    /* Align tutorial child widgets w1 (+0x60), w2 (+0x64), w3 (+0x68) with scaled helpfront cutouts */
-    void *w1 = *(void **)((char *)this + 0x60);
+    /* Align tutorial child widgets w1, w2, w3 with scaled helpfront cutouts */
+    void *w1 = *(void **)((char *)this + 0x60 + wb);
     if (w1) {
         void **vt = *(void ***)w1;
-        ((fWidgetResize)vt[0x34 / 4])(w1,
+        ((fWidgetResize)vt[slot_res])(w1,
             (int)(10.0f * s + 0.5f), (int)(25.0f * s + 0.5f),
             (int)(305.0f * s + 0.5f), (int)(220.0f * s + 0.5f));
     }
 
-    void *w2 = *(void **)((char *)this + 0x64);
+    void *w2 = *(void **)((char *)this + 0x64 + wb);
     if (w2) {
         void **vt = *(void ***)w2;
-        ((fWidgetResize)vt[0x34 / 4])(w2,
+        ((fWidgetResize)vt[slot_res])(w2,
             (int)(325.0f * s + 0.5f), (int)(25.0f * s + 0.5f),
             (int)(305.0f * s + 0.5f), (int)(220.0f * s + 0.5f));
     }
 
-    void *w3 = *(void **)((char *)this + 0x68);
+    void *w3 = *(void **)((char *)this + 0x68 + wb);
     if (w3) {
         void **vt = *(void ***)w3;
-        ((fWidgetResize)vt[0x34 / 4])(w3,
+        ((fWidgetResize)vt[slot_res])(w3,
             (int)(10.0f * s + 0.5f), (int)(255.0f * s + 0.5f),
             (int)(620.0f * s + 0.5f), (int)(160.0f * s + 0.5f));
     }
 
-    /* Position Done button (+0x74): DialogButton.jpg is unscaled 48px tall; clamp inside viewport */
-    void *done_btn = *(void **)((char *)this + 0x74);
+    /* Position Done button: DialogButton.jpg is unscaled 48px tall; clamp inside viewport */
+    void *done_btn = *(void **)((char *)this + 0x74 + wb);
     int done_y = ch - 48;
     if (done_y < 0) done_y = 0;
     if (done_btn) {
-        int btnH = *(int *)((char *)done_btn + 0x14);
+        int btnH = *zrh_w_h_ptr(done_btn);
         if (btnH <= 0 || btnH > 48) btnH = 48;
         if (g_layout.help_done_btn_h != ZRH_COORD_AUTO &&
             g_layout.help_done_btn_h > 0 && g_layout.help_done_btn_h <= 48) {
@@ -3374,14 +3759,14 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
         if (done_y + btnH > ch) done_y = ch - btnH;
         if (done_y < 0) done_y = 0;
         void **vt = *(void ***)done_btn;
-        ((fWidgetResize)vt[0x34 / 4])(done_btn, btnX, done_y, btnW, btnH);
+        ((fWidgetResize)vt[slot_res])(done_btn, btnX, done_y, btnW, btnH);
     }
 
-    /* Position "Don't show this screen at startup" checkbox (+0x70) */
-    void *cb = *(void **)((char *)this + 0x70);
+    /* Position "Don't show this screen at startup" checkbox */
+    void *cb = *(void **)((char *)this + 0x70 + wb);
     if (cb) {
-        int cbW = *(int *)((char *)cb + 0x10);
-        int cbH = *(int *)((char *)cb + 0x14);
+        int cbW = *zrh_w_w_ptr(cb);
+        int cbH = *zrh_w_h_ptr(cb);
         int cbX = (g_layout.help_checkbox_x != ZRH_COORD_AUTO && g_layout.help_checkbox_x >= 0)
                   ? g_layout.help_checkbox_x : (int)(14.0f * s + 0.5f);
         int cbY = (g_layout.help_checkbox_y != ZRH_COORD_AUTO && g_layout.help_checkbox_y >= 0)
@@ -3389,7 +3774,7 @@ static void THISCALL hk_help_resize(void *this, int x, int y, int w, int h) {
         if (cbH > 0 && cbY + cbH > ch) cbY = ch - cbH;
         if (cbY < 0) cbY = 0;
         void **vt = *(void ***)cb;
-        ((fWidgetResize)vt[0x34 / 4])(cb, cbX, cbY, cbW, cbH);
+        ((fWidgetResize)vt[slot_res])(cb, cbX, cbY, cbW, cbH);
     }
 }
 
@@ -3397,9 +3782,7 @@ static void *FindPatternLiveRam(const char *pattern);
 #undef FindPattern
 __declspec(dllexport) __attribute__((noinline, regparm(1))) void *ZRH_FindPattern(const char *pattern) {
 #define FindPattern ZRH_FindPattern
-    void *hit = FindPatternLiveRam(pattern);
-    if (hit) return hit;
-    return zhu_find_pattern_on_disk((const char *)GetModuleHandleA(NULL), pattern, NULL, NULL, 0, NULL);
+    return FindPatternLiveRam(pattern);
 }
 
 static void *FindPatternLiveRam(const char *pattern) {
@@ -3479,6 +3862,12 @@ static void *FindVTableSlot(void *func_ptr) {
 
 __attribute__((unused)) static float s_zero = 0.0f;
 static float s_star_max_y = 0.0f;
+static double g_vc80_star_kill_max_y = 0.0;
+static double g_vc80_eye_idle[4];
+static float  g_vc80_help_w2_shot_y = 0.0f;
+static float  g_vc80_help_w2_shot_x = 0.0f;
+static float  g_vc80_help_w2_reset_y = 0.0f;
+static float  g_vc80_complete_sparkle_y = 0.0f;
 
 static unsigned char s_trampoline_FillRect[16];
 typedef void (THISCALL *fFillRect)(void *g, int x, int y, int w, int h);
@@ -3491,30 +3880,24 @@ static void THISCALL hk_FillRect(void *g, int x, int y, int w, int h) {
     /* Detect any fullscreen / near-fullscreen fill (covers vanilla screen 640x480 or content box) */
     if (x <= 0 && y <= 0 && w >= 500 && h >= 380) {
         if (g) {
-            int trans_x = *(int *)((char *)g + 0x08);
-            int trans_y = *(int *)((char *)g + 0x0C);
-            int clip_x  = *(int *)((char *)g + 0x10);
-            int clip_y  = *(int *)((char *)g + 0x14);
-            int clip_w  = *(int *)((char *)g + 0x18);
-            int clip_h  = *(int *)((char *)g + 0x1C);
+            unsigned char saved_trans[8];
+            int saved_clip[4];
+            int *clip = zrh_gfx_clip(g);
+            memcpy(saved_trans, (char *)g + 0x08, sizeof(saved_trans));
+            memcpy(saved_clip, clip, sizeof(saved_clip));
 
             /* Fill whole window without translation and clipping restrictions */
-            *(int *)((char *)g + 0x08) = 0;
-            *(int *)((char *)g + 0x0C) = 0;
-            *(int *)((char *)g + 0x10) = 0;
-            *(int *)((char *)g + 0x14) = 0;
-            *(int *)((char *)g + 0x18) = W;
-            *(int *)((char *)g + 0x1C) = H;
+            zrh_gfx_set_trans(g, 0, 0);
+            clip[0] = 0;
+            clip[1] = 0;
+            clip[2] = W;
+            clip[3] = H;
 
             g_orig_FillRect(g, 0, 0, W, H);
 
             /* Restore translation and clip */
-            *(int *)((char *)g + 0x08) = trans_x;
-            *(int *)((char *)g + 0x0C) = trans_y;
-            *(int *)((char *)g + 0x10) = clip_x;
-            *(int *)((char *)g + 0x14) = clip_y;
-            *(int *)((char *)g + 0x18) = clip_w;
-            *(int *)((char *)g + 0x1C) = clip_h;
+            memcpy((char *)g + 0x08, saved_trans, sizeof(saved_trans));
+            memcpy(clip, saved_clip, sizeof(saved_clip));
             return;
         }
     }
@@ -3525,8 +3908,18 @@ static void InstallFillRectHook(void) {
     static int s_done = 0;
     if (s_done) return;
     s_done = 1;
-    void *target = FindPattern("55 8B EC 83 EC 20 56 8B F1 8B 46 2C 85 C0 74 44");
+    void *target = zrh_is_vc80()
+        ? ((P && P->fillrect) ? P->fillrect : NULL)
+        : FindPattern("55 8B EC 83 EC 20 56 8B F1 8B 46 2C 85 C0 74 44");
     if (!target) return;
+    const unsigned char *tp = (const unsigned char *)target;
+    int ok_6 = (tp[0] == 0x55 && tp[1] == 0x8B && tp[2] == 0xEC && tp[3] == 0x83 && tp[4] == 0xEC) ||
+               (tp[0] == 0x83 && tp[1] == 0xEC && tp[3] == 0x56 && tp[4] == 0x8B && tp[5] == 0xF1);
+    if (!ok_6) {
+        g_orig_FillRect = (fFillRect)target;
+        LogF("[ZRES] InstallFillRectHook: unexpected prologue at %p; leaving unhooked", target);
+        return;
+    }
     DWORD old_prot;
     VirtualProtect(s_trampoline_FillRect, sizeof(s_trampoline_FillRect), PAGE_EXECUTE_READWRITE, &old_prot);
     memcpy(s_trampoline_FillRect, target, 6);
@@ -3549,19 +3942,24 @@ static void THISCALL hk_LevelBgGraphics(void *g, void *img) {
     if (g_orig_LevelBgGfxCtor) {
         g_orig_LevelBgGfxCtor(g, img);
     }
-    if (g && g_orig_FillRect) {
-        int w = img ? *(int *)((char *)img + 4) : (g_W > 0 ? g_W : TARGET_W);
-        int h = img ? *(int *)((char *)img + 8) : (g_H > 0 ? g_H : TARGET_H);
+    if (g && (g_orig_FillRect != (fFillRect)s_trampoline_FillRect || s_trampoline_FillRect[0] != 0 || (P && P->fillrect))) {
+        int w = img ? zhu_img_width(img)  : (g_W > 0 ? g_W : TARGET_W);
+        int h = img ? zhu_img_height(img) : (g_H > 0 ? g_H : TARGET_H);
         if (w <= 0) w = TARGET_W;
         if (h <= 0) h = TARGET_H;
 
         /* Force pure opaque black color on graphics context */
-        *(int *)((char *)g + 0x20) = 0;   /* Red */
-        *(int *)((char *)g + 0x24) = 0;   /* Green */
-        *(int *)((char *)g + 0x28) = 0;   /* Blue */
-        *(int *)((char *)g + 0x2C) = 255; /* Alpha */
+        int *col = zrh_gfx_color(g);
+        col[0] = 0;   /* Red */
+        col[1] = 0;   /* Green */
+        col[2] = 0;   /* Blue */
+        col[3] = 255; /* Alpha */
 
-        g_orig_FillRect(g, 0, 0, w, h);
+        if (g_orig_FillRect == (fFillRect)s_trampoline_FillRect && s_trampoline_FillRect[0] == 0) {
+            FillBlack((unsigned char *)g, 0, 0, w, h);
+        } else {
+            g_orig_FillRect(g, 0, 0, w, h);
+        }
         LogF("[ZRES] hk_LevelBgGraphics: Pre-cleared mBackground (%p) to opaque black (%dx%d)", img, w, h);
     }
 }
@@ -3574,17 +3972,39 @@ static void THISCALL hk_DrawCongratsTitle(void *board, void *g, int y, void *str
     if (title_y <= 0) title_y = 120;
 
     if (g) {
-        *(int *)((char *)g + 0x08) -= delta_x;
+        zrh_gfx_add_trans(g, -delta_x, 0);
     }
 
     void **vt = *(void ***)board;
     typedef void (THISCALL *fDrawCentered)(void *b, void *gfx, int yy, void *s);
-    fDrawCentered orig = (fDrawCentered)vt[0x80 / 4];
+    fDrawCentered orig = (fDrawCentered)vt[zrh_vt_write_centered()];
     orig(board, g, title_y, str);
 
     if (g) {
-        *(int *)((char *)g + 0x08) += delta_x;
+        zrh_gfx_add_trans(g, delta_x, 0);
     }
+}
+
+static void * THISCALL hk_DrawCongratsTitle_vc80(void *board, void *out_rect, void *g, int y, void *str) {
+    (void)y;
+    int W = g_W > 0 ? g_W : TARGET_W;
+    int delta_x = (W - 640) / 2;
+    int title_y = g_layout.congrats_title_y;
+    if (title_y <= 0) title_y = 120;
+
+    if (g) {
+        zrh_gfx_add_trans(g, -delta_x, 0);
+    }
+
+    void **vt = *(void ***)board;
+    typedef void * (THISCALL *fDrawCenteredVc80)(void *b, void *out_r, void *gfx, int yy, void *s);
+    fDrawCenteredVc80 orig = (fDrawCenteredVc80)vt[zrh_vt_write_centered()];
+    void *res = orig(board, out_rect, g, title_y, str);
+
+    if (g) {
+        zrh_gfx_add_trans(g, delta_x, 0);
+    }
+    return res;
 }
 
 static void (THISCALL *g_orig_DrawCongratulations)(void *this, void *g) = NULL;
@@ -3596,15 +4016,13 @@ static void THISCALL hk_DrawCongratulations(void *this, void *g) {
     int delta_y = (H - 480) / 2;
 
     if (g) {
-        *(int *)((char *)g + 0x08) += delta_x;
-        *(int *)((char *)g + 0x0C) += delta_y;
+        zrh_gfx_add_trans(g, delta_x, delta_y);
     }
 
     if (g_orig_DrawCongratulations) g_orig_DrawCongratulations(this, g);
 
     if (g) {
-        *(int *)((char *)g + 0x08) -= delta_x;
-        *(int *)((char *)g + 0x0C) -= delta_y;
+        zrh_gfx_add_trans(g, -delta_x, -delta_y);
     }
 }
 
@@ -3736,18 +4154,64 @@ static void RedirectResourceManifest(void) {
     if (GetFileAttributesA(s_zrh_res_extra) == INVALID_FILE_ATTRIBUTES) return;
     HMODULE hExe = GetModuleHandleA(NULL);
     if (!hExe) return;
-    uint32_t *pMov  = (uint32_t *)((char *)hExe + 0x6E3CC);
-    uint32_t *pPush = (uint32_t *)((char *)hExe + 0x6E3F4);
-    DWORD old_prot;
-    if (VirtualProtect(pMov, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-        *pMov = (uint32_t)s_zrh_res_extra;
-        VirtualProtect(pMov, sizeof(uint32_t), old_prot, &old_prot);
+    if (!zrh_is_vc80()) {
+        uint32_t *pMov  = (uint32_t *)((char *)hExe + 0x6E3CC);
+        uint32_t *pPush = (uint32_t *)((char *)hExe + 0x6E3F4);
+        DWORD old_prot;
+        if (VirtualProtect(pMov, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
+            *pMov = (uint32_t)s_zrh_res_extra;
+            VirtualProtect(pMov, sizeof(uint32_t), old_prot, &old_prot);
+        }
+        if (VirtualProtect(pPush, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
+            *pPush = (uint32_t)s_zrh_res_extra;
+            VirtualProtect(pPush, sizeof(uint32_t), old_prot, &old_prot);
+        }
+        LogF("[ZRH] Redirected properties\\resources.xml -> %s", s_zrh_res_extra);
+        return;
     }
-    if (VirtualProtect(pPush, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-        *pPush = (uint32_t)s_zrh_res_extra;
-        VirtualProtect(pPush, sizeof(uint32_t), old_prot, &old_prot);
+
+    char *base = (char *)hExe;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+    IMAGE_NT_HEADERS *nt  = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    static const char *const kOrigPaths[2] = { "properties\\resources.xml", "properties/resources.xml" };
+    uint32_t orig_va = 0;
+    for (WORD s = 0; s < nt->FileHeader.NumberOfSections && !orig_va; s++) {
+        if (sec[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
+        DWORD sz = sec[s].Misc.VirtualSize ? sec[s].Misc.VirtualSize : sec[s].SizeOfRawData;
+        const char *data = base + sec[s].VirtualAddress;
+        for (int k = 0; k < 2 && !orig_va; k++) {
+            size_t len = strlen(kOrigPaths[k]) + 1u;
+            if (sz < len) continue;
+            for (DWORD i = 0; i <= sz - len; i++) {
+                if (memcmp(data + i, kOrigPaths[k], len) == 0) {
+                    orig_va = (uint32_t)(uintptr_t)(data + i);
+                    break;
+                }
+            }
+        }
     }
-    LogF("[ZRH] Redirected properties\\resources.xml -> %s", s_zrh_res_extra);
+    if (!orig_va) return;
+
+    int patched = 0;
+    for (WORD s = 0; s < nt->FileHeader.NumberOfSections; s++) {
+        if (!(sec[s].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        DWORD sz = sec[s].Misc.VirtualSize ? sec[s].Misc.VirtualSize : sec[s].SizeOfRawData;
+        uint8_t *code = (uint8_t *)(base + sec[s].VirtualAddress);
+        for (DWORD i = 0; i + 5 <= sz; i++) {
+            if ((code[i] == 0x68 || code[i] == 0xB8 || code[i] == 0xB9 || code[i] == 0xBA ||
+                 code[i] == 0xBB || code[i] == 0xBE || code[i] == 0xBF) &&
+                *(uint32_t *)(code + i + 1) == orig_va) {
+                DWORD old_prot;
+                if (VirtualProtect(code + i + 1, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
+                    *(uint32_t *)(code + i + 1) = (uint32_t)(uintptr_t)s_zrh_res_extra;
+                    VirtualProtect(code + i + 1, sizeof(uint32_t), old_prot, &old_prot);
+                    patched++;
+                }
+            }
+        }
+    }
+    LogF("[ZRH] Redirected properties\\resources.xml (VC80 orig=0x%08X sites=%d) -> %s", orig_va, patched, s_zrh_res_extra);
 }
 
 /* Dynamic Engine Extraction via Unique Bytecode Attributes (Zero Hardcoded Addresses) */
@@ -3787,19 +4251,21 @@ static void InitEngineDefaultsFromMemory(void) {
         { 209, 179 }, { 232, 129 }, { 249, 82 }, { 265, 28 }
     };
     memcpy(g_eng.gaunt_doors, s_canon_gaunt_doors, sizeof(g_eng.gaunt_doors));
-    void *pGauntDoors = FindPattern("89 86 90 00 00 00 33 C0 8D 7D 8C C7 85 6C FF FF FF ?? ?? ?? ?? C7 85 70 FF FF FF ?? ?? ?? ?? C7 85 74 FF FF FF ?? ?? ?? ?? C7 85 78 FF FF FF ?? ?? ?? ?? C7 85 7C FF FF FF ?? ?? ?? ?? C7 45 80 ?? ?? ?? ?? C7 45 84 ?? ?? ?? ?? C7 45 88 ?? ?? ?? ??");
-    if (pGauntDoors) {
-        const char *gd = (const char *)pGauntDoors;
-        static const int gd_offs[4][2] = { {17, 27}, {37, 47}, {57, 64}, {71, 78} };
-        for (int i = 0; i < 4; i++) {
-            g_eng.gaunt_doors[i].x = *(const int *)(gd + gd_offs[i][0]);
-            g_eng.gaunt_doors[i].y = *(const int *)(gd + gd_offs[i][1]);
+    if (!zrh_is_vc80()) {
+        void *pGauntDoors = FindPattern("89 86 90 00 00 00 33 C0 8D 7D 8C C7 85 6C FF FF FF ?? ?? ?? ?? C7 85 70 FF FF FF ?? ?? ?? ?? C7 85 74 FF FF FF ?? ?? ?? ?? C7 85 78 FF FF FF ?? ?? ?? ?? C7 85 7C FF FF FF ?? ?? ?? ?? C7 45 80 ?? ?? ?? ?? C7 45 84 ?? ?? ?? ?? C7 45 88 ?? ?? ?? ??");
+        if (pGauntDoors) {
+            const char *gd = (const char *)pGauntDoors;
+            static const int gd_offs[4][2] = { {17, 27}, {37, 47}, {57, 64}, {71, 78} };
+            for (int i = 0; i < 4; i++) {
+                g_eng.gaunt_doors[i].x = *(const int *)(gd + gd_offs[i][0]);
+                g_eng.gaunt_doors[i].y = *(const int *)(gd + gd_offs[i][1]);
+            }
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Gauntlet doors: d0=(%d,%d) d1=(%d,%d) d2=(%d,%d) d3=(%d,%d)",
+                 g_eng.gaunt_doors[0].x, g_eng.gaunt_doors[0].y,
+                 g_eng.gaunt_doors[1].x, g_eng.gaunt_doors[1].y,
+                 g_eng.gaunt_doors[2].x, g_eng.gaunt_doors[2].y,
+                 g_eng.gaunt_doors[3].x, g_eng.gaunt_doors[3].y);
         }
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Gauntlet doors: d0=(%d,%d) d1=(%d,%d) d2=(%d,%d) d3=(%d,%d)",
-             g_eng.gaunt_doors[0].x, g_eng.gaunt_doors[0].y,
-             g_eng.gaunt_doors[1].x, g_eng.gaunt_doors[1].y,
-             g_eng.gaunt_doors[2].x, g_eng.gaunt_doors[2].y,
-             g_eng.gaunt_doors[3].x, g_eng.gaunt_doors[3].y);
     }
 
     g_eng.adv_btn_mainmenu_x = 0;   g_eng.adv_btn_mainmenu_y = 438;
@@ -3856,103 +4322,160 @@ static void InitEngineDefaultsFromMemory(void) {
 
     g_eng.load_bar_x = 128; g_eng.load_bar_y = 349; g_eng.load_click_play_y = 430;
 
-    /* 1. Temple 1 (FUN_004330e0) via unique pattern:
-     * 55 8B EC A1 ?? ?? ?? ?? 56 57 8B 7D 08 68 ?? ?? ?? ?? 6A ?? 8B F1 50 8B CF E8 */
-    void *pT1 = FindPattern("55 8B EC A1 ?? ?? ?? ?? 56 57 8B 7D 08 68 ?? ?? ?? ?? 6A ?? 8B F1 50 8B CF E8");
-    if (pT1) {
-        g_eng.adv_temple1_y = *(int *)((char *)pT1 + 14);
-        g_eng.adv_temple1_x = *(signed char *)((char *)pT1 + 19);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple1: x=%d y=%d", g_eng.adv_temple1_x, g_eng.adv_temple1_y);
-    }
+    if (!zrh_is_vc80()) {
+        /* 1. Temple 1 (FUN_004330e0) via unique pattern:
+         * 55 8B EC A1 ?? ?? ?? ?? 56 57 8B 7D 08 68 ?? ?? ?? ?? 6A ?? 8B F1 50 8B CF E8 */
+        void *pT1 = FindPattern("55 8B EC A1 ?? ?? ?? ?? 56 57 8B 7D 08 68 ?? ?? ?? ?? 6A ?? 8B F1 50 8B CF E8");
+        if (pT1) {
+            g_eng.adv_temple1_y = *(int *)((char *)pT1 + 14);
+            g_eng.adv_temple1_x = *(signed char *)((char *)pT1 + 19);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple1: x=%d y=%d", g_eng.adv_temple1_x, g_eng.adv_temple1_y);
+        }
 
-    /* 2. Temple 2 & 2V (FUN_00433110) via unique pattern:
-     * 83 7B 64 03 6A ?? 6A ?? 7D */
-    void *pT2 = FindPattern("83 7B 64 03 6A ?? 6A ?? 7D");
-    if (pT2) {
-        g_eng.adv_temple2_y  = *(signed char *)((char *)pT2 + 5);
-        g_eng.adv_temple2_x  = *(signed char *)((char *)pT2 + 7);
-        g_eng.adv_temple2v_x = g_eng.adv_temple2_x;
-        g_eng.adv_temple2v_y = g_eng.adv_temple2_y;
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple2/2V: x=%d y=%d", g_eng.adv_temple2_x, g_eng.adv_temple2_y);
-    }
+        /* 2. Temple 2 & 2V (FUN_00433110) via unique pattern:
+         * 83 7B 64 03 6A ?? 6A ?? 7D */
+        void *pT2 = FindPattern("83 7B 64 03 6A ?? 6A ?? 7D");
+        if (pT2) {
+            g_eng.adv_temple2_y  = *(signed char *)((char *)pT2 + 5);
+            g_eng.adv_temple2_x  = *(signed char *)((char *)pT2 + 7);
+            g_eng.adv_temple2v_x = g_eng.adv_temple2_x;
+            g_eng.adv_temple2v_y = g_eng.adv_temple2_y;
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple2/2V: x=%d y=%d", g_eng.adv_temple2_x, g_eng.adv_temple2_y);
+        }
 
-    /* 3. Temple 3 & 3V (FUN_00433220) via unique pattern:
-     * 83 7B 64 06 6A ?? 68 ?? ?? ?? ?? 7D */
-    void *pT3 = FindPattern("83 7B 64 06 6A ?? 68 ?? ?? ?? ?? 7D");
-    if (pT3) {
-        g_eng.adv_temple3_y  = *(signed char *)((char *)pT3 + 5);
-        g_eng.adv_temple3_x  = *(int *)((char *)pT3 + 7);
-        g_eng.adv_temple3v_x = g_eng.adv_temple3_x;
-        g_eng.adv_temple3v_y = g_eng.adv_temple3_y;
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple3/3V: x=%d y=%d", g_eng.adv_temple3_x, g_eng.adv_temple3_y);
-    }
+        /* 3. Temple 3 & 3V (FUN_00433220) via unique pattern:
+         * 83 7B 64 06 6A ?? 68 ?? ?? ?? ?? 7D */
+        void *pT3 = FindPattern("83 7B 64 06 6A ?? 68 ?? ?? ?? ?? 7D");
+        if (pT3) {
+            g_eng.adv_temple3_y  = *(signed char *)((char *)pT3 + 5);
+            g_eng.adv_temple3_x  = *(int *)((char *)pT3 + 7);
+            g_eng.adv_temple3v_x = g_eng.adv_temple3_x;
+            g_eng.adv_temple3v_y = g_eng.adv_temple3_y;
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple3/3V: x=%d y=%d", g_eng.adv_temple3_x, g_eng.adv_temple3_y);
+        }
 
-    /* 4. Temple 4 (FUN_00433340) via unique pattern:
-     * 83 7E 64 09 0F 8C ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 7D 08 6A ?? 68 ?? ?? ?? ?? 50 8B CF E8 */
-    void *pT4 = FindPattern("83 7E 64 09 0F 8C ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 7D 08 6A ?? 68 ?? ?? ?? ?? 50 8B CF E8");
-    if (pT4) {
-        g_eng.adv_temple4_y = *(signed char *)((char *)pT4 + 19);
-        g_eng.adv_temple4_x = *(int *)((char *)pT4 + 21);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple4: x=%d y=%d", g_eng.adv_temple4_x, g_eng.adv_temple4_y);
-    }
+        /* 4. Temple 4 (FUN_00433340) via unique pattern:
+         * 83 7E 64 09 0F 8C ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 7D 08 6A ?? 68 ?? ?? ?? ?? 50 8B CF E8 */
+        void *pT4 = FindPattern("83 7E 64 09 0F 8C ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 7D 08 6A ?? 68 ?? ?? ?? ?? 50 8B CF E8");
+        if (pT4) {
+            g_eng.adv_temple4_y = *(signed char *)((char *)pT4 + 19);
+            g_eng.adv_temple4_x = *(int *)((char *)pT4 + 21);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Temple4: x=%d y=%d", g_eng.adv_temple4_x, g_eng.adv_temple4_y);
+        }
 
-    /* 5. Middle (FUN_00433340) via unique pattern:
-     * 6A 48 6A 00 51 8B CF E8 */
-    void *pMid = FindPattern("6A 48 6A 00 51 8B CF E8");
-    if (pMid) {
-        g_eng.adv_middle_y = *(signed char *)((char *)pMid + 1);
-        g_eng.adv_middle_x = *(signed char *)((char *)pMid + 3);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Middle: x=%d y=%d", g_eng.adv_middle_x, g_eng.adv_middle_y);
-    }
+        /* 5. Middle (FUN_00433340) via unique pattern:
+         * 6A 48 6A 00 51 8B CF E8 */
+        void *pMid = FindPattern("6A 48 6A 00 51 8B CF E8");
+        if (pMid) {
+            g_eng.adv_middle_y = *(signed char *)((char *)pMid + 1);
+            g_eng.adv_middle_x = *(signed char *)((char *)pMid + 3);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Middle: x=%d y=%d", g_eng.adv_middle_x, g_eng.adv_middle_y);
+        }
 
-    /* 6. Adventure Buttons via unique pattern */
-    void *pAdvBtns = FindPattern("8D 87 B6 01 00 00 50 53 FF 52 34");
-    if (pAdvBtns) {
-        char *base = (char *)pAdvBtns;
-        g_eng.adv_btn_mainmenu_y = *(int *)(base + 2);
-        g_eng.adv_btn_mainmenu_x = 0;
-        g_eng.adv_btn_play_y     = *(int *)(base + 26);
-        g_eng.adv_btn_play_x     = *(int *)(base + 33);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Adventure buttons: mm=(%d,%d) play=(%d,%d)",
-             g_eng.adv_btn_mainmenu_x, g_eng.adv_btn_mainmenu_y,
-             g_eng.adv_btn_play_x, g_eng.adv_btn_play_y);
-    }
+        /* 6. Adventure Buttons via unique pattern */
+        void *pAdvBtns = FindPattern("8D 87 B6 01 00 00 50 53 FF 52 34");
+        if (pAdvBtns) {
+            char *base = (char *)pAdvBtns;
+            g_eng.adv_btn_mainmenu_y = *(int *)(base + 2);
+            g_eng.adv_btn_mainmenu_x = 0;
+            g_eng.adv_btn_play_y     = *(int *)(base + 26);
+            g_eng.adv_btn_play_x     = *(int *)(base + 33);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Adventure buttons: mm=(%d,%d) play=(%d,%d)",
+                 g_eng.adv_btn_mainmenu_x, g_eng.adv_btn_mainmenu_y,
+                 g_eng.adv_btn_play_x, g_eng.adv_btn_play_y);
+        }
 
-    /* 7. Gauntlet Buttons via unique pattern */
-    void *pGauntBtns = FindPattern("8B 4E 60 8B 41 14 8B 11 50 8B 41 10 50 8D 83");
-    if (pGauntBtns) {
-        char *base = (char *)pGauntBtns;
-        g_eng.gaunt_btn_back_y     = *(int *)(base + 15);
-        g_eng.gaunt_btn_back_x     = *(int *)(base + 22);
-        g_eng.gaunt_btn_play_y     = *(int *)(base + 45);
-        g_eng.gaunt_btn_play_x     = *(int *)(base + 52);
-        g_eng.gaunt_btn_next_y     = *(int *)(base + 75);
-        g_eng.gaunt_btn_next_x     = *(int *)(base + 82);
-        g_eng.gaunt_btn_mainmenu_y = *(int *)(base + 105);
-        g_eng.gaunt_btn_mainmenu_x = (int)(signed char)base[112];
-        g_eng.gaunt_btn_survival_y = *(int *)(base + 132);
-        g_eng.gaunt_btn_survival_x = *(int *)(base + 139);
-        g_eng.gaunt_btn_practice_y = *(int *)(base + 162);
-        g_eng.gaunt_btn_practice_x = *(int *)(base + 169);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted Gauntlet buttons: back=(%d,%d) play=(%d,%d) next=(%d,%d)",
-             g_eng.gaunt_btn_back_x, g_eng.gaunt_btn_back_y,
-             g_eng.gaunt_btn_play_x, g_eng.gaunt_btn_play_y,
-             g_eng.gaunt_btn_next_x, g_eng.gaunt_btn_next_y);
-    }
+        /* 7. Gauntlet Buttons via unique pattern */
+        void *pGauntBtns = FindPattern("8B 4E 60 8B 41 14 8B 11 50 8B 41 10 50 8D 83");
+        if (pGauntBtns) {
+            char *base = (char *)pGauntBtns;
+            g_eng.gaunt_btn_back_y     = *(int *)(base + 15);
+            g_eng.gaunt_btn_back_x     = *(int *)(base + 22);
+            g_eng.gaunt_btn_play_y     = *(int *)(base + 45);
+            g_eng.gaunt_btn_play_x     = *(int *)(base + 52);
+            g_eng.gaunt_btn_next_y     = *(int *)(base + 75);
+            g_eng.gaunt_btn_next_x     = *(int *)(base + 82);
+            g_eng.gaunt_btn_mainmenu_y = *(int *)(base + 105);
+            g_eng.gaunt_btn_mainmenu_x = (int)(signed char)base[112];
+            g_eng.gaunt_btn_survival_y = *(int *)(base + 132);
+            g_eng.gaunt_btn_survival_x = *(int *)(base + 139);
+            g_eng.gaunt_btn_practice_y = *(int *)(base + 162);
+            g_eng.gaunt_btn_practice_x = *(int *)(base + 169);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted Gauntlet buttons: back=(%d,%d) play=(%d,%d) next=(%d,%d)",
+                 g_eng.gaunt_btn_back_x, g_eng.gaunt_btn_back_y,
+                 g_eng.gaunt_btn_play_x, g_eng.gaunt_btn_play_y,
+                 g_eng.gaunt_btn_next_x, g_eng.gaunt_btn_next_y);
+        }
 
-    /* 8. More Games Back Button via unique pattern */
-    void *pMgBack = FindPattern("81 C7 BD 01 00 00 57 81 C3 A4 00 00 00 53");
-    if (pMgBack) {
-        char *base = (char *)pMgBack;
-        g_eng.mg_btn_back_y = *(int *)(base + 2);
-        g_eng.mg_btn_back_x = *(int *)(base + 9);
-        LogF("[ENGINE_DEFAULTS] Dynamically extracted More Games back button: (%d,%d)",
-             g_eng.mg_btn_back_x, g_eng.mg_btn_back_y);
+        /* 8. More Games Back Button via unique pattern */
+        void *pMgBack = FindPattern("81 C7 BD 01 00 00 57 81 C3 A4 00 00 00 53");
+        if (pMgBack) {
+            char *base = (char *)pMgBack;
+            g_eng.mg_btn_back_y = *(int *)(base + 2);
+            g_eng.mg_btn_back_x = *(int *)(base + 9);
+            LogF("[ENGINE_DEFAULTS] Dynamically extracted More Games back button: (%d,%d)",
+                 g_eng.mg_btn_back_x, g_eng.mg_btn_back_y);
+        }
     }
 }
 
 static uintptr_t g_slow_stretch8_addr  = 0;
 static uintptr_t g_slow_stretch32_addr = 0;
+
+static void PatchMovEdxNop(void *site, int total_len, void *target_fn, const char *name) {
+    if (!site || total_len < 5) return;
+    DWORD old_prot = 0;
+    if (VirtualProtect(site, (SIZE_T)total_len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        BYTE *b = (BYTE *)site;
+        b[0] = 0xBA;
+        *(DWORD *)(b + 1) = (DWORD)(uintptr_t)target_fn;
+        for (int i = 5; i < total_len; i++) b[i] = 0x90;
+        VirtualProtect(site, (SIZE_T)total_len, old_prot, &old_prot);
+        FlushInstructionCache(GetCurrentProcess(), site, (SIZE_T)total_len);
+        LogF("[ZRES] Patched mov edx (%s) @ %p -> %p", name, site, target_fn);
+    }
+}
+
+static void PatchImm8B4(void *site, int off, int len, const char *name, DWORD val) {
+    if (!site || len < 5) return;
+    DWORD old_prot = 0;
+    BYTE *b = (BYTE *)site + off;
+    if (VirtualProtect(b, (SIZE_T)len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        b[0] = 0xBA;
+        *(DWORD *)(b + 1) = val;
+        for (int i = 5; i < len; i++) b[i] = 0x90;
+        VirtualProtect(b, (SIZE_T)len, old_prot, &old_prot);
+        FlushInstructionCache(GetCurrentProcess(), b, (SIZE_T)len);
+        LogF("[GAUNT_RUNTIME] Patch %s (imm): %u", name, (unsigned)val);
+    }
+}
+
+static void PatchVc80AddMM(void *site, int push_op, int total_len, void *hk_fn, const char *name) {
+    if (!site || total_len < 8) return;
+    DWORD old_prot = 0;
+    if (VirtualProtect(site, (SIZE_T)total_len, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        BYTE *b = (BYTE *)site;
+        b[0] = (BYTE)push_op;
+        b[1] = 0x8B; b[2] = 0xCF; /* mov ecx, edi */
+        b[3] = 0xE8;
+        *(int *)(b + 4) = (int)((uintptr_t)hk_fn - ((uintptr_t)b + 8));
+        for (int i = 8; i < total_len; i++) b[i] = 0x90;
+        VirtualProtect(site, (SIZE_T)total_len, old_prot, &old_prot);
+        FlushInstructionCache(GetCurrentProcess(), site, (SIZE_T)total_len);
+        LogF("[ZRES] Hooked VC80 %s @ %p -> %p", name, site, hk_fn);
+    }
+}
+
+static void PatchHookVTableResize(void *fn, fWidgetResize hk, const char *tag, const char *log_name) {
+    if (!fn) return;
+    void *slot = FindVTableSlot(fn);
+    if (!slot) return;
+    DWORD old_prot = 0;
+    VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
+    *(DWORD *)slot = (DWORD)hk;
+    VirtualProtect(slot, 4, old_prot, &old_prot);
+    LogF("[%s] Hooked %s VTable Resize @ %p -> %p", tag, log_name, slot, hk);
+}
 
 static void ApplyUIPatches(void) {
     InitEngineDefaultsFromMemory();
@@ -3964,21 +4487,25 @@ static void ApplyUIPatches(void) {
     RedirectResourceManifest();
     InstallFillRectHook();
 
-    void *pCrashLoc = FindPattern("83 7D DC 02 0F 84 C0 00 00 00 8B 86 DC 02 00 00 C7 40 10 00 00 00 00");
-    if (pCrashLoc) {
-        g_pRedrawResume = (void *)((char *)pCrashLoc + 33);
-        g_pRedrawAbort  = (void *)((char *)pCrashLoc + 0xCA);
-        DWORD old;
-        if (VirtualProtect(pCrashLoc, 33, PAGE_EXECUTE_READWRITE, &old)) {
-            unsigned char patch[33];
-            memset(patch, 0x90, 33);
-            patch[0] = 0xE9;
-            *(DWORD *)(patch + 1) = (DWORD)((char *)hk_safe_redraw_asm - ((char *)pCrashLoc + 5));
-            memcpy(pCrashLoc, patch, 33);
-            VirtualProtect(pCrashLoc, 33, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), pCrashLoc, 33);
-            LogF("[ResHandler] Hooked safe Redraw guard @ %p -> %p (resume=%p, abort=%p)",
-                 pCrashLoc, hk_safe_redraw_asm, g_pRedrawResume, g_pRedrawAbort);
+    const int is_vc80 = zrh_is_vc80();
+
+    if (!is_vc80) {
+        void *pCrashLoc = FindPattern("83 7D DC 02 0F 84 C0 00 00 00 8B 86 DC 02 00 00 C7 40 10 00 00 00 00");
+        if (pCrashLoc) {
+            g_pRedrawResume = (void *)((char *)pCrashLoc + 33);
+            g_pRedrawAbort  = (void *)((char *)pCrashLoc + 0xCA);
+            DWORD old;
+            if (VirtualProtect(pCrashLoc, 33, PAGE_EXECUTE_READWRITE, &old)) {
+                unsigned char patch[33];
+                memset(patch, 0x90, 33);
+                patch[0] = 0xE9;
+                *(DWORD *)(patch + 1) = (DWORD)((char *)hk_safe_redraw_asm - ((char *)pCrashLoc + 5));
+                memcpy(pCrashLoc, patch, 33);
+                VirtualProtect(pCrashLoc, 33, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), pCrashLoc, 33);
+                LogF("[ResHandler] Hooked safe Redraw guard @ %p -> %p (resume=%p, abort=%p)",
+                     pCrashLoc, hk_safe_redraw_asm, g_pRedrawResume, g_pRedrawAbort);
+            }
         }
     }
 
@@ -3988,30 +4515,54 @@ static void ApplyUIPatches(void) {
     int content_w = (int)(640.0f * scale + 0.5f);
     int content_h = (int)(480.0f * scale + 0.5f);
 
-    /* Dynamic engine function resolution (Zero hardcoded addresses) */
-    g_pfnDrawImage        = (fDrawImage)FindPattern("55 8B EC 83 EC 20 53 56 8B F1 8B 5E 08 8B 56 0C");
-    g_pfnDrawDoors        = (fDrawDoors)FindPattern("55 8B EC 8B 45 0C 53 8B D9 3B 45 10 57 8B F8 7D");
-    g_pfnSetDrawMode      = (fSetDrawMode)FindPattern("55 8B EC 8A 45 08 88 41 48 5D C2 04 00");
-    g_pfnSetColor         = (fSetColor)FindPattern("55 8B EC 8B 45 08 8B 10 83 C1 20 89 11 8B 50 04");
-    g_pfnColorCtor        = (fColorCtor)FindPattern("55 8B EC 8B 55 0C 8B C1 8B 4D 08 89 08 8B 4D 10 89 50 04 8B");
-    g_pfnTranslate        = (fTranslate)FindPattern("55 8B EC 8B 45 08 8B 51 08 03 D0 8B 41 0C 89 51");
-    g_pfnWidgetResize     = (fWidgetResize)FindPattern("55 8B EC 53 8B 5D 14 56 8B F1 8B 46 08 57 8B 7D");
-    g_pfnWMResize         = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
-    g_pfnDrawImageStretch = (fDrawImageStretch)FindPattern("55 8B EC 83 EC 50 8B 45 0C 53 8B 18 56 8B F1 8B 56 0C");
-    g_pfnDrawString       = (fDrawString)FindPattern("55 8B EC 8B C1 8B 48 40 85 C9 74 1C 8B 11 56 8D 70 10");
+    /* Dynamic engine function resolution (O(1) via .zabi when available) */
+    EnsureGraphicsFns();
+    {
+        const ZHU_GraphicsFns *gf = zhu_get_graphics_fns(LogF);
+        if (gf) {
+            if (!g_pfnDrawImage && gf->draw_xy)               g_pfnDrawImage        = (fDrawImage)gf->draw_xy;
+            if (!g_pfnDrawImageStretch && gf->draw_dst_src)   g_pfnDrawImageStretch = (fDrawImageStretch)gf->draw_dst_src;
+            if (!g_pfnDrawImageSrcRect && gf->draw_src)       g_pfnDrawImageSrcRect = (fDrawImageSrcRect)gf->draw_src;
+            if (!g_pfnSetDrawMode && gf->set_draw_mode)       g_pfnSetDrawMode      = (fSetDrawMode)gf->set_draw_mode;
+        }
+    }
+    if (!is_vc80) {
+        g_pfnDrawDoors = (fDrawDoors)FindPattern("55 8B EC 8B 45 0C 53 8B D9 3B 45 10 57 8B F8 7D");
+        if (!g_pfnSetDrawMode)
+            g_pfnSetDrawMode = (fSetDrawMode)FindPattern("55 8B EC 8A 45 08 88 41 48 5D C2 04 00");
+        g_pfnSetColor     = (fSetColor)FindPattern("55 8B EC 8B 45 08 8B 10 83 C1 20 89 11 8B 50 04");
+        g_pfnColorCtor    = (fColorCtor)FindPattern("55 8B EC 8B 55 0C 8B C1 8B 4D 08 89 08 8B 4D 10 89 50 04 8B");
+        g_pfnTranslate    = (fTranslate)FindPattern("55 8B EC 8B 45 08 8B 51 08 03 D0 8B 41 0C 89 51");
+        g_pfnWidgetResize = (fWidgetResize)FindPattern("55 8B EC 53 8B 5D 14 56 8B F1 8B 46 08 57 8B 7D");
+        if (!g_pfnWMResize)
+            g_pfnWMResize = (fWMResize)FindPattern("55 8B EC 8B 45 08 56 8B F1 39 46 1C 8B 4D 0C");
+    } else {
+        g_pfnDrawDoors = (fDrawDoors)FindPattern("55 8B EC 53 57 8B 7D 0C 3B 7D 10 8B D9 7D 5E 8D 04 FD 00 00 00 00");
+        g_pfnSetColor  = (fSetColor)FindPattern("8B 44 24 04 8B 10 89 51 30 8B 50 04 89 51 34 8B 50 08 89 51 38");
+        g_pfnColorCtor = (fColorCtor)FindPattern("8B 54 24 08 8B C1 8B 4C 24 04 89 08 8B 4C 24 0C 89 50 04 8B 54 24 10 89 48 08 89 50 0C C2 10 00");
+        g_pfnTranslate = (fTranslate)FindPattern("DB 44 24 04 D8 41 08 D9 59 08 DB 44 24 08 D8 41 0C D9 59 0C C2 08 00");
+        unsigned char *wrb = (unsigned char *)FindPattern("39 7E 30 75 ?? 8B 44 24 ?? 39 46 34 75 ?? 39 6E 38 75 ?? 39 5E 3C");
+        if (wrb) {
+            for (int back = 1; back <= 0x20; back++) {
+                if (wrb[-back] == 0xCC) {
+                    g_pfnWidgetResize = (fWidgetResize)(wrb - back + 1);
+                    break;
+                }
+            }
+        }
+    }
 
     LogF("[ZRES] Engine funcs: DrawImg=%p DrawDoors=%p SetDrawMode=%p SetColor=%p ColorCtor=%p Translate=%p WidgetResize=%p WMResize=%p DrawImgStretch=%p DrawStr=%p",
          g_pfnDrawImage, g_pfnDrawDoors, g_pfnSetDrawMode, g_pfnSetColor, g_pfnColorCtor, g_pfnTranslate, g_pfnWidgetResize, g_pfnWMResize, g_pfnDrawImageStretch, g_pfnDrawString);
 
     /* 1. LoadingScreen (loaderbar & "Click Here To Play!" button) - Space Project */
-    void *pLoadBarY = FindPattern("5D 01 00 00 68 80");
+    void *pLoadBarY = FindPattern("5D 01 00 00 68 80 00 00 00");
     if (pLoadBarY) {
-        g_eng.load_bar_y = *(DWORD *)pLoadBarY; VerifyAndPatchDword(pLoadBarY, g_eng.load_bar_y, LoadingBarY(), "LoadingBarY");
-    }
-
-    void *pLoadBarX = FindPattern("80 00 00 00 89 4D E0 89 4D");
-    if (pLoadBarX) {
-        g_eng.load_bar_x = *(DWORD *)pLoadBarX; VerifyAndPatchDword(pLoadBarX, g_eng.load_bar_x, LoadingBarX(), "LoadingBarX");
+        g_eng.load_bar_y = *(DWORD *)pLoadBarY;
+        VerifyAndPatchDword(pLoadBarY, g_eng.load_bar_y, LoadingBarY(), "LoadingBarY");
+        void *pLoadBarX = (char *)pLoadBarY + 5;
+        g_eng.load_bar_x = *(DWORD *)pLoadBarX;
+        VerifyAndPatchDword(pLoadBarX, g_eng.load_bar_x, LoadingBarX(), "LoadingBarX");
     }
 
     void *pClickPlay = FindPattern("AE 01 00 00 03");
@@ -4079,13 +4630,26 @@ static void ApplyUIPatches(void) {
     void *pBtn5X = FindPattern("F0 01 00 00 56 6A");
     if (pBtn5X) {
         g_eng.mm_btn5_x = *(DWORD *)pBtn5X; VerifyAndPatchDword(pBtn5X, g_eng.mm_btn5_x, MainMenuBtn5X(), "MainMenuBtn5X");
-        void *orig_add = VerifyAndPatchCall((char *)pBtn5X + 0x12, NULL, (void *)hk_AddMMBtn1, "MainMenuAddBtn1");
-        if (orig_add && !g_pfnAddWidget) g_pfnAddWidget = (fAddWidget)orig_add;
-        VerifyAndPatchCall((char *)pBtn5X + 0x1D, orig_add, (void *)hk_AddMMBtn2, "MainMenuAddBtn2");
-        VerifyAndPatchCall((char *)pBtn5X + 0x28, orig_add, (void *)hk_AddMMBtn4, "MainMenuAddBtn4");
-        VerifyAndPatchCall((char *)pBtn5X + 0x33, orig_add, (void *)hk_AddMMBtn3, "MainMenuAddBtn3");
-        VerifyAndPatchCall((char *)pBtn5X + 0x3E, orig_add, (void *)hk_AddMMBtn5, "MainMenuAddBtn5");
-        VerifyAndPatchCall((char *)pBtn5X + 0x49, orig_add, (void *)hk_AddMMUserSwitch, "MainMenuAddUserSwitch");
+        if (!is_vc80) {
+            void *orig_add = VerifyAndPatchCall((char *)pBtn5X + 0x12, NULL, (void *)hk_AddMMBtn1, "MainMenuAddBtn1");
+            if (orig_add && !g_pfnAddWidget) g_pfnAddWidget = (fAddWidget)orig_add;
+            VerifyAndPatchCall((char *)pBtn5X + 0x1D, orig_add, (void *)hk_AddMMBtn2, "MainMenuAddBtn2");
+            VerifyAndPatchCall((char *)pBtn5X + 0x28, orig_add, (void *)hk_AddMMBtn4, "MainMenuAddBtn4");
+            VerifyAndPatchCall((char *)pBtn5X + 0x33, orig_add, (void *)hk_AddMMBtn3, "MainMenuAddBtn3");
+            VerifyAndPatchCall((char *)pBtn5X + 0x3E, orig_add, (void *)hk_AddMMBtn5, "MainMenuAddBtn5");
+            VerifyAndPatchCall((char *)pBtn5X + 0x49, orig_add, (void *)hk_AddMMUserSwitch, "MainMenuAddUserSwitch");
+        }
+    }
+    if (is_vc80) {
+        char *pMMAdd = (char *)FindPattern("8B 17 8B 86 8C 00 00 00 8B 52 0C 50 8B CF FF D2 8B 8E 90 00 00 00");
+        if (pMMAdd) {
+            PatchVc80AddMM(pMMAdd + 0x08, 0x50, 8,  (void *)hk_AddMMBtn1,       "MainMenuAddBtn1");
+            PatchVc80AddMM(pMMAdd + 0x16, 0x51, 10, (void *)hk_AddMMBtn2,       "MainMenuAddBtn2");
+            PatchVc80AddMM(pMMAdd + 0x26, 0x51, 10, (void *)hk_AddMMBtn4,       "MainMenuAddBtn4");
+            PatchVc80AddMM(pMMAdd + 0x36, 0x51, 10, (void *)hk_AddMMBtn3,       "MainMenuAddBtn3");
+            PatchVc80AddMM(pMMAdd + 0x46, 0x51, 10, (void *)hk_AddMMBtn5,       "MainMenuAddBtn5");
+            PatchVc80AddMM(pMMAdd + 0x56, 0x51, 10, (void *)hk_AddMMUserSwitch, "MainMenuAddUserSwitch");
+        }
     }
 
     /* 3. MainMenu Frog Head & Sun Offsets - Universal 1:1 Pixel Mapping */
@@ -4148,24 +4712,42 @@ static void ApplyUIPatches(void) {
     }
 
     /* 4. MainMenu Frog Eyes: Idle coordinates, Raycast starts, Eyelid Blink */
-    void *pEyeIdle = FindPattern("C7 45 DC 00 60 6B 40 8B 55 DC 89 50 04");
-    if (pEyeIdle) {
-        int id1_x = MainMenuEyeIdle1X();
-        int id1_y = MainMenuEyeIdle1Y();
-        int id2_x = MainMenuEyeIdle2X();
-        int id2_y = MainMenuEyeIdle2Y();
-        double sc_eye1_x = (double)id1_x;
-        double sc_eye1_y = (double)id1_y;
-        double sc_eye2_x = (double)id2_x;
-        double sc_eye2_y = (double)id2_y;
-        DWORD hi_eye1_x = *(DWORD*)((char*)&sc_eye1_x + 4);
-        DWORD hi_eye1_y = *(DWORD*)((char*)&sc_eye1_y + 4);
-        DWORD hi_eye2_x = *(DWORD*)((char*)&sc_eye2_x + 4);
-        DWORD hi_eye2_y = *(DWORD*)((char*)&sc_eye2_y + 4);
-        VerifyAndPatchDword((char*)pEyeIdle + 3,    0x406B6000, hi_eye1_x, "EyeIdle1X");
-        VerifyAndPatchDword((char*)pEyeIdle + 0x1D, 0x40770000, hi_eye1_y, "EyeIdle1Y");
-        VerifyAndPatchDword((char*)pEyeIdle + 0x3C, 0x40714000, hi_eye2_x, "EyeIdle2X");
-        VerifyAndPatchDword((char*)pEyeIdle + 0x53, 0x40763000, hi_eye2_y, "EyeIdle2Y");
+    if (!is_vc80) {
+        void *pEyeIdle = FindPattern("C7 45 DC 00 60 6B 40 8B 55 DC 89 50 04");
+        if (pEyeIdle) {
+            int id1_x = MainMenuEyeIdle1X();
+            int id1_y = MainMenuEyeIdle1Y();
+            int id2_x = MainMenuEyeIdle2X();
+            int id2_y = MainMenuEyeIdle2Y();
+            double sc_eye1_x = (double)id1_x;
+            double sc_eye1_y = (double)id1_y;
+            double sc_eye2_x = (double)id2_x;
+            double sc_eye2_y = (double)id2_y;
+            DWORD hi_eye1_x = *(DWORD*)((char*)&sc_eye1_x + 4);
+            DWORD hi_eye1_y = *(DWORD*)((char*)&sc_eye1_y + 4);
+            DWORD hi_eye2_x = *(DWORD*)((char*)&sc_eye2_x + 4);
+            DWORD hi_eye2_y = *(DWORD*)((char*)&sc_eye2_y + 4);
+            VerifyAndPatchDword((char*)pEyeIdle + 3,    0x406B6000, hi_eye1_x, "EyeIdle1X");
+            VerifyAndPatchDword((char*)pEyeIdle + 0x1D, 0x40770000, hi_eye1_y, "EyeIdle1Y");
+            VerifyAndPatchDword((char*)pEyeIdle + 0x3C, 0x40714000, hi_eye2_x, "EyeIdle2X");
+            VerifyAndPatchDword((char*)pEyeIdle + 0x53, 0x40763000, hi_eye2_y, "EyeIdle2Y");
+        }
+    } else {
+        void *pEyeIdle = FindPattern("DD 05 ?? ?? ?? ?? DD 05 ?? ?? ?? ?? DD 9E B8 00 00 00 DD 9E C0 00 00 00 DD 05 ?? ?? ?? ?? DD 05 ?? ?? ?? ?? DD 9E C8 00 00 00 DD 9E D0 00 00 00");
+        if (pEyeIdle) {
+            g_vc80_eye_idle[0] = (double)MainMenuEyeIdle1Y(); /* loaded at +2  -> [esi+0xC0] */
+            g_vc80_eye_idle[1] = (double)MainMenuEyeIdle1X(); /* loaded at +8  -> [esi+0xB8] */
+            g_vc80_eye_idle[2] = (double)MainMenuEyeIdle2Y(); /* loaded at +26 -> [esi+0xD0] */
+            g_vc80_eye_idle[3] = (double)MainMenuEyeIdle2X(); /* loaded at +32 -> [esi+0xC8] */
+            DWORD old0 = *(DWORD *)((char *)pEyeIdle + 2);
+            DWORD old1 = *(DWORD *)((char *)pEyeIdle + 8);
+            DWORD old2 = *(DWORD *)((char *)pEyeIdle + 26);
+            DWORD old3 = *(DWORD *)((char *)pEyeIdle + 32);
+            VerifyAndPatchDword((char *)pEyeIdle + 2,  old0, (DWORD)(uintptr_t)&g_vc80_eye_idle[0], "EyeIdle1YPtr");
+            VerifyAndPatchDword((char *)pEyeIdle + 8,  old1, (DWORD)(uintptr_t)&g_vc80_eye_idle[1], "EyeIdle1XPtr");
+            VerifyAndPatchDword((char *)pEyeIdle + 26, old2, (DWORD)(uintptr_t)&g_vc80_eye_idle[2], "EyeIdle2YPtr");
+            VerifyAndPatchDword((char *)pEyeIdle + 32, old3, (DWORD)(uintptr_t)&g_vc80_eye_idle[3], "EyeIdle2XPtr");
+        }
     }
 
     void *pEyeRay = FindPattern("C7 45 F0 1D 00 00 00 C7 45 F4 19 00 00 00 C7 45 E0 57 00 00 00 C7 45 E4 10 00 00 00");
@@ -4190,8 +4772,13 @@ static void ApplyUIPatches(void) {
     }
 
     /* 5. MainMenu User and Welcome Centering */
-    void *pUserCenter = FindPattern("80 02 00 00 2B C1 99 51 8B 4E 70 2B");
-    if (pUserCenter) VerifyAndPatchDword(pUserCenter, 640, content_w, "MainMenuUserCenter");
+    if (!is_vc80) {
+        void *pUserCenter = FindPattern("80 02 00 00 2B C1 99 51 8B 4E 70 2B");
+        if (pUserCenter) VerifyAndPatchDword(pUserCenter, 640, content_w, "MainMenuUserCenter");
+    } else {
+        void *pUserCenter = FindPattern("83 C0 14 50 B8 80 02 00 00 2B C7 99 2B C2");
+        if (pUserCenter) VerifyAndPatchDword((char *)pUserCenter + 5, 640, content_w, "MainMenuUserCenter");
+    }
 
     void *pWelcomeCenter = FindPattern("80 02 00 00 2B C8 8B C1 99");
     if (pWelcomeCenter) {
@@ -4208,75 +4795,108 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pMMBackCall + 12, NULL, (void *)hk_DrawMainMenuBack, "MainMenuBackDrawImage");
         VerifyAndPatchCall((char *)pMMBackCall + 0x4E, (void *)g_pfnDrawImage, (void *)hk_DrawMMFrogEyes, "MainMenuEyeLeftDraw");
         VerifyAndPatchCall((char *)pMMBackCall + 0x90, (void *)g_pfnDrawImage, (void *)hk_DrawMMFrogEyes, "MainMenuEyeRightDraw");
-        VerifyAndPatchCall((char *)pMMBackCall + 0xA9, (void *)g_pfnDrawImage, (void *)hk_DrawMMHat, "MainMenuEyeBrowDraw");
+        VerifyAndPatchCall((char *)pMMBackCall + (is_vc80 ? 0xAC : 0xA9), (void *)g_pfnDrawImage, (void *)hk_DrawMMHat, "MainMenuEyeBrowDraw");
     }
 
     /* 6. AdventureScreen: VTable Resize hook + 4 Temple Call hooks + Draw Text & Plate */
-    void *fnAdvResize = FindPattern("55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 46 24");
-    if (fnAdvResize) {
-        void *slot = FindVTableSlot(fnAdvResize);
-        if (slot) {
-            DWORD old_prot;
-            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(DWORD *)slot = (DWORD)hk_adventure_resize;
-            VirtualProtect(slot, 4, old_prot, &old_prot);
-            LogF("[ZRES] Hooked AdventureScreen VTable Resize @ %p -> %p", slot, hk_adventure_resize);
+    void *fnAdvResize = FindPattern(is_vc80
+        ? "55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 46 10"
+        : "55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 46 24");
+    PatchHookVTableResize(fnAdvResize, hk_adventure_resize, "ZRES", "AdventureScreen");
+
+    if (!is_vc80) {
+        void *pAdvBackCall = FindPattern("A1 4C 7F 54 00 6A 00 6A 00 50 8B CE E8");
+        if (!pAdvBackCall) {
+            pAdvBackCall = FindPattern("A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8 ?? ?? ?? ?? 8B 0D");
         }
-    }
-
-    void *pAdvBackCall = FindPattern("A1 4C 7F 54 00 6A 00 6A 00 50 8B CE E8");
-    if (!pAdvBackCall) {
-        pAdvBackCall = FindPattern("A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8 ?? ?? ?? ?? 8B 0D");
-    }
-    if (pAdvBackCall) {
-        g_pImgAdvBack = *(void ***)((char *)pAdvBackCall + 1);
-        VerifyAndPatchCall((char *)pAdvBackCall - 43, NULL, (void *)hk_DrawAdvSkyTiled, "AdvSkyTile1");
-        VerifyAndPatchCall((char *)pAdvBackCall - 26, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile2");
-        VerifyAndPatchCall((char *)pAdvBackCall - 5, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile3");
-        VerifyAndPatchCall((char *)pAdvBackCall + 12, NULL, (void *)hk_DrawAdventureBack, "AdvBackDrawImage");
-    }
-
-    void *pCallT1 = FindPattern("E8 ?? ?? ?? ?? 8B 87 B8 01 00 00");
-    if (pCallT1) {
-        void *orig = VerifyAndPatchCall(pCallT1, NULL, (void *)hk_adv_draw_temple1, "AdvTemple1");
-        if (orig && *(unsigned char *)orig == 0x55) {
-            g_pImgAdvTemple1 = *(void ***)((char *)orig + 4);
+        if (pAdvBackCall) {
+            g_pImgAdvBack = *(void ***)((char *)pAdvBackCall + 1);
+            VerifyAndPatchCall((char *)pAdvBackCall - 43, NULL, (void *)hk_DrawAdvSkyTiled, "AdvSkyTile1");
+            VerifyAndPatchCall((char *)pAdvBackCall - 26, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile2");
+            VerifyAndPatchCall((char *)pAdvBackCall - 5, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile3");
+            VerifyAndPatchCall((char *)pAdvBackCall + 12, NULL, (void *)hk_DrawAdventureBack, "AdvBackDrawImage");
         }
-    }
 
-    void *pCallT2 = FindPattern("E8 ?? ?? ?? ?? 8B 87 C8 01 00 00");
-    if (pCallT2) {
-        void *orig = VerifyAndPatchCall(pCallT2, NULL, (void *)hk_adv_draw_temple2, "AdvTemple2");
-        if (orig && *(unsigned char *)orig == 0x55) {
-            g_pImgAdvTemple2V = *(void ***)((char *)orig + 0x1E);
-            g_pImgAdvTemple2  = *(void ***)((char *)orig + 0x35);
+        void *pCallT1 = FindPattern("E8 ?? ?? ?? ?? 8B 87 B8 01 00 00");
+        if (pCallT1) {
+            void *orig = VerifyAndPatchCall(pCallT1, NULL, (void *)hk_adv_draw_temple1, "AdvTemple1");
+            if (orig && *(unsigned char *)orig == 0x55) {
+                g_pImgAdvTemple1 = *(void ***)((char *)orig + 4);
+            }
         }
-    }
 
-    void *pCallT3 = FindPattern("E8 ?? ?? ?? ?? 8B 8F CC 01 00 00");
-    if (pCallT3) {
-        void *orig = VerifyAndPatchCall(pCallT3, NULL, (void *)hk_adv_draw_temple3, "AdvTemple3");
-        if (orig && *(unsigned char *)orig == 0x55) {
-            g_pImgAdvTemple3V = *(void ***)((char *)orig + 0x21);
-            g_pImgAdvTemple3  = *(void ***)((char *)orig + 0x38);
+        void *pCallT2 = FindPattern("E8 ?? ?? ?? ?? 8B 87 C8 01 00 00");
+        if (pCallT2) {
+            void *orig = VerifyAndPatchCall(pCallT2, NULL, (void *)hk_adv_draw_temple2, "AdvTemple2");
+            if (orig && *(unsigned char *)orig == 0x55) {
+                g_pImgAdvTemple2V = *(void ***)((char *)orig + 0x1E);
+                g_pImgAdvTemple2  = *(void ***)((char *)orig + 0x35);
+            }
         }
-    }
 
-    void *pCallT4 = FindPattern("E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 6A 00");
-    if (pCallT4) {
-        void *orig = VerifyAndPatchCall(pCallT4, NULL, (void *)hk_adv_draw_temple4, "AdvTemple4");
-        if (orig && *(unsigned char *)orig == 0x55) {
-            g_pImgAdvTemple4  = *(void ***)((char *)orig + 0x1F);
-            g_pImgAdvMiddle   = *(void ***)((char *)orig + 0x43);
+        void *pCallT3 = FindPattern("E8 ?? ?? ?? ?? 8B 8F CC 01 00 00");
+        if (pCallT3) {
+            void *orig = VerifyAndPatchCall(pCallT3, NULL, (void *)hk_adv_draw_temple3, "AdvTemple3");
+            if (orig && *(unsigned char *)orig == 0x55) {
+                g_pImgAdvTemple3V = *(void ***)((char *)orig + 0x21);
+                g_pImgAdvTemple3  = *(void ***)((char *)orig + 0x38);
+            }
         }
-    }
 
-    void *pAdvHsTitle = FindPattern("C8 01 00 00 52");
-    if (pAdvHsTitle) {
-        g_eng.adv_hs_title_x = *(DWORD *)pAdvHsTitle;
-        DWORD val = AdvHsTitleX();
-        VerifyAndPatchDword(pAdvHsTitle, g_eng.adv_hs_title_x, val, "AdvHighscoreTitleX");
-        LogF("[ADV_RUNTIME] Patch AdvHighscoreTitleX: %u", val);
+        void *pCallT4 = FindPattern("E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 6A 00");
+        if (pCallT4) {
+            void *orig = VerifyAndPatchCall(pCallT4, NULL, (void *)hk_adv_draw_temple4, "AdvTemple4");
+            if (orig && *(unsigned char *)orig == 0x55) {
+                g_pImgAdvTemple4  = *(void ***)((char *)orig + 0x1F);
+                g_pImgAdvMiddle   = *(void ***)((char *)orig + 0x43);
+            }
+        }
+
+        void *pAdvHsTitle = FindPattern("C8 01 00 00 52");
+        if (pAdvHsTitle) {
+            g_eng.adv_hs_title_x = *(DWORD *)pAdvHsTitle;
+            DWORD val = AdvHsTitleX();
+            VerifyAndPatchDword(pAdvHsTitle, g_eng.adv_hs_title_x, val, "AdvHighscoreTitleX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreTitleX: %u", val);
+        }
+    } else {
+        char *pAdvBackCall = (char *)FindPattern("A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 6A 00 6A 00 51 8B CE E8 ?? ?? ?? ?? 8B 15");
+        if (pAdvBackCall) {
+            g_pImgAdvBack = *(void ***)(pAdvBackCall + 1);
+            VerifyAndPatchCall(pAdvBackCall - 43, NULL, (void *)hk_DrawAdvSkyTiled, "AdvSkyTile1");
+            VerifyAndPatchCall(pAdvBackCall - 26, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile2");
+            VerifyAndPatchCall(pAdvBackCall - 5, NULL, (void *)hk_DrawSkyNoop, "AdvSkyTile3");
+            VerifyAndPatchCall(pAdvBackCall + 12, NULL, (void *)hk_DrawAdventureBack, "AdvBackDrawImage");
+
+            g_eng.adv_hs_title_x = *(DWORD *)(pAdvBackCall + 0x2C);
+            DWORD val_hs = AdvHsTitleX();
+            VerifyAndPatchDword(pAdvBackCall + 0x2C, g_eng.adv_hs_title_x, val_hs, "AdvHighscoreTitleX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreTitleX: %u", val_hs);
+            VerifyAndPatchCall(pAdvBackCall + 0x33, NULL, (void *)hk_DrawAdventureHsTitle, "AdvHsTitleDrawImage");
+        }
+
+        char *pAdvTemples = (char *)FindPattern("56 8B CF E8 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 6A 00 50 8B CE E8");
+        if (pAdvTemples) {
+            void *orig4 = VerifyAndPatchCall(pAdvTemples + 0x03, NULL, (void *)hk_adv_draw_temple4, "AdvTemple4");
+            if (orig4 && *(unsigned char *)orig4 == 0x55) {
+                g_pImgAdvTemple4  = *(void ***)((char *)orig4 + 0x24);
+                g_pImgAdvMiddle   = *(void ***)((char *)orig4 + 0x48);
+            }
+            void *orig3 = VerifyAndPatchCall(pAdvTemples + 0x1B, NULL, (void *)hk_adv_draw_temple3, "AdvTemple3");
+            if (orig3 && *(unsigned char *)orig3 == 0x55) {
+                g_pImgAdvTemple3V = *(void ***)((char *)orig3 + 0x26);
+                g_pImgAdvTemple3  = *(void ***)((char *)orig3 + 0x3D);
+            }
+            void *orig2 = VerifyAndPatchCall(pAdvTemples + 0x45, NULL, (void *)hk_adv_draw_temple2, "AdvTemple2");
+            if (orig2 && *(unsigned char *)orig2 == 0x55) {
+                g_pImgAdvTemple2V = *(void ***)((char *)orig2 + 0x23);
+                g_pImgAdvTemple2  = *(void ***)((char *)orig2 + 0x3A);
+            }
+            void *orig1 = VerifyAndPatchCall(pAdvTemples + 0x6F, NULL, (void *)hk_adv_draw_temple1, "AdvTemple1");
+            if (orig1 && *(unsigned char *)orig1 == 0x55) {
+                g_pImgAdvTemple1  = *(void ***)((char *)orig1 + 0x04);
+            }
+        }
     }
 
     void *pAdvBottomBoxY = FindPattern("7E 01 00 00 68 21 01 00 00");
@@ -4299,19 +4919,32 @@ static void ApplyUIPatches(void) {
         LogF("[ADV_RUNTIME] Patch AdvStageNumX: %u", val_x);
     }
 
-    void *pAdvStageTextY = FindPattern("A6 01 00 00 8D 85 58 FF FF");
-    if (pAdvStageTextY) {
-        g_eng.adv_stage_text_y = *(DWORD *)pAdvStageTextY;
-        DWORD val = AdvStageTextY();
-        VerifyAndPatchDword(pAdvStageTextY, g_eng.adv_stage_text_y, val, "AdvStageTextY");
-        LogF("[ADV_RUNTIME] Patch AdvStageTextY: %u", val);
+    if (!is_vc80) {
+        void *pAdvStageTextY = FindPattern("A6 01 00 00 8D 85 58 FF FF");
+        if (pAdvStageTextY) {
+            g_eng.adv_stage_text_y = *(DWORD *)pAdvStageTextY;
+            DWORD val = AdvStageTextY();
+            VerifyAndPatchDword(pAdvStageTextY, g_eng.adv_stage_text_y, val, "AdvStageTextY");
+            LogF("[ADV_RUNTIME] Patch AdvStageTextY: %u", val);
+        }
+    } else {
+        void *pAdvStageTextY = FindPattern("68 A6 01 00 00 8D 8D 28 FF FF FF");
+        if (pAdvStageTextY) {
+            g_eng.adv_stage_text_y = *(DWORD *)((char *)pAdvStageTextY + 1);
+            DWORD val = AdvStageTextY();
+            VerifyAndPatchDword((char *)pAdvStageTextY + 1, g_eng.adv_stage_text_y, val, "AdvStageTextY");
+            LogF("[ADV_RUNTIME] Patch AdvStageTextY: %u", val);
+        }
     }
 
-    void *pAdvStageCenterX = FindPattern("46 01 00 00 2B C8 51 8D 55 CC");
+    void *pAdvStageCenterX = FindPattern(is_vc80
+        ? "B9 46 01 00 00 2B C8 51 8D 55 98 52 8B CE E8"
+        : "46 01 00 00 2B C8 51 8D 55 CC");
     if (pAdvStageCenterX) {
-        g_eng.adv_stage_center_x = *(DWORD *)pAdvStageCenterX;
+        char *px = is_vc80 ? ((char *)pAdvStageCenterX + 1) : (char *)pAdvStageCenterX;
+        g_eng.adv_stage_center_x = *(DWORD *)px;
         DWORD val = AdvStageTextCenterX();
-        VerifyAndPatchDword(pAdvStageCenterX, g_eng.adv_stage_center_x, val, "AdvStageCenterX");
+        VerifyAndPatchDword(px, g_eng.adv_stage_center_x, val, "AdvStageCenterX");
         LogF("[ADV_RUNTIME] Patch AdvStageCenterX: %u", val);
     }
 
@@ -4322,97 +4955,138 @@ static void ApplyUIPatches(void) {
         LogF("[ADV_RUNTIME] Patch AdvSubtitleY: %u", val);
     }
 
-    void *pAdvSubtitleCenterX = FindPattern("46 01 00 00 2B C8 51 8D 55 A0 52 8B CE E8");
+    void *pAdvSubtitleCenterX = FindPattern(is_vc80
+        ? "68 ?? ?? ?? ?? B9 46 01 00 00 2B C8 51 8D 55 D4 52 8B CE E8"
+        : "46 01 00 00 2B C8 51 8D 55 A0 52 8B CE E8");
     if (pAdvSubtitleCenterX) {
+        char *px = is_vc80 ? ((char *)pAdvSubtitleCenterX + 6) : (char *)pAdvSubtitleCenterX;
         DWORD val = AdvLabelsX(g_layout.adv_subtitle_center_x);
-        VerifyAndPatchDword(pAdvSubtitleCenterX, 326, val, "AdvSubtitleCenterX");
+        VerifyAndPatchDword(px, 326, val, "AdvSubtitleCenterX");
         LogF("[ADV_RUNTIME] Patch AdvSubtitleCenterX: %u", val);
     }
 
-    void *pAdvHsTitleCall = FindPattern("8B 15 90 80 54 00 6A 00 68 ?? ?? ?? ?? 52 8B CE E8");
-    if (pAdvHsTitleCall) {
-        VerifyAndPatchCall((char *)pAdvHsTitleCall + 16, NULL, (void *)hk_DrawAdventureHsTitle, "AdvHsTitleDrawImage");
-    }
+    if (!is_vc80) {
+        void *pAdvHsTitleCall = FindPattern("8B 15 90 80 54 00 6A 00 68 ?? ?? ?? ?? 52 8B CE E8");
+        if (pAdvHsTitleCall) {
+            VerifyAndPatchCall((char *)pAdvHsTitleCall + 16, NULL, (void *)hk_DrawAdventureHsTitle, "AdvHsTitleDrawImage");
+        }
 
-    void *pAdvHsScoresX = FindPattern("3F 02 00 00 53 8D 8D 00");
-    if (pAdvHsScoresX) {
-        g_eng.adv_hs_scores_x = *(DWORD *)pAdvHsScoresX;
-        DWORD val = AdvHsScoresX();
-        VerifyAndPatchDword(pAdvHsScoresX, g_eng.adv_hs_scores_x, val, "AdvHighscoreScoresX");
-        LogF("[ADV_RUNTIME] Patch AdvHighscoreScoresX: %u", val);
-    }
+        void *pAdvHsScoresX = FindPattern("3F 02 00 00 53 8D 8D 00");
+        if (pAdvHsScoresX) {
+            g_eng.adv_hs_scores_x = *(DWORD *)pAdvHsScoresX;
+            DWORD val = AdvHsScoresX();
+            VerifyAndPatchDword(pAdvHsScoresX, g_eng.adv_hs_scores_x, val, "AdvHighscoreScoresX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreScoresX: %u", val);
+        }
 
-    void *pAdvScoreCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 53 8D 8D 00 FF FF FF E8");
-    if (pAdvScoreCall) {
-        VerifyAndPatchCall((char *)pAdvScoreCall + 16, NULL, (void *)hk_DrawAdventureScore, "AdvScoreDrawString");
-    }
+        void *pAdvScoreCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 53 8D 8D 00 FF FF FF E8");
+        if (pAdvScoreCall) {
+            VerifyAndPatchCall((char *)pAdvScoreCall + 16, NULL, (void *)hk_DrawAdventureScore, "AdvScoreDrawString");
+        }
 
-    void *pAdvHsDateX = FindPattern("37 02 00 00 6A 00 6A 00 8D 8D 00 FF FF FF");
-    if (pAdvHsDateX) {
-        g_eng.adv_hs_date_x = *(DWORD *)pAdvHsDateX;
-        DWORD val = AdvHsDateX();
-        VerifyAndPatchDword(pAdvHsDateX, g_eng.adv_hs_date_x, val, "AdvHighscoreDateX");
-        LogF("[ADV_RUNTIME] Patch AdvHighscoreDateX: %u", val);
-    }
+        void *pAdvHsDateX = FindPattern("37 02 00 00 6A 00 6A 00 8D 8D 00 FF FF FF");
+        if (pAdvHsDateX) {
+            g_eng.adv_hs_date_x = *(DWORD *)pAdvHsDateX;
+            DWORD val = AdvHsDateX();
+            VerifyAndPatchDword(pAdvHsDateX, g_eng.adv_hs_date_x, val, "AdvHighscoreDateX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreDateX: %u", val);
+        }
 
-    void *pAdvHsNamesX = FindPattern("D6 01 00 00 8D 43 0C 50 8D");
-    if (pAdvHsNamesX) {
-        g_eng.adv_hs_names_x = *(DWORD *)pAdvHsNamesX;
-        DWORD val = AdvHsNamesX();
-        VerifyAndPatchDword(pAdvHsNamesX, g_eng.adv_hs_names_x, val, "AdvHighscoreNamesX");
-        LogF("[ADV_RUNTIME] Patch AdvHighscoreNamesX: %u", val);
-    }
+        void *pAdvHsNamesX = FindPattern("D6 01 00 00 8D 43 0C 50 8D");
+        if (pAdvHsNamesX) {
+            g_eng.adv_hs_names_x = *(DWORD *)pAdvHsNamesX;
+            DWORD val = AdvHsNamesX();
+            VerifyAndPatchDword(pAdvHsNamesX, g_eng.adv_hs_names_x, val, "AdvHighscoreNamesX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreNamesX: %u", val);
+        }
 
-    void *pAdvNameCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 8D 43 0C 50 8D 8D 00 FF FF FF E8");
-    if (pAdvNameCall) {
-        VerifyAndPatchCall((char *)pAdvNameCall + 19, NULL, (void *)hk_DrawAdventureName, "AdvNameDrawString");
-    }
+        void *pAdvNameCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 8D 43 0C 50 8D 8D 00 FF FF FF E8");
+        if (pAdvNameCall) {
+            VerifyAndPatchCall((char *)pAdvNameCall + 19, NULL, (void *)hk_DrawAdventureName, "AdvNameDrawString");
+        }
 
-    void *pAdvInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 4C 53 28 00");
-    if (pAdvInfoBox) {
-        DWORD val_x = AdvLabelsX(g_layout.adv_infobox_x);
-        DWORD val_y = AdvLabelsY(g_layout.adv_infobox_y);
-        DWORD val_w = (DWORD)AdvLabelsDim(g_layout.adv_infobox_w);
-        DWORD val_h = AdvLabelsDim(g_layout.adv_infobox_h);
-        VerifyAndPatchDword((char*)pAdvInfoBox + 3,  20,  val_x, "AdvInfoBoxX");
-        VerifyAndPatchDword((char*)pAdvInfoBox + 10, 60,  val_y, "AdvInfoBoxY");
-        VerifyAndPatchDword((char*)pAdvInfoBox + 17, 150, val_w, "AdvInfoBoxW");
-        VerifyAndPatchDword((char*)pAdvInfoBox + 24, 100, val_h, "AdvInfoBoxH");
-        LogF("[ADV_RUNTIME] Patch AdvInfoBoxX: %u", val_x);
-        LogF("[ADV_RUNTIME] Patch AdvInfoBoxY: %u", val_y);
-        LogF("[ADV_RUNTIME] Patch AdvInfoBoxW: %u", val_w);
-        LogF("[ADV_RUNTIME] Patch AdvInfoBoxH: %u", val_h);
-    }
+        void *pAdvInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 4C 53 28 00");
+        if (pAdvInfoBox) {
+            DWORD val_x = AdvLabelsX(g_layout.adv_infobox_x);
+            DWORD val_y = AdvLabelsY(g_layout.adv_infobox_y);
+            DWORD val_w = (DWORD)AdvLabelsDim(g_layout.adv_infobox_w);
+            DWORD val_h = AdvLabelsDim(g_layout.adv_infobox_h);
+            VerifyAndPatchDword((char*)pAdvInfoBox + 3,  20,  val_x, "AdvInfoBoxX");
+            VerifyAndPatchDword((char*)pAdvInfoBox + 10, 60,  val_y, "AdvInfoBoxY");
+            VerifyAndPatchDword((char*)pAdvInfoBox + 17, 150, val_w, "AdvInfoBoxW");
+            VerifyAndPatchDword((char*)pAdvInfoBox + 24, 100, val_h, "AdvInfoBoxH");
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxX: %u", val_x);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxY: %u", val_y);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxW: %u", val_w);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxH: %u", val_h);
+        }
 
-    void *pAdvInfoCall = FindPattern("56 8B CF FF 92 88 00 00 00 83 7D");
-    if (pAdvInfoCall) {
-        PatchCall6((char *)pAdvInfoCall + 3, (void *)hk_AdventureWordWrap, "AdvInfoWordWrap");
+        void *pAdvInfoCall = FindPattern("56 8B CF FF 92 88 00 00 00 83 7D");
+        if (pAdvInfoCall) {
+            PatchCall6((char *)pAdvInfoCall + 3, (void *)hk_AdventureWordWrap, "AdvInfoWordWrap");
+        }
+    } else {
+        char *pAdvScore = (char *)FindPattern("83 C0 46 50 8B 45 94 68 3F 02 00 00 50 8D 8D C0 FE FF FF E8");
+        if (pAdvScore) {
+            g_eng.adv_hs_scores_x = *(DWORD *)(pAdvScore + 8);
+            DWORD val = AdvHsScoresX();
+            VerifyAndPatchDword(pAdvScore + 8, g_eng.adv_hs_scores_x, val, "AdvHighscoreScoresX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreScoresX: %u", val);
+            VerifyAndPatchCall(pAdvScore + 19, NULL, (void *)hk_DrawAdventureScore, "AdvScoreDrawString");
+        }
+        char *pAdvDate = (char *)FindPattern("68 E0 01 00 00 68 37 02 00 00 6A 00 6A 00 8D 8D C0 FE FF FF E8");
+        if (pAdvDate) {
+            VerifyAndPatchDword(pAdvDate + 1, 480, (DWORD)content_h, "AdvHighscoreClipH");
+            g_eng.adv_hs_date_x = *(DWORD *)(pAdvDate + 6);
+            DWORD val = AdvHsDateX();
+            VerifyAndPatchDword(pAdvDate + 6, g_eng.adv_hs_date_x, val, "AdvHighscoreDateX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreDateX: %u", val);
+        }
+        void *pAdvWW = FindPattern("8B 17 8B 92 00 01 00 00 6A FF 6A 0E 8D 45 B8 50 8D 8D 74 FF FF FF");
+        PatchMovEdxNop(pAdvWW, 8, (void *)hk_AdventureWordWrap, "AdvInfoWordWrap");
+
+        char *pAdvName = (char *)FindPattern("8B 4D 94 83 C0 46 50 68 D6 01 00 00 51 8D 8D C0 FE FF FF E8");
+        if (pAdvName) {
+            g_eng.adv_hs_names_x = *(DWORD *)(pAdvName + 8);
+            DWORD val = AdvHsNamesX();
+            VerifyAndPatchDword(pAdvName + 8, g_eng.adv_hs_names_x, val, "AdvHighscoreNamesX");
+            LogF("[ADV_RUNTIME] Patch AdvHighscoreNamesX: %u", val);
+            VerifyAndPatchCall(pAdvName + 19, NULL, (void *)hk_DrawAdventureName, "AdvNameDrawString");
+        }
+
+        char *pAdvInfoBox = (char *)FindPattern("C7 85 74 FF FF FF 14 00 00 00 C7 85 78 FF FF FF 3C 00 00 00 C7 85 7C FF FF FF 96 00 00 00 C7 45 80 64 00 00 00 E8 ?? ?? ?? ?? 68 4C 53 28 00");
+        if (pAdvInfoBox) {
+            DWORD val_x = AdvLabelsX(g_layout.adv_infobox_x);
+            DWORD val_y = AdvLabelsY(g_layout.adv_infobox_y);
+            DWORD val_w = (DWORD)AdvLabelsDim(g_layout.adv_infobox_w);
+            DWORD val_h = AdvLabelsDim(g_layout.adv_infobox_h);
+            VerifyAndPatchDword(pAdvInfoBox + 6,  20,  val_x, "AdvInfoBoxX");
+            VerifyAndPatchDword(pAdvInfoBox + 16, 60,  val_y, "AdvInfoBoxY");
+            VerifyAndPatchDword(pAdvInfoBox + 26, 150, val_w, "AdvInfoBoxW");
+            VerifyAndPatchDword(pAdvInfoBox + 33, 100, val_h, "AdvInfoBoxH");
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxX: %u", val_x);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxY: %u", val_y);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxW: %u", val_w);
+            LogF("[ADV_RUNTIME] Patch AdvInfoBoxH: %u", val_h);
+        }
     }
 
     /* 7. GauntletScreen: VTable Resize hook + Draw coords + preview box */
-    void *fnGauntResize = FindPattern("55 8B EC 8B 45 14 53 8B 5D 0C 56 57 8B 7D 08 8B F1 8B 4D 10 50 51 53 57 8B CE E8 ?? ?? ?? ?? 8B 4E 60");
-    if (fnGauntResize) {
-        void *slot = FindVTableSlot(fnGauntResize);
-        if (slot) {
-            DWORD old_prot;
-            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(DWORD *)slot = (DWORD)hk_gauntlet_resize;
-            VirtualProtect(slot, 4, old_prot, &old_prot);
-            LogF("[ZRES] Hooked GauntletScreen VTable Resize @ %p -> %p", slot, hk_gauntlet_resize);
-        }
-    }
+    void *fnGauntResize = FindPattern(is_vc80
+        ? "55 8B EC 8B 45 14 53 8B 5D 0C 56 57 8B 7D 08 8B F1 8B 4D 10 50 51 53 57 8B CE E8 ?? ?? ?? ?? 8B 8E 90 00 00 00"
+        : "55 8B EC 8B 45 14 53 8B 5D 0C 56 57 8B 7D 08 8B F1 8B 4D 10 50 51 53 57 8B CE E8 ?? ?? ?? ?? 8B 4E 60");
+    PatchHookVTableResize(fnGauntResize, hk_gauntlet_resize, "ZRES", "GauntletScreen");
 
     void *pGauntBackCall = FindPattern("8B 0D ?? ?? ?? ?? 6A 00 6A 00 51 8B CE E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 6A 00 6A 00 52 8B CE E8");
     if (pGauntBackCall) {
         g_pImgGauntScreen = *(void ***)((char *)pGauntBackCall + 2);
-        VerifyAndPatchCall((char *)pGauntBackCall - 64, NULL, (void *)hk_DrawGauntSkyTiled, "GauntSkyTile1");
-        VerifyAndPatchCall((char *)pGauntBackCall - 47, NULL, (void *)hk_DrawGauntSkyNoop, "GauntSkyTile2");
-        VerifyAndPatchCall((char *)pGauntBackCall - 26, NULL, (void *)hk_DrawGauntSkyNoop, "GauntSkyTile3");
+        VerifyAndPatchCall((char *)pGauntBackCall - (is_vc80 ? 67 : 64), NULL, (void *)hk_DrawGauntSkyTiled, "GauntSkyTile1");
+        VerifyAndPatchCall((char *)pGauntBackCall - (is_vc80 ? 50 : 47), NULL, (void *)hk_DrawGauntSkyNoop, "GauntSkyTile2");
+        VerifyAndPatchCall((char *)pGauntBackCall - (is_vc80 ? 29 : 26), NULL, (void *)hk_DrawGauntSkyNoop, "GauntSkyTile3");
         VerifyAndPatchCall((char *)pGauntBackCall + 13, NULL, (void *)hk_DrawGauntletScreenBack, "GauntScreenBackDrawImage");
     }
 
     void *pGauntDoorFrameY = FindPattern("DC 00 00 00 68 AA 00 00 00");
-    if (!pGauntDoorFrameY) pGauntDoorFrameY = FindPattern("DC 00 00 00 68 ?? ?? ?? ??");
     if (pGauntDoorFrameY) {
         DWORD val_df_y = GauntLabelsY(g_layout.gaunt_door_frame_y);
         DWORD val_df_x = GauntLabelsX(g_layout.gaunt_door_frame_x);
@@ -4431,16 +5105,31 @@ static void ApplyUIPatches(void) {
         }
     }
 
-    /* Hook GauntletScreen::UpdateThumbnail door overlay DrawImage (LOCKED and RANDOM cards) */
-    void *pGauntDoorOverlay = FindPattern("8B 56 7C 57 57 52 8D 8D 2C FF FF FF E8");
-    if (pGauntDoorOverlay) {
-        unsigned char *call_site = (unsigned char *)pGauntDoorOverlay + 12;
-        if (*call_site == 0xE8) {
-            DWORD old_prot;
-            VirtualProtect(call_site, 5, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(int *)(call_site + 1) = (int)((uintptr_t)hk_draw_gauntlet_card - ((uintptr_t)call_site + 5));
-            VirtualProtect(call_site, 5, old_prot, &old_prot);
-            LogF("[ZRES] Hooked GauntletScreen UpdateThumbnail door overlay DrawImage @ %p -> %p", call_site, hk_draw_gauntlet_card);
+    if (!is_vc80) {
+        /* Hook GauntletScreen::UpdateThumbnail door overlay DrawImage (LOCKED and RANDOM cards) */
+        void *pGauntDoorOverlay = FindPattern("8B 56 7C 57 57 52 8D 8D 2C FF FF FF E8");
+        if (pGauntDoorOverlay) {
+            unsigned char *call_site = (unsigned char *)pGauntDoorOverlay + 12;
+            if (*call_site == 0xE8) {
+                DWORD old_prot;
+                VirtualProtect(call_site, 5, PAGE_EXECUTE_READWRITE, &old_prot);
+                *(int *)(call_site + 1) = (int)((uintptr_t)hk_draw_gauntlet_card - ((uintptr_t)call_site + 5));
+                VirtualProtect(call_site, 5, old_prot, &old_prot);
+                LogF("[ZRES] Hooked GauntletScreen UpdateThumbnail door overlay DrawImage @ %p -> %p", call_site, hk_draw_gauntlet_card);
+            }
+        }
+    } else {
+        void *pGauntDoorOverlay = FindPattern("8B 86 AC 00 00 00 6A 00 6A 00 50 8D 8D EC FC FF FF E8");
+        if (pGauntDoorOverlay) {
+            unsigned char *call_site = (unsigned char *)pGauntDoorOverlay + 17;
+            if (*call_site == 0xE8) {
+                DWORD old_prot;
+                VirtualProtect(call_site, 5, PAGE_EXECUTE_READWRITE, &old_prot);
+                *(int *)(call_site + 1) = (int)((uintptr_t)hk_draw_gauntlet_card - ((uintptr_t)call_site + 5));
+                VirtualProtect(call_site, 5, old_prot, &old_prot);
+                FlushInstructionCache(GetCurrentProcess(), call_site, 5);
+                LogF("[ZRES] Hooked GauntletScreen UpdateThumbnail door overlay DrawImage (VC80) @ %p -> %p", call_site, hk_draw_gauntlet_card);
+            }
         }
     }
 
@@ -4452,12 +5141,14 @@ static void ApplyUIPatches(void) {
         LogF("[GAUNT_RUNTIME] Patch GauntHighscoreTitleX: %u", val);
     }
 
-    void *pGauntDoorNameY = FindPattern("AB 01 00 00 8D 45 BC 50 8B");
-    if (pGauntDoorNameY) {
-        g_eng.gaunt_door_name_y = *(DWORD *)pGauntDoorNameY;
-        DWORD val = GauntDoorNameY();
-        VerifyAndPatchDword(pGauntDoorNameY, g_eng.gaunt_door_name_y, val, "GauntDoorNameY");
-        LogF("[GAUNT_RUNTIME] Patch GauntDoorNameY: %u", val);
+    if (!is_vc80) {
+        void *pGauntDoorNameY = FindPattern("AB 01 00 00 8D 45 BC 50 8B");
+        if (pGauntDoorNameY) {
+            g_eng.gaunt_door_name_y = *(DWORD *)pGauntDoorNameY;
+            DWORD val = GauntDoorNameY();
+            VerifyAndPatchDword(pGauntDoorNameY, g_eng.gaunt_door_name_y, val, "GauntDoorNameY");
+            LogF("[GAUNT_RUNTIME] Patch GauntDoorNameY: %u", val);
+        }
     }
 
     void *pGauntDoorNameX = FindPattern("AA 00 00 00 50 8D");
@@ -4468,21 +5159,38 @@ static void ApplyUIPatches(void) {
         LogF("[GAUNT_RUNTIME] Patch GauntDoorNameX: %u", val);
     }
 
-    void *pGauntDoorNameW = FindPattern("8B 4F 74 8B 51 04 2B D0 8B C2 99");
-    if (pGauntDoorNameW) {
-        unsigned char expected[6] = { 0x8B, 0x4F, 0x74, 0x8B, 0x51, 0x04 };
-        unsigned char repl[6]     = { 0xBA, 0, 0, 0, 0, 0x90 };
-        DWORD frame_w = (DWORD)GetGauntletFrameW();
-        *(DWORD *)(repl + 1) = frame_w;
-        VerifyAndPatchBytes(pGauntDoorNameW, expected, repl, 6, "GauntDoorNameW");
-        LogF("[GAUNT_RUNTIME] Patch GauntDoorNameW (imm): %u", frame_w);
-    }
+    if (!is_vc80) {
+        void *pGauntDoorNameW = FindPattern("8B 4F 74 8B 51 04 2B D0 8B C2 99");
+        if (pGauntDoorNameW) {
+            unsigned char expected[6] = { 0x8B, 0x4F, 0x74, 0x8B, 0x51, 0x04 };
+            unsigned char repl[6]     = { 0xBA, 0, 0, 0, 0, 0x90 };
+            DWORD frame_w = (DWORD)GetGauntletFrameW();
+            *(DWORD *)(repl + 1) = frame_w;
+            VerifyAndPatchBytes(pGauntDoorNameW, expected, repl, 6, "GauntDoorNameW");
+            LogF("[GAUNT_RUNTIME] Patch GauntDoorNameW (imm): %u", frame_w);
+        }
 
-    void *pGauntPracticeY = FindPattern("04 01 00 00 8D 45 BC");
-    if (pGauntPracticeY) {
-        DWORD val = GauntLabelsY(g_layout.gaunt_practice_text_y);
-        VerifyAndPatchDword(pGauntPracticeY, 260, val, "GauntPracticeTextY");
-        LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextY: %u", val);
+        void *pGauntPracticeY = FindPattern("04 01 00 00 8D 45 BC");
+        if (pGauntPracticeY) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_practice_text_y);
+            VerifyAndPatchDword(pGauntPracticeY, 260, val, "GauntPracticeTextY");
+            LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextY: %u", val);
+        }
+    } else {
+        char *pGDNW = (char *)FindPattern("8B 8F A4 00 00 00 8B 51 24 2B D0 8B C2 99");
+        if (pGDNW) {
+            g_eng.gaunt_door_name_y = *(DWORD *)(pGDNW - 12);
+            DWORD val_y = GauntDoorNameY();
+            VerifyAndPatchDword(pGDNW - 12, g_eng.gaunt_door_name_y, val_y, "GauntDoorNameY");
+            LogF("[GAUNT_RUNTIME] Patch GauntDoorNameY: %u", val_y);
+            PatchImm8B4(pGDNW, 0, 9, "GauntDoorNameW", (DWORD)GetGauntletFrameW());
+        }
+        char *pGPY = (char *)FindPattern("68 04 01 00 00 8D 45 D4 50 8B CB FF D2");
+        if (pGPY) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_practice_text_y);
+            VerifyAndPatchDword(pGPY + 1, 260, val, "GauntPracticeTextY");
+            LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextY: %u", val);
+        }
     }
 
     void *pGauntPracticeX = FindPattern("96 00 00 00 52 8D");
@@ -4492,17 +5200,7 @@ static void ApplyUIPatches(void) {
         LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextX: %u", val);
     }
 
-    void *pGauntPracticeW = FindPattern("8B 4F 74 8B 51 04 2B D0 81 C2");
-    if (pGauntPracticeW) {
-        unsigned char expected[6] = { 0x8B, 0x4F, 0x74, 0x8B, 0x51, 0x04 };
-        unsigned char repl[6]     = { 0xBA, 0, 0, 0, 0, 0x90 };
-        DWORD frame_w = (DWORD)GetGauntletFrameW();
-        *(DWORD *)(repl + 1) = frame_w;
-        VerifyAndPatchBytes(pGauntPracticeW, expected, repl, 6, "GauntPracticeTextW");
-        LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextW (imm): %u", frame_w);
-    }
-
-    void *pGauntCustomMap = FindPattern("68 04 01 00 00 68 ?? ?? ?? ?? 8D 45 BC 50 89 F1");
+    void *pGauntCustomMap = FindPattern("68 04 01 00 00 68 ?? ?? ?? ?? 8D 45 ?? 50 89 F1");
     if (pGauntCustomMap) {
         DWORD old_x = *(DWORD *)((char *)pGauntCustomMap + 6);
         DWORD val_y = (DWORD)GauntLabelsY(g_layout.gaunt_custom_map_y);
@@ -4513,11 +5211,33 @@ static void ApplyUIPatches(void) {
         LogF("[GAUNT_RUNTIME] Patch GauntCustomMapTagX: %u", val_x);
     }
 
-    void *pGauntGemY = FindPattern("DC 00 00 00 2B C3");
-    if (pGauntGemY) {
-        DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
-        VerifyAndPatchDword(pGauntGemY, 220, val, "GauntGemY");
-        LogF("[GAUNT_RUNTIME] Patch GauntGemY: %u", val);
+    if (!is_vc80) {
+        void *pGauntPracticeW = FindPattern("8B 4F 74 8B 51 04 2B D0 81 C2");
+        if (pGauntPracticeW) {
+            unsigned char expected[6] = { 0x8B, 0x4F, 0x74, 0x8B, 0x51, 0x04 };
+            unsigned char repl[6]     = { 0xBA, 0, 0, 0, 0, 0x90 };
+            DWORD frame_w = (DWORD)GetGauntletFrameW();
+            *(DWORD *)(repl + 1) = frame_w;
+            VerifyAndPatchBytes(pGauntPracticeW, expected, repl, 6, "GauntPracticeTextW");
+            LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextW (imm): %u", frame_w);
+        }
+
+        void *pGauntGemY = FindPattern("DC 00 00 00 2B C3");
+        if (pGauntGemY) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            VerifyAndPatchDword(pGauntGemY, 220, val, "GauntGemY");
+            LogF("[GAUNT_RUNTIME] Patch GauntGemY: %u", val);
+        }
+    } else {
+        void *pGauntPracticeW = FindPattern("8B 8F A4 00 00 00 8B 51 24 2B D0 81 C2");
+        PatchImm8B4(pGauntPracticeW, 0, 9, "GauntPracticeTextW", (DWORD)GetGauntletFrameW());
+
+        void *pGauntGemY = FindPattern("B8 DC 00 00 00 2B 41 28 50");
+        if (pGauntGemY) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            VerifyAndPatchDword((char *)pGauntGemY + 1, 220, val, "GauntGemY");
+            LogF("[GAUNT_RUNTIME] Patch GauntGemY: %u", val);
+        }
     }
 
     void *pGauntGemX = FindPattern("30 02 00 00 2B D0");
@@ -4541,16 +5261,30 @@ static void ApplyUIPatches(void) {
         LogF("[GAUNT_RUNTIME] Patch GauntGem3Y: %u", val);
     }
 
-    void *pGauntGem2Y = FindPattern("BA DC 00 00 00 2B D3");
-    if (pGauntGem2Y) {
-        DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
-        VerifyAndPatchDword((char*)pGauntGem2Y + 1, 220, val, "GauntGem2Y");
-        LogF("[GAUNT_RUNTIME] Patch GauntGem2Y: %u", val);
-    }
+    if (!is_vc80) {
+        void *pGauntGem2Y = FindPattern("BA DC 00 00 00 2B D3");
+        if (pGauntGem2Y) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            VerifyAndPatchDword((char*)pGauntGem2Y + 1, 220, val, "GauntGem2Y");
+            LogF("[GAUNT_RUNTIME] Patch GauntGem2Y: %u", val);
+        }
 
-    void *pGauntTitleCall = FindPattern("8B 15 DC 7E 54 00 6A 00 6A 00 52 8B CE E8");
-    if (pGauntTitleCall) {
-        VerifyAndPatchCall((char *)pGauntTitleCall + 13, NULL, (void *)hk_DrawGauntletTitle, "GauntTitleDrawImage");
+        void *pGauntTitleCall = FindPattern("8B 15 DC 7E 54 00 6A 00 6A 00 52 8B CE E8");
+        if (pGauntTitleCall) {
+            VerifyAndPatchCall((char *)pGauntTitleCall + 13, NULL, (void *)hk_DrawGauntletTitle, "GauntTitleDrawImage");
+        }
+    } else {
+        void *pGauntGem2Y = FindPattern("BA DC 00 00 00 2B 51 28 52 EB");
+        if (pGauntGem2Y) {
+            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            VerifyAndPatchDword((char*)pGauntGem2Y + 1, 220, val, "GauntGem2Y");
+            LogF("[GAUNT_RUNTIME] Patch GauntGem2Y: %u", val);
+        }
+
+        char *pGauntTitleCall = (char *)FindPattern("8B 15 ?? ?? ?? ?? 6A 00 6A 00 52 8B CE E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 6A 00 68 ?? ?? 00 00");
+        if (pGauntTitleCall) {
+            VerifyAndPatchCall(pGauntTitleCall + 13, NULL, (void *)hk_DrawGauntletTitle, "GauntTitleDrawImage");
+        }
     }
 
     void *pGauntHsTitleCall = FindPattern("A1 ?? ?? ?? ?? 6A 00 68 ?? ?? ?? ?? 50 8B CE E8");
@@ -4558,76 +5292,113 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pGauntHsTitleCall + 15, NULL, (void *)hk_DrawGauntletHsTitle, "GauntHsTitleDrawImage");
     }
 
-    void *pGauntHsScoresX = FindPattern("3F 02 00 00 53 8D 8D 38");
-    if (pGauntHsScoresX) {
-        g_eng.gaunt_hs_scores_x = *(DWORD *)pGauntHsScoresX;
-        DWORD val = GauntHsScoresX();
-        VerifyAndPatchDword(pGauntHsScoresX, g_eng.gaunt_hs_scores_x, val, "GauntHighscoreScoresX");
-        LogF("[GAUNT_RUNTIME] Patch GauntHighscoreScoresX: %u", val);
-    }
+    if (!is_vc80) {
+        void *pGauntHsScoresX = FindPattern("3F 02 00 00 53 8D 8D 38");
+        if (pGauntHsScoresX) {
+            g_eng.gaunt_hs_scores_x = *(DWORD *)pGauntHsScoresX;
+            DWORD val = GauntHsScoresX();
+            VerifyAndPatchDword(pGauntHsScoresX, g_eng.gaunt_hs_scores_x, val, "GauntHighscoreScoresX");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreScoresX: %u", val);
+        }
 
-    void *pGauntScoreCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 53 8D 8D 38 FF FF FF E8");
-    if (pGauntScoreCall) {
-        VerifyAndPatchCall((char *)pGauntScoreCall + 16, NULL, (void *)hk_DrawGauntletScore, "GauntScoreDrawString");
-    }
+        void *pGauntScoreCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 53 8D 8D 38 FF FF FF E8");
+        if (pGauntScoreCall) {
+            VerifyAndPatchCall((char *)pGauntScoreCall + 16, NULL, (void *)hk_DrawGauntletScore, "GauntScoreDrawString");
+        }
 
-    void *pGauntHsNamesX = FindPattern("BD 01 00 00 8D");
-    if (pGauntHsNamesX) {
-        g_eng.gaunt_hs_names_x = *(DWORD *)pGauntHsNamesX;
-        DWORD val = GauntHsNamesX();
-        VerifyAndPatchDword(pGauntHsNamesX, g_eng.gaunt_hs_names_x, val, "GauntHighscoreNamesX");
-        LogF("[GAUNT_RUNTIME] Patch GauntHighscoreNamesX: %u", val);
-    }
+        void *pGauntHsNamesX = FindPattern("BD 01 00 00 8D");
+        if (pGauntHsNamesX) {
+            g_eng.gaunt_hs_names_x = *(DWORD *)pGauntHsNamesX;
+            DWORD val = GauntHsNamesX();
+            VerifyAndPatchDword(pGauntHsNamesX, g_eng.gaunt_hs_names_x, val, "GauntHighscoreNamesX");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreNamesX: %u", val);
+        }
 
-    void *pGauntNameCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 8D 43 0C 50 8D 8D 38 FF FF FF E8");
-    if (pGauntNameCall) {
-        VerifyAndPatchCall((char *)pGauntNameCall + 19, NULL, (void *)hk_DrawGauntletName, "GauntNameDrawString");
-    }
+        void *pGauntNameCall = FindPattern("83 C0 46 50 68 ?? ?? ?? ?? 8D 43 0C 50 8D 8D 38 FF FF FF E8");
+        if (pGauntNameCall) {
+            VerifyAndPatchCall((char *)pGauntNameCall + 19, NULL, (void *)hk_DrawGauntletName, "GauntNameDrawString");
+        }
 
-    void *pGauntHsClipX = FindPattern("37 02 00 00 6A 00 6A 00 8D 8D 38 FF FF FF");
-    if (pGauntHsClipX) {
-        VerifyAndPatchDword((char*)pGauntHsClipX - 5, 480, (DWORD)content_h, "GauntHighscoreClipH");
-        LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipH: %u", (DWORD)content_h);
-        g_eng.gaunt_hs_clip_w = *(DWORD *)pGauntHsClipX;
-        DWORD val_clip_w = GauntHsClipW();
-        VerifyAndPatchDword(pGauntHsClipX, g_eng.gaunt_hs_clip_w, val_clip_w, "GauntHighscoreClipW");
-        LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipW: %u", val_clip_w);
-    }
+        void *pGauntHsClipX = FindPattern("37 02 00 00 6A 00 6A 00 8D 8D 38 FF FF FF");
+        if (pGauntHsClipX) {
+            VerifyAndPatchDword((char*)pGauntHsClipX - 5, 480, (DWORD)content_h, "GauntHighscoreClipH");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipH: %u", (DWORD)content_h);
+            g_eng.gaunt_hs_clip_w = *(DWORD *)pGauntHsClipX;
+            DWORD val_clip_w = GauntHsClipW();
+            VerifyAndPatchDword(pGauntHsClipX, g_eng.gaunt_hs_clip_w, val_clip_w, "GauntHighscoreClipW");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipW: %u", val_clip_w);
+        }
 
-    void *pGauntInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 0A 01 5B 00");
-    if (pGauntInfoBox) {
-        DWORD val_ib_x = GauntLabelsX(g_layout.gaunt_infobox_x);
-        DWORD val_ib_y = GauntLabelsY(g_layout.gaunt_infobox_y);
-        DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w);
-        DWORD val_ib_h = GauntLabelsDim(g_layout.gaunt_infobox_h);
-        VerifyAndPatchDword((char*)pGauntInfoBox + 3,  20,  val_ib_x, "GauntInfoBoxX");
-        VerifyAndPatchDword((char*)pGauntInfoBox + 10, 60,  val_ib_y, "GauntInfoBoxY");
-        VerifyAndPatchDword((char*)pGauntInfoBox + 17, 150, val_ib_w, "GauntInfoBoxW");
-        VerifyAndPatchDword((char*)pGauntInfoBox + 24, 100, val_ib_h, "GauntInfoBoxH");
-        LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxX: %u", val_ib_x);
-        LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxY: %u", val_ib_y);
-        LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxW: %u", val_ib_w);
-        LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxH: %u", val_ib_h);
-    }
+        void *pGauntInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 0A 01 5B 00");
+        if (pGauntInfoBox) {
+            DWORD val_ib_x = GauntLabelsX(g_layout.gaunt_infobox_x);
+            DWORD val_ib_y = GauntLabelsY(g_layout.gaunt_infobox_y);
+            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w);
+            DWORD val_ib_h = GauntLabelsDim(g_layout.gaunt_infobox_h);
+            VerifyAndPatchDword((char*)pGauntInfoBox + 3,  20,  val_ib_x, "GauntInfoBoxX");
+            VerifyAndPatchDword((char*)pGauntInfoBox + 10, 60,  val_ib_y, "GauntInfoBoxY");
+            VerifyAndPatchDword((char*)pGauntInfoBox + 17, 150, val_ib_w, "GauntInfoBoxW");
+            VerifyAndPatchDword((char*)pGauntInfoBox + 24, 100, val_ib_h, "GauntInfoBoxH");
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxX: %u", val_ib_x);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxY: %u", val_ib_y);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxW: %u", val_ib_w);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxH: %u", val_ib_h);
+        }
 
-    void *pGauntInfoCall = FindPattern("8B CF C6 45 FC 03 FF 92 88 00 00 00");
-    if (pGauntInfoCall) {
-        PatchCall6((char *)pGauntInfoCall + 6, (void *)hk_GauntletWordWrap, "GauntInfoWordWrap");
+        void *pGauntInfoCall = FindPattern("8B CF C6 45 FC 03 FF 92 88 00 00 00");
+        if (pGauntInfoCall) {
+            PatchCall6((char *)pGauntInfoCall + 6, (void *)hk_GauntletWordWrap, "GauntInfoWordWrap");
+        }
+    } else {
+        char *pGS = (char *)FindPattern("83 C0 46 50 8B 45 CC 68 3F 02 00 00 50 8D 8D 1C FF FF FF E8");
+        if (pGS) {
+            g_eng.gaunt_hs_scores_x = *(DWORD *)(pGS + 8);
+            DWORD val = GauntHsScoresX();
+            VerifyAndPatchDword(pGS + 8, g_eng.gaunt_hs_scores_x, val, "GauntHighscoreScoresX");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreScoresX: %u", val);
+            VerifyAndPatchCall(pGS + 19, NULL, (void *)hk_DrawGauntletScore, "GauntScoreDrawString");
+        }
+        char *pGN = (char *)FindPattern("8B 4D CC 83 C0 46 50 68 BD 01 00 00 51 8D 8D 1C FF FF FF E8");
+        if (pGN) {
+            g_eng.gaunt_hs_names_x = *(DWORD *)(pGN + 8);
+            DWORD val = GauntHsNamesX();
+            VerifyAndPatchDword(pGN + 8, g_eng.gaunt_hs_names_x, val, "GauntHighscoreNamesX");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreNamesX: %u", val);
+            VerifyAndPatchCall(pGN + 19, NULL, (void *)hk_DrawGauntletName, "GauntNameDrawString");
+        }
+        char *pGC = (char *)FindPattern("68 E0 01 00 00 68 37 02 00 00 6A 00 6A 00 8D 8D 1C FF FF FF E8");
+        if (pGC) {
+            VerifyAndPatchDword(pGC + 1, 480, (DWORD)content_h, "GauntHighscoreClipH");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipH: %u", (DWORD)content_h);
+            g_eng.gaunt_hs_clip_w = *(DWORD *)(pGC + 6);
+            DWORD val_clip_w = GauntHsClipW();
+            VerifyAndPatchDword(pGC + 6, g_eng.gaunt_hs_clip_w, val_clip_w, "GauntHighscoreClipW");
+            LogF("[GAUNT_RUNTIME] Patch GauntHighscoreClipW: %u", val_clip_w);
+        }
+        char *pGIB = (char *)FindPattern("C7 45 84 14 00 00 00 C7 45 88 3C 00 00 00 C7 45 8C 96 00 00 00 C7 45 90 64 00 00 00 E8 ?? ?? ?? ?? 68 0A 01 5B 00");
+        if (pGIB) {
+            DWORD val_ib_x = GauntLabelsX(g_layout.gaunt_infobox_x);
+            DWORD val_ib_y = GauntLabelsY(g_layout.gaunt_infobox_y);
+            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w);
+            DWORD val_ib_h = GauntLabelsDim(g_layout.gaunt_infobox_h);
+            VerifyAndPatchDword(pGIB + 3,  20,  val_ib_x, "GauntInfoBoxX");
+            VerifyAndPatchDword(pGIB + 10, 60,  val_ib_y, "GauntInfoBoxY");
+            VerifyAndPatchDword(pGIB + 17, 150, val_ib_w, "GauntInfoBoxW");
+            VerifyAndPatchDword(pGIB + 24, 100, val_ib_h, "GauntInfoBoxH");
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxX: %u", val_ib_x);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxY: %u", val_ib_y);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxW: %u", val_ib_w);
+            LogF("[GAUNT_RUNTIME] Patch GauntInfoBoxH: %u", val_ib_h);
+        }
+        void *pGauntWW = FindPattern("8B 17 8B 92 00 01 00 00 6A FF 6A 0E 8D 45 94 50 8D 4D 84");
+        PatchMovEdxNop(pGauntWW, 8, (void *)hk_GauntletWordWrap, "GauntInfoWordWrap");
     }
 
     /* 8. MoreGamesScreen: VTable Resize hook & Background Centering Hook */
-    void *fnMoreGamesResize = FindPattern("55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 4E 5C 8B 11 68 96 00 00 00 68 FA 00 00 00");
-    if (fnMoreGamesResize) {
-        void *slot = FindVTableSlot(fnMoreGamesResize);
-        if (slot) {
-            DWORD old_prot;
-            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(DWORD *)slot = (DWORD)hk_moregames_resize;
-            VirtualProtect(slot, 4, old_prot, &old_prot);
-            LogF("[ZRES] Hooked MoreGamesScreen VTable Resize @ %p -> %p", slot, hk_moregames_resize);
-            LogF("[MG_RUNTIME] Hooked MoreGamesScreen VTable Resize @ %p -> %p", slot, hk_moregames_resize);
-        }
-    }
+    void *fnMoreGamesResize = FindPattern(is_vc80
+        ? "55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 8E 8C 00 00 00"
+        : "55 8B EC 8B 45 14 53 8B 5D 08 56 57 8B 7D 0C 8B F1 8B 4D 10 50 51 57 53 8B CE E8 ?? ?? ?? ?? 8B 4E 5C 8B 11 68 96 00 00 00 68 FA 00 00 00");
+    PatchHookVTableResize(fnMoreGamesResize, hk_moregames_resize, "MG_RUNTIME", "MoreGamesScreen");
 
     void *pMGBackCall = FindPattern("A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8 ?? ?? ?? ?? 5E 5D");
     if (pMGBackCall) {
@@ -4635,10 +5406,17 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pMGBackCall + 12, NULL, (void *)hk_DrawMoreGamesScreenBack, "MoreGamesBackDrawImage");
     }
 
-    /* 8b. Force in-game MoreGamesScreen: patch ZumaApp::ShowMoreGames URL branch (0x0043DB08: 74 1E -> EB 1E) */
-    void *pMGBranch = FindPattern("C7 45 CC 0F 00 00 00 89 5D C8 88 5D B8 74 1E 8B 16 53 8D 45");
-    if (pMGBranch) {
-        VerifyAndPatchByte((char *)pMGBranch + 13, 0x74, 0xEB, "ForceMoreGamesScreen");
+    /* 8b. Force in-game MoreGamesScreen: patch ZumaApp::ShowMoreGames URL branch */
+    if (!is_vc80) {
+        void *pMGBranch = FindPattern("C7 45 CC 0F 00 00 00 89 5D C8 88 5D B8 74 1E 8B 16 53 8D 45");
+        if (pMGBranch) {
+            VerifyAndPatchByte((char *)pMGBranch + 13, 0x74, 0xEB, "ForceMoreGamesScreen");
+        }
+    } else {
+        void *pMGBranch = FindPattern("39 5D E8 89 7D B0 89 5D AC 88 5D 9C 74 24 8B 16");
+        if (pMGBranch) {
+            VerifyAndPatchByte((char *)pMGBranch + 12, 0x74, 0xEB, "ForceMoreGamesScreen");
+        }
     }
 
     /* 9. In-Game & Overlay Fill / Buffer Patches */
@@ -4649,58 +5427,102 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char*)pBoardPauseFill + 6, 640, TARGET_W, "BoardPauseFillW");
     }
 
-    /* 9a2. Fix pause screen turning black: clamp mPauseFadeCount and keep board marked dirty */
-    void *pPauseFade = FindPattern("8B 86 D8 00 00 00 83 F8 32 7F");
-    if (pPauseFade) {
-        char *pJump = (char *)pPauseFade + 9;
-        DWORD old_prot;
-        VirtualProtect(pJump, 2, PAGE_EXECUTE_READWRITE, &old_prot);
-        pJump[0] = (char)0x7D; /* jge */
-        pJump[1] = (char)0x07; /* +7 to 0x421D8E (calls MarkDirty every frame) */
-        VirtualProtect(pJump, 2, old_prot, &old_prot);
-        LogF("[ZRES] Patched Board::Update pause fade loop @ %p (7F AC -> 7D 07)", pJump);
+    if (!is_vc80) {
+        /* 9a2. Fix pause screen turning black: clamp mPauseFadeCount and keep board marked dirty */
+        void *pPauseFade = FindPattern("8B 86 D8 00 00 00 83 F8 32 7F");
+        if (pPauseFade) {
+            char *pJump = (char *)pPauseFade + 9;
+            DWORD old_prot;
+            VirtualProtect(pJump, 2, PAGE_EXECUTE_READWRITE, &old_prot);
+            pJump[0] = (char)0x7D; /* jge */
+            pJump[1] = (char)0x07; /* +7 to 0x421D8E (calls MarkDirty every frame) */
+            VirtualProtect(pJump, 2, old_prot, &old_prot);
+            LogF("[ZRES] Patched Board::Update pause fade loop @ %p (7F AC -> 7D 07)", pJump);
+        }
+    } else {
+        /* 9a2. VC80 Fix pause screen turning black: mPauseFadeCount (+0x108) */
+        unsigned char *pPauseFade = (unsigned char *)FindPattern(
+            "8B 86 08 01 00 00 83 F8 32 7F AA 8B 16 83 C0 01 89 86 08 01 00 00 8B 42 44");
+        if (pPauseFade) {
+            static const unsigned char repl[13] = {
+                0x8B, 0x16,                         /* mov edx, [esi]          */
+                0x7D, 0x09,                         /* jge +9 (MarkDirty)      */
+                0x83, 0xC0, 0x01,                   /* add eax, 1              */
+                0x89, 0x86, 0x08, 0x01, 0x00, 0x00  /* mov [esi+0x108], eax    */
+            };
+            DWORD old_prot;
+            VirtualProtect(pPauseFade + 9, sizeof(repl), PAGE_EXECUTE_READWRITE, &old_prot);
+            memcpy(pPauseFade + 9, repl, sizeof(repl));
+            VirtualProtect(pPauseFade + 9, sizeof(repl), old_prot, &old_prot);
+            FlushInstructionCache(GetCurrentProcess(), pPauseFade + 9, sizeof(repl));
+            LogF("[ZRES] Patched VC80 Board::Update pause fade loop @ %p", pPauseFade + 9);
+        }
     }
 
     /* 9b. CurveDrawer buffer: Image::Create(640, 480) */
-    void *pCurveDrawerBuf = FindPattern("68 E0 01 00 00 89 44 BE 20 8B 10 68 80 02 00 00");
-    if (pCurveDrawerBuf) {
-        VerifyAndPatchDword((char*)pCurveDrawerBuf + 1, 480, TARGET_H, "CurveDrawerBufferH");
-        VerifyAndPatchDword((char*)pCurveDrawerBuf + 12, 640, TARGET_W, "CurveDrawerBufferW");
-    }
-
-    /* 9c. Level background image buffer: Image::Create(640, 480) */
-    void *pLevelDefaultBg = FindPattern("68 E0 01 00 00 89 46 4C 8B 10 68 80 02 00 00");
-    if (pLevelDefaultBg) {
-        VerifyAndPatchDword((char*)pLevelDefaultBg + 1, 480, TARGET_H, "LevelDefaultBgH");
-        VerifyAndPatchDword((char*)pLevelDefaultBg + 11, 640, TARGET_W, "LevelDefaultBgW");
-    }
-
-    /* 9c-1b. BackgroundAlpha transition canvas (e.g. riverbed quake1..8): Image::Create(640, 480) */
-    void *pBgAlphaBuf = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D A8 89 5D FC E8");
-    if (pBgAlphaBuf) {
-        VerifyAndPatchDword((char*)pBgAlphaBuf + 1, 480, TARGET_H, "BgAlphaTransitionBufH");
-        VerifyAndPatchDword((char*)pBgAlphaBuf + 6, 640, TARGET_W, "BgAlphaTransitionBufW");
-    }
-
-    /* 9c-2. Level background image buffer pre-clear: hook Graphics ctor in Level::Load */
-    void *pLevelBgGfx = FindPattern("8B 43 4C 50 8D 8D 58 FF FF FF E8");
-    if (pLevelBgGfx) {
-        g_orig_LevelBgGfxCtor = (fGfxCtorSingle)VerifyAndPatchCall(
-            (char *)pLevelBgGfx + 10, NULL, (void *)hk_LevelBgGraphics, "LevelBgGraphicsCtor");
-    }
-
-    /* 9d. Sky fill background: FillRect(g, 0, 0, content_w, content_h) */
-    void *pSkyFill = FindPattern("8D 55 F0 52 8B CE E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE");
-    if (pSkyFill) {
-        VerifyAndPatchDword((char*)pSkyFill + 12, 480, (DWORD)content_h, "SkyFillH");
-        VerifyAndPatchDword((char*)pSkyFill + 17, 640, (DWORD)content_w, "SkyFillW");
-    }
-
-    /* 9e. MainMenuOverlay resize (0, 0, content_w, content_h) & draw fill - Parent Local Box */
-    void *pMMOverlayResize = FindPattern("68 E0 01 00 00 68 80 02 00 00 51 89 46 58");
-    if (pMMOverlayResize) {
-        VerifyAndPatchDword((char*)pMMOverlayResize + 1, 480, (DWORD)content_h, "MainMenuOverlayResizeH");
-        VerifyAndPatchDword((char*)pMMOverlayResize + 6, 640, (DWORD)content_w, "MainMenuOverlayResizeW");
+    if (!is_vc80) {
+        void *pCurveDrawerBuf = FindPattern("68 E0 01 00 00 89 44 BE 20 8B 10 68 80 02 00 00");
+        if (pCurveDrawerBuf) {
+            VerifyAndPatchDword((char*)pCurveDrawerBuf + 1, 480, TARGET_H, "CurveDrawerBufferH");
+            VerifyAndPatchDword((char*)pCurveDrawerBuf + 12, 640, TARGET_W, "CurveDrawerBufferW");
+        }
+        /* 9c. Level background image buffer: Image::Create(640, 480) */
+        void *pLevelDefaultBg = FindPattern("68 E0 01 00 00 89 46 4C 8B 10 68 80 02 00 00");
+        if (pLevelDefaultBg) {
+            VerifyAndPatchDword((char*)pLevelDefaultBg + 1, 480, TARGET_H, "LevelDefaultBgH");
+            VerifyAndPatchDword((char*)pLevelDefaultBg + 11, 640, TARGET_W, "LevelDefaultBgW");
+        }
+        /* 9c-1b. BackgroundAlpha transition canvas (e.g. riverbed quake1..8): Image::Create(640, 480) */
+        void *pBgAlphaBuf = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D A8 89 5D FC E8");
+        if (pBgAlphaBuf) {
+            VerifyAndPatchDword((char*)pBgAlphaBuf + 1, 480, TARGET_H, "BgAlphaTransitionBufH");
+            VerifyAndPatchDword((char*)pBgAlphaBuf + 6, 640, TARGET_W, "BgAlphaTransitionBufW");
+        }
+        /* 9c-2. Level background image buffer pre-clear: hook Graphics ctor in Level::Load */
+        void *pLevelBgGfx = FindPattern("8B 43 4C 50 8D 8D 58 FF FF FF E8");
+        if (pLevelBgGfx) {
+            g_orig_LevelBgGfxCtor = (fGfxCtorSingle)VerifyAndPatchCall(
+                (char *)pLevelBgGfx + 10, NULL, (void *)hk_LevelBgGraphics, "LevelBgGraphicsCtor");
+        }
+        /* 9d. Sky fill background: FillRect(g, 0, 0, content_w, content_h) */
+        void *pSkyFill = FindPattern("8D 55 F0 52 8B CE E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE");
+        if (pSkyFill) {
+            VerifyAndPatchDword((char*)pSkyFill + 12, 480, (DWORD)content_h, "SkyFillH");
+            VerifyAndPatchDword((char*)pSkyFill + 17, 640, (DWORD)content_w, "SkyFillW");
+        }
+        /* 9e. MainMenuOverlay resize (0, 0, content_w, content_h) */
+        void *pMMOverlayResize = FindPattern("68 E0 01 00 00 68 80 02 00 00 51 89 46 58");
+        if (pMMOverlayResize) {
+            VerifyAndPatchDword((char*)pMMOverlayResize + 1, 480, (DWORD)content_h, "MainMenuOverlayResizeH");
+            VerifyAndPatchDword((char*)pMMOverlayResize + 6, 640, (DWORD)content_w, "MainMenuOverlayResizeW");
+        }
+    } else {
+        void *pCurveDrawerBuf = FindPattern("89 44 BE 20 8B 10 68 E0 01 00 00 8B C8 8B 42 78 68 80 02 00 00");
+        if (pCurveDrawerBuf) {
+            VerifyAndPatchDword((char*)pCurveDrawerBuf + 7, 480, TARGET_H, "CurveDrawerBufferH");
+            VerifyAndPatchDword((char*)pCurveDrawerBuf + 17, 640, TARGET_W, "CurveDrawerBufferW");
+        }
+        void *pLevelDefaultBg = FindPattern("89 46 4C 8B 10 68 E0 01 00 00 8B C8 8B 42 78 68 80 02 00 00");
+        if (pLevelDefaultBg) {
+            VerifyAndPatchDword((char*)pLevelDefaultBg + 6, 480, TARGET_H, "LevelDefaultBgH");
+            VerifyAndPatchDword((char*)pLevelDefaultBg + 16, 640, TARGET_W, "LevelDefaultBgW");
+        }
+        void *pBgAlphaBuf = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D 84 C7 45 FC 00 00 00 00 E8");
+        if (pBgAlphaBuf) {
+            VerifyAndPatchDword((char*)pBgAlphaBuf + 1, 480, TARGET_H, "BgAlphaTransitionBufH");
+            VerifyAndPatchDword((char*)pBgAlphaBuf + 6, 640, TARGET_W, "BgAlphaTransitionBufW");
+        }
+        void *pMMOverlayResize = FindPattern("68 E0 01 00 00 68 80 02 00 00 51 89 86 88 00 00 00");
+        if (pMMOverlayResize) {
+            VerifyAndPatchDword((char*)pMMOverlayResize + 1, 480, (DWORD)content_h, "MainMenuOverlayResizeH");
+            VerifyAndPatchDword((char*)pMMOverlayResize + 6, 640, (DWORD)content_w, "MainMenuOverlayResizeW");
+        }
+        /* 9c-2. Level background image buffer pre-clear: hook Graphics ctor in Level::Load */
+        void *pLevelBgGfx = FindPattern("8B 46 4C 50 8D 8D 44 FF FF FF E8");
+        if (pLevelBgGfx) {
+            g_orig_LevelBgGfxCtor = (fGfxCtorSingle)VerifyAndPatchCall(
+                (char *)pLevelBgGfx + 10, NULL, (void *)hk_LevelBgGraphics, "LevelBgGraphicsCtor");
+        }
     }
 
     void *pMMOverlayFill = FindPattern("68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CF");
@@ -4723,43 +5545,98 @@ static void ApplyUIPatches(void) {
     }
 
     /* 9g. Floating Text & Floating Score Clamp (Match / Middle-Click / Combos) */
-    void *pFloatingTextClamp = FindPattern("81 FA 58 02 00 00 89 75 0C 7E 0A B8 58 02 00 00");
-    if (pFloatingTextClamp) {
-        VerifyAndPatchDword((char*)pFloatingTextClamp + 2,  600, TARGET_W - 40, "FloatingTextClampMaxX_1");
-        VerifyAndPatchDword((char*)pFloatingTextClamp + 12, 600, TARGET_W - 40, "FloatingTextClampMaxX_2");
-        VerifyAndPatchDword((char*)pFloatingTextClamp + 25, 440, TARGET_H - 40, "FloatingTextClampMaxY_1");
-        VerifyAndPatchDword((char*)pFloatingTextClamp + 32, 440, TARGET_H - 40, "FloatingTextClampMaxY_2");
+    if (!is_vc80) {
+        void *pFloatingTextClamp = FindPattern("81 FA 58 02 00 00 89 75 0C 7E 0A B8 58 02 00 00");
+        if (pFloatingTextClamp) {
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 2,  600, TARGET_W - 40, "FloatingTextClampMaxX_1");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 12, 600, TARGET_W - 40, "FloatingTextClampMaxX_2");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 25, 440, TARGET_H - 40, "FloatingTextClampMaxY_1");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 32, 440, TARGET_H - 40, "FloatingTextClampMaxY_2");
+        }
+    } else {
+        void *pFloatingTextClamp = FindPattern("3D 58 02 00 00 7E 0A B8 58 02 00 00 2B C1 89 45 0C 8D 0C 1E 81 F9 B8 01 00 00 7E 07 BB B8 01 00 00");
+        if (pFloatingTextClamp) {
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 1,  600, TARGET_W - 40, "FloatingTextClampMaxX_1");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 8,  600, TARGET_W - 40, "FloatingTextClampMaxX_2");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 22, 440, TARGET_H - 40, "FloatingTextClampMaxY_1");
+            VerifyAndPatchDword((char*)pFloatingTextClamp + 29, 440, TARGET_H - 40, "FloatingTextClampMaxY_2");
+        }
     }
 
     /* 9h. Earthquake BackgroundAlpha Update Boundary Clamp (HoleMgr::UpdateEarthquake @ FUN_00405b30) */
-    void *pEarthquakeUpdate = FindPattern("81 F9 76 02 00 00 7C 10 8B 56 0C");
-    if (pEarthquakeUpdate) {
-        VerifyAndPatchDword((char*)pEarthquakeUpdate + 2,  630, TARGET_W - 10, "EarthquakeBoundX_1");
-        VerifyAndPatchDword((char*)pEarthquakeUpdate + 15, 640, TARGET_W,      "EarthquakeBoundX_2");
-        VerifyAndPatchDword((char*)pEarthquakeUpdate + 46, 470, TARGET_H - 10, "EarthquakeBoundY_1");
-        VerifyAndPatchDword((char*)pEarthquakeUpdate + 59, 480, TARGET_H,      "EarthquakeBoundY_2");
+    if (!is_vc80) {
+        void *pEarthquakeUpdate = FindPattern("81 F9 76 02 00 00 7C 10 8B 56 0C");
+        if (pEarthquakeUpdate) {
+            VerifyAndPatchDword((char*)pEarthquakeUpdate + 2,  630, TARGET_W - 10, "EarthquakeBoundX_1");
+            VerifyAndPatchDword((char*)pEarthquakeUpdate + 15, 640, TARGET_W,      "EarthquakeBoundX_2");
+            VerifyAndPatchDword((char*)pEarthquakeUpdate + 46, 470, TARGET_H - 10, "EarthquakeBoundY_1");
+            VerifyAndPatchDword((char*)pEarthquakeUpdate + 59, 480, TARGET_H,      "EarthquakeBoundY_2");
 
-        /* Unclamp slide phase (frame > 100 / 0x64) so non-edge BackgroundAlpha pieces slide off-screen cleanly */
-        unsigned char *site       = (unsigned char *)pEarthquakeUpdate - 0x17;
-        unsigned char *resume_tgt = (unsigned char *)pEarthquakeUpdate - 0x12;
-        unsigned char *skip_tgt   = (unsigned char *)pEarthquakeUpdate + 0x44;
-        if (site[0] == 0x85 && site[1] == 0xFF && site[2] == 0x89 && site[3] == 0x46 && site[4] == 0x10 &&
-            skip_tgt[0] == 0x8B && skip_tgt[1] == 0x45 && skip_tgt[2] == 0xF4) {
-            void *pEqCave = AllocCodeCave(32);
-            if (pEqCave) {
-                BYTE *c = (BYTE *)pEqCave;
-                c[0] = 0x89; c[1] = 0x46; c[2] = 0x10;                         /* mov [esi+0x10], eax */
-                c[3] = 0x83; c[4] = 0x7D; c[5] = 0x08; c[6] = 0x64;            /* cmp dword ptr [ebp+8], 0x64 */
-                c[7] = 0x0F; c[8] = 0x8F;                                      /* jg skip_tgt */
-                *(DWORD *)(c + 9) = (DWORD)((char *)skip_tgt - ((char *)c + 13));
-                c[13] = 0x85; c[14] = 0xFF;                                    /* test edi, edi */
-                c[15] = 0xE9;                                                  /* jmp resume_tgt */
-                *(DWORD *)(c + 16) = (DWORD)((char *)resume_tgt - ((char *)c + 20));
-                FlushInstructionCache(GetCurrentProcess(), c, 20);
-                InstallCodeCave5(site, pEqCave, "EarthquakeSlideUnclampCave");
+            /* Unclamp slide phase (frame > 100 / 0x64) so non-edge BackgroundAlpha pieces slide off-screen cleanly */
+            unsigned char *site       = (unsigned char *)pEarthquakeUpdate - 0x17;
+            unsigned char *resume_tgt = (unsigned char *)pEarthquakeUpdate - 0x12;
+            unsigned char *skip_tgt   = (unsigned char *)pEarthquakeUpdate + 0x44;
+            if (site[0] == 0x85 && site[1] == 0xFF && site[2] == 0x89 && site[3] == 0x46 && site[4] == 0x10 &&
+                skip_tgt[0] == 0x8B && skip_tgt[1] == 0x45 && skip_tgt[2] == 0xF4) {
+                void *pEqCave = AllocCodeCave(32);
+                if (pEqCave) {
+                    BYTE *c = (BYTE *)pEqCave;
+                    c[0] = 0x89; c[1] = 0x46; c[2] = 0x10;                         /* mov [esi+0x10], eax */
+                    c[3] = 0x83; c[4] = 0x7D; c[5] = 0x08; c[6] = 0x64;            /* cmp dword ptr [ebp+8], 0x64 */
+                    c[7] = 0x0F; c[8] = 0x8F;                                      /* jg skip_tgt */
+                    *(DWORD *)(c + 9) = (DWORD)((char *)skip_tgt - ((char *)c + 13));
+                    c[13] = 0x85; c[14] = 0xFF;                                    /* test edi, edi */
+                    c[15] = 0xE9;                                                  /* jmp resume_tgt */
+                    *(DWORD *)(c + 16) = (DWORD)((char *)resume_tgt - ((char *)c + 20));
+                    FlushInstructionCache(GetCurrentProcess(), c, 20);
+                    InstallCodeCave5(site, pEqCave, "EarthquakeSlideUnclampCave");
+                }
+            } else {
+                LogF("[ZRES] WARNING: EarthquakeSlideUnclampCave guard mismatch @ %p", pEarthquakeUpdate);
             }
-        } else {
-            LogF("[ZRES] WARNING: EarthquakeSlideUnclampCave guard mismatch @ %p", pEarthquakeUpdate);
+        }
+    } else {
+        void *pEq = FindPattern("01 56 10 85 FF 7F 06 83 7E 0C 00 7D 1E 8B 56 1C 8B 42 24 8D 0C 38 81 F9 76 02 00 00");
+        if (pEq) {
+            /* Hook at pEq+3 (0x408C70 PopCap / 0x4D4BD0 Steam) — NOT pEq+0 — because
+             * the slide-phase branch (frame > 100) jumps directly to pEq+3! */
+            unsigned char *site        = (unsigned char *)pEq + 3;
+            unsigned char *resume_tgt  = site + 8;   /* 7D 1E (jge clamp_x_store) */
+            unsigned char *clamp_x_tgt = site + 10;  /* 8B 56 1C (mov edx, [esi+0x1c]) */
+            unsigned char *skip_tgt    = (unsigned char *)pEq + 0x59;
+            if (site[0] == 0x85 && site[1] == 0xFF &&
+                site[2] == 0x7F && site[3] == 0x06 &&
+                site[4] == 0x83 && site[5] == 0x7E && site[6] == 0x0C && site[7] == 0x00 &&
+                resume_tgt[0] == 0x7D && resume_tgt[1] == 0x1E &&
+                skip_tgt[0] == 0x8B && skip_tgt[1] == 0x45 && skip_tgt[2] == 0xFC &&
+                skip_tgt[3] == 0x3B && skip_tgt[4] == 0x70 && skip_tgt[5] == 0x04) {
+                void *pEqCave = AllocCodeCave(32);
+                if (pEqCave) {
+                    BYTE *c = (BYTE *)pEqCave;
+                    c[0]  = 0x83; c[1]  = 0x7D; c[2]  = 0x08; c[3]  = 0x64;        /* cmp dword ptr [ebp+8], 0x64 */
+                    c[4]  = 0x0F; c[5]  = 0x8F;                                    /* jg skip_tgt */
+                    *(DWORD *)(c + 6) = (DWORD)((char *)skip_tgt - ((char *)c + 10));
+                    c[10] = 0x85; c[11] = 0xFF;                                    /* test edi, edi */
+                    c[12] = 0x0F; c[13] = 0x8F;                                    /* jg clamp_x_tgt */
+                    *(DWORD *)(c + 14) = (DWORD)((char *)clamp_x_tgt - ((char *)c + 18));
+                    c[18] = 0x83; c[19] = 0x7E; c[20] = 0x0C; c[21] = 0x00;        /* cmp dword ptr [esi+0x0c], 0 */
+                    c[22] = 0xE9;                                                  /* jmp resume_tgt */
+                    *(DWORD *)(c + 23) = (DWORD)((char *)resume_tgt - ((char *)c + 27));
+                    FlushInstructionCache(GetCurrentProcess(), c, 27);
+
+                    DWORD old_p = 0;
+                    if (VirtualProtect(site, 8, PAGE_EXECUTE_READWRITE, &old_p)) {
+                        site[0] = 0xE9;
+                        *(DWORD *)(site + 1) = (DWORD)((char *)pEqCave - ((char *)site + 5));
+                        site[5] = 0x90; site[6] = 0x90; site[7] = 0x90;
+                        VirtualProtect(site, 8, old_p, &old_p);
+                        FlushInstructionCache(GetCurrentProcess(), site, 8);
+                        LogF("[ZRES] Hooked EarthquakeSlideUnclampCave (VC80, 8-byte) @ %p -> cave %p", site, pEqCave);
+                    }
+                }
+            } else {
+                LogF("[ZRES] WARNING: EarthquakeSlideUnclampCave (VC80) guard mismatch @ %p", pEq);
+            }
         }
     }
 
@@ -4767,65 +5644,64 @@ static void ApplyUIPatches(void) {
        PopCap compared 0-based src row against (srcRect.y + srcRect.h - 1.0), failing on stacked sprites like
        30-frame IMAGE_COIN (srcRect.y >= 36) and indexing piVar9[allocated_rows] (+800 bytes past heap).
        Replace the FPU check on both 8-bit and 32-bit vertical stretch loops with an integer clamp against [ebp-4]. */
-    void *pSlowStretch8 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 10 8D 47 01");
-    if (pSlowStretch8) {
-        g_slow_stretch8_addr = (uintptr_t)pSlowStretch8;
-        static const BYTE pat8[14] = {
-            0x8D, 0x47, 0x01,       /* lea eax, [edi+1] */
-            0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
-            0x72, 0x06,             /* jb  +6 (-> imul eax, [ebp+8]) */
-            0x8B, 0xC1,             /* mov eax, ecx */
-            0xEB, 0x0F,             /* jmp +15 (-> 0x44B835) */
-            0x90, 0x90              /* nop; nop */
-        };
-        DWORD old_p = 0;
-        if (VirtualProtect(pSlowStretch8, sizeof(pat8), PAGE_EXECUTE_READWRITE, &old_p)) {
-            memcpy(pSlowStretch8, pat8, sizeof(pat8));
-            VirtualProtect(pSlowStretch8, sizeof(pat8), old_p, &old_p);
-            FlushInstructionCache(GetCurrentProcess(), pSlowStretch8, sizeof(pat8));
-            LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (8-bit vertical clamp) @ %p", pSlowStretch8);
-        }
-    }
-    void *pSlowStretch32 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 11 8B 45 E4 8B 75 F8 40");
-    if (pSlowStretch32) {
-        g_slow_stretch32_addr = (uintptr_t)pSlowStretch32;
-        /* 0x0044AE47 (pSlowStretch32 - 0x7A) clobbers [ebp-4] with stride_bytes and 0x0044AF69 (+0xA8) reloads it.
-           Redirect both operands from [ebp-4] (0xFC) to dead stack slot [ebp-0x20] (0xE0) so [ebp-4] keeps
-           allocated_rows intact for the vertical clamp below. */
-        BYTE *pStrideWr = (BYTE *)pSlowStretch32 - 0x7A;
-        BYTE *pStrideRd = (BYTE *)pSlowStretch32 + 0xA8;
-        if (pStrideWr[0] == 0x89 && pStrideWr[1] == 0x5D && pStrideWr[2] == 0xFC &&
-            pStrideRd[0] == 0x8B && pStrideRd[1] == 0x5D && pStrideRd[2] == 0xFC) {
-            static const BYTE pat32[18] = {
-                0x8B, 0x45, 0xE4,       /* mov eax, [ebp-0x1c] */
-                0x40,                   /* inc eax */
+    if (!is_vc80) {
+        void *pSlowStretch8 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 10 8D 47 01");
+        if (pSlowStretch8) {
+            g_slow_stretch8_addr = (uintptr_t)pSlowStretch8;
+            static const BYTE pat8[14] = {
+                0x8D, 0x47, 0x01,       /* lea eax, [edi+1] */
                 0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
-                0x72, 0x04,             /* jb  +4 (-> mov esi, [ebp-8]) */
+                0x72, 0x06,             /* jb  +6 (-> imul eax, [ebp+8]) */
                 0x8B, 0xC1,             /* mov eax, ecx */
-                0xEB, 0x0F,             /* jmp +15 (-> 0x44AEDD) */
-                0x8B, 0x75, 0xF8,       /* mov esi, [ebp-8] */
+                0xEB, 0x0F,             /* jmp +15 (-> 0x44B835) */
                 0x90, 0x90              /* nop; nop */
             };
             DWORD old_p = 0;
-            if (VirtualProtect(pStrideWr, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
-                pStrideWr[2] = 0xE0;
-                VirtualProtect(pStrideWr, 3, old_p, &old_p);
-                FlushInstructionCache(GetCurrentProcess(), pStrideWr, 3);
+            if (VirtualProtect(pSlowStretch8, sizeof(pat8), PAGE_EXECUTE_READWRITE, &old_p)) {
+                memcpy(pSlowStretch8, pat8, sizeof(pat8));
+                VirtualProtect(pSlowStretch8, sizeof(pat8), old_p, &old_p);
+                FlushInstructionCache(GetCurrentProcess(), pSlowStretch8, sizeof(pat8));
+                LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (8-bit vertical clamp) @ %p", pSlowStretch8);
             }
-            if (VirtualProtect(pStrideRd, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
-                pStrideRd[2] = 0xE0;
-                VirtualProtect(pStrideRd, 3, old_p, &old_p);
-                FlushInstructionCache(GetCurrentProcess(), pStrideRd, 3);
+        }
+        void *pSlowStretch32 = FindPattern("DF E0 F6 C4 44 7A 04 8B C1 EB 11 8B 45 E4 8B 75 F8 40");
+        if (pSlowStretch32) {
+            g_slow_stretch32_addr = (uintptr_t)pSlowStretch32;
+            BYTE *pStrideWr = (BYTE *)pSlowStretch32 - 0x7A;
+            BYTE *pStrideRd = (BYTE *)pSlowStretch32 + 0xA8;
+            if (pStrideWr[0] == 0x89 && pStrideWr[1] == 0x5D && pStrideWr[2] == 0xFC &&
+                pStrideRd[0] == 0x8B && pStrideRd[1] == 0x5D && pStrideRd[2] == 0xFC) {
+                static const BYTE pat32[18] = {
+                    0x8B, 0x45, 0xE4,       /* mov eax, [ebp-0x1c] */
+                    0x40,                   /* inc eax */
+                    0x3B, 0x45, 0xFC,       /* cmp eax, [ebp-4] */
+                    0x72, 0x04,             /* jb  +4 (-> mov esi, [ebp-8]) */
+                    0x8B, 0xC1,             /* mov eax, ecx */
+                    0xEB, 0x0F,             /* jmp +15 (-> 0x44AEDD) */
+                    0x8B, 0x75, 0xF8,       /* mov esi, [ebp-8] */
+                    0x90, 0x90              /* nop; nop */
+                };
+                DWORD old_p = 0;
+                if (VirtualProtect(pStrideWr, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
+                    pStrideWr[2] = 0xE0;
+                    VirtualProtect(pStrideWr, 3, old_p, &old_p);
+                    FlushInstructionCache(GetCurrentProcess(), pStrideWr, 3);
+                }
+                if (VirtualProtect(pStrideRd, 3, PAGE_EXECUTE_READWRITE, &old_p)) {
+                    pStrideRd[2] = 0xE0;
+                    VirtualProtect(pStrideRd, 3, old_p, &old_p);
+                    FlushInstructionCache(GetCurrentProcess(), pStrideRd, 3);
+                }
+                if (VirtualProtect(pSlowStretch32, sizeof(pat32), PAGE_EXECUTE_READWRITE, &old_p)) {
+                    memcpy(pSlowStretch32, pat32, sizeof(pat32));
+                    VirtualProtect(pSlowStretch32, sizeof(pat32), old_p, &old_p);
+                    FlushInstructionCache(GetCurrentProcess(), pSlowStretch32, sizeof(pat32));
+                    LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (32-bit vertical clamp + [ebp-0x20] stride) @ %p", pSlowStretch32);
+                }
+            } else {
+                LogF("[ZRES] WARNING: SlowStretchBlt32 stride slot guard mismatch @ %p (%02X %02X %02X / %02X %02X %02X)",
+                     pSlowStretch32, pStrideWr[0], pStrideWr[1], pStrideWr[2], pStrideRd[0], pStrideRd[1], pStrideRd[2]);
             }
-            if (VirtualProtect(pSlowStretch32, sizeof(pat32), PAGE_EXECUTE_READWRITE, &old_p)) {
-                memcpy(pSlowStretch32, pat32, sizeof(pat32));
-                VirtualProtect(pSlowStretch32, sizeof(pat32), old_p, &old_p);
-                FlushInstructionCache(GetCurrentProcess(), pSlowStretch32, sizeof(pat32));
-                LogF("[ZRES] Patched MemoryImage::SlowStretchBlt (32-bit vertical clamp + [ebp-0x20] stride) @ %p", pSlowStretch32);
-            }
-        } else {
-            LogF("[ZRES] WARNING: SlowStretchBlt32 stride slot guard mismatch @ %p (%02X %02X %02X / %02X %02X %02X)",
-                 pSlowStretch32, pStrideWr[0], pStrideWr[1], pStrideWr[2], pStrideRd[0], pStrideRd[1], pStrideRd[2]);
         }
     }
 
@@ -4842,37 +5718,46 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char*)pBoardClip2 + 20, 640, TARGET_W, "BoardClipRect2W");
     }
 
-    void *pBoardClip3 = FindPattern("68 E0 01 00 00 68 80 02 00 00 6A 00 8B CE 6A 00 E8 ?? ?? ?? ?? 5B 8B 4F 04");
+    void *pBoardClip3 = FindPattern(is_vc80
+        ? "68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE E8 ?? ?? ?? ?? 5B 8B 47"
+        : "68 E0 01 00 00 68 80 02 00 00 6A 00 8B CE 6A 00 E8 ?? ?? ?? ?? 5B 8B 4F 04");
     if (pBoardClip3) {
         VerifyAndPatchDword((char*)pBoardClip3 + 1, 480, TARGET_H, "BoardClipRect3H");
         VerifyAndPatchDword((char*)pBoardClip3 + 6, 640, TARGET_W, "BoardClipRect3W");
     }
 
-    void *pBoardClipReset = FindPattern("68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE E8 ?? ?? ?? ?? 5E 8B E5 5D");
-    if (pBoardClipReset) {
-        VerifyAndPatchDword((char*)pBoardClipReset + 1, 480, TARGET_H, "BoardClipResetH");
-        VerifyAndPatchDword((char*)pBoardClipReset + 6, 640, TARGET_W, "BoardClipResetW");
-    }
-
-    /* 9j. Gauntlet Mode Level Banner (bottom-right text e.g. 'RABBIT 1') */
-    void *pGauntLevelBanner = FindPattern("68 B8 01 00 00 57 FF 50 1C B9 58 02 00 00 2B C8");
-    if (pGauntLevelBanner) {
-        VerifyAndPatchDword((char*)pGauntLevelBanner + 1,  440, TARGET_H - g_layout.hud_level_banner_offset_y, "GauntLevelBannerY");
-        VerifyAndPatchDword((char*)pGauntLevelBanner + 10, 600, TARGET_W - g_layout.hud_level_banner_offset_x, "GauntLevelBannerX");
-    }
-
-    /* 9k. Stage Complete Sparkles / Particle Spread (600 / 640) */
-    void *pStageCompleteSparkles = FindPattern("B9 58 02 00 00 F7 F9 51 83 EA 78 89 55 EC");
-    if (pStageCompleteSparkles) {
-        VerifyAndPatchDword((char*)pStageCompleteSparkles + 1,  600, TARGET_H + 120, "StageCompleteSparklesH");
-        VerifyAndPatchDword((char*)pStageCompleteSparkles + 27, 640, TARGET_W,       "StageCompleteSparklesW");
-    }
-
-    /* CutsceneMgr::DrawDarkenOverlay Fullscreen Rect @ 0x425E70 */
+    /* CutsceneMgr::DrawDarkenOverlay Fullscreen Rect (patch BEFORE BoardClipReset so VC80 doesn't double-match) */
     void *pDarkenOverlay = FindPattern("75 08 50 8B CE E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE");
     if (pDarkenOverlay) {
         VerifyAndPatchDword((char *)pDarkenOverlay + 11, 480, (DWORD)TARGET_H, "DarkenOverlayH");
         VerifyAndPatchDword((char *)pDarkenOverlay + 16, 640, (DWORD)TARGET_W, "DarkenOverlayW");
+    }
+
+    if (TARGET_W != 640 || TARGET_H != 480) {
+        for (int pass = 0; pass < 2; pass++) {
+            void *pBoardClipReset = FindPattern("68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8B CE E8 ?? ?? ?? ?? 5E 8B E5 5D");
+            if (!pBoardClipReset) break;
+            VerifyAndPatchDword((char*)pBoardClipReset + 1, 480, TARGET_H, "BoardClipResetH");
+            VerifyAndPatchDword((char*)pBoardClipReset + 6, 640, TARGET_W, "BoardClipResetW");
+        }
+    }
+
+    /* 9j. Gauntlet Mode Level Banner (bottom-right text e.g. 'RABBIT 1') */
+    void *pGauntLevelBanner = FindPattern(is_vc80
+        ? "68 B8 01 00 00 57 FF D2 B9 58 02 00 00 2B C8"
+        : "68 B8 01 00 00 57 FF 50 1C B9 58 02 00 00 2B C8");
+    if (pGauntLevelBanner) {
+        VerifyAndPatchDword((char*)pGauntLevelBanner + 1,  440, TARGET_H - g_layout.hud_level_banner_offset_y, "GauntLevelBannerY");
+        VerifyAndPatchDword((char*)pGauntLevelBanner + (is_vc80 ? 9 : 10), 600, TARGET_W - g_layout.hud_level_banner_offset_x, "GauntLevelBannerX");
+    }
+
+    /* 9k. Stage Complete Sparkles / Particle Spread (600 / 640) */
+    void *pStageCompleteSparkles = FindPattern(is_vc80
+        ? "B9 58 02 00 00 F7 F9 51 83 EA 78 89 55 D0"
+        : "B9 58 02 00 00 F7 F9 51 83 EA 78 89 55 EC");
+    if (pStageCompleteSparkles) {
+        VerifyAndPatchDword((char*)pStageCompleteSparkles + 1,  600, TARGET_H + 120, "StageCompleteSparklesH");
+        VerifyAndPatchDword((char*)pStageCompleteSparkles + 27, 640, TARGET_W,       "StageCompleteSparklesW");
     }
 
     /* 9l. MainMenuOverlay Second ClipRect */
@@ -4883,20 +5768,36 @@ static void ApplyUIPatches(void) {
     }
 
     /* 9m. Universal Dialog Box Dynamic Centering */
-    void *pSetupDialogResize = FindPattern("8B C1 8B CE FF 50 34 8B 56 60");
-    if (pSetupDialogResize) {
-        DWORD old_prot;
-        VirtualProtect(pSetupDialogResize, 7, PAGE_EXECUTE_READWRITE, &old_prot);
-        unsigned char *p = (unsigned char *)pSetupDialogResize;
-        p[0] = 0x8B; /* mov ecx, esi */
-        p[1] = 0xCE;
-        p[2] = 0xE8; /* call hk_setup_dialog_resize */
-        *(int *)(p + 3) = (int)((uintptr_t)hk_setup_dialog_resize - ((uintptr_t)p + 7));
-        VirtualProtect(pSetupDialogResize, 7, old_prot, &old_prot);
-        LogF("[ResHandler] Hooked SetupDialog Resize @ %p -> %p", pSetupDialogResize, hk_setup_dialog_resize);
+    if (!is_vc80) {
+        void *pSetupDialogResize = FindPattern("8B C1 8B CE FF 50 34 8B 56 60");
+        if (pSetupDialogResize) {
+            DWORD old_prot;
+            VirtualProtect(pSetupDialogResize, 7, PAGE_EXECUTE_READWRITE, &old_prot);
+            unsigned char *p = (unsigned char *)pSetupDialogResize;
+            p[0] = 0x8B; /* mov ecx, esi */
+            p[1] = 0xCE;
+            p[2] = 0xE8; /* call hk_setup_dialog_resize */
+            *(int *)(p + 3) = (int)((uintptr_t)hk_setup_dialog_resize - ((uintptr_t)p + 7));
+            VirtualProtect(pSetupDialogResize, 7, old_prot, &old_prot);
+            LogF("[ResHandler] Hooked SetupDialog Resize @ %p -> %p", pSetupDialogResize, hk_setup_dialog_resize);
+        }
+    } else {
+        unsigned char *pSetupDlg = (unsigned char *)FindPattern("53 D1 F8 57 50 8B 06 8B 90 A0 00 00 00 8B CE FF D2");
+        if (pSetupDlg) {
+            unsigned char *p = pSetupDlg + 5; /* 12 bytes: 8B 06 8B 90 A0 00 00 00 8B CE FF D2 */
+            DWORD old_prot;
+            VirtualProtect(p, 12, PAGE_EXECUTE_READWRITE, &old_prot);
+            p[0] = 0x8B; p[1] = 0xCE; /* mov ecx, esi */
+            p[2] = 0xE8;              /* call hk_setup_dialog_resize */
+            *(int *)(p + 3) = (int)((uintptr_t)hk_setup_dialog_resize - ((uintptr_t)p + 7));
+            memset(p + 7, 0x90, 5);
+            VirtualProtect(p, 12, old_prot, &old_prot);
+            FlushInstructionCache(GetCurrentProcess(), p, 12);
+            LogF("[ResHandler] Hooked VC80 SetupDialog Resize @ %p -> %p", p, hk_setup_dialog_resize);
+        }
     }
 
-    /* 9m-ztk. TestingKit Dialog 999 Centering via Dialog VTable slot 0x34 */
+    /* 9m-ztk. TestingKit Dialog 999 Centering via Dialog VTable Resize slot */
     void **pDialogVTableSlot = GetDialogResizeSlot();
     if (pDialogVTableSlot && *pDialogVTableSlot) {
         DWORD old_prot;
@@ -4911,90 +5812,171 @@ static void ApplyUIPatches(void) {
     static int s_draw_widget_hooked = 0;
     if (!s_draw_widget_hooked) {
         int patched_sites = 0;
-        for (int pass = 0; pass < 2; pass++) {
-            void *pWidgetDrawCall = FindPattern("8B 06 8D 4D 8C 51 8B CE FF 50 40 8B 56 0C 8B 46 08 F7 DA");
-            if (!pWidgetDrawCall) break;
-            unsigned char *p = (unsigned char *)pWidgetDrawCall;
-            DWORD old_prot;
-            VirtualProtect(p, 11, PAGE_EXECUTE_READWRITE, &old_prot);
-            p[0] = 0x8D; p[1] = 0x55; p[2] = 0x8C; /* lea edx, [ebp-0x74] */
-            p[3] = 0x8B; p[4] = 0xCE;             /* mov ecx, esi */
-            p[5] = 0xE8;                          /* call hk_draw_widget_proxy */
-            *(int *)(p + 6) = (int)((uintptr_t)hk_draw_widget_proxy - ((uintptr_t)p + 10));
-            p[10] = 0x90;                         /* nop */
-            VirtualProtect(p, 11, old_prot, &old_prot);
-            LogF("[ZRES] Hooked DrawScreen Widget::Draw[%d] @ %p -> %p", pass, p, hk_draw_widget_proxy);
-            patched_sites++;
+        if (!is_vc80) {
+            for (int pass = 0; pass < 2; pass++) {
+                void *pWidgetDrawCall = FindPattern("8B 06 8D 4D 8C 51 8B CE FF 50 40 8B 56 0C 8B 46 08 F7 DA");
+                if (!pWidgetDrawCall) break;
+                unsigned char *p = (unsigned char *)pWidgetDrawCall;
+                DWORD old_prot;
+                VirtualProtect(p, 11, PAGE_EXECUTE_READWRITE, &old_prot);
+                p[0] = 0x8D; p[1] = 0x55; p[2] = 0x8C; /* lea edx, [ebp-0x74] */
+                p[3] = 0x8B; p[4] = 0xCE;             /* mov ecx, esi */
+                p[5] = 0xE8;                          /* call hk_draw_widget_proxy */
+                *(int *)(p + 6) = (int)((uintptr_t)hk_draw_widget_proxy - ((uintptr_t)p + 10));
+                p[10] = 0x90;                         /* nop */
+                VirtualProtect(p, 11, old_prot, &old_prot);
+                LogF("[ZRES] Hooked DrawScreen Widget::Draw[%d] @ %p -> %p", pass, p, hk_draw_widget_proxy);
+                patched_sites++;
+            }
+        } else {
+            static const char *const k_stm_pats[2] = {
+                "8B 16 8B 42 68 57 8B CE FF D0 8B 54 24 1C",
+                "8B 06 8B 50 68 57 8B CE FF D2 E8"
+            };
+            for (int i = 0; i < 2; i++) {
+                unsigned char *p = (unsigned char *)FindPattern(k_stm_pats[i]);
+                if (!p) continue;
+                DWORD old_prot;
+                VirtualProtect(p, 10, PAGE_EXECUTE_READWRITE, &old_prot);
+                p[0] = 0x8B; p[1] = 0xD7; /* mov edx, edi */
+                p[2] = 0x8B; p[3] = 0xCE; /* mov ecx, esi */
+                p[4] = 0xE8;
+                *(int *)(p + 5) = (int)((uintptr_t)hk_draw_widget_proxy - ((uintptr_t)p + 9));
+                p[9] = 0x90;
+                VirtualProtect(p, 10, old_prot, &old_prot);
+                FlushInstructionCache(GetCurrentProcess(), p, 10);
+                LogF("[ZRES] Hooked VC80(STM) DrawScreen Widget::Draw[%d] @ %p -> %p", i, p, hk_draw_widget_proxy);
+                patched_sites++;
+            }
+            if (patched_sites == 0) {
+                for (int pass = 0; pass < 2; pass++) {
+                    unsigned char *p = (unsigned char *)FindPattern("8B 55 00 8B 42 68 56 8B CD FF D0");
+                    if (!p) break;
+                    DWORD old_prot;
+                    VirtualProtect(p, 11, PAGE_EXECUTE_READWRITE, &old_prot);
+                    p[0] = 0x8B; p[1] = 0xD6; /* mov edx, esi */
+                    p[2] = 0x8B; p[3] = 0xCD; /* mov ecx, ebp */
+                    p[4] = 0xE8;
+                    *(int *)(p + 5) = (int)((uintptr_t)hk_draw_widget_proxy - ((uintptr_t)p + 9));
+                    p[9] = 0x90; p[10] = 0x90;
+                    VirtualProtect(p, 11, old_prot, &old_prot);
+                    FlushInstructionCache(GetCurrentProcess(), p, 11);
+                    LogF("[ZRES] Hooked VC80(GDR) DrawScreen Widget::Draw[%d] @ %p -> %p", pass, p, hk_draw_widget_proxy);
+                    patched_sites++;
+                }
+            }
         }
         if (patched_sites > 0) s_draw_widget_hooked = 1;
     }
 
     /* 9m2. Checkbox & Slider Track Text Alignment Hook (OptionsDialog & HelpScreen Checkboxes) */
-    void *pDrawCheckboxEntry = FindPattern("55 8B EC 83 EC 14 8B 45 10 8B 50 08");
-    if (pDrawCheckboxEntry) {
-        g_orig_DrawCheckbox = (fDrawCheckbox)pDrawCheckboxEntry;
-
-        /* Hook HelpScreen::Draw checkbox text call so g->mTransX (xo) cancels out cleanly */
-        void *pCallCbHelp = FindPattern("8B 47 70 50 8D 4D C8 51 56 C7 45 FC 00 00 00 00 E8 ?? ?? ?? ?? 8B 45 E0 83 C4 0C");
-        if (pCallCbHelp) VerifyAndPatchCall((char *)pCallCbHelp + 16, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxHelp");
-
-        void *pCallCbFull = FindPattern("D8 51 57 C7 45 FC 02 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 83 C4 0C");
-        if (pCallCbFull) VerifyAndPatchCall((char *)pCallCbFull + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxFullscreen");
-
-        void *pCallCbCursor = FindPattern("D8 51 57 C7 45 FC 03 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 89 5D FC");
-        if (pCallCbCursor) VerifyAndPatchCall((char *)pCallCbCursor + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxCustomCursor");
-
-        void *pCallCb3D = FindPattern("BC 51 57 C7 45 FC 04 00 00 00 E8 ?? ?? ?? ?? 8B 45 D4 83 C4 0C");
-        if (pCallCb3D) VerifyAndPatchCall((char *)pCallCb3D + 10, (void *)pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckbox3DAccel");
+    {
+        char *cHelp = NULL, *cFull = NULL, *cCur = NULL, *c3D = NULL;
+        if (!is_vc80) {
+            void *p = FindPattern("8B 47 70 50 8D 4D C8 51 56 C7 45 FC 00 00 00 00 E8 ?? ?? ?? ?? 8B 45 E0 83 C4 0C");
+            if (p) cHelp = (char *)p + 16;
+            p = FindPattern("D8 51 57 C7 45 FC 02 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 83 C4 0C");
+            if (p) cFull = (char *)p + 10;
+            p = FindPattern("D8 51 57 C7 45 FC 03 00 00 00 E8 ?? ?? ?? ?? 8B 45 F0 89 5D FC");
+            if (p) cCur = (char *)p + 10;
+            p = FindPattern("BC 51 57 C7 45 FC 04 00 00 00 E8 ?? ?? ?? ?? 8B 45 D4 83 C4 0C");
+            if (p) c3D = (char *)p + 10;
+        } else {
+            void *p = FindPattern("8B 87 A0 00 00 00 50 8D 4D C8 51 56 C7 45 FC 00 00 00 00 E8");
+            if (p) cHelp = (char *)p + 19;
+            p = FindPattern("8B 86 64 01 00 00 50 8D 4D D8 51 53 C7 45 FC 02 00 00 00 E8");
+            if (p) cFull = (char *)p + 19;
+            p = FindPattern("8B 86 68 01 00 00 50 8D 4D D8 51 53 C7 45 FC 03 00 00 00 E8");
+            if (p) cCur = (char *)p + 19;
+            p = FindPattern("8B 86 6C 01 00 00 50 8D 4D BC 51 53 C7 45 FC 04 00 00 00 E8");
+            if (p) c3D = (char *)p + 19;
+        }
+        char *first_e8 = cFull ? cFull : (cHelp ? cHelp : (cCur ? cCur : c3D));
+        if (first_e8 && (unsigned char)first_e8[0] == 0xE8) {
+            void *pDrawCheckboxEntry = (void *)(first_e8 + 5 + *(int *)(first_e8 + 1));
+            g_orig_DrawCheckbox = (fDrawCheckbox)pDrawCheckboxEntry;
+            if (cHelp) VerifyAndPatchCall(cHelp, pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxHelp");
+            if (cFull) VerifyAndPatchCall(cFull, pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxFullscreen");
+            if (cCur)  VerifyAndPatchCall(cCur,  pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckboxCustomCursor");
+            if (c3D)   VerifyAndPatchCall(c3D,   pDrawCheckboxEntry, (void *)hk_draw_checkbox, "DrawCheckbox3DAccel");
+        }
     }
 
     /* 9n. HelpScreen (Instruction Screen & Dev Mode Instructions) Centering */
-    void *pHelpResizeBody = FindPattern("8B 4E 60 68 DC 00 00 00 03 D8 03 FA 83 C0 0A 68 31 01 00 00 83 C2 19 89 45 14 8B 01 52 8B 55 14");
-    if (pHelpResizeBody) {
-        void *fnHelpResize = (char *)pHelpResizeBody - 0x2B;
-        void *slot = FindVTableSlot(fnHelpResize);
-        if (slot) {
+    if (!is_vc80) {
+        void *pHelpResizeBody = FindPattern("8B 4E 60 68 DC 00 00 00 03 D8 03 FA 83 C0 0A 68 31 01 00 00 83 C2 19 89 45 14 8B 01 52 8B 55 14");
+        if (pHelpResizeBody) {
+            void *fnHelpResize = (char *)pHelpResizeBody - 0x2B;
             g_orig_HelpResize = (fWidgetResize)fnHelpResize;
-            DWORD old_prot;
-            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(DWORD *)slot = (DWORD)hk_help_resize;
-            VirtualProtect(slot, 4, old_prot, &old_prot);
-            LogF("[ZRES] Hooked HelpScreen VTable Resize @ %p -> %p (orig=%p)", slot, hk_help_resize, g_orig_HelpResize);
+            PatchHookVTableResize(fnHelpResize, hk_help_resize, "ZRES", "HelpScreen");
+        }
+    } else {
+        void *fnHelpResize = FindPattern("55 8B EC 8B 45 14 8B 55 0C 53 56 57 50 8B 45 08 8B F1 8B 4D 10 51 52 50 8B CE E8 ?? ?? ?? ?? 8B 46 30 8B 5E 38");
+        if (fnHelpResize) {
+            g_orig_HelpResize = (fWidgetResize)fnHelpResize;
+            PatchHookVTableResize(fnHelpResize, hk_help_resize, "ZRES", "HelpScreen");
         }
     }
 
     /* 9n2. Guard Board::MouseDown while HelpScreen is active (prevents premature unpause desync) */
-    void *pBoardMouseDown = FindPattern("55 8B EC 8B 45 08 53 8B 5D 0C 56 57 8B 7D 10 57 53 50 8B F1 E8 ?? ?? ?? ?? 8B 86 CC 00 00 00 85 C0 74 12 6A 00 6A 00");
-    if (pBoardMouseDown) {
-        void *slot = FindVTableSlot(pBoardMouseDown);
-        if (slot) {
-            g_orig_BoardMouseDown = (fBoardMouseDown)pBoardMouseDown;
-            DWORD old_prot;
-            VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
-            *(DWORD *)slot = (DWORD)hk_board_mousedown;
-            VirtualProtect(slot, 4, old_prot, &old_prot);
-            LogF("[ZRES] Hooked Board::MouseDown @ %p -> %p (orig=%p)", slot, hk_board_mousedown, g_orig_BoardMouseDown);
+    {
+        void *pBoardMouseDown = FindPattern(is_vc80
+            ? "55 8B EC 8B 45 08 53 8B 5D 10 56 57 8B 7D 0C 53 57 50 8B F1 E8 ?? ?? ?? ?? 83 BE FC 00 00 00 00 74 12 6A 00 6A 00"
+            : "55 8B EC 8B 45 08 53 8B 5D 0C 56 57 8B 7D 10 57 53 50 8B F1 E8 ?? ?? ?? ?? 8B 86 CC 00 00 00 85 C0 74 12 6A 00 6A 00");
+        if (pBoardMouseDown) {
+            void *slot = FindVTableSlot(pBoardMouseDown);
+            if (slot) {
+                g_orig_BoardMouseDown = (fBoardMouseDown)pBoardMouseDown;
+                DWORD old_prot;
+                VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old_prot);
+                *(DWORD *)slot = (DWORD)hk_board_mousedown;
+                VirtualProtect(slot, 4, old_prot, &old_prot);
+                LogF("[ZRES] Hooked Board::MouseDown @ %p -> %p (orig=%p)", slot, hk_board_mousedown, g_orig_BoardMouseDown);
+            }
         }
     }
 
-    /* 9o. HelpScreen Background Image Draw & Centering (IMAGE_HELP_FRONT @ 0x437c80, IMAGE_HELP_BACK @ 0x434440)
-     * NOTE: g_layout.help_* fields are already pre-scaled in properties/layout.xml. Do NOT multiply by scale again. */
-    void *pHelpFrontCall = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8");
-    if (pHelpFrontCall) {
-        g_pImgHelpFront = *(void ***)((char *)pHelpFrontCall + 10);
-        VerifyAndPatchCall((char *)pHelpFrontCall + 21, NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+    /* 9o. HelpScreen Background Image Draw & Centering */
+    if (!is_vc80) {
+        void *pHelpFrontCall = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8");
+        if (pHelpFrontCall) {
+            g_pImgHelpFront = *(void ***)((char *)pHelpFrontCall + 10);
+            VerifyAndPatchCall((char *)pHelpFrontCall + 21, NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+        } else {
+            void *pHelpFrontJump = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 90 90");
+            if (pHelpFrontJump) {
+                char *cave_r = ((char *)pHelpFrontJump + 9) + 5 + *(int *)((char *)pHelpFrontJump + 10);
+                if (!IsBadReadPtr(cave_r, 96)) {
+                    for (int off = 0; off < 80; off++) {
+                        unsigned char *b = (unsigned char *)(cave_r + off);
+                        if (b[0] == 0xA1 && b[5] == 0x6A && b[6] == 0x00 && b[7] == 0x6A && b[8] == 0x00 &&
+                            b[9] == 0x50 && b[10] == 0x8B && b[11] == 0xCE && b[12] == 0xE8) {
+                            g_pImgHelpFront = *(void ***)(b + 1);
+                            VerifyAndPatchCall((char *)(b + 12), NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     } else {
-        void *pHelpFrontJump = FindPattern("57 56 8B F9 E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 90 90");
-        if (pHelpFrontJump) {
-            char *cave_r = ((char *)pHelpFrontJump + 9) + 5 + *(int *)((char *)pHelpFrontJump + 10);
-            if (!IsBadReadPtr(cave_r, 96)) {
-                for (int off = 0; off < 80; off++) {
-                    unsigned char *b = (unsigned char *)(cave_r + off);
-                    if (b[0] == 0xA1 && b[5] == 0x6A && b[6] == 0x00 && b[7] == 0x6A && b[8] == 0x00 &&
-                        b[9] == 0x50 && b[10] == 0x8B && b[11] == 0xCE && b[12] == 0xE8) {
-                        g_pImgHelpFront = *(void ***)(b + 1);
-                        VerifyAndPatchCall((char *)(b + 12), NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
-                        break;
+        void *pHelpFrontCall = FindPattern("8B F9 8B 75 08 56 E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 6A 00 6A 00 50 8B CE E8");
+        if (pHelpFrontCall) {
+            g_pImgHelpFront = *(void ***)((char *)pHelpFrontCall + 12);
+            VerifyAndPatchCall((char *)pHelpFrontCall + 23, NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+        } else {
+            void *pHelpFrontJump = FindPattern("8B F9 8B 75 08 56 E8 ?? ?? ?? ?? E9 ?? ?? ?? ?? 90 90 90");
+            if (pHelpFrontJump) {
+                char *cave_r = ((char *)pHelpFrontJump + 11) + 5 + *(int *)((char *)pHelpFrontJump + 12);
+                if (!IsBadReadPtr(cave_r, 96)) {
+                    for (int off = 0; off < 80; off++) {
+                        unsigned char *b = (unsigned char *)(cave_r + off);
+                        if (b[0] == 0xA1 && b[5] == 0x6A && b[6] == 0x00 && b[7] == 0x6A && b[8] == 0x00 &&
+                            b[9] == 0x50 && b[10] == 0x8B && b[11] == 0xCE && b[12] == 0xE8) {
+                            g_pImgHelpFront = *(void ***)(b + 1);
+                            VerifyAndPatchCall((char *)(b + 12), NULL, (void *)hk_DrawHelpScreenFront, "HelpScreenFrontDrawImage");
+                            break;
+                        }
                     }
                 }
             }
@@ -5015,148 +5997,188 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchCall((char *)pHelpBack + 8, NULL, (void *)hk_DrawHelpScreenBack, "HelpScreenBackDrawImage");
     }
 
-    /* 9p. HelpScreen Compartments & Tutorial Dynamic Positions (w1 @ 0x436030/0x437210, w2 @ 0x433ee0/0x437580, w3 @ 0x437780) */
-    /* Skull Pos @ 0x4377D5 & 0x4377E7 (6A 14 6A 41) */
-    void *pSkull1 = FindPattern("6A 14 6A 41 51 8B CE E8");
-    if (pSkull1 && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSkull1 + 1, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullY"), "HelpSkullY");
-        VerifyAndPatchByte((char *)pSkull1 + 3, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullX"), "HelpSkullX");
-    }
-    void *pSkullCover = FindPattern("6A 00 6A 14 6A 41 52 8B CE E8");
-    if (pSkullCover && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSkullCover + 3, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullCoverY"), "HelpSkullCoverY");
-        VerifyAndPatchByte((char *)pSkullCover + 5, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullCoverX"), "HelpSkullCoverX");
-    }
-
-    /* Coin Pos @ 0x4378B5 (6A 2D 68 1A 01 00 00) */
-    void *pCoinPos = FindPattern("6A 2D 68 1A 01 00 00 52 E8");
-    if (pCoinPos && g_layout.help_coin_x != ZRH_COORD_AUTO && g_layout.help_coin_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pCoinPos + 1, 0x2D, ClampPushInt8(g_layout.help_coin_y, "HelpCoinY"), "HelpCoinY");
-        VerifyAndPatchDword((char *)pCoinPos + 3, 282, (DWORD)g_layout.help_coin_x, "HelpCoinX");
-    }
-
-    /* Swap Frog Pos @ 0x437961 (6A 41 68 F4 01 00 00) */
-    void *pFrogPos = FindPattern("6A 41 68 F4 01 00 00 E8 ?? ?? ?? ?? 8B 4F 58 56");
-    if (pFrogPos && g_layout.help_frog_x != ZRH_COORD_AUTO && g_layout.help_frog_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pFrogPos + 1, 0x41, ClampPushInt8(g_layout.help_frog_y, "HelpSwapFrogY"), "HelpSwapFrogY");
-        VerifyAndPatchDword((char *)pFrogPos + 3, 500, (DWORD)g_layout.help_frog_x, "HelpSwapFrogX");
-    }
-
-    /* Swap Click Text @ 0x437A07 (6A 37 68 30 02 00 00) */
-    void *pSwapClick = FindPattern("6A 37 68 30 02 00 00 8D 55 A8 52 8B CE");
-    if (pSwapClick && g_layout.help_swap_click_x != ZRH_COORD_AUTO && g_layout.help_swap_click_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSwapClick + 1, 0x37, ClampPushInt8(g_layout.help_swap_click_y, "HelpSwapClickY"), "HelpSwapClickY");
-        VerifyAndPatchDword((char *)pSwapClick + 3, 560, (DWORD)g_layout.help_swap_click_x, "HelpSwapClickX");
-    }
-    /* Swap Mouse Icon @ 0x437A50 (6A 3C 68 44 02 00 00) */
-    void *pSwapMouse = FindPattern("6A 3C 68 44 02 00 00 52 8B CE");
-    if (pSwapMouse && g_layout.help_swap_mouse_x != ZRH_COORD_AUTO && g_layout.help_swap_mouse_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchByte((char *)pSwapMouse + 1, 0x3C, ClampPushInt8(g_layout.help_swap_mouse_y, "HelpSwapMouseY"), "HelpSwapMouseY");
-        VerifyAndPatchDword((char *)pSwapMouse + 3, 580, (DWORD)g_layout.help_swap_mouse_x, "HelpSwapMouseX");
-    }
-
-    /* Widget1 Yellow Ball Target @ 0x4360F9 (C7 46 60 A0 00 00 00) */
-    void *pW1BallTarget = FindPattern("C7 46 60 A0 00 00 00 8B 4E 60 C7 46 5C F0 00 00 00");
-    if (pW1BallTarget && g_layout.help_ball_target_x != ZRH_COORD_AUTO && g_layout.help_ball_target_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW1BallTarget + 3, 160, (DWORD)g_layout.help_ball_target_y, "HelpW1BallTargetY");
-        VerifyAndPatchDword((char *)pW1BallTarget + 13, 240, (DWORD)g_layout.help_ball_target_x, "HelpW1BallTargetX");
-    }
-
-    /* HelpScreen w1 & w2 Top Instruction Text Repositioning */
-    void *pW1TopText = FindPattern("C7 45 D4 1E 00 00 00 C7 45 D8 28 00 00 00");
-    if (pW1TopText && g_layout.help_w1_top_text_x != ZRH_COORD_AUTO && g_layout.help_w1_top_text_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW1TopText + 3,  30, (DWORD)g_layout.help_w1_top_text_x, "HelpW1TopTextX");
-        VerifyAndPatchDword((char *)pW1TopText + 10, 40, (DWORD)g_layout.help_w1_top_text_y, "HelpW1TopTextY");
-
-        /* Scale right-margin subtraction (sub ecx, 0x26 at 0x437281) so wrapped text stays inside w1 pillar */
-        unsigned char *w1_sub = (unsigned char *)pW1TopText - 6;
-        if (w1_sub[0] == 0x83 && w1_sub[1] == 0xE9 && w1_sub[2] == 0x26) {
-            int w1_x = (int)(10.0f * scale + 0.5f);
-            int w1_w = (int)(305.0f * scale + 0.5f);
-            int w1_max_right = (int)(294.0f * scale + 0.5f);
-            int top_pad = w1_x + g_layout.help_w1_top_text_x + w1_w - w1_max_right;
-            if (top_pad < 38) top_pad = 38;
-            VerifyAndPatchByte((char *)w1_sub + 2, 0x26, ClampPushInt8(top_pad, "HelpW1TopTextPad"), "HelpW1TopTextPad");
-        }
-
-        /* Scale bottom text right-margin subtraction (sub eax, 8 at 0x4372a9) */
-        unsigned char *w1_bot = (unsigned char *)pW1TopText + 31;
-        if (w1_bot[0] == 0x8B && w1_bot[1] == 0x43 && w1_bot[2] == 0x10 &&
-            w1_bot[3] == 0x83 && w1_bot[4] == 0xE8 && w1_bot[5] == 0x08) {
-            int bot_pad = (int)(14.0f * scale + 0.5f);
-            if (bot_pad < 8) bot_pad = 8;
-            VerifyAndPatchByte((char *)w1_bot + 5, 0x08, ClampPushInt8(bot_pad, "HelpW1BotTextPad"), "HelpW1BotTextPad");
-        }
-    }
-
-    void *pW2TopText = FindPattern("C7 45 E0 08 00 00 00 C7 45 E4 28 00 00 00");
-    if (pW2TopText && g_layout.help_w2_top_text_x != ZRH_COORD_AUTO && g_layout.help_w2_top_text_y != ZRH_COORD_AUTO) {
-        VerifyAndPatchDword((char *)pW2TopText + 3,  8,  (DWORD)g_layout.help_w2_top_text_x, "HelpW2TopTextX");
-        VerifyAndPatchDword((char *)pW2TopText + 10, 40, (DWORD)g_layout.help_w2_top_text_y, "HelpW2TopTextY");
-    }
-
-    /* w3 Lower Compartment 3 Yellow Caption Text Rectangles (0x43780E, 0x4378CA, 0x437984) */
-    void *pW3Text1 = FindPattern("C7 45 E4 1E 00 00 00 89 5D E8 C7 45 EC A0 00 00 00");
-    if (pW3Text1) {
-        VerifyAndPatchDword((char *)pW3Text1 + 3,  30,  (DWORD)(30.0f  * scale + 0.5f), "HelpW3Text1X");
-        VerifyAndPatchDword((char *)pW3Text1 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text1W");
-    }
-    void *pW3Text2 = FindPattern("C7 45 D4 DC 00 00 00 89 5D D8 C7 45 DC A0 00 00 00");
-    if (pW3Text2) {
-        VerifyAndPatchDword((char *)pW3Text2 + 3,  220, (DWORD)(220.0f * scale + 0.5f), "HelpW3Text2X");
-        VerifyAndPatchDword((char *)pW3Text2 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text2W");
-    }
-    void *pW3Text3 = FindPattern("C7 45 C4 AE 01 00 00 C7 45 CC AA 00 00 00");
-    if (pW3Text3) {
-        VerifyAndPatchDword((char *)pW3Text3 + 3,  430, (DWORD)(430.0f * scale + 0.5f), "HelpW3Text3X");
-        VerifyAndPatchDword((char *)pW3Text3 + 10, 170, (DWORD)(170.0f * scale + 0.5f), "HelpW3Text3W");
-    }
-
-    /* w1 Frog position & target Y toggle (0x43611D, 0x433E15) */
-    void *pW1FrogInit = FindPattern("8B 41 28 99 2B C2 D1 F8 83 C0 3C 50 8B 41 24 99 2B C2 D1 F8 83 C0 0A 50");
-    if (pW1FrogInit) {
-        VerifyAndPatchByte((char *)pW1FrogInit + 10, 0x3C, ClampPushInt8((int)(60.0f * scale + 0.5f), "HelpW1FrogOffsetY"), "HelpW1FrogOffsetY");
-        VerifyAndPatchByte((char *)pW1FrogInit + 22, 0x0A, ClampPushInt8((int)(10.0f * scale + 0.5f), "HelpW1FrogOffsetX"), "HelpW1FrogOffsetX");
-    }
-    void *pW1StepTarget = FindPattern("83 FE 5A 0F 9F C0 48 83 E0 5A 83 C0 5A 89 41 68");
-    if (pW1StepTarget) {
-        int toggle_y = (int)(90.0f * scale + 0.5f);
-        if (toggle_y > 126) toggle_y = 126;
-        BYTE ty = (BYTE)toggle_y;
-        VerifyAndPatchByte((char *)pW1StepTarget + 2,  0x5A, ty, "HelpW1StepTargetCmp");
-        VerifyAndPatchByte((char *)pW1StepTarget + 9,  0x5A, ty, "HelpW1StepTargetDelta");
-        VerifyAndPatchByte((char *)pW1StepTarget + 12, 0x5A, ty, "HelpW1StepTargetBase");
-    }
-
-    /* w2 6-ball group & shot ball centering in scaled w2 box (0x433EEE..0x43424E) */
+    /* 9p. HelpScreen Compartments & Tutorial Dynamic Positions */
     {
-        int w2_dx = (int)((305.0f * scale - 305.0f) * 0.44f + 0.5f);
-        int w2_dy = (int)((220.0f * scale - 220.0f) * 0.34f + 0.5f);
-        if (w2_dx != 0 || w2_dy != 0) {
-            void *pW2ShotInit = FindPattern("68 00 00 A0 41 33 FF 68 00 00 20 C1");
-            if (pW2ShotInit) {
-                VerifyAndPatchDword((char *)pW2ShotInit + 1, 0x41A00000U, FloatToDwordBits(20.0f + (float)w2_dy), "HelpW2ShotStartY");
-                VerifyAndPatchDword((char *)pW2ShotInit + 8, 0xC1200000U, FloatToDwordBits(-10.0f + (float)w2_dx), "HelpW2ShotStartX");
+        /* Skull Pos @ 0x4377D5 & 0x4377E7 (6A 14 6A 41) */
+        void *pSkull1 = FindPattern("6A 14 6A 41 51 8B CE E8");
+        if (pSkull1 && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pSkull1 + 1, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullY"), "HelpSkullY");
+            VerifyAndPatchByte((char *)pSkull1 + 3, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullX"), "HelpSkullX");
+        }
+        void *pSkullCover = FindPattern("6A 00 6A 14 6A 41 52 8B CE E8");
+        if (pSkullCover && g_layout.help_skull_x != ZRH_COORD_AUTO && g_layout.help_skull_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pSkullCover + 3, 0x14, ClampPushInt8(g_layout.help_skull_y, "HelpSkullCoverY"), "HelpSkullCoverY");
+            VerifyAndPatchByte((char *)pSkullCover + 5, 0x41, ClampPushInt8(g_layout.help_skull_x, "HelpSkullCoverX"), "HelpSkullCoverX");
+        }
+
+        /* Coin Pos @ 0x4378B5 (6A 2D 68 1A 01 00 00) */
+        void *pCoinPos = FindPattern("6A 2D 68 1A 01 00 00 52 E8");
+        if (pCoinPos && g_layout.help_coin_x != ZRH_COORD_AUTO && g_layout.help_coin_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pCoinPos + 1, 0x2D, ClampPushInt8(g_layout.help_coin_y, "HelpCoinY"), "HelpCoinY");
+            VerifyAndPatchDword((char *)pCoinPos + 3, 282, (DWORD)g_layout.help_coin_x, "HelpCoinX");
+        }
+
+        /* Swap Frog Pos (6A 41 68 F4 01 00 00) */
+        void *pFrogPos = FindPattern(is_vc80
+            ? "6A 41 68 F4 01 00 00 E8 ?? ?? ?? ?? 8B 8F 88 00 00 00 56"
+            : "6A 41 68 F4 01 00 00 E8 ?? ?? ?? ?? 8B 4F 58 56");
+        if (pFrogPos && g_layout.help_frog_x != ZRH_COORD_AUTO && g_layout.help_frog_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pFrogPos + 1, 0x41, ClampPushInt8(g_layout.help_frog_y, "HelpSwapFrogY"), "HelpSwapFrogY");
+            VerifyAndPatchDword((char *)pFrogPos + 3, 500, (DWORD)g_layout.help_frog_x, "HelpSwapFrogX");
+        }
+
+        /* Swap Click Text (6A 37 68 30 02 00 00) */
+        void *pSwapClick = FindPattern(is_vc80
+            ? "6A 37 68 30 02 00 00 8D 45 A8 50 8B CE"
+            : "6A 37 68 30 02 00 00 8D 55 A8 52 8B CE");
+        if (pSwapClick && g_layout.help_swap_click_x != ZRH_COORD_AUTO && g_layout.help_swap_click_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pSwapClick + 1, 0x37, ClampPushInt8(g_layout.help_swap_click_y, "HelpSwapClickY"), "HelpSwapClickY");
+            VerifyAndPatchDword((char *)pSwapClick + 3, 560, (DWORD)g_layout.help_swap_click_x, "HelpSwapClickX");
+        }
+        /* Swap Mouse Icon (6A 3C 68 44 02 00 00) */
+        void *pSwapMouse = FindPattern(is_vc80
+            ? "6A 3C 68 44 02 00 00 50 8B CE"
+            : "6A 3C 68 44 02 00 00 52 8B CE");
+        if (pSwapMouse && g_layout.help_swap_mouse_x != ZRH_COORD_AUTO && g_layout.help_swap_mouse_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchByte((char *)pSwapMouse + 1, 0x3C, ClampPushInt8(g_layout.help_swap_mouse_y, "HelpSwapMouseY"), "HelpSwapMouseY");
+            VerifyAndPatchDword((char *)pSwapMouse + 3, 580, (DWORD)g_layout.help_swap_mouse_x, "HelpSwapMouseX");
+        }
+
+        /* Widget1 Yellow Ball Target */
+        if (!is_vc80) {
+            void *pW1BallTarget = FindPattern("C7 46 60 A0 00 00 00 8B 4E 60 C7 46 5C F0 00 00 00");
+            if (pW1BallTarget && g_layout.help_ball_target_x != ZRH_COORD_AUTO && g_layout.help_ball_target_y != ZRH_COORD_AUTO) {
+                VerifyAndPatchDword((char *)pW1BallTarget + 3, 160, (DWORD)g_layout.help_ball_target_y, "HelpW1BallTargetY");
+                VerifyAndPatchDword((char *)pW1BallTarget + 13, 240, (DWORD)g_layout.help_ball_target_x, "HelpW1BallTargetX");
             }
-            void *pW2ResetStart = FindPattern("BF 50 00 00 00 8D 5D E4");
-            if (pW2ResetStart) {
-                VerifyAndPatchDword((char *)pW2ResetStart + 1, 80, (DWORD)(80 + w2_dx), "HelpW2ResetStartX");
+        } else {
+            void *pW1BallTarget = FindPattern("C7 86 90 00 00 00 A0 00 00 00 8B 8E 90 00 00 00 C7 86 8C 00 00 00 F0 00 00 00");
+            if (pW1BallTarget && g_layout.help_ball_target_x != ZRH_COORD_AUTO && g_layout.help_ball_target_y != ZRH_COORD_AUTO) {
+                VerifyAndPatchDword((char *)pW1BallTarget + 6,  160, (DWORD)g_layout.help_ball_target_y, "HelpW1BallTargetY");
+                VerifyAndPatchDword((char *)pW1BallTarget + 22, 240, (DWORD)g_layout.help_ball_target_x, "HelpW1BallTargetX");
             }
-            void *pW2ResetY = FindPattern("68 00 00 16 43 51 8B 0E");
-            if (pW2ResetY) {
-                VerifyAndPatchDword((char *)pW2ResetY + 1, 0x43160000U, FloatToDwordBits(150.0f + (float)w2_dy), "HelpW2ResetY");
+        }
+
+        /* HelpScreen w1 & w2 Top Instruction Text Repositioning */
+        void *pW1TopText = FindPattern(is_vc80
+            ? "C7 45 BC 1E 00 00 00 C7 45 C0 28 00 00 00"
+            : "C7 45 D4 1E 00 00 00 C7 45 D8 28 00 00 00");
+        if (pW1TopText && g_layout.help_w1_top_text_x != ZRH_COORD_AUTO && g_layout.help_w1_top_text_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchDword((char *)pW1TopText + 3,  30, (DWORD)g_layout.help_w1_top_text_x, "HelpW1TopTextX");
+            VerifyAndPatchDword((char *)pW1TopText + 10, 40, (DWORD)g_layout.help_w1_top_text_y, "HelpW1TopTextY");
+
+            unsigned char *w1_sub = (unsigned char *)pW1TopText - (is_vc80 ? 9 : 6);
+            if (w1_sub[0] == 0x83 && w1_sub[1] == 0xE9 && w1_sub[2] == 0x26) {
+                int w1_x = (int)(10.0f * scale + 0.5f);
+                int w1_w = (int)(305.0f * scale + 0.5f);
+                int w1_max_right = (int)(294.0f * scale + 0.5f);
+                int top_pad = w1_x + g_layout.help_w1_top_text_x + w1_w - w1_max_right;
+                if (top_pad < 38) top_pad = 38;
+                VerifyAndPatchByte((char *)w1_sub + 2, 0x26, ClampPushInt8(top_pad, "HelpW1TopTextPad"), "HelpW1TopTextPad");
             }
-            void *pW2ResetEnd = FindPattern("81 FF 10 01 00 00 89 51 08");
-            if (pW2ResetEnd) {
-                VerifyAndPatchDword((char *)pW2ResetEnd + 2, 272, (DWORD)(272 + w2_dx), "HelpW2ResetEndX");
+
+            unsigned char *w1_bot = (unsigned char *)pW1TopText + (is_vc80 ? 30 : 31);
+            if (w1_bot[0] == 0x8B && w1_bot[1] == 0x43 && w1_bot[2] == (is_vc80 ? 0x38 : 0x10) &&
+                w1_bot[3] == 0x83 && w1_bot[4] == 0xE8 && w1_bot[5] == 0x08) {
+                int bot_pad = (int)(14.0f * scale + 0.5f);
+                if (bot_pad < 8) bot_pad = 8;
+                VerifyAndPatchByte((char *)w1_bot + 5, 0x08, ClampPushInt8(bot_pad, "HelpW1BotTextPad"), "HelpW1BotTextPad");
             }
-            void *pW2UpdLeft = FindPattern("B8 50 00 00 00 2B C1 8B FB");
-            if (pW2UpdLeft) {
-                VerifyAndPatchDword((char *)pW2UpdLeft + 1, 80, (DWORD)(80 + w2_dx), "HelpW2UpdLeftX");
-            }
-            void *pW2UpdRight = FindPattern("05 B0 00 00 00 89 45 F8");
-            if (pW2UpdRight) {
-                VerifyAndPatchDword((char *)pW2UpdRight + 1, 176, (DWORD)(176 + w2_dx), "HelpW2UpdRightX");
+        }
+
+        void *pW2TopText = FindPattern("C7 45 E0 08 00 00 00 C7 45 E4 28 00 00 00");
+        if (pW2TopText && g_layout.help_w2_top_text_x != ZRH_COORD_AUTO && g_layout.help_w2_top_text_y != ZRH_COORD_AUTO) {
+            VerifyAndPatchDword((char *)pW2TopText + 3,  8,  (DWORD)g_layout.help_w2_top_text_x, "HelpW2TopTextX");
+            VerifyAndPatchDword((char *)pW2TopText + 10, 40, (DWORD)g_layout.help_w2_top_text_y, "HelpW2TopTextY");
+        }
+
+        void *pW3Text1 = FindPattern("C7 45 E4 1E 00 00 00 89 5D E8 C7 45 EC A0 00 00 00");
+        if (pW3Text1) {
+            VerifyAndPatchDword((char *)pW3Text1 + 3,  30,  (DWORD)(30.0f  * scale + 0.5f), "HelpW3Text1X");
+            VerifyAndPatchDword((char *)pW3Text1 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text1W");
+        }
+        void *pW3Text2 = FindPattern("C7 45 D4 DC 00 00 00 89 5D D8 C7 45 DC A0 00 00 00");
+        if (pW3Text2) {
+            VerifyAndPatchDword((char *)pW3Text2 + 3,  220, (DWORD)(220.0f * scale + 0.5f), "HelpW3Text2X");
+            VerifyAndPatchDword((char *)pW3Text2 + 13, 160, (DWORD)(160.0f * scale + 0.5f), "HelpW3Text2W");
+        }
+        void *pW3Text3 = FindPattern("C7 45 C4 AE 01 00 00 C7 45 CC AA 00 00 00");
+        if (pW3Text3) {
+            VerifyAndPatchDword((char *)pW3Text3 + 3,  430, (DWORD)(430.0f * scale + 0.5f), "HelpW3Text3X");
+            VerifyAndPatchDword((char *)pW3Text3 + 10, 170, (DWORD)(170.0f * scale + 0.5f), "HelpW3Text3W");
+        }
+
+        void *pW1FrogInit = FindPattern("8B 41 28 99 2B C2 D1 F8 83 C0 3C 50 8B 41 24 99 2B C2 D1 F8 83 C0 0A 50");
+        if (pW1FrogInit) {
+            VerifyAndPatchByte((char *)pW1FrogInit + 10, 0x3C, ClampPushInt8((int)(60.0f * scale + 0.5f), "HelpW1FrogOffsetY"), "HelpW1FrogOffsetY");
+            VerifyAndPatchByte((char *)pW1FrogInit + 22, 0x0A, ClampPushInt8((int)(10.0f * scale + 0.5f), "HelpW1FrogOffsetX"), "HelpW1FrogOffsetX");
+        }
+        void *pW1StepTarget = FindPattern(is_vc80
+            ? "83 FE 5A 0F 9F C0 83 E8 01 83 E0 5A 83 C0 5A 89 81 98 00 00 00"
+            : "83 FE 5A 0F 9F C0 48 83 E0 5A 83 C0 5A 89 41 68");
+        if (pW1StepTarget) {
+            int toggle_y = (int)(90.0f * scale + 0.5f);
+            if (toggle_y > 126) toggle_y = 126;
+            BYTE ty = (BYTE)toggle_y;
+            VerifyAndPatchByte((char *)pW1StepTarget + 2,  0x5A, ty, "HelpW1StepTargetCmp");
+            VerifyAndPatchByte((char *)pW1StepTarget + (is_vc80 ? 11 : 9),  0x5A, ty, "HelpW1StepTargetDelta");
+            VerifyAndPatchByte((char *)pW1StepTarget + (is_vc80 ? 14 : 12), 0x5A, ty, "HelpW1StepTargetBase");
+        }
+
+        /* w2 6-ball group & shot ball centering in scaled w2 box (0x433EEE..0x43424E) */
+        {
+            int w2_dx = (int)((305.0f * scale - 305.0f) * 0.44f + 0.5f);
+            int w2_dy = (int)((220.0f * scale - 220.0f) * 0.34f + 0.5f);
+            if (w2_dx != 0 || w2_dy != 0) {
+                if (!is_vc80) {
+                    void *pW2ShotInit = FindPattern("68 00 00 A0 41 33 FF 68 00 00 20 C1");
+                    if (pW2ShotInit) {
+                        VerifyAndPatchDword((char *)pW2ShotInit + 1, 0x41A00000U, FloatToDwordBits(20.0f + (float)w2_dy), "HelpW2ShotStartY");
+                        VerifyAndPatchDword((char *)pW2ShotInit + 8, 0xC1200000U, FloatToDwordBits(-10.0f + (float)w2_dx), "HelpW2ShotStartX");
+                    }
+                    void *pW2ResetY = FindPattern("68 00 00 16 43 51 8B 0E");
+                    if (pW2ResetY) {
+                        VerifyAndPatchDword((char *)pW2ResetY + 1, 0x43160000U, FloatToDwordBits(150.0f + (float)w2_dy), "HelpW2ResetY");
+                    }
+                    void *pW2UpdRight = FindPattern("05 B0 00 00 00 89 45 F8");
+                    if (pW2UpdRight) {
+                        VerifyAndPatchDword((char *)pW2UpdRight + 1, 176, (DWORD)(176 + w2_dx), "HelpW2UpdRightX");
+                    }
+                } else {
+                    void *pW2ShotInit = FindPattern("D9 05 ?? ?? ?? ?? 53 56 57 83 EC 08 D9 5C 24 04 8B F1 D9 05 ?? ?? ?? ?? 8B 8E 88 00 00 00");
+                    if (pW2ShotInit) {
+                        g_vc80_help_w2_shot_y = 20.0f + (float)w2_dy;
+                        g_vc80_help_w2_shot_x = -10.0f + (float)w2_dx;
+                        DWORD old_y = *(DWORD *)((char *)pW2ShotInit + 2);
+                        DWORD old_x = *(DWORD *)((char *)pW2ShotInit + 20);
+                        VerifyAndPatchDword((char *)pW2ShotInit + 2,  old_y, (DWORD)(uintptr_t)&g_vc80_help_w2_shot_y, "HelpW2ShotStartYPtr");
+                        VerifyAndPatchDword((char *)pW2ShotInit + 20, old_x, (DWORD)(uintptr_t)&g_vc80_help_w2_shot_x, "HelpW2ShotStartXPtr");
+                    }
+                    void *pW2ResetY = FindPattern("D9 05 ?? ?? ?? ?? 8B 0E 83 EC 08 D9 5C 24 04 DB 45 FC D9 1C 24");
+                    if (pW2ResetY) {
+                        g_vc80_help_w2_reset_y = 150.0f + (float)w2_dy;
+                        DWORD old_ry = *(DWORD *)((char *)pW2ResetY + 2);
+                        VerifyAndPatchDword((char *)pW2ResetY + 2, old_ry, (DWORD)(uintptr_t)&g_vc80_help_w2_reset_y, "HelpW2ResetYPtr");
+                    }
+                    void *pW2UpdRight = FindPattern("81 C6 98 00 00 00 81 C1 B0 00 00 00 89 4D F8");
+                    if (pW2UpdRight) {
+                        VerifyAndPatchDword((char *)pW2UpdRight + 8, 176, (DWORD)(176 + w2_dx), "HelpW2UpdRightX");
+                    }
+                }
+                void *pW2ResetStart = FindPattern("BF 50 00 00 00 8D 5D E4");
+                if (pW2ResetStart) {
+                    VerifyAndPatchDword((char *)pW2ResetStart + 1, 80, (DWORD)(80 + w2_dx), "HelpW2ResetStartX");
+                }
+                void *pW2ResetEnd = FindPattern("81 FF 10 01 00 00 89 51 08");
+                if (pW2ResetEnd) {
+                    VerifyAndPatchDword((char *)pW2ResetEnd + 2, 272, (DWORD)(272 + w2_dx), "HelpW2ResetEndX");
+                }
+                void *pW2UpdLeft = FindPattern(is_vc80
+                    ? "B8 50 00 00 00 2B 45 F8 8B FB"
+                    : "B8 50 00 00 00 2B C1 8B FB");
+                if (pW2UpdLeft) {
+                    VerifyAndPatchDword((char *)pW2UpdLeft + 1, 80, (DWORD)(80 + w2_dx), "HelpW2UpdLeftX");
+                }
             }
         }
     }
@@ -5191,84 +6213,147 @@ static void ApplyUIPatches(void) {
     if (g_layout.stage_complete_frog_waypoint_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_waypoint_y != 0 && g_layout.stage_complete_frog_waypoint_y != 250)
         frog_waypoint_y   = (DWORD)g_layout.stage_complete_frog_waypoint_y;
 
-    /* "STAGE %d" Text Center X @ 0x428FA3 */
-    void *pStageTextCX = FindPattern("D1 F8 BF 40 01 00 00 2B F8");
-    if (pStageTextCX) {
-        VerifyAndPatchDword((char *)pStageTextCX + 3, 320, stage_complete_cx, "StageCompleteStageTextCX");
-    }
+    if (!is_vc80) {
+        /* "STAGE %d" Text Center X @ 0x428FA3 */
+        void *pStageTextCX = FindPattern("D1 F8 BF 40 01 00 00 2B F8");
+        if (pStageTextCX) {
+            VerifyAndPatchDword((char *)pStageTextCX + 3, 320, stage_complete_cx, "StageCompleteStageTextCX");
+        }
 
-    /* "STAGE %d" Text Sparkles Y @ 0x429088 */
-    void *pStageSparkleY = FindPattern("68 00 FF FF 00 68 96 00 00 00 57 52 8B CE");
-    if (pStageSparkleY) {
-        VerifyAndPatchDword((char *)pStageSparkleY + 6, 150, stage_text_y, "StageCompleteStageSparkleY");
-    }
+        /* "STAGE %d" Text Sparkles Y @ 0x429088 */
+        void *pStageSparkleY = FindPattern("68 00 FF FF 00 68 96 00 00 00 57 52 8B CE");
+        if (pStageSparkleY) {
+            VerifyAndPatchDword((char *)pStageSparkleY + 6, 150, stage_text_y, "StageCompleteStageSparkleY");
+        }
 
-    /* "STAGE %d" Text Char Draw Y @ 0x4290D2 */
-    void *pStageCharDrawY = FindPattern("8B 4A 7C 51 68 96 00 00 00 57 50");
-    if (pStageCharDrawY) {
-        VerifyAndPatchDword((char *)pStageCharDrawY + 5, 150, stage_text_y, "StageCompleteStageCharDrawY");
-    }
+        /* "STAGE %d" Text Char Draw Y @ 0x4290D2 */
+        void *pStageCharDrawY = FindPattern("8B 4A 7C 51 68 96 00 00 00 57 50");
+        if (pStageCharDrawY) {
+            VerifyAndPatchDword((char *)pStageCharDrawY + 5, 150, stage_text_y, "StageCompleteStageCharDrawY");
+        }
 
-    /* "STAGE %d" Text Init Waypoints Y @ 0x429009 & 0x42902D */
-    void *pStageTextY1 = FindPattern("8D 81 FA 00 00 00 99 89 4D C8");
-    if (pStageTextY1) {
-        VerifyAndPatchDword((char *)pStageTextY1 + 2, 250, frog_waypoint_y, "StageCompleteStageTextY1");
-    }
-    void *pStageTextY2 = FindPattern("C7 45 C0 FA 00 00 00 E8 ?? ?? ?? ?? 8B 4D DC");
-    if (pStageTextY2) {
-        VerifyAndPatchDword((char *)pStageTextY2 + 3, 250, frog_waypoint_y, "StageCompleteStageTextY2");
-    }
-    void *pStageTextY3 = FindPattern("89 7D EC C7 45 E4 FA 00 00 00 FF 52 20");
-    if (pStageTextY3) {
-        VerifyAndPatchDword((char *)pStageTextY3 + 6, 250, frog_waypoint_y, "StageCompleteStageTextY3");
-    }
+        /* "STAGE %d" Text Init Waypoints Y @ 0x429009 & 0x42902D */
+        void *pStageTextY1 = FindPattern("8D 81 FA 00 00 00 99 89 4D C8");
+        if (pStageTextY1) {
+            VerifyAndPatchDword((char *)pStageTextY1 + 2, 250, frog_waypoint_y, "StageCompleteStageTextY1");
+        }
+        void *pStageTextY2 = FindPattern("C7 45 C0 FA 00 00 00 E8 ?? ?? ?? ?? 8B 4D DC");
+        if (pStageTextY2) {
+            VerifyAndPatchDword((char *)pStageTextY2 + 3, 250, frog_waypoint_y, "StageCompleteStageTextY2");
+        }
+        void *pStageTextY3 = FindPattern("89 7D EC C7 45 E4 FA 00 00 00 FF 52 20");
+        if (pStageTextY3) {
+            VerifyAndPatchDword((char *)pStageTextY3 + 6, 250, frog_waypoint_y, "StageCompleteStageTextY3");
+        }
 
-    /* Frog Waypoints 3-step trajectory (X) @ 0x429199 */
-    void *pFrogWaypointsX = FindPattern("C7 45 CC 96 00 00 00 C7 45 E0 F4 01 00 00 C7 45 C4 40 01 00 00");
-    if (pFrogWaypointsX) {
-        VerifyAndPatchDword((char *)pFrogWaypointsX + 3,  150, frog_waypoint_b_x, "StageCompleteFrogWaypointBX");
-        VerifyAndPatchDword((char *)pFrogWaypointsX + 10, 500, frog_waypoint_c_x, "StageCompleteFrogWaypointCX");
-        VerifyAndPatchDword((char *)pFrogWaypointsX + 17, 320, frog_waypoint_d_x, "StageCompleteFrogWaypointDX");
-    }
+        /* Frog Waypoints 3-step trajectory (X) @ 0x429199 */
+        void *pFrogWaypointsX = FindPattern("C7 45 CC 96 00 00 00 C7 45 E0 F4 01 00 00 C7 45 C4 40 01 00 00");
+        if (pFrogWaypointsX) {
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 3,  150, frog_waypoint_b_x, "StageCompleteFrogWaypointBX");
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 10, 500, frog_waypoint_c_x, "StageCompleteFrogWaypointCX");
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 17, 320, frog_waypoint_d_x, "StageCompleteFrogWaypointDX");
+        }
 
-    /* Frog Waypoints Baseline Y @ 0x42917A */
-    void *pFrogWaypointY = FindPattern("B8 FA 00 00 00 03 C8 6A 14 8D 55 CC");
-    if (pFrogWaypointY) {
-        VerifyAndPatchDword((char *)pFrogWaypointY + 1, 250, frog_waypoint_y, "StageCompleteFrogWaypointY");
-    }
+        /* Frog Waypoints Baseline Y @ 0x42917A */
+        void *pFrogWaypointY = FindPattern("B8 FA 00 00 00 03 C8 6A 14 8D 55 CC");
+        if (pFrogWaypointY) {
+            VerifyAndPatchDword((char *)pFrogWaypointY + 1, 250, frog_waypoint_y, "StageCompleteFrogWaypointY");
+        }
 
-    /* "COMPLETE" Sparkle X Center @ 0x429214 */
-    void *pSparkleCX = FindPattern("D1 F9 B8 40 01 00 00 2B C1 33 FF 89 45 EC");
-    if (pSparkleCX) {
-        VerifyAndPatchDword((char *)pSparkleCX + 3, 320, stage_complete_cx, "StageCompleteSparkleCX");
-    }
+        /* "COMPLETE" Sparkle X Center @ 0x429214 */
+        void *pSparkleCX = FindPattern("D1 F9 B8 40 01 00 00 2B C1 33 FF 89 45 EC");
+        if (pSparkleCX) {
+            VerifyAndPatchDword((char *)pSparkleCX + 3, 320, stage_complete_cx, "StageCompleteSparkleCX");
+        }
 
-    /* "COMPLETE" Sparkle Float Y @ 0x4292A1 */
-    void *pCompleteSparkleFloatY = FindPattern("03 D1 68 00 00 7A 43 51 8B 4E 04");
-    if (pCompleteSparkleFloatY) {
-        DWORD dw_float_y;
-        memcpy(&dw_float_y, &f_complete_cy, sizeof(DWORD));
-        VerifyAndPatchDword((char *)pCompleteSparkleFloatY + 3, 0x437A0000, dw_float_y, "StageCompleteSparkleFloatY");
-    }
+        /* "COMPLETE" Sparkle Float Y @ 0x4292A1 */
+        void *pCompleteSparkleFloatY = FindPattern("03 D1 68 00 00 7A 43 51 8B 4E 04");
+        if (pCompleteSparkleFloatY) {
+            DWORD dw_float_y;
+            memcpy(&dw_float_y, &f_complete_cy, sizeof(DWORD));
+            VerifyAndPatchDword((char *)pCompleteSparkleFloatY + 3, 0x437A0000, dw_float_y, "StageCompleteSparkleFloatY");
+        }
 
-    /* "COMPLETE" Text Draw Center X & Y @ 0x426DBE & 0x426DC3 */
-    void *pCompleteTextCX = FindPattern("68 FA 00 00 00 BA 40 01 00 00 2B D0 52");
-    if (pCompleteTextCX) {
-        VerifyAndPatchDword((char *)pCompleteTextCX + 1, 250, stage_complete_cy, "StageCompleteCompleteTextY");
-        VerifyAndPatchDword((char *)pCompleteTextCX + 6, 320, stage_complete_cx, "StageCompleteCompleteTextCX");
-    }
+        /* "COMPLETE" Text Draw Center X & Y @ 0x426DBE & 0x426DC3 */
+        void *pCompleteTextCX = FindPattern("68 FA 00 00 00 BA 40 01 00 00 2B D0 52");
+        if (pCompleteTextCX) {
+            VerifyAndPatchDword((char *)pCompleteTextCX + 1, 250, stage_complete_cy, "StageCompleteCompleteTextY");
+            VerifyAndPatchDword((char *)pCompleteTextCX + 6, 320, stage_complete_cx, "StageCompleteCompleteTextCX");
+        }
 
-    /* Stage 13 Frog Zoom-out-to-0 Destination Centering @ 0x427712 */
-    void *pFrogZoomTarget = FindPattern("B9 40 01 00 00 BB C8 00 00 00 89 4D F8 89 5D FC");
-    if (pFrogZoomTarget) {
-        DWORD zoom_x = stage_complete_cx;
-        DWORD zoom_y = (DWORD)(200 + delta_y);
-        if (g_layout.stage_complete_frog_target_x != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_x != 0 && g_layout.stage_complete_frog_target_x != 320)
-            zoom_x = (DWORD)g_layout.stage_complete_frog_target_x;
-        if (g_layout.stage_complete_frog_target_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_y != 0 && g_layout.stage_complete_frog_target_y != 200)
-            zoom_y = (DWORD)g_layout.stage_complete_frog_target_y;
-        VerifyAndPatchDword((char *)pFrogZoomTarget + 1, 320, zoom_x, "Stage13FrogZoomTargetX");
-        VerifyAndPatchDword((char *)pFrogZoomTarget + 6, 200, zoom_y, "Stage13FrogZoomTargetY");
+        /* Stage 13 Frog Zoom-out-to-0 Destination Centering @ 0x427712 */
+        void *pFrogZoomTarget = FindPattern("B9 40 01 00 00 BB C8 00 00 00 89 4D F8 89 5D FC");
+        if (pFrogZoomTarget) {
+            DWORD zoom_x = stage_complete_cx;
+            DWORD zoom_y = (DWORD)(200 + delta_y);
+            if (g_layout.stage_complete_frog_target_x != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_x != 0 && g_layout.stage_complete_frog_target_x != 320)
+                zoom_x = (DWORD)g_layout.stage_complete_frog_target_x;
+            if (g_layout.stage_complete_frog_target_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_y != 0 && g_layout.stage_complete_frog_target_y != 200)
+                zoom_y = (DWORD)g_layout.stage_complete_frog_target_y;
+            VerifyAndPatchDword((char *)pFrogZoomTarget + 1, 320, zoom_x, "Stage13FrogZoomTargetX");
+            VerifyAndPatchDword((char *)pFrogZoomTarget + 6, 200, zoom_y, "Stage13FrogZoomTargetY");
+        }
+    } else {
+        void *pStageTextCX = FindPattern("D1 F8 BF 40 01 00 00 2B F8");
+        if (pStageTextCX) {
+            VerifyAndPatchDword((char *)pStageTextCX + 3, 320, stage_complete_cx, "StageCompleteStageTextCX");
+        }
+        void *pStageSparkleY = FindPattern("68 00 FF FF 00 68 96 00 00 00 57 50 8B CE");
+        if (pStageSparkleY) {
+            VerifyAndPatchDword((char *)pStageSparkleY + 6, 150, stage_text_y, "StageCompleteStageSparkleY");
+        }
+        void *pStageCharDrawY = FindPattern("68 96 00 00 00 57 50 E8 ?? ?? ?? ?? 83 C4 20");
+        if (pStageCharDrawY) {
+            VerifyAndPatchDword((char *)pStageCharDrawY + 1, 150, stage_text_y, "StageCompleteStageCharDrawY");
+        }
+        void *pStageTextY1 = FindPattern("05 FA 00 00 00 99 2B C2 8B 55 BC D1 F8");
+        if (pStageTextY1) {
+            VerifyAndPatchDword((char *)pStageTextY1 + 1, 250, frog_waypoint_y, "StageCompleteStageTextY1");
+        }
+        void *pStageTextY2 = FindPattern("89 7D A0 C7 45 A4 FA 00 00 00 E8");
+        if (pStageTextY2) {
+            VerifyAndPatchDword((char *)pStageTextY2 + 6, 250, frog_waypoint_y, "StageCompleteStageTextY2");
+        }
+        void *pStageTextY3 = FindPattern("89 7D D0 C7 45 C4 FA 00 00 00 FF D2");
+        if (pStageTextY3) {
+            VerifyAndPatchDword((char *)pStageTextY3 + 6, 250, frog_waypoint_y, "StageCompleteStageTextY3");
+        }
+        void *pFrogWaypointsX = FindPattern("C7 45 B0 96 00 00 00 C7 45 CC F4 01 00 00 C7 45 A8 40 01 00 00");
+        if (pFrogWaypointsX) {
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 3,  150, frog_waypoint_b_x, "StageCompleteFrogWaypointBX");
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 10, 500, frog_waypoint_c_x, "StageCompleteFrogWaypointCX");
+            VerifyAndPatchDword((char *)pFrogWaypointsX + 17, 320, frog_waypoint_d_x, "StageCompleteFrogWaypointDX");
+        }
+        void *pFrogWaypointY = FindPattern("B8 FA 00 00 00 03 C8 6A 14 8D 55 B0");
+        if (pFrogWaypointY) {
+            VerifyAndPatchDword((char *)pFrogWaypointY + 1, 250, frog_waypoint_y, "StageCompleteFrogWaypointY");
+        }
+        void *pSparkleCX = FindPattern("B8 40 01 00 00 2B C1 33 FF 89 45 C8");
+        if (pSparkleCX) {
+            VerifyAndPatchDword((char *)pSparkleCX + 1, 320, stage_complete_cx, "StageCompleteSparkleCX");
+        }
+        void *pCompleteSparkleFloatY = FindPattern("D9 EE D9 5C 24 08 D9 05 ?? ?? ?? ?? D9 5C 24 04 DB 45 D0 D9 1C 24 E8");
+        if (pCompleteSparkleFloatY) {
+            g_vc80_complete_sparkle_y = f_complete_cy;
+            DWORD old_cy = *(DWORD *)((char *)pCompleteSparkleFloatY + 8);
+            VerifyAndPatchDword((char *)pCompleteSparkleFloatY + 8, old_cy, (DWORD)(uintptr_t)&g_vc80_complete_sparkle_y, "StageCompleteSparkleFloatYPtr");
+        }
+        void *pCompleteTextCX = FindPattern("68 FA 00 00 00 B9 40 01 00 00 2B C8 51");
+        if (pCompleteTextCX) {
+            VerifyAndPatchDword((char *)pCompleteTextCX + 1, 250, stage_complete_cy, "StageCompleteCompleteTextY");
+            VerifyAndPatchDword((char *)pCompleteTextCX + 6, 320, stage_complete_cx, "StageCompleteCompleteTextCX");
+        }
+        void *pFrogZoomTarget = FindPattern("74 10 B8 40 01 00 00 BF C8 00 00 00 89 45 F8 89 7D FC");
+        if (pFrogZoomTarget) {
+            DWORD zoom_x = stage_complete_cx;
+            DWORD zoom_y = (DWORD)(200 + delta_y);
+            if (g_layout.stage_complete_frog_target_x != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_x != 0 && g_layout.stage_complete_frog_target_x != 320)
+                zoom_x = (DWORD)g_layout.stage_complete_frog_target_x;
+            if (g_layout.stage_complete_frog_target_y != ZRH_COORD_AUTO && g_layout.stage_complete_frog_target_y != 0 && g_layout.stage_complete_frog_target_y != 200)
+                zoom_y = (DWORD)g_layout.stage_complete_frog_target_y;
+            VerifyAndPatchDword((char *)pFrogZoomTarget + 3, 320, zoom_x, "Stage13FrogZoomTargetX");
+            VerifyAndPatchDword((char *)pFrogZoomTarget + 8, 200, zoom_y, "Stage13FrogZoomTargetY");
+        }
     }
 
     /* 9r. Temple Cleared / Congratulations Dialog Centering Hook (Dead Center: Middle-Center) */
@@ -5284,54 +6369,83 @@ static void ApplyUIPatches(void) {
     else if (btn_y < 450) btn_y += delta_y;
     else if (g_layout.congrats_btn_align == 5 && btn_y == 450) btn_y += delta_y;
 
-    /* CONTINUE Button Position X & Y @ 0x4189D5 & 0x4189DD */
-    void *pContinueBtn = FindPattern("57 68 9A 01 00 00 FF 52 34");
-    if (pContinueBtn) {
-        VerifyAndPatchDword((char *)pContinueBtn - 6, 450, (DWORD)btn_y, "TempleContinueBtnY");
-        VerifyAndPatchDword((char *)pContinueBtn + 2, 410, (DWORD)btn_x, "TempleContinueBtnX");
+    /* CONTINUE Button Position X & Y */
+    if (!is_vc80) {
+        void *pContinueBtn = FindPattern("57 68 9A 01 00 00 FF 52 34");
+        if (pContinueBtn) {
+            VerifyAndPatchDword((char *)pContinueBtn - 6, 450, (DWORD)btn_y, "TempleContinueBtnY");
+            VerifyAndPatchDword((char *)pContinueBtn + 2, 410, (DWORD)btn_x, "TempleContinueBtnX");
+        }
+    } else {
+        void *pContinueBtn = FindPattern("BF C2 01 00 00 2B F8 8B 82 A0 00 00 00 57 68 9A 01 00 00 FF D0");
+        if (pContinueBtn) {
+            VerifyAndPatchDword((char *)pContinueBtn + 1,  450, (DWORD)btn_y, "TempleContinueBtnY");
+            VerifyAndPatchDword((char *)pContinueBtn + 15, 410, (DWORD)btn_x, "TempleContinueBtnX");
+        }
     }
 
-    /* Expand SetClipRect at 0x426EC9 in CutsceneMgr::DrawCongratulations so it covers full target screen */
+    /* Expand SetClipRect in CutsceneMgr::DrawCongratulations so it covers full target screen */
     void *pCongratsClip = FindPattern("68 E0 01 00 00 68 80 02 00 00 53 53 8B CE E8");
     if (pCongratsClip) {
         VerifyAndPatchDword((char *)pCongratsClip + 1, 480, (DWORD)TARGET_H, "CongratsClipH");
         VerifyAndPatchDword((char *)pCongratsClip + 6, 640, (DWORD)TARGET_W, "CongratsClipW");
     }
 
-    /* Hook "CONGRATULATIONS!" title call @ 0x426F3D so it centers across full 1200 screen */
-    void *pCongratsTitle = FindPattern("6A 78 56 89 5D FC FF 92 80 00 00 00");
-    if (pCongratsTitle) {
-        if (g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
-            VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
+    /* Hook "CONGRATULATIONS!" title call so it centers across full screen */
+    if (!is_vc80) {
+        void *pCongratsTitle = FindPattern("6A 78 56 89 5D FC FF 92 80 00 00 00");
+        if (pCongratsTitle) {
+            if (g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
+                VerifyAndPatchByte((char *)pCongratsTitle + 1, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
+            }
+            unsigned char *call_site = (unsigned char *)pCongratsTitle + 6;
+            DWORD old_prot;
+            VirtualProtect(call_site, 6, PAGE_EXECUTE_READWRITE, &old_prot);
+            call_site[0] = 0xE8; /* relative call */
+            *(int *)(call_site + 1) = (int)((uintptr_t)hk_DrawCongratsTitle - ((uintptr_t)call_site + 5));
+            call_site[5] = 0x90; /* NOP */
+            VirtualProtect(call_site, 6, old_prot, &old_prot);
+            LogF("[ZRES] Hooked Congrats Title Draw @ %p -> %p", call_site, hk_DrawCongratsTitle);
         }
-        unsigned char *call_site = (unsigned char *)pCongratsTitle + 6;
-        DWORD old_prot;
-        VirtualProtect(call_site, 6, PAGE_EXECUTE_READWRITE, &old_prot);
-        call_site[0] = 0xE8; /* relative call */
-        *(int *)(call_site + 1) = (int)((uintptr_t)hk_DrawCongratsTitle - ((uintptr_t)call_site + 5));
-        call_site[5] = 0x90; /* NOP */
-        VirtualProtect(call_site, 6, old_prot, &old_prot);
-        LogF("[ZRES] Hooked Congrats Title Draw @ %p -> %p", call_site, hk_DrawCongratsTitle);
+
+        /* Hook CutsceneMgr::Draw switch case for congratulations @ 0x427340 */
+        void *pCongratsCase = FindPattern("5D E9 ?? ?? ?? ?? 5D E9 ?? ?? ?? ?? 5D E9 4B FB FF FF");
+        if (pCongratsCase) {
+            void *pJmp = (char *)pCongratsCase + 13;
+            int rel = *(int *)((char *)pJmp + 1);
+            g_orig_DrawCongratulations = (void (THISCALL *)(void *, void *))((uintptr_t)pJmp + 5 + rel);
+            DWORD old_prot;
+            VirtualProtect(pJmp, 5, PAGE_EXECUTE_READWRITE, &old_prot);
+            *(unsigned char *)pJmp = 0xE9;
+            *(int *)((char *)pJmp + 1) = (int)((uintptr_t)hk_DrawCongratulations - ((uintptr_t)pJmp + 5));
+            VirtualProtect(pJmp, 5, old_prot, &old_prot);
+            LogF("[ZRES] Hooked Congrats Case JMP @ %p -> %p (orig=%p)", pJmp, hk_DrawCongratulations, g_orig_DrawCongratulations);
+        }
+    } else {
+        char *pCongratsTitle = (char *)FindPattern("8B 92 F8 00 00 00 8D 45 B4 50 6A 78 56 8D 45 D0 50 89 5D FC FF D2");
+        if (pCongratsTitle) {
+            if (g_layout.congrats_title_y != ZRH_COORD_AUTO && g_layout.congrats_title_y != 120) {
+                VerifyAndPatchByte(pCongratsTitle + 11, 0x78, (BYTE)g_layout.congrats_title_y, "CongratsTitleY");
+            }
+            PatchMovEdxNop(pCongratsTitle, 6, (void *)hk_DrawCongratsTitle_vc80, "CongratsTitleVc80");
+        }
+        char *pCongratsCase = (char *)FindPattern("FF 24 85 ?? ?? ?? ?? 5D E9 ?? ?? ?? ?? 5D E9 ?? ?? ?? ?? 5D E9");
+        if (pCongratsCase) {
+            void *pJmp = pCongratsCase + 20;
+            int rel = *(int *)((char *)pJmp + 1);
+            g_orig_DrawCongratulations = (void (THISCALL *)(void *, void *))((uintptr_t)pJmp + 5 + rel);
+            DWORD old_prot;
+            VirtualProtect(pJmp, 5, PAGE_EXECUTE_READWRITE, &old_prot);
+            *(unsigned char *)pJmp = 0xE9;
+            *(int *)((char *)pJmp + 1) = (int)((uintptr_t)hk_DrawCongratulations - ((uintptr_t)pJmp + 5));
+            VirtualProtect(pJmp, 5, old_prot, &old_prot);
+            LogF("[ZRES] Hooked VC80 Congrats Case JMP @ %p -> %p (orig=%p)", pJmp, hk_DrawCongratulations, g_orig_DrawCongratulations);
+        }
     }
 
-    /* Hook CutsceneMgr::Draw switch case for congratulations @ 0x427340 */
-    void *pCongratsCase = FindPattern("5D E9 ?? ?? ?? ?? 5D E9 ?? ?? ?? ?? 5D E9 4B FB FF FF");
-    if (pCongratsCase) {
-        void *pJmp = (char *)pCongratsCase + 13;
-        int rel = *(int *)((char *)pJmp + 1);
-        g_orig_DrawCongratulations = (void (THISCALL *)(void *, void *))((uintptr_t)pJmp + 5 + rel);
-        DWORD old_prot;
-        VirtualProtect(pJmp, 5, PAGE_EXECUTE_READWRITE, &old_prot);
-        *(unsigned char *)pJmp = 0xE9;
-        *(int *)((char *)pJmp + 1) = (int)((uintptr_t)hk_DrawCongratulations - ((uintptr_t)pJmp + 5));
-        VirtualProtect(pJmp, 5, old_prot, &old_prot);
-        LogF("[ZRES] Hooked Congrats Case JMP @ %p -> %p (orig=%p)", pJmp, hk_DrawCongratulations, g_orig_DrawCongratulations);
-    }
     /* 9s. Credits Screen Layout (Whatever Button, Credits Text Center X, Scroll Start Y, HappyEnding Fit) */
-    void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 53 68 FE 01 00 00");
-    if (pWhateverBtn) {
+    {
         int whatever_x = 0;
-
         if (g_layout.credits_btn_whatever_x != ZRH_COORD_AUTO && g_layout.credits_btn_whatever_x > 0) {
             whatever_x = g_layout.credits_btn_whatever_x;
         } else {
@@ -5339,35 +6453,53 @@ static void ApplyUIPatches(void) {
             if (whatever_offset == ZRH_COORD_AUTO || whatever_offset <= 0) whatever_offset = 130;
             whatever_x = TARGET_W - whatever_offset;
         }
-
-        VerifyAndPatchDword((char *)pWhateverBtn + 1, 480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
-        VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)whatever_x, "CreditsWhateverBtnX");
+        if (!is_vc80) {
+            void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 53 68 FE 01 00 00");
+            if (pWhateverBtn) {
+                VerifyAndPatchDword((char *)pWhateverBtn + 1, 480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
+                VerifyAndPatchDword((char *)pWhateverBtn + 9, 510, (DWORD)whatever_x, "CreditsWhateverBtnX");
+            }
+        } else {
+            void *pWhateverBtn = FindPattern("BB E0 01 00 00 2B D8 8B 82 A0 00 00 00 53 68 FE 01 00 00 FF D0");
+            if (pWhateverBtn) {
+                VerifyAndPatchDword((char *)pWhateverBtn + 1,  480, (DWORD)TARGET_H, "CreditsWhateverBtnH");
+                VerifyAndPatchDword((char *)pWhateverBtn + 15, 510, (DWORD)whatever_x, "CreditsWhateverBtnX");
+            }
+        }
     }
 
-    void *pCreditsTextCX = FindPattern("FF 50 1C 8B 4D 08 99 2B C2 D1 F8 BA 40 01 00 00");
+    void *pCreditsTextCX = FindPattern(is_vc80
+        ? "FF D2 99 2B C2 D1 F8 B9 40 01 00 00 2B C8 51 8B 4D 08"
+        : "FF 50 1C 8B 4D 08 99 2B C2 D1 F8 BA 40 01 00 00");
     if (pCreditsTextCX) {
         DWORD text_cx = (g_layout.credits_text_center_x == ZRH_COORD_AUTO || g_layout.credits_text_center_x == 320)
                         ? (DWORD)(TARGET_W / 2)
                         : (DWORD)g_layout.credits_text_center_x;
-        VerifyAndPatchDword((char *)pCreditsTextCX + 12, 320, text_cx, "CreditsTextCenterX");
+        VerifyAndPatchDword((char *)pCreditsTextCX + (is_vc80 ? 8 : 12), 320, text_cx, "CreditsTextCenterX");
     }
 
-    void *pCreditsScrollStartY = FindPattern("C6 45 FC 01 C7 46 5C E0 01 00 00");
+    void *pCreditsScrollStartY = FindPattern(is_vc80
+        ? "88 5D FC C7 86 8C 00 00 00 E0 01 00 00"
+        : "C6 45 FC 01 C7 46 5C E0 01 00 00");
     if (pCreditsScrollStartY) {
         DWORD scroll_y = (g_layout.credits_scroll_start_y == ZRH_COORD_AUTO || g_layout.credits_scroll_start_y == 480)
                          ? (DWORD)(TARGET_H + 20)
                          : (DWORD)g_layout.credits_scroll_start_y;
-        VerifyAndPatchDword((char *)pCreditsScrollStartY + 7, 480, scroll_y, "CreditsScrollStartY");
+        VerifyAndPatchDword((char *)pCreditsScrollStartY + (is_vc80 ? 9 : 7), 480, scroll_y, "CreditsScrollStartY");
     }
 
-    void *pCreditsScrollResetY = FindPattern("83 FF 9C 7D 0A 8B 4D ?? C7 41 5C 08 02 00 00");
+    void *pCreditsScrollResetY = FindPattern(is_vc80
+        ? "7D 0D 8B 4D E8 C7 81 8C 00 00 00 08 02 00 00"
+        : "83 FF 9C 7D 0A 8B 4D ?? C7 41 5C 08 02 00 00");
     if (pCreditsScrollResetY) {
         VerifyAndPatchDword((char *)pCreditsScrollResetY + 11, 520, (DWORD)(TARGET_H + 20), "CreditsScrollResetY");
     }
 
-    void *pHappyEndingCall = FindPattern("8B 47 74 33 DB 3B C3 74 0C 53 53 50 8B CE E8");
+    void *pHappyEndingCall = FindPattern(is_vc80
+        ? "33 DB 3B C3 74 0C 53 53 50 8B CE E8"
+        : "8B 47 74 33 DB 3B C3 74 0C 53 53 50 8B CE E8");
     if (pHappyEndingCall) {
-        char *call_site = (char *)pHappyEndingCall + 14;
+        char *call_site = (char *)pHappyEndingCall + (is_vc80 ? 11 : 14);
         DWORD old_prot;
         VirtualProtect(call_site, 5, PAGE_EXECUTE_READWRITE, &old_prot);
         *(int *)(call_site + 1) = (int)((uintptr_t)hk_DrawHappyEnding - ((uintptr_t)call_site + 5));
@@ -5378,25 +6510,38 @@ static void ApplyUIPatches(void) {
     /* 9t. Space Level (13-1) & In-Game Stone Menubar HUD Framing */
     s_star_max_y = (float)TARGET_H;
 
-    /* Star Kill Threshold Y in Background::Update @ 0x41220a (Prevents stars from being deleted at Y=480) */
-    void *pStarKillThreshold = FindPattern("8B 38 3B 7E 60 74 49 D9 47 10 D8 47 0C D9 57 0C D8 1D ?? ?? ?? ?? DF E0");
-    if (pStarKillThreshold) {
-        DWORD old_ptr = *(DWORD *)((char *)pStarKillThreshold + 18);
-        VerifyAndPatchDword((char *)pStarKillThreshold + 18, old_ptr, (DWORD)&s_star_max_y, "StarKillMaxYPtr");
+    if (!is_vc80) {
+        /* Star Kill Threshold Y in Background::Update @ 0x41220a (Prevents stars from being deleted at Y=480) */
+        void *pStarKillThreshold = FindPattern("8B 38 3B 7E 60 74 49 D9 47 10 D8 47 0C D9 57 0C D8 1D ?? ?? ?? ?? DF E0");
+        if (pStarKillThreshold) {
+            DWORD old_ptr = *(DWORD *)((char *)pStarKillThreshold + 18);
+            VerifyAndPatchDword((char *)pStarKillThreshold + 18, old_ptr, (DWORD)&s_star_max_y, "StarKillMaxYPtr");
+        }
+    } else {
+        void *pStarKill = FindPattern("D9 56 0C DC 1D ?? ?? ?? ?? DF E0 F6 C4 01 75");
+        if (pStarKill) {
+            g_vc80_star_kill_max_y = (double)TARGET_H;
+            DWORD orig_ptr = *(DWORD *)((char *)pStarKill + 5);
+            VerifyAndPatchDword((char *)pStarKill + 5, orig_ptr, (DWORD)(uintptr_t)&g_vc80_star_kill_max_y, "StarKillMaxYPtr");
+        }
     }
 
-    /* Board::Draw Background ClipRect @ 0x40ccbe (Prevents starfield from being clipped to 640x480) */
-    void *pBoardBgClip = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 8D 00 FF FF FF C6 45 FC 02");
+    /* Board::Draw Background ClipRect (Prevents starfield from being clipped to 640x480) */
+    void *pBoardBgClip = FindPattern(is_vc80
+        ? "68 E0 01 00 00 68 80 02 00 00 8D 8D E0 FE FF FF C6 45 FC 05"
+        : "68 E0 01 00 00 68 80 02 00 00 8D 8D 00 FF FF FF C6 45 FC 02");
     if (pBoardBgClip) {
         VerifyAndPatchDword((char *)pBoardBgClip + 1, 480, (DWORD)TARGET_H, "BoardBgClipH");
         VerifyAndPatchDword((char *)pBoardBgClip + 6, 640, (DWORD)TARGET_W, "BoardBgClipW");
     }
 
-    /* Background Pre-render ClipRect @ 0x4125e1 */
-    void *pBgInitClip = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D A8 89 5D FC");
-    if (pBgInitClip) {
-        VerifyAndPatchDword((char *)pBgInitClip + 1, 480, (DWORD)TARGET_H, "BgInitClipH");
-        VerifyAndPatchDword((char *)pBgInitClip + 6, 640, (DWORD)TARGET_W, "BgInitClipW");
+    if (!is_vc80) {
+        /* Background Pre-render ClipRect @ 0x4125e1 */
+        void *pBgInitClip = FindPattern("68 E0 01 00 00 68 80 02 00 00 8D 4D A8 89 5D FC");
+        if (pBgInitClip) {
+            VerifyAndPatchDword((char *)pBgInitClip + 1, 480, (DWORD)TARGET_H, "BgInitClipH");
+            VerifyAndPatchDword((char *)pBgInitClip + 6, 640, (DWORD)TARGET_W, "BgInitClipW");
+        }
     }
 
     void *pStarSpawnX = FindPattern("B9 80 02 00 00 F7 F9 89 55 08");
@@ -5404,14 +6549,26 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pStarSpawnX + 1, 640, (DWORD)TARGET_W, "StarSpawnX");
     }
 
-    void *pStarSpawnY1 = FindPattern("E8 ?? ?? ?? ?? 99 B9 E0 01 00 00 F7 F9 8B CE 52 E8 EB FE FF FF");
-    if (pStarSpawnY1) {
-        VerifyAndPatchDword((char *)pStarSpawnY1 + 7, 480, (DWORD)TARGET_H, "StarSpawnY1");
-    }
+    if (!is_vc80) {
+        void *pStarSpawnY1 = FindPattern("E8 ?? ?? ?? ?? 99 B9 E0 01 00 00 F7 F9 8B CE 52 E8 EB FE FF FF");
+        if (pStarSpawnY1) {
+            VerifyAndPatchDword((char *)pStarSpawnY1 + 7, 480, (DWORD)TARGET_H, "StarSpawnY1");
+        }
 
-    void *pStarSpawnY2 = FindPattern("BF E8 03 00 00 E8 ?? ?? ?? ?? 99 B9 E0 01 00 00 F7 F9 8B CE 52 E8");
-    if (pStarSpawnY2) {
-        VerifyAndPatchDword((char *)pStarSpawnY2 + 12, 480, (DWORD)TARGET_H, "StarSpawnY2");
+        void *pStarSpawnY2 = FindPattern("BF E8 03 00 00 E8 ?? ?? ?? ?? 99 B9 E0 01 00 00 F7 F9 8B CE 52 E8");
+        if (pStarSpawnY2) {
+            VerifyAndPatchDword((char *)pStarSpawnY2 + 12, 480, (DWORD)TARGET_H, "StarSpawnY2");
+        }
+    } else {
+        void *pStarSpawnY1 = FindPattern("B9 E0 01 00 00 F7 F9 8B CF 52 E8 DB FE FF FF");
+        if (pStarSpawnY1) {
+            VerifyAndPatchDword((char *)pStarSpawnY1 + 1, 480, (DWORD)TARGET_H, "StarSpawnY1");
+        }
+
+        void *pStarSpawnY2 = FindPattern("B9 E0 01 00 00 F7 F9 8B CE 52 E8 4B F9 FF FF");
+        if (pStarSpawnY2) {
+            VerifyAndPatchDword((char *)pStarSpawnY2 + 1, 480, (DWORD)TARGET_H, "StarSpawnY2");
+        }
     }
 
     void *pStarWrapX = FindPattern("81 F9 76 02 00 00 7C 10 8B 56 0C 03 D0 81 FA 80 02 00 00");
@@ -5426,21 +6583,27 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pStarWrapY + 15, 480, (DWORD)TARGET_H, "StarWrapY_Max");
     }
 
-    void *pDrawStarsFill = FindPattern("8D 55 F0 52 8B CE E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00");
-    if (pDrawStarsFill) {
-        VerifyAndPatchDword((char *)pDrawStarsFill + 12, 480, (DWORD)TARGET_H, "DrawStarsFillRectH");
-        VerifyAndPatchDword((char *)pDrawStarsFill + 17, 640, (DWORD)TARGET_W, "DrawStarsFillRectW");
+    if (!is_vc80) {
+        void *pDrawStarsFill = FindPattern("8D 55 F0 52 8B CE E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00");
+        if (pDrawStarsFill) {
+            VerifyAndPatchDword((char *)pDrawStarsFill + 12, 480, (DWORD)TARGET_H, "DrawStarsFillRectH");
+            VerifyAndPatchDword((char *)pDrawStarsFill + 17, 640, (DWORD)TARGET_W, "DrawStarsFillRectW");
+        }
     }
 
-    void *pBoardDrawFill = FindPattern("8B CB E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00");
+    void *pBoardDrawFill = FindPattern(is_vc80
+        ? "68 E0 01 00 00 68 80 02 00 00 6A 00 6A 00 8D 8D 44 FF FF FF E8"
+        : "8B CB E8 ?? ?? ?? ?? 68 E0 01 00 00 68 80 02 00 00");
     if (pBoardDrawFill) {
-        VerifyAndPatchDword((char *)pBoardDrawFill + 8, 480, (DWORD)TARGET_H, "BoardDrawFillRectH");
-        VerifyAndPatchDword((char *)pBoardDrawFill + 13, 640, (DWORD)TARGET_W, "BoardDrawFillRectW");
+        VerifyAndPatchDword((char *)pBoardDrawFill + (is_vc80 ? 1 : 8),  480, (DWORD)TARGET_H, "BoardDrawFillRectH");
+        VerifyAndPatchDword((char *)pBoardDrawFill + (is_vc80 ? 6 : 13), 640, (DWORD)TARGET_W, "BoardDrawFillRectW");
     }
 
     bool has_hud_space = (g_layout.hud_space_w > 0 && g_layout.hud_space_h > 0);
 
-    void *pMenubarMargins = FindPattern("8B 15 C0 7E 54 00 6A 64 6A 32 68 96 00 00 00 68 C8 00 00 00");
+    void *pMenubarMargins = FindPattern(is_vc80
+        ? "6A 64 6A 32 68 96 00 00 00 68 C8 00 00 00"
+        : "8B 15 C0 7E 54 00 6A 64 6A 32 68 96 00 00 00 68 C8 00 00 00");
     if (pMenubarMargins) {
         int m_top    = g_layout.hud_menubar_margin_top;
         int m_bottom = g_layout.hud_menubar_margin_bottom;
@@ -5461,10 +6624,11 @@ static void ApplyUIPatches(void) {
         if (m_top > 127) m_top = 127;
         if (m_bottom < 0) m_bottom = 0;
         if (m_bottom > 127) m_bottom = 127;
-        VerifyAndPatchByte((char *)pMenubarMargins + 7,  100, (BYTE)m_bottom, "MenubarMarginBottom");
-        VerifyAndPatchByte((char *)pMenubarMargins + 9,  50,  (BYTE)m_top,    "MenubarMarginTop");
-        VerifyAndPatchDword((char *)pMenubarMargins + 11, 150, (DWORD)m_right, "MenubarMarginRight");
-        VerifyAndPatchDword((char *)pMenubarMargins + 16, 200, (DWORD)m_left,  "MenubarMarginLeft");
+        int mo = is_vc80 ? 0 : 6;
+        VerifyAndPatchByte((char *)pMenubarMargins + mo + 1,  100, (BYTE)m_bottom, "MenubarMarginBottom");
+        VerifyAndPatchByte((char *)pMenubarMargins + mo + 3,  50,  (BYTE)m_top,    "MenubarMarginTop");
+        VerifyAndPatchDword((char *)pMenubarMargins + mo + 5, 150, (DWORD)m_right, "MenubarMarginRight");
+        VerifyAndPatchDword((char *)pMenubarMargins + mo + 10, 200, (DWORD)m_left,  "MenubarMarginLeft");
     }
 
     /* Synchronized Menubar HUD Element Repositioning (TARGET_W >= 480) */
@@ -5557,9 +6721,11 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pInGameZumaBarX + 3, 409, (DWORD)zuma_x, "InGameZumaBarDrawX");
     }
 
-    void *pInGameZumaBarResizeX = FindPattern("BF C2 01 00 00 2B F8 57 68 9A 01 00 00");
-    if (pInGameZumaBarResizeX) {
-        VerifyAndPatchDword((char *)pInGameZumaBarResizeX + 9, 410, (DWORD)(zuma_x + 1), "InGameZumaBarResizeX");
+    if (!is_vc80) {
+        void *pInGameZumaBarResizeX = FindPattern("BF C2 01 00 00 2B F8 57 68 9A 01 00 00");
+        if (pInGameZumaBarResizeX) {
+            VerifyAndPatchDword((char *)pInGameZumaBarResizeX + 9, 410, (DWORD)(zuma_x + 1), "InGameZumaBarResizeX");
+        }
     }
 
     void *pInGameStageTextCX = FindPattern("B9 C8 00 00 00 2B C8 51");
@@ -5572,22 +6738,39 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchDword((char *)pInGameScoreTextRX + 1, 360, (DWORD)score_rx, "InGameScoreTextRX");
     }
 
-    void *pInGameLivesStartX = FindPattern("C7 45 EC 1C 00 00 00");
-    if (pInGameLivesStartX) {
-        VerifyAndPatchDword((char *)pInGameLivesStartX + 3, 28, (DWORD)lives_x, "InGameLivesStartX");
-    }
+    if (!is_vc80) {
+        void *pInGameLivesStartX = FindPattern("C7 45 EC 1C 00 00 00");
+        if (pInGameLivesStartX) {
+            VerifyAndPatchDword((char *)pInGameLivesStartX + 3, 28, (DWORD)lives_x, "InGameLivesStartX");
+        }
 
-    /* Adventure Mode Level Banner Position Clamp (LEVEL %d-%d) @ 0x4177f8 */
-    void *pAdvLevelBanner = FindPattern("81 FA 58 02 00 00 89 75 0C 7E 0A B8 58 02 00 00 2B C1 89 45 0C 8D 04 3B 3D B8 01 00 00 7E 07 BF B8 01 00 00");
-    if (pAdvLevelBanner) {
-        VerifyAndPatchDword((char *)pAdvLevelBanner + 2,  600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_1");
-        VerifyAndPatchDword((char *)pAdvLevelBanner + 12, 600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_2");
-        VerifyAndPatchDword((char *)pAdvLevelBanner + 25, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_1");
-        VerifyAndPatchDword((char *)pAdvLevelBanner + 32, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_2");
+        /* Adventure Mode Level Banner Position Clamp (LEVEL %d-%d) @ 0x4177f8 */
+        void *pAdvLevelBanner = FindPattern("81 FA 58 02 00 00 89 75 0C 7E 0A B8 58 02 00 00 2B C1 89 45 0C 8D 04 3B 3D B8 01 00 00 7E 07 BF B8 01 00 00");
+        if (pAdvLevelBanner) {
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 2,  600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_1");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 12, 600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_2");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 25, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_1");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 32, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_2");
+        }
+    } else {
+        void *pInGameLivesStartX = FindPattern("C7 45 90 1C 00 00 00");
+        if (pInGameLivesStartX) {
+            VerifyAndPatchDword((char *)pInGameLivesStartX + 3, 28, (DWORD)lives_x, "InGameLivesStartX");
+        }
+
+        void *pAdvLevelBanner = FindPattern("3D 58 02 00 00 7E 0A B8 58 02 00 00 2B C1 89 45 0C 8D 0C 1E 81 F9 B8 01 00 00 7E 07 BB B8 01 00 00");
+        if (pAdvLevelBanner) {
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 1,  600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_1");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 8,  600, (DWORD)(TARGET_W - g_layout.hud_level_banner_offset_x), "AdvLevelBannerMaxX_2");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 22, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_1");
+            VerifyAndPatchDword((char *)pAdvLevelBanner + 29, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_2");
+        }
     }
 
     /* 9u. In-Game Lives Banner ("%d LIVES LEFT", "LAST LIFE!", "GAME OVER") Centering */
-    void *pLivesBanner = FindPattern("68 F0 00 00 00 8D 4D B0 51 8B CF FF 50 1C 99 2B C2 D1 F8 BA 40 01 00 00 2B D0 52");
+    void *pLivesBanner = FindPattern(is_vc80
+        ? "68 F0 00 00 00 8D 4D D4 51 8B CF FF D2 99 2B C2 D1 F8 B9 40 01 00 00 2B C8 51"
+        : "68 F0 00 00 00 8D 4D B0 51 8B CF FF 50 1C 99 2B C2 D1 F8 BA 40 01 00 00 2B D0 52");
     if (pLivesBanner) {
         DWORD target_lives_y = (has_hud_space && g_layout.has_lives_banner_center_y)
             ? (DWORD)ProjectScreenY(g_layout.hud_lives_banner_center_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H)
@@ -5596,13 +6779,20 @@ static void ApplyUIPatches(void) {
             ? (DWORD)ProjectScreenX(g_layout.hud_lives_banner_center_x, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H)
             : (DWORD)(TARGET_W / 2);
         VerifyAndPatchDword((char *)pLivesBanner + 1,  240, target_lives_y, "LivesBannerCenterY");
-        VerifyAndPatchDword((char *)pLivesBanner + 20, 320, target_lives_x, "LivesBannerCenterX");
+        VerifyAndPatchDword((char *)pLivesBanner + (is_vc80 ? 19 : 20), 320, target_lives_x, "LivesBannerCenterX");
     }
 
     /* 9v. Cached Thumbnail Generation Aspect-Fill Blit Hook */
-    void *pCachedThumbScale = FindPattern("8D 85 00 FF FF FF 50 8D 8D A8 FE FF FF 89 5D 98 89 5D 9C 89 5D 88 89 5D 8C E8");
-    if (pCachedThumbScale) {
-        VerifyAndPatchCall((char *)pCachedThumbScale + 25, (void *)g_pfnDrawImageStretch, (void *)hk_cached_thumbnail_scale, "CachedThumbnailScale");
+    if (!is_vc80) {
+        void *pCachedThumbScale = FindPattern("8D 85 00 FF FF FF 50 8D 8D A8 FE FF FF 89 5D 98 89 5D 9C 89 5D 88 89 5D 8C E8");
+        if (pCachedThumbScale) {
+            VerifyAndPatchCall((char *)pCachedThumbScale + 25, (void *)g_pfnDrawImageStretch, (void *)hk_cached_thumbnail_scale, "CachedThumbnailScale");
+        }
+    } else {
+        void *pCachedThumbScale = FindPattern("89 9D B8 FE FF FF 89 9D BC FE FF FF 89 9D A8 FE FF FF 89 9D AC FE FF FF E8");
+        if (pCachedThumbScale) {
+            VerifyAndPatchCall((char *)pCachedThumbScale + 24, (void *)g_pfnDrawImageStretch, (void *)hk_cached_thumbnail_scale, "CachedThumbnailScale");
+        }
     }
 
     /* 9w. Force HoleMgr::DrawHole to always use rotated drawing (supporting curve tangent & skullrot in software/thumbnails) */
@@ -5611,61 +6801,112 @@ static void ApplyUIPatches(void) {
         VerifyAndPatchByte((char *)pHoleRotCheck + 5, 0x75, 0xEB, "HoleMgr_ForceRotatedDraw");
     }
 
-    /* 9w2. Hook LevelMgr::GetLevelThumbnail for 3-tier lookup priority:
-     * perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/ (then original fallback) */
-    unsigned char *pThumbOrd = (unsigned char *)FindPattern("56 8D 45 D8 68 ?? ?? ?? ?? 50 E8");
-    if (pThumbOrd &&
-        pThumbOrd[0x0A] == 0xE8 && pThumbOrd[0x12] == 0x8B && pThumbOrd[0x13] == 0x0D &&
-        pThumbOrd[0x20] == 0xE8 && pThumbOrd[0x38] == 0xE8 &&
-        pThumbOrd[0x58] == 0x56 && pThumbOrd[0x59] == 0x8D && pThumbOrd[0x5A] == 0x55 &&
-        pThumbOrd[0x5B] == 0xBC && pThumbOrd[0x5C] == 0x68 && pThumbOrd[0x61] == 0x52 && pThumbOrd[0x62] == 0xE8) {
-        DWORD va_first = *(DWORD *)(pThumbOrd + 5);
-        DWORD va_second = *(DWORD *)(pThumbOrd + 0x58 + 5);
-        unsigned char *pThumbFn = pThumbOrd - 0x20;
-        if (!IsBadReadPtr((const void *)(uintptr_t)va_first, 26) &&
-            !IsBadReadPtr((const void *)(uintptr_t)va_second, 24) &&
-            strncmp((const char *)(uintptr_t)va_first, "levels/cached_thumbnails/", 25) == 0 &&
-            strncmp((const char *)(uintptr_t)va_second, "levels/perm_thumbnails/", 23) == 0 &&
-            pThumbFn[0] == 0x55 && pThumbFn[1] == 0x8B && pThumbFn[2] == 0xEC) {
-            s_pfnThumbStrConcat = (fThumbStrConcat)(pThumbOrd + 0x0F + *(int *)(pThumbOrd + 0x0B));
-            s_ppThumbApp        = *(void ***)(pThumbOrd + 0x14);
-            s_pfnThumbGetImage  = (fThumbGetImage)(pThumbOrd + 0x25 + *(int *)(pThumbOrd + 0x21));
-            s_pfnThumbZumaFree  = (fThumbZumaFree)(pThumbOrd + 0x3D + *(int *)(pThumbOrd + 0x39));
+    if (!is_vc80) {
+        /* 9w2. Hook LevelMgr::GetLevelThumbnail for 3-tier lookup priority:
+         * perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/ (then original fallback) */
+        unsigned char *pThumbOrd = (unsigned char *)FindPattern("56 8D 45 D8 68 ?? ?? ?? ?? 50 E8");
+        if (pThumbOrd &&
+            pThumbOrd[0x0A] == 0xE8 && pThumbOrd[0x12] == 0x8B && pThumbOrd[0x13] == 0x0D &&
+            pThumbOrd[0x20] == 0xE8 && pThumbOrd[0x38] == 0xE8 &&
+            pThumbOrd[0x58] == 0x56 && pThumbOrd[0x59] == 0x8D && pThumbOrd[0x5A] == 0x55 &&
+            pThumbOrd[0x5B] == 0xBC && pThumbOrd[0x5C] == 0x68 && pThumbOrd[0x61] == 0x52 && pThumbOrd[0x62] == 0xE8) {
+            DWORD va_first = *(DWORD *)(pThumbOrd + 5);
+            DWORD va_second = *(DWORD *)(pThumbOrd + 0x58 + 5);
+            unsigned char *pThumbFn = pThumbOrd - 0x20;
+            if (!IsBadReadPtr((const void *)(uintptr_t)va_first, 26) &&
+                !IsBadReadPtr((const void *)(uintptr_t)va_second, 24) &&
+                strncmp((const char *)(uintptr_t)va_first, "levels/cached_thumbnails/", 25) == 0 &&
+                strncmp((const char *)(uintptr_t)va_second, "levels/perm_thumbnails/", 23) == 0 &&
+                pThumbFn[0] == 0x55 && pThumbFn[1] == 0x8B && pThumbFn[2] == 0xEC) {
+                s_pfnThumbStrConcat = (fThumbStrConcat)(pThumbOrd + 0x0F + *(int *)(pThumbOrd + 0x0B));
+                s_ppThumbApp        = *(void ***)(pThumbOrd + 0x14);
+                s_pfnThumbGetImage  = (fThumbGetImage)(pThumbOrd + 0x25 + *(int *)(pThumbOrd + 0x21));
+                s_pfnThumbZumaFree  = (fThumbZumaFree)(pThumbOrd + 0x3D + *(int *)(pThumbOrd + 0x39));
 
-            DWORD old_prot;
-            if (VirtualProtect(pThumbFn, 5, PAGE_EXECUTE_READWRITE, &old_prot)) {
-                pThumbFn[0] = 0xE9;
-                *(int *)(pThumbFn + 1) = (int)((uintptr_t)hk_GetLevelThumbnail - ((uintptr_t)pThumbFn + 5));
-                VirtualProtect(pThumbFn, 5, old_prot, &old_prot);
-                FlushInstructionCache(GetCurrentProcess(), pThumbFn, 5);
-                LogF("[ZRES] Hooked LevelMgr::GetLevelThumbnail (%p -> %p): perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/",
-                     pThumbFn, hk_GetLevelThumbnail);
+                DWORD old_prot;
+                if (VirtualProtect(pThumbFn, 5, PAGE_EXECUTE_READWRITE, &old_prot)) {
+                    pThumbFn[0] = 0xE9;
+                    *(int *)(pThumbFn + 1) = (int)((uintptr_t)hk_GetLevelThumbnail - ((uintptr_t)pThumbFn + 5));
+                    VirtualProtect(pThumbFn, 5, old_prot, &old_prot);
+                    FlushInstructionCache(GetCurrentProcess(), pThumbFn, 5);
+                    LogF("[ZRES] Hooked LevelMgr::GetLevelThumbnail (%p -> %p): perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/",
+                         pThumbFn, hk_GetLevelThumbnail);
+                }
+            }
+        }
+    } else {
+        /* 9w2 (VC80). Hook LevelMgr::GetLevelThumbnail for 3-tier lookup priority */
+        unsigned char *pThumbOrd = (unsigned char *)FindPattern(
+            "68 ?? ?? ?? ?? 50 8D 4D BC 51 C7 45 FC 00 00 00 00 E8 ?? ?? ?? ?? 8B 7D 08 57 50 8D 55 D8 52 C6 45 FC 01 E8");
+        if (pThumbOrd &&
+            pThumbOrd[0xB9] == 0xE8 && pThumbOrd[0x2B] == 0x8B && pThumbOrd[0x2C] == 0x0D &&
+            pThumbOrd[0x52] == 0xE8 && pThumbOrd[0xFD] == 0x68) {
+            DWORD va_first  = *(DWORD *)(pThumbOrd + 1);
+            DWORD va_second = *(DWORD *)(pThumbOrd + 0xFE);
+            unsigned char *pThumbFn = pThumbOrd - 0x31;
+            if (!IsBadReadPtr((const void *)(uintptr_t)va_first, 26) &&
+                !IsBadReadPtr((const void *)(uintptr_t)va_second, 24) &&
+                strncmp((const char *)(uintptr_t)va_first, "levels/cached_thumbnails/", 25) == 0 &&
+                strncmp((const char *)(uintptr_t)va_second, "levels/perm_thumbnails/", 23) == 0 &&
+                pThumbFn[0] == 0x55 && pThumbFn[1] == 0x8B && pThumbFn[2] == 0xEC &&
+                pThumbFn[3] == 0x6A && pThumbFn[4] == 0xFF) {
+                s_pfnThumbStrConcat = (fThumbStrConcat)(pThumbOrd + 0xBE + *(int *)(pThumbOrd + 0xBA));
+                s_ppThumbApp        = *(void ***)(pThumbOrd + 0x2D);
+                s_pfnThumbGetImage  = (fThumbGetImage)zhu_get_sexy_get_image(LogF);
+                s_pfnThumbZumaFree  = (fThumbZumaFree)(pThumbOrd + 0x57 + *(int *)(pThumbOrd + 0x53));
+
+                DWORD old_prot;
+                if (VirtualProtect(pThumbFn, 5, PAGE_EXECUTE_READWRITE, &old_prot)) {
+                    pThumbFn[0] = 0xE9;
+                    *(int *)(pThumbFn + 1) = (int)((uintptr_t)hk_GetLevelThumbnail - ((uintptr_t)pThumbFn + 5));
+                    VirtualProtect(pThumbFn, 5, old_prot, &old_prot);
+                    FlushInstructionCache(GetCurrentProcess(), pThumbFn, 5);
+                    LogF("[ZRES] Hooked LevelMgr::GetLevelThumbnail (VC80) (%p -> %p): perm_thumbnails/ -> zupather_thumbnails/ -> cached_thumbnails/",
+                         pThumbFn, hk_GetLevelThumbnail);
+                }
             }
         }
     }
 
-    /* 9x. DDImage::ReInit System Memory & Safety Patch:
-     * Prevents fatal C0000005 crash at 0x00442375 on systems with Intel HD Graphics / low VRAM
-     * by forcing DDSCAPS_SYSTEMMEMORY (0x800) instead of DDSCAPS_VIDEOMEMORY (0x4000).
-     */
-    void *pCaps = FindPattern("1B C0 25 00 38 00 00 83 C7 14 05 00 08 00 00");
-    if (pCaps) {
-        char *pTarget = (char *)pCaps + 2;
-        DWORD old;
-        if (VirtualProtect(pTarget, 5, PAGE_EXECUTE_READWRITE, &old)) {
-            pTarget[0] = (char)0x31;
-            pTarget[1] = (char)0xC0;
-            pTarget[2] = (char)0x90;
-            pTarget[3] = (char)0x90;
-            pTarget[4] = (char)0x90;
-            VirtualProtect(pTarget, 5, old, &old);
-            FlushInstructionCache(GetCurrentProcess(), pTarget, 5);
-            LogF("[ZRES] Successfully forced DDSCAPS_SYSTEMMEMORY in DDImage::ReInit at %p", pTarget);
+    if (!is_vc80) {
+        /* 9x. DDImage::ReInit System Memory & Safety Patch */
+        void *pCaps = FindPattern("1B C0 25 00 38 00 00 83 C7 14 05 00 08 00 00");
+        if (pCaps) {
+            char *pTarget = (char *)pCaps + 2;
+            DWORD old;
+            if (VirtualProtect(pTarget, 5, PAGE_EXECUTE_READWRITE, &old)) {
+                pTarget[0] = (char)0x31;
+                pTarget[1] = (char)0xC0;
+                pTarget[2] = (char)0x90;
+                pTarget[3] = (char)0x90;
+                pTarget[4] = (char)0x90;
+                VirtualProtect(pTarget, 5, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), pTarget, 5);
+                LogF("[ZRES] Successfully forced DDSCAPS_SYSTEMMEMORY in DDImage::ReInit at %p", pTarget);
+            }
+        }
+    } else {
+        void *pCaps = FindPattern("1B C9 81 E1 00 38 00 00 83 C3 3C 81 C1 00 08 00 00");
+        if (pCaps) {
+            char *pTarget = (char *)pCaps + 2;
+            DWORD old;
+            if (VirtualProtect(pTarget, 6, PAGE_EXECUTE_READWRITE, &old)) {
+                pTarget[0] = (char)0x31; /* xor ecx, ecx */
+                pTarget[1] = (char)0xC9;
+                pTarget[2] = (char)0x90;
+                pTarget[3] = (char)0x90;
+                pTarget[4] = (char)0x90;
+                pTarget[5] = (char)0x90;
+                VirtualProtect(pTarget, 6, old, &old);
+                FlushInstructionCache(GetCurrentProcess(), pTarget, 6);
+                LogF("[ZRES] Successfully forced DDSCAPS_SYSTEMMEMORY in DDImage::ReInit (VC80) at %p", pTarget);
+            }
         }
     }
 
-    /* 9y. In-Game Frog Shooter Components Layout & Offsets */
-    if (g_layout.has_frog_shooter) {
+    if (!is_vc80) {
+        /* 9y. In-Game Frog Shooter Components Layout & Offsets */
+        if (g_layout.has_frog_shooter) {
         void *fnGunDraw = FindPattern("55 8B EC 83 EC 18 53 56 57 6A 00 8B F1");
         if (fnGunDraw) {
             /* Body Bottom: rotCenterY (+0x1D), rotCenterX (+0x1F), offsetY (+0x2B), offsetX (+0x32) */
@@ -5756,6 +6997,7 @@ static void ApplyUIPatches(void) {
                 VerifyAndPatchByte((char *)fnGunUpdateBall + 0x22, 0x19, (BYTE)g_layout.frog_mouth_ball_offset_y, "FrogMouthBallOffsetY");
             }
             LogF("[ZRES] Hooked / Verified Gun::UpdateBallPos mouth ball offsets.");
+        }
         }
     }
 
@@ -6065,126 +7307,107 @@ static LONG CALLBACK ZRES_VehHandler(PEXCEPTION_POINTERS ep)
     uintptr_t base = (uintptr_t)exe;
     uintptr_t ebp  = (uintptr_t)ep->ContextRecord->Ebp;
 
-    /* 1. DDImage::ReInit pixel copy loop (0x41B70 - 0x423B7) */
-    if (addr >= base + 0x41B70 && addr <= base + 0x423B7) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::ReInit overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+    if (!zrh_is_vc80()) {
+        /* 1. DDImage::ReInit pixel copy loop (0x41B70 - 0x423B7) */
+        if (addr >= base + 0x41B70 && addr <= base + 0x423B7) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::ReInit overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            ep->ContextRecord->Eip = (DWORD)(base + 0x423B8);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        ep->ContextRecord->Eip = (DWORD)(base + 0x423B8);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
 
-    /* 2. Method 30: DDImage::NormalBlt (0x44460 - 0x46663) */
-    if (addr >= base + 0x44460 && addr <= base + 0x46663) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::NormalBlt overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+        /* 2. Method 30: DDImage::NormalBlt (0x44460 - 0x46663) */
+        if (addr >= base + 0x44460 && addr <= base + 0x46663) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::NormalBlt overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0xE4);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x46664);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0xE4);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x46664);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
 
-    /* 3. Method 32: DDImage::BltRotated (0x42580 - 0x43375) */
-    if (addr >= base + 0x42580 && addr <= base + 0x43375) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::BltRotated overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+        /* 3. Method 32: DDImage::BltRotated (0x42580 - 0x43375) */
+        if (addr >= base + 0x42580 && addr <= base + 0x43375) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::BltRotated overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0x44);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x43376);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0x44);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x43376);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
 
-    /* 4. Method 33: DDImage::StretchBlt (0x43390 - 0x43C64) */
-    if (addr >= base + 0x43390 && addr <= base + 0x43C64) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::StretchBlt overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+        /* 4. Method 33: DDImage::StretchBlt (0x43390 - 0x43C64) */
+        if (addr >= base + 0x43390 && addr <= base + 0x43C64) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::StretchBlt overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0x54);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x43C65);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0x54);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x43C65);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
 
-    /* 5. Method 28: DDImage::NormalFillRect (0x43CC0 - 0x44156) */
-    if (addr >= base + 0x43CC0 && addr <= base + 0x44156) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::NormalFillRect overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+        /* 5. Method 28: DDImage::NormalFillRect (0x43CC0 - 0x44156) */
+        if (addr >= base + 0x43CC0 && addr <= base + 0x44156) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::NormalFillRect overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            if (!IsBadReadPtr((void *)(ebp - 0x14), 4)) {
+                ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x14);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0x34);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x44157);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        if (!IsBadReadPtr((void *)(ebp - 0x14), 4)) {
-            ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x14);
+
+        /* 6. Method 29: DDImage::NormalDrawLine (0x44170 - 0x44444) */
+        if (addr >= base + 0x44170 && addr <= base + 0x44444) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::NormalDrawLine overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            if (!IsBadReadPtr((void *)(ebp - 0x2C), 4)) {
+                ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x2C);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0x44);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x44445);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0x34);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x44157);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
 
-    /* 6. Method 29: DDImage::NormalDrawLine (0x44170 - 0x44444) */
-    if (addr >= base + 0x44170 && addr <= base + 0x44444) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::NormalDrawLine overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
+        /* 7. Method 31: DDImage::NormalBltMirror (0x46680 - 0x47746) */
+        if (addr >= base + 0x46680 && addr <= base + 0x47746) {
+            if (s_veh_log_count < 3) {
+                s_veh_log_count++;
+                LogF("[ZRES-GUARD] Intercepted DDImage::NormalBltMirror overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
+                 (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
+            }
+            if (!IsBadReadPtr((void *)(ebp - 0x0C), 4)) {
+                ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x0C);
+            }
+            ep->ContextRecord->Esp = (DWORD)(ebp - 0x64);
+            ep->ContextRecord->Eip = (DWORD)(base + 0x47747);
+            return EXCEPTION_CONTINUE_EXECUTION;
         }
-        if (!IsBadReadPtr((void *)(ebp - 0x2C), 4)) {
-            ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x2C);
-        }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0x44);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x44445);
-        return EXCEPTION_CONTINUE_EXECUTION;
-    }
-
-    /* 7. Method 31: DDImage::NormalBltMirror (0x46680 - 0x47746) */
-    if (addr >= base + 0x46680 && addr <= base + 0x47746) {
-        if (s_veh_log_count < 3) {
-
-            s_veh_log_count++;
-
-            LogF("[ZRES-GUARD] Intercepted DDImage::NormalBltMirror overflow at %p (Zuma.exe+0x%lX, ecx=%p). Resuming cleanly at UnlockSurface.",
-             (void *)addr, (unsigned long)(addr - base), (void *)ep->ContextRecord->Ecx);
-
-        }
-        if (!IsBadReadPtr((void *)(ebp - 0x0C), 4)) {
-            ep->ContextRecord->Ebx = *(DWORD *)(ebp - 0x0C);
-        }
-        ep->ContextRecord->Esp = (DWORD)(ebp - 0x64);
-        ep->ContextRecord->Eip = (DWORD)(base + 0x47747);
-        return EXCEPTION_CONTINUE_EXECUTION;
     }
 
     /* 8. MemoryImage::SlowStretchBlt vertical row y+1 OOB clamp (32-bit + 8-bit safety net) */
     {
-        uintptr_t s32 = g_slow_stretch32_addr ? g_slow_stretch32_addr : (base + 0x4AEC1);
-        uintptr_t s8  = g_slow_stretch8_addr  ? g_slow_stretch8_addr  : (base + 0x4B81A);
+        uintptr_t s32 = g_slow_stretch32_addr ? g_slow_stretch32_addr : (!zrh_is_vc80() ? (base + 0x4AEC1) : 0);
+        uintptr_t s8  = g_slow_stretch8_addr  ? g_slow_stretch8_addr  : (!zrh_is_vc80() ? (base + 0x4B81A) : 0);
         int is_slow_stretch_oob =
-            (addr == s32 + 0x34 || addr == s32 + 0x44 || addr == s32 + 0x58 || addr == s32 + 0x73 ||
-             addr == s8  + 0x2E || addr == s8  + 0x3E || addr == s8  + 0x52 || addr == s8  + 0x6D);
+            ((s32 != 0 && (addr == s32 + 0x34 || addr == s32 + 0x44 || addr == s32 + 0x58 || addr == s32 + 0x73)) ||
+             (s8  != 0 && (addr == s8  + 0x2E || addr == s8  + 0x3E || addr == s8  + 0x52 || addr == s8  + 0x6D)));
         if (is_slow_stretch_oob &&
             ep->ContextRecord->Eax != ep->ContextRecord->Ecx &&
             !IsBadReadPtr((const void *)(uintptr_t)ep->ContextRecord->Ecx, 8)) {
@@ -6219,9 +7442,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         ApplyUIPatches();
 
         ZRES_Api.hk_initdx     = (void *)hk_initdx;
-        ZRES_Api.hk_ddinit     = (void *)hk_ddinit;
+        ZRES_Api.hk_ddinit     = zrh_is_vc80() ? (zrh_is_steam() ? (void *)hk_ddinit_stm : (void *)hk_ddinit_gdr) : (void *)hk_ddinit;
         ZRES_Api.hk_rootgfx    = (void *)hk_rootgfx;
-        ZRES_Api.hk_drawscreen = (void *)hk_drawscreen;
+        ZRES_Api.hk_drawscreen = zrh_is_steam() ? (void *)hk_drawscreen_stm : (void *)hk_drawscreen;
         ZRES_Api.dim[0] = LW; ZRES_Api.dim[1] = LH;
         ZRES_Api.off[0] = 0;  ZRES_Api.off[1] = 0;
         SetCells(LW, LH);

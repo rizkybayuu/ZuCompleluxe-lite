@@ -22,6 +22,7 @@ extern "C" {
 #define ZC_MAX_NATIVE_CS        512
 #define ZC_MAX_NATIVE_EVENTS    128
 #define ZC_MAX_NATIVE_FINDS     64
+#define ZC_MAX_NATIVE_MAPPINGS  128
 #define ZC_MAX_LOADED_DLLS      32
 
 typedef struct ZcNativeAudioCallbacks {
@@ -105,6 +106,7 @@ typedef struct ZcNativeWndClass {
 
 typedef struct ZcNativeGuestMsg {
     uint32_t hwnd;
+    uint32_t target_tid;
     uint32_t message;
     uint32_t wparam;
     uint32_t lparam;
@@ -117,6 +119,7 @@ typedef struct ZcNativeThreadSlot {
     int             in_use;
     int             started;
     int             finished;
+    int             handle_closed;
     uint32_t        slot_idx;
     uint32_t        tid;
     uint32_t        handle;
@@ -196,6 +199,15 @@ typedef struct ZcNativeCustomCursor {
     uint32_t *argb;
 } ZcNativeCustomCursor;
 
+typedef struct ZcNativeMappingEntry {
+    int      in_use;
+    char     name[128];
+    uint32_t guest_va;
+    uint32_t size;
+    uint32_t handle_refs;
+    uint32_t view_refs;
+} ZcNativeMappingEntry;
+
 struct ZcWin32Native {
     ZcMemArena      arena;
     ZcCpu           main_cpu;
@@ -253,6 +265,7 @@ struct ZcWin32Native {
     uint32_t         main_wndproc;
 
     pthread_mutex_t  msg_mtx;
+    pthread_cond_t   msg_cond;
     ZcNativeGuestMsg msg_queue[ZC_MSG_QUEUE_CAP];
     uint32_t         msg_head;
     uint32_t         msg_tail;
@@ -267,6 +280,8 @@ struct ZcWin32Native {
     uint32_t               bass_next_slot;
     uint32_t               bass_active_mask;
     uint32_t               bass_paused_mask;
+    uint32_t               bass_global_vol;
+    uint32_t               nls_enum_str_va;
 
     ZcNativeApiStub stubs[ZC_MAX_STUBS];
     uint32_t        stub_count;
@@ -284,8 +299,9 @@ struct ZcWin32Native {
     ZcNativeCsEntry    cs_entries[ZC_MAX_NATIVE_CS];
     uint32_t           cs_hash_va[1024];
     uint32_t           cs_hash_idx[1024];
-    ZcNativeEventEntry event_entries[ZC_MAX_NATIVE_EVENTS];
-    ZcNativeFindEntry  find_entries[ZC_MAX_NATIVE_FINDS];
+    ZcNativeEventEntry   event_entries[ZC_MAX_NATIVE_EVENTS];
+    ZcNativeFindEntry    find_entries[ZC_MAX_NATIVE_FINDS];
+    ZcNativeMappingEntry mappings[ZC_MAX_NATIVE_MAPPINGS];
 
     uint32_t seh_exrec_va;
     uint32_t seh_ctx_va;
@@ -365,6 +381,8 @@ int  zc_win32_native_copy_framebuffer(ZcWin32Native *shim, uint32_t *out_rgba, u
 int  zc_win32_native_wait_copy_framebuffer(ZcWin32Native *shim, uint32_t *out_rgba, uint32_t max_pixels,
                                            uint64_t last_frame_id, uint32_t timeout_ms,
                                            uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
+int  zc_win32_native_wait_frame(ZcWin32Native *shim, uint64_t last_frame_id, uint32_t timeout_ms,
+                                uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
 
 int      zc_win32_native_poll_open_url(ZcWin32Native *shim, char *out_url, size_t out_cap);
 void     zc_win32_native_set_hw_pointer(ZcWin32Native *shim, int active);

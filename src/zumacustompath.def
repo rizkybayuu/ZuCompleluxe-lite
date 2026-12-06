@@ -1,0 +1,6 @@
+LIBRARY zumacustompath
+EXPORTS
+    ZCP_IsActive
+    ZCP_ResolveBaseDir
+    ZCP_ResolveAsset
+    ZCP_SanitizeThumbId

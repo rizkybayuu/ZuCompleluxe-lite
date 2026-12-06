@@ -51,6 +51,7 @@ extern int g_zc_active_preset;
 
 bool zc_is_win10_dark_mode_supported(void);
 bool zc_is_win11_or_later(void);
+bool zc_is_winxp_or_older(void);
 HRESULT zc_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb);
 HRESULT zc_uxtheme_set_window_theme(HWND hwnd, LPCWSTR subapp, LPCWSTR subid);
 bool is_system_dark_mode(void);

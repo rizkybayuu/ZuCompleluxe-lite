@@ -2,6 +2,7 @@
 #include "zc_x86_patch_exec.h"
 #include "../common/zc_platform.h"
 #include "../common/zc_vfs.h"
+#include "../../src/zuma_abi.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -13,6 +14,8 @@
 #include <webp/decode.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__x86_64__)
+#include <emmintrin.h>
 #endif
 
 #define TAG "ZC_WEBP_INJECT"
@@ -146,6 +149,11 @@ static inline uint8x8_t webp_neon_div255_u16(uint16x8_t v) {
     uint16x8_t t = vaddq_u16(v, vdupq_n_u16(128u));
     return vmovn_u16(vshrq_n_u16(vaddq_u16(t, vshrq_n_u16(t, 8)), 8));
 }
+#elif defined(__x86_64__)
+static inline __m128i webp_sse2_div255_u16(__m128i v, __m128i c128) {
+    __m128i t = _mm_add_epi16(v, c128);
+    return _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8);
+}
 #endif
 
 static void composite_src_over_bgra(uint32_t *dst_canvas, uint32_t cw,
@@ -155,6 +163,12 @@ static void composite_src_over_bgra(uint32_t *dst_canvas, uint32_t cw,
     uint32_t vis_h = (fy + fh <= ch_lim) ? fh : ((fy < ch_lim) ? (ch_lim - fy) : 0u);
 #if defined(__aarch64__)
     const uint8x16_t v255 = vdupq_n_u8(255u);
+#elif defined(__x86_64__)
+    const __m128i x_zero  = _mm_setzero_si128();
+    const __m128i x_ff    = _mm_set1_epi8(-1);
+    const __m128i x_c128  = _mm_set1_epi16(128);
+    const __m128i x_c255  = _mm_set1_epi16(255);
+    const __m128i x_maska = _mm_set1_epi32((int)0xFF000000u);
 #endif
     for (uint32_t y = 0u; y < vis_h; ++y) {
         uint32_t *drow = dst_canvas + (size_t)(fy + y) * (size_t)cw + fx;
@@ -192,6 +206,42 @@ static void composite_src_over_bgra(uint32_t *dst_canvas, uint32_t cw,
                 vst4q_u8((uint8_t *)(drow + x), dpx);
             } else {
                 for (uint32_t k = 0u; k < 16u; ++k) {
+                    composite_px_src_over(&drow[x + k], srow[x + k]);
+                }
+            }
+        }
+#elif defined(__x86_64__)
+        for (; x + 4u <= vis_w; x += 4u) {
+            __m128i s4 = _mm_loadu_si128((const __m128i *)(srow + x));
+            int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, x_zero)) & 0x8888;
+            if (m0 == 0x8888) continue;
+            int m255 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, x_ff)) & 0x8888;
+            if (m255 == 0x8888) {
+                _mm_storeu_si128((__m128i *)(drow + x), s4);
+                continue;
+            }
+            __m128i d4 = _mm_loadu_si128((const __m128i *)(drow + x));
+            if ((m0 | m255) == 0x8888) {
+                __m128i keep = _mm_srai_epi32(s4, 31);
+                _mm_storeu_si128((__m128i *)(drow + x),
+                                 _mm_or_si128(_mm_and_si128(keep, s4), _mm_andnot_si128(keep, d4)));
+                continue;
+            }
+            int md255 = _mm_movemask_epi8(_mm_cmpeq_epi8(d4, x_ff)) & 0x8888;
+            if (md255 == 0x8888) {
+                __m128i s_lo  = _mm_unpacklo_epi8(s4, x_zero);
+                __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                __m128i d_lo  = _mm_unpacklo_epi8(d4, x_zero);
+                __m128i o_lo  = webp_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(s_lo, sa_lo),
+                                                                   _mm_mullo_epi16(d_lo, _mm_sub_epi16(x_c255, sa_lo))), x_c128);
+                __m128i s_hi  = _mm_unpackhi_epi8(s4, x_zero);
+                __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                __m128i d_hi  = _mm_unpackhi_epi8(d4, x_zero);
+                __m128i o_hi  = webp_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(s_hi, sa_hi),
+                                                                   _mm_mullo_epi16(d_hi, _mm_sub_epi16(x_c255, sa_hi))), x_c128);
+                _mm_storeu_si128((__m128i *)(drow + x), _mm_or_si128(_mm_packus_epi16(o_lo, o_hi), x_maska));
+            } else {
+                for (uint32_t k = 0u; k < 4u; ++k) {
                     composite_px_src_over(&drow[x + k], srow[x + k]);
                 }
             }
@@ -524,28 +574,31 @@ static void ensure_disk_zuma_loaded(const ZcWin32Native *shim) {
                         if (buf && fread(buf, 1, (size_t)sz, fp) == (size_t)sz) {
                             g_disk_zuma_buf = buf;
                             g_disk_zuma_len = (size_t)sz;
-                            if (sz >= 0x40 && buf[0] == 'M' && buf[1] == 'Z') {
-                                uint32_t pe = zc_rd32(buf, 0x3Cu);
-                                if ((size_t)pe + 24u + 224u <= (size_t)sz &&
-                                    memcmp(buf + pe, "PE\0\0", 4) == 0) {
-                                    uint16_t nsec = (uint16_t)(buf[pe + 6] | (buf[pe + 7] << 8));
-                                    uint16_t opt  = (uint16_t)(buf[pe + 20] | (buf[pe + 21] << 8));
-                                    g_disk_image_base = zc_rd32(buf, pe + 24u + 28u);
+                            size_t cont_off = 0, cont_len = (size_t)sz;
+                            zuma_slice_popcap_container_pe(buf, (size_t)sz, &cont_off, &cont_len);
+                            const uint8_t *pe_b = buf + cont_off;
+                            if (cont_len >= 0x40 && pe_b[0] == 'M' && pe_b[1] == 'Z') {
+                                uint32_t pe = zc_rd32(pe_b, 0x3Cu);
+                                if ((size_t)pe + 24u + 224u <= cont_len &&
+                                    memcmp(pe_b + pe, "PE\0\0", 4) == 0) {
+                                    uint16_t nsec = (uint16_t)(pe_b[pe + 6] | (pe_b[pe + 7] << 8));
+                                    uint16_t opt  = (uint16_t)(pe_b[pe + 20] | (pe_b[pe + 21] << 8));
+                                    g_disk_image_base = zc_rd32(pe_b, pe + 24u + 28u);
                                     uint32_t sec_off = pe + 24u + (uint32_t)opt;
                                     for (uint16_t i = 0; i < nsec && g_disk_sec_count < 16; ++i) {
                                         uint32_t off = sec_off + (uint32_t)i * 40u;
-                                        if ((size_t)off + 40u > (size_t)sz) break;
-                                        uint32_t chars = zc_rd32(buf, off + 36u);
+                                        if ((size_t)off + 40u > cont_len) break;
+                                        uint32_t chars = zc_rd32(pe_b, off + 36u);
                                         if (chars & 0x20000000u) {
-                                            uint32_t va = zc_rd32(buf, off + 12u);
-                                            uint32_t rsz = zc_rd32(buf, off + 16u);
-                                            uint32_t rptr = zc_rd32(buf, off + 20u);
-                                            if ((size_t)rptr < (size_t)sz && rsz > 0u) {
-                                                if ((size_t)rptr + rsz > (size_t)sz) {
-                                                    rsz = (uint32_t)((size_t)sz - rptr);
+                                            uint32_t va = zc_rd32(pe_b, off + 12u);
+                                            uint32_t rsz = zc_rd32(pe_b, off + 16u);
+                                            uint32_t rptr = zc_rd32(pe_b, off + 20u);
+                                            if ((size_t)rptr < cont_len && rsz > 0u) {
+                                                if ((size_t)rptr + rsz > cont_len) {
+                                                    rsz = (uint32_t)(cont_len - rptr);
                                                 }
                                                 g_disk_secs[g_disk_sec_count].va = va;
-                                                g_disk_secs[g_disk_sec_count].raw_off = rptr;
+                                                g_disk_secs[g_disk_sec_count].raw_off = (uint32_t)cont_off + rptr;
                                                 g_disk_secs[g_disk_sec_count].raw_sz = rsz;
                                                 g_disk_sec_count++;
                                             }
@@ -562,6 +615,16 @@ static void ensure_disk_zuma_loaded(const ZcWin32Native *shim) {
             }
         }
     }
+    pthread_mutex_unlock(&g_disk_zuma_mtx);
+}
+
+void zc_native_webp_release_disk_cache(void) {
+    pthread_mutex_lock(&g_disk_zuma_mtx);
+    free(g_disk_zuma_buf);
+    g_disk_zuma_buf = NULL;
+    g_disk_zuma_len = 0u;
+    g_disk_zuma_loaded = 0;
+    g_disk_sec_count = 0u;
     pthread_mutex_unlock(&g_disk_zuma_mtx);
 }
 
@@ -631,7 +694,7 @@ static void hook_zrh_find_pattern(ZcCpu *c) {
             pat_buf[n++] = (char)ch;
         }
         pat_buf[n] = '\0';
-        res = scan_zuma_aob_impl(c->shim, pat_buf, 0, 1);
+        res = scan_zuma_aob_impl(c->shim, pat_buf, 0, 0);
     }
     c->eax = res;
     uint32_t ret = zc_rd32(c->mem, c->esp);

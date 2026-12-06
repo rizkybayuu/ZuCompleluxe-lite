@@ -2,9 +2,11 @@
 #include "zc_guest_resolver.h"
 #include "zc_x86_patch_exec.h"
 #include "../common/zc_platform.h"
+#include "../../src/zuma_abi.h"
 
 #include <dlfcn.h>
 #include <math.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,8 @@
 #include <png.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__x86_64__)
+#include <immintrin.h>
 #endif
 
 #define TAG "ZC_BLIT_INJECT"
@@ -22,6 +26,8 @@ static ZcResolvedZumaSyms g_syms = {0};
 
 static uint32_t g_zeo_mem_rot_va = 0;
 static uint32_t g_zeo_dd_rot_va = 0;
+static uint32_t g_zeo_mem_str_va = 0;
+static uint32_t g_zeo_dd_str_va = 0;
 static uint32_t g_zeo_gun_scaled_va = 0;
 static uint32_t g_zeo_is_v3d_fn_va = 0;
 static uint32_t g_zeo_v3d_var_va = 0;
@@ -34,7 +40,62 @@ static uint32_t g_zrh_gaunt_frame_w_va = 0;
 static uint32_t g_zrh_gaunt_frame_h_va = 0;
 static uint32_t g_active_fs_cb_va = 0;
 static int      g_blitter_hooks_installed = 0;
+static int      g_is_vc80 = 0;
 static char     g_blitter_native_lib_dir[1024] = {0};
+
+#define ZC_OFF_IM_DRAWN        0x04u /* VC80 only: bool Image::mDrawn */
+#define ZC_OFF_IM_W            (g_is_vc80 ? 0x24u : 0x04u)
+#define ZC_OFF_IM_H            (g_is_vc80 ? 0x28u : 0x08u)
+#define ZC_OFF_IM_BITS         (g_is_vc80 ? 0x38u : 0x14u)
+#define ZC_OFF_IM_CHANGED_CNT  (g_is_vc80 ? 0x3Cu : 0x18u)
+#define ZC_OFF_IM_CTAB         (g_is_vc80 ? 0x48u : 0x24u)
+#define ZC_OFF_IM_CIND         (g_is_vc80 ? 0x4Cu : 0x28u)
+#define ZC_OFF_IM_FMODE        (g_is_vc80 ? 0x50u : 0x2Cu)
+#define ZC_OFF_IM_TRANS        (g_is_vc80 ? 0x51u : 0x2Du)
+#define ZC_OFF_IM_ALPHA        (g_is_vc80 ? 0x52u : 0x2Eu)
+#define ZC_OFF_IM_VOLATILE     (g_is_vc80 ? 0x53u : 0x2Fu)
+#define ZC_OFF_IM_DIRTY        (g_is_vc80 ? 0x64u : 0x3Cu)
+#define ZC_MIN_MEM_IMAGE_SIZE  (g_is_vc80 ? 0x6Cu : 0x4Cu)
+
+#define ZC_OFF_DD_IFACE        (g_is_vc80 ? 0x6Cu : 0x44u)
+#define ZC_OFF_DD_SURF         (g_is_vc80 ? 0x70u : 0x48u)
+#define ZC_OFF_DD_NOLOCK       (g_is_vc80 ? 0x75u : 0x4Cu)
+#define ZC_OFF_DD_WANTDD       (g_is_vc80 ? 0x77u : 0x4Eu)
+#define ZC_OFF_DD_LOCKCNT      (g_is_vc80 ? 0x7Cu : 0x50u)
+#define ZC_OFF_DD_BPP          (g_is_vc80 ? 0xD4u : 0xA8u)
+#define ZC_OFF_DD_RMASK        (g_is_vc80 ? 0xD8u : 0xACu)
+#define ZC_OFF_DD_GMASK        (g_is_vc80 ? 0xDCu : 0xB0u)
+#define ZC_OFF_DD_BMASK        (g_is_vc80 ? 0xE0u : 0xB4u)
+#define ZC_MIN_DD_IMAGE_SIZE   (g_is_vc80 ? 0xECu : 0xB8u)
+
+#define ZC_OFF_GFX_CLIP        (g_is_vc80 ? 0x20u : 0x10u)
+#define ZC_MIN_GFX_SIZE        (g_is_vc80 ? 0x30u : 0x20u)
+#define ZC_VT_BITS_CHANGED_OFF (g_is_vc80 ? (25u * 4u) : (16u * 4u))
+#define ZC_VT_GET_BITS_OFF     (g_is_vc80 ? (31u * 4u) : (22u * 4u))
+
+static inline void mark_mem_image_dirty(uint8_t *dst_obj) {
+    dst_obj[ZC_OFF_IM_DIRTY] = 1u;
+    if (g_is_vc80) {
+        zc_wr32(dst_obj, 0x3Cu, zc_rd32(dst_obj, 0x3Cu) + 1u);
+    }
+}
+
+static inline void mark_src_image_drawn(uint8_t *src_obj) {
+    if (g_is_vc80) src_obj[ZC_OFF_IM_DRAWN] = 1u;
+}
+
+static inline void read_gfx_trans_xy(const ZcCpu *c, uint32_t g_va, int32_t *out_tx, int32_t *out_ty) {
+    if (g_is_vc80) {
+        float fx = 0.0f, fy = 0.0f;
+        memcpy(&fx, c->mem + g_va + 0x08u, 4);
+        memcpy(&fy, c->mem + g_va + 0x0Cu, 4);
+        *out_tx = (int32_t)fx;
+        *out_ty = (int32_t)fy;
+    } else {
+        *out_tx = (int32_t)zc_rd32(c->mem, g_va + 0x08u);
+        *out_ty = (int32_t)zc_rd32(c->mem, g_va + 0x0Cu);
+    }
+}
 
 void zc_native_blitter_set_native_lib_dir(const char *native_lib_dir) {
     if (native_lib_dir && native_lib_dir[0]) {
@@ -150,6 +211,28 @@ static void scan_argb_flags(const uint32_t *px, uint32_t count, uint8_t *out_tra
             }
         }
     }
+#elif defined(__x86_64__) || defined(__SSE2__)
+    const __m128i x_zero = _mm_setzero_si128();
+    const __m128i x_ff   = _mm_set1_epi32((int)0xFF000000u);
+    for (; i + 16u <= count && !(has_trans && has_alpha); i += 16u) {
+        __m128i v0 = _mm_loadu_si128((const __m128i *)(px + i + 0u));
+        __m128i v1 = _mm_loadu_si128((const __m128i *)(px + i + 4u));
+        __m128i v2 = _mm_loadu_si128((const __m128i *)(px + i + 8u));
+        __m128i v3 = _mm_loadu_si128((const __m128i *)(px + i + 12u));
+        int z0 = _mm_movemask_epi8(_mm_cmpeq_epi8(v0, x_zero)) & 0x8888;
+        int z1 = _mm_movemask_epi8(_mm_cmpeq_epi8(v1, x_zero)) & 0x8888;
+        int z2 = _mm_movemask_epi8(_mm_cmpeq_epi8(v2, x_zero)) & 0x8888;
+        int z3 = _mm_movemask_epi8(_mm_cmpeq_epi8(v3, x_zero)) & 0x8888;
+        if (!has_trans && (z0 | z1 | z2 | z3) != 0) has_trans = 1;
+        if (!has_alpha) {
+            int f0 = _mm_movemask_epi8(_mm_cmpeq_epi8(v0, x_ff)) & 0x8888;
+            int f1 = _mm_movemask_epi8(_mm_cmpeq_epi8(v1, x_ff)) & 0x8888;
+            int f2 = _mm_movemask_epi8(_mm_cmpeq_epi8(v2, x_ff)) & 0x8888;
+            int f3 = _mm_movemask_epi8(_mm_cmpeq_epi8(v3, x_ff)) & 0x8888;
+            int ok_mask = (z0 | f0) & (z1 | f1) & (z2 | f2) & (z3 | f3);
+            if ((ok_mask & 0x8888) != 0x8888) has_alpha = 1;
+        }
+    }
 #endif
 
     for (; i < count && !(has_trans && has_alpha); ++i) {
@@ -164,39 +247,39 @@ static void scan_argb_flags(const uint32_t *px, uint32_t count, uint8_t *out_tra
 
 static void commit_bits_fast(ZcCpu *c, uint32_t img_va) {
     uint8_t *img = c->mem + img_va;
-    if (img[0x3Cu] == 0u || img[0x2Cu] != 0u) return;
+    if (img[ZC_OFF_IM_DIRTY] == 0u || img[ZC_OFF_IM_FMODE] != 0u) return;
 
-    uint32_t bits_va = zc_rd32(img, 0x14u);
-    img[0x2Eu] = 0u; /* mHasAlpha */
+    uint32_t bits_va = zc_rd32(img, ZC_OFF_IM_BITS);
+    img[ZC_OFF_IM_ALPHA] = 0u; /* mHasAlpha */
     if (bits_va != 0u) {
-        int32_t w = (int32_t)zc_rd32(img, 0x04u);
-        int32_t h = (int32_t)zc_rd32(img, 0x08u);
+        int32_t w = (int32_t)zc_rd32(img, ZC_OFF_IM_W);
+        int32_t h = (int32_t)zc_rd32(img, ZC_OFF_IM_H);
         int64_t npix = (int64_t)w * (int64_t)h;
-        img[0x2Du] = 0u; /* mHasTrans */
+        img[ZC_OFF_IM_TRANS] = 0u; /* mHasTrans */
         if (w > 0 && h > 0 && npix > 0 && npix <= (64LL * 1024LL * 1024LL) &&
             guest_range_ok(c, bits_va, (uint32_t)npix * 4u)) {
             uint8_t ht = 0, ha = 0;
             scan_argb_flags((const uint32_t *)(c->mem + bits_va), (uint32_t)npix, &ht, &ha);
-            img[0x2Du] = ht;
-            img[0x2Eu] = ha;
+            img[ZC_OFF_IM_TRANS] = ht;
+            img[ZC_OFF_IM_ALPHA] = ha;
         }
-        img[0x3Cu] = 0u;
+        img[ZC_OFF_IM_DIRTY] = 0u;
         return;
     }
 
-    uint32_t ctab_va = zc_rd32(img, 0x24u);
+    uint32_t ctab_va = zc_rd32(img, ZC_OFF_IM_CTAB);
     if (ctab_va != 0u && guest_range_ok(c, ctab_va, 256u * 4u)) {
-        img[0x2Du] = 0u;
+        img[ZC_OFF_IM_TRANS] = 0u;
         uint8_t ht = 0, ha = 0;
         scan_argb_flags((const uint32_t *)(c->mem + ctab_va), 256u, &ht, &ha);
-        img[0x2Du] = ht;
-        img[0x2Eu] = ha;
-        img[0x3Cu] = 0u;
+        img[ZC_OFF_IM_TRANS] = ht;
+        img[ZC_OFF_IM_ALPHA] = ha;
+        img[ZC_OFF_IM_DIRTY] = 0u;
         return;
     }
 
-    img[0x2Du] = 1u;
-    img[0x3Cu] = 0u;
+    img[ZC_OFF_IM_TRANS] = 1u;
+    img[ZC_OFF_IM_DIRTY] = 0u;
 }
 
 /* MemoryImage::CommitBits (__thiscall, 0 stack args) */
@@ -204,7 +287,7 @@ static void hook_MemoryImage_CommitBits(ZcCpu *c) {
     uint32_t self_va = c->ecx;
     if (__builtin_expect(zc_arena_is_va_patched(c->arena, g_syms.va_commit_bits) ||
                          c->eip != g_syms.va_commit_bits ||
-                         !guest_range_ok(c, self_va, 0x40u), 0)) {
+                         !guest_range_ok(c, self_va, ZC_MIN_MEM_IMAGE_SIZE), 0)) {
         zc_call_va_bypass_hook(c, g_syms.va_commit_bits);
         return;
     }
@@ -231,7 +314,7 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
     uint32_t rect_va  = zc_rd32(c->mem, c->esp + 16u);
     uint32_t color_va = zc_rd32(c->mem, c->esp + 20u);
 
-    if (!guest_range_ok(c, dst_va, 0xB8u) || !guest_range_ok(c, src_va, 0x40u) ||
+    if (!guest_range_ok(c, dst_va, ZC_MIN_DD_IMAGE_SIZE) || !guest_range_ok(c, src_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) || !guest_range_ok(c, color_va, 16u)) {
         BLIT_STAT(g_blt_fb_range);
         zc_call_va_bypass_hook(c, g_syms.va_normal_blt);
@@ -251,18 +334,18 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
 
     uint8_t *dst_obj = c->mem + dst_va;
     uint8_t *src_obj = c->mem + src_va;
-    if (dst_obj[0x4Cu] != 0u || src_obj[0x2Fu] != 0u) { /* mNoLock || mIsVolatile */
+    if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u || src_obj[ZC_OFF_IM_VOLATILE] != 0u) { /* mNoLock || mIsVolatile */
         BLIT_STAT(g_blt_fb_nolock);
         zc_call_va_bypass_hook(c, g_syms.va_normal_blt);
         return;
     }
 
-    uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-    uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-    uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-    uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-    uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+    uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+    uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+    uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+    uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+    uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
     if (!surf_obj_va || dst_bpp != 32u ||
         rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
         BLIT_STAT(g_blt_fb_fmt);
@@ -283,15 +366,15 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
         return;
     }
 
-    uint32_t src_bits_va = zc_rd32(src_obj, 0x14u);
-    uint32_t src_ctab_va = zc_rd32(src_obj, 0x24u);
-    uint32_t src_ind_va  = zc_rd32(src_obj, 0x28u);
-    int32_t  src_w = (int32_t)zc_rd32(src_obj, 0x04u);
-    int32_t  src_h = (int32_t)zc_rd32(src_obj, 0x08u);
+    uint32_t src_bits_va = zc_rd32(src_obj, ZC_OFF_IM_BITS);
+    uint32_t src_ctab_va = zc_rd32(src_obj, ZC_OFF_IM_CTAB);
+    uint32_t src_ind_va  = zc_rd32(src_obj, ZC_OFF_IM_CIND);
+    int32_t  src_w = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_W);
+    int32_t  src_h = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_H);
     int is_pal8 = (src_bits_va == 0u && src_ctab_va != 0u && src_ind_va != 0u);
     const ZcNativeDdSurface *dd_src_sf = NULL;
-    if (!is_pal8 && !src_bits_va && src_vt == g_syms.va_dd_img_vt && guest_range_ok(c, src_va, 0xB8u)) {
-        uint32_t ssf_va = zc_rd32(src_obj, 0x48u);
+    if (!is_pal8 && !src_bits_va && src_vt == g_syms.va_dd_img_vt && guest_range_ok(c, src_va, ZC_MIN_DD_IMAGE_SIZE)) {
+        uint32_t ssf_va = zc_rd32(src_obj, ZC_OFF_DD_SURF);
         const ZcNativeDdSurface *ssf = find_dd_surface(c->shim, ssf_va);
         if (ssf && ssf->pixels_va && ssf->bpp == 32u &&
             ssf->width >= (uint32_t)src_w && ssf->height >= (uint32_t)src_h &&
@@ -316,7 +399,7 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
         return;
     }
 
-    uint8_t bits_dirty = src_obj[0x3Cu];
+    uint8_t bits_dirty = src_obj[ZC_OFF_IM_DIRTY];
     if (bits_dirty != 0u) {
         if (is_pal8) {
             /* Let Zuma.exe CommitBits initialize mColorTable/mHasTrans/mHasAlpha once. */
@@ -327,8 +410,8 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
         if (src_bits_va) commit_bits_fast(c, src_va);
     }
 
-    uint8_t has_trans = src_obj[0x2Du];
-    uint8_t has_alpha = src_obj[0x2Eu];
+    uint8_t has_trans = src_obj[ZC_OFF_IM_TRANS];
+    uint8_t has_alpha = src_obj[ZC_OFF_IM_ALPHA];
 
     int32_t cr = (int32_t)zc_rd32(c->mem, color_va + 0u);
     int32_t cg = (int32_t)zc_rd32(c->mem, color_va + 4u);
@@ -339,7 +422,7 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
     uint32_t active_src_va = src_bits_va;
     int32_t  active_src_stride = src_w;
     if (src_vt == g_syms.va_dd_img_vt) {
-        uint32_t src_surf_va = zc_rd32(src_obj, 0x48u);
+        uint32_t src_surf_va = zc_rd32(src_obj, ZC_OFF_DD_SURF);
         if (src_surf_va != 0u) {
             if (dd_src_sf) {
                 active_src_va = dd_src_sf->pixels_va;
@@ -364,6 +447,7 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
             }
         }
     }
+    mark_src_image_drawn(src_obj);
     BLIT_STAT(g_blt_fast);
     if (is_pal8) BLIT_STAT(g_blt_pal8_fast);
 
@@ -540,6 +624,50 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
                         dpx.val[3] = vdupq_n_u8(0u);
                         vst4q_u8((uint8_t *)(drow + x), dpx);
                     }
+#elif defined(__x86_64__)
+                    {
+                        const __m128i zero = _mm_setzero_si128();
+                        const __m128i ff   = _mm_set1_epi8(-1);
+                        const __m128i c256 = _mm_set1_epi16(256);
+                        const __m128i mask_rgb = _mm_set1_epi32(0x00FFFFFF);
+                        for (; x + 4 <= sw; x += 4) {
+                            __m128i s4 = _mm_loadu_si128((const __m128i *)(srow + x));
+                            int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+                            if (m0 == 0x8888) continue;
+                            int m255 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+                            if (m255 == 0x8888) {
+                                _mm_storeu_si128((__m128i *)(drow + x), s4);
+                                continue;
+                            }
+                            __m128i d4 = _mm_loadu_si128((const __m128i *)(drow + x));
+                            if ((m0 | m255) == 0x8888) {
+                                __m128i keep = _mm_srai_epi32(s4, 31);
+                                _mm_storeu_si128((__m128i *)(drow + x),
+                                                 _mm_or_si128(_mm_and_si128(keep, s4), _mm_andnot_si128(keep, d4)));
+                                continue;
+                            }
+                            __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+                            __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                            __m128i d_lo  = _mm_unpacklo_epi8(d4, zero);
+                            __m128i o_lo  = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(s_lo, sa_lo),
+                                                                         _mm_mullo_epi16(d_lo, _mm_sub_epi16(c256, sa_lo))), 8);
+
+                            __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+                            __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                            __m128i d_hi  = _mm_unpackhi_epi8(d4, zero);
+                            __m128i o_hi  = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(s_hi, sa_hi),
+                                                                         _mm_mullo_epi16(d_hi, _mm_sub_epi16(c256, sa_hi))), 8);
+
+                            __m128i mix   = _mm_and_si128(_mm_packus_epi16(o_lo, o_hi), mask_rgb);
+                            __m128i a_zero = _mm_srai_epi32(_mm_cmpeq_epi8(_mm_and_si128(s4, _mm_set1_epi32((int)0xFF000000u)), zero), 31);
+                            __m128i a_ff   = _mm_srai_epi32(_mm_cmpeq_epi8(s4, ff), 31);
+                            __m128i out4   = _mm_or_si128(_mm_and_si128(a_zero, d4),
+                                                          _mm_andnot_si128(a_zero,
+                                                                           _mm_or_si128(_mm_and_si128(a_ff, s4),
+                                                                                        _mm_andnot_si128(a_ff, mix))));
+                            _mm_storeu_si128((__m128i *)(drow + x), out4);
+                        }
+                    }
 #endif
                     for (; x < sw; ++x) {
                         uint32_t s = srow[x];
@@ -566,6 +694,11 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
                 uint8x8_t va_n = vdup_n_u8((uint8_t)uca);
                 uint8x8_t vi_n = vdup_n_u8((uint8_t)(255u - uca));
                 uint8x16_t vaff = vdupq_n_u8(0xFFu);
+#elif defined(__x86_64__)
+                const __m128i zero_uf = _mm_setzero_si128();
+                const __m128i uca16   = _mm_set1_epi16((short)uca);
+                const __m128i inv16   = _mm_set1_epi16((short)inv);
+                const __m128i mask_a  = _mm_set1_epi32((int)0xFF000000u);
 #endif
                 for (int32_t y = 0; y < sh; ++y) {
                     int32_t x = 0;
@@ -582,6 +715,16 @@ static void hook_DDImage_NormalBlt(ZcCpu *c) {
                         }
                         dpx.val[3] = vaff;
                         vst4q_u8((uint8_t *)(drow + x), dpx);
+                    }
+#elif defined(__x86_64__)
+                    for (; x + 4 <= sw; x += 4) {
+                        __m128i s4   = _mm_loadu_si128((const __m128i *)(srow + x));
+                        __m128i d4   = _mm_loadu_si128((const __m128i *)(drow + x));
+                        __m128i o_lo = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpacklo_epi8(s4, zero_uf), uca16),
+                                                                    _mm_mullo_epi16(_mm_unpacklo_epi8(d4, zero_uf), inv16)), 8);
+                        __m128i o_hi = _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16(_mm_unpackhi_epi8(s4, zero_uf), uca16),
+                                                                    _mm_mullo_epi16(_mm_unpackhi_epi8(d4, zero_uf), inv16)), 8);
+                        _mm_storeu_si128((__m128i *)(drow + x), _mm_or_si128(_mm_packus_epi16(o_lo, o_hi), mask_a));
                     }
 #endif
                     for (; x < sw; ++x) {
@@ -693,7 +836,7 @@ static void hook_DDImage_AdditiveBlt(ZcCpu *c) {
     uint32_t rect_va  = zc_rd32(c->mem, c->esp + 16u);
     uint32_t color_va = zc_rd32(c->mem, c->esp + 20u);
 
-    if (!guest_range_ok(c, dst_va, 0xB8u) || !guest_range_ok(c, src_va, 0x40u) ||
+    if (!guest_range_ok(c, dst_va, ZC_MIN_DD_IMAGE_SIZE) || !guest_range_ok(c, src_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) || !guest_range_ok(c, color_va, 16u)) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_blt);
         return;
@@ -707,17 +850,17 @@ static void hook_DDImage_AdditiveBlt(ZcCpu *c) {
 
     uint8_t *dst_obj = c->mem + dst_va;
     uint8_t *src_obj = c->mem + src_va;
-    if (dst_obj[0x4Cu] != 0u || src_obj[0x2Fu] != 0u) {
+    if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u || src_obj[ZC_OFF_IM_VOLATILE] != 0u) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_blt);
         return;
     }
 
-    uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-    uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-    uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-    uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-    uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+    uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+    uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+    uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+    uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+    uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
     if (!surf_obj_va || dst_bpp != 32u ||
         rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_blt);
@@ -732,17 +875,17 @@ static void hook_DDImage_AdditiveBlt(ZcCpu *c) {
         return;
     }
 
-    uint32_t src_bits_va = zc_rd32(src_obj, 0x14u);
-    uint32_t src_ctab_va = zc_rd32(src_obj, 0x24u);
-    uint32_t src_ind_va  = zc_rd32(src_obj, 0x28u);
+    uint32_t src_bits_va = zc_rd32(src_obj, ZC_OFF_IM_BITS);
+    uint32_t src_ctab_va = zc_rd32(src_obj, ZC_OFF_IM_CTAB);
+    uint32_t src_ind_va  = zc_rd32(src_obj, ZC_OFF_IM_CIND);
     int is_pal8 = (src_bits_va == 0u && src_ctab_va != 0u && src_ind_va != 0u);
     if (!is_pal8 && (!src_bits_va || src_ctab_va != 0u)) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_blt);
         return;
     }
 
-    int32_t src_w = (int32_t)zc_rd32(src_obj, 0x04u);
-    int32_t src_h = (int32_t)zc_rd32(src_obj, 0x08u);
+    int32_t src_w = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_W);
+    int32_t src_h = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_H);
     if (src_w <= 0 || src_h <= 0 ||
         (uint64_t)src_w * (uint64_t)src_h * 4ULL > (1ULL << 29) ||
         (!is_pal8 && !guest_range_ok(c, src_bits_va, (uint32_t)((uint64_t)src_w * (uint64_t)src_h * 4ULL))) ||
@@ -752,13 +895,14 @@ static void hook_DDImage_AdditiveBlt(ZcCpu *c) {
         return;
     }
 
-    if (src_obj[0x3Cu] != 0u) {
+    if (src_obj[ZC_OFF_IM_DIRTY] != 0u) {
         if (is_pal8) {
             zc_call_va_bypass_hook(c, g_syms.va_additive_blt);
             return;
         }
         commit_bits_fast(c, src_va);
     }
+    mark_src_image_drawn(src_obj);
 
     BLIT_STAT(g_add_fast);
 
@@ -913,7 +1057,7 @@ static void hook_DDImage_NormalFillRect(ZcCpu *c) {
     uint32_t dst_va   = c->ecx;
     uint32_t rect_va  = zc_rd32(c->mem, c->esp + 4u);
     uint32_t color_va = zc_rd32(c->mem, c->esp + 8u);
-    if (!guest_range_ok(c, dst_va, 0xB8u) ||
+    if (!guest_range_ok(c, dst_va, ZC_MIN_DD_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) ||
         !guest_range_ok(c, color_va, 16u)) {
         zc_call_va_bypass_hook(c, g_syms.va_normal_fillrect);
@@ -921,17 +1065,17 @@ static void hook_DDImage_NormalFillRect(ZcCpu *c) {
     }
 
     uint8_t *dst_obj = c->mem + dst_va;
-    if (dst_obj[0x4Cu] != 0u) {
+    if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u) {
         zc_call_va_bypass_hook(c, g_syms.va_normal_fillrect);
         return;
     }
 
-    uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-    uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-    uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-    uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-    uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+    uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+    uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+    uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+    uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+    uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
     if (!surf_obj_va || dst_bpp != 32u ||
         rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
         zc_call_va_bypass_hook(c, g_syms.va_normal_fillrect);
@@ -1416,8 +1560,8 @@ static int blt_rotated_scaled_exec(
     double angle, int32_t rot_cx, int32_t rot_cy, float scale, int draw_mode,
     int allow_unlocked_dd) {
     if (!c || !c->shim || scale <= 0.001f || !isfinite(angle) || !isfinite((double)scale)) return 0;
-    if (!guest_range_ok(c, dst_va, dst_is_dd ? 0xB8u : 0x40u) ||
-        !guest_range_ok(c, src_va, 0x40u) ||
+    if (!guest_range_ok(c, dst_va, dst_is_dd ? ZC_MIN_DD_IMAGE_SIZE : ZC_MIN_MEM_IMAGE_SIZE) ||
+        !guest_range_ok(c, src_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         (draw_mode != 0 && draw_mode != 1)) {
         return 0;
     }
@@ -1427,19 +1571,20 @@ static int blt_rotated_scaled_exec(
 
     uint8_t *dst_obj = c->mem + dst_va;
     uint8_t *src_obj = c->mem + src_va;
-    if (src_obj[0x2Fu] != 0u) return 0;
+    if (src_obj[ZC_OFF_IM_VOLATILE] != 0u) return 0;
 
     /* Validate & lock-check destination */
     uint8_t *dst_base = NULL;
     int32_t dst_pitch = 0, dst_w = 0, dst_h = 0, dst_has_alpha = 0;
     if (dst_is_dd) {
-        if (dst_obj[0x4Cu] != 0u) return 0; /* mNoLock */
-        uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-        int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-        uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-        uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-        uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-        uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+        if (!guest_range_ok(c, dst_va, ZC_MIN_DD_IMAGE_SIZE)) return 0;
+        if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u) return 0; /* mNoLock */
+        uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+        int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+        uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+        uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+        uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+        uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
         if (!surf_obj_va || dst_bpp != 32u ||
             rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
             return 0;
@@ -1458,10 +1603,10 @@ static int blt_rotated_scaled_exec(
     } else {
         uint32_t dst_vt = zc_rd32(dst_obj, 0u);
         if (dst_vt != g_syms.va_mem_img_vt && dst_vt != g_syms.va_dd_img_vt) return 0;
-        uint32_t dst_bits_va = zc_rd32(dst_obj, 0x14u);
-        uint32_t dst_ctab_va = zc_rd32(dst_obj, 0x24u);
-        dst_w = (int32_t)zc_rd32(dst_obj, 0x04u);
-        dst_h = (int32_t)zc_rd32(dst_obj, 0x08u);
+        uint32_t dst_bits_va = zc_rd32(dst_obj, ZC_OFF_IM_BITS);
+        uint32_t dst_ctab_va = zc_rd32(dst_obj, ZC_OFF_IM_CTAB);
+        dst_w = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_W);
+        dst_h = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_H);
         if (!dst_bits_va || dst_ctab_va != 0u || dst_w <= 0 || dst_h <= 0 ||
             (uint64_t)dst_w * (uint64_t)dst_h * 4ULL > (1ULL << 29) ||
             !guest_range_ok(c, dst_bits_va, (uint32_t)((uint64_t)dst_w * (uint64_t)dst_h * 4ULL))) {
@@ -1469,15 +1614,15 @@ static int blt_rotated_scaled_exec(
         }
         dst_base = c->mem + dst_bits_va;
         dst_pitch = dst_w * 4;
-        dst_has_alpha = (dst_obj[0x2Eu] != 0u) ? 1 : 0;
-        dst_obj[0x3Cu] = 1u; /* mBitsChanged */
+        dst_has_alpha = (dst_obj[ZC_OFF_IM_ALPHA] != 0u) ? 1 : 0;
+        mark_mem_image_dirty(dst_obj);
     }
 
-    int32_t src_w = (int32_t)zc_rd32(src_obj, 0x04u);
-    int32_t src_h = (int32_t)zc_rd32(src_obj, 0x08u);
-    uint32_t src_bits_va = zc_rd32(src_obj, 0x14u);
-    uint32_t src_ctab_va = zc_rd32(src_obj, 0x24u);
-    uint32_t src_ind_va  = zc_rd32(src_obj, 0x28u);
+    int32_t src_w = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_W);
+    int32_t src_h = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_H);
+    uint32_t src_bits_va = zc_rd32(src_obj, ZC_OFF_IM_BITS);
+    uint32_t src_ctab_va = zc_rd32(src_obj, ZC_OFF_IM_CTAB);
+    uint32_t src_ind_va  = zc_rd32(src_obj, ZC_OFF_IM_CIND);
     int is_pal8 = (src_bits_va == 0u && src_ctab_va != 0u && src_ind_va != 0u);
     if (src_w <= 0 || src_h <= 0 ||
         (uint64_t)src_w * (uint64_t)src_h * 4ULL > (1ULL << 29) ||
@@ -1488,10 +1633,11 @@ static int blt_rotated_scaled_exec(
         return 0;
     }
 
-    if (src_obj[0x3Cu] != 0u) {
+    if (src_obj[ZC_OFF_IM_DIRTY] != 0u) {
         if (is_pal8) return 0;
         commit_bits_fast(c, src_va);
     }
+    mark_src_image_drawn(src_obj);
 
     if (rx < 0) { rw += rx; rx = 0; }
     if (ry < 0) { rh += ry; ry = 0; }
@@ -1542,7 +1688,7 @@ static int blt_rotated_scaled_exec(
 
         if (dx0 < dx1 && dy0 < dy1) {
             if (!subpixel && !cp.additive && cp.is_white && !is_pal8 &&
-                src_obj[0x2Eu] == 0u && src_obj[0x2Du] == 0u && !dst_has_alpha) {
+                src_obj[ZC_OFF_IM_ALPHA] == 0u && src_obj[ZC_OFF_IM_TRANS] == 0u && !dst_has_alpha) {
                 int sx0 = rx + (dx0 - ix0);
                 int sy0 = ry + (dy0 - iy0);
                 size_t row_bytes = (size_t)(dx1 - dx0) * 4u;
@@ -2094,8 +2240,17 @@ static void blt_rotated_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip,
     int32_t  draw_mode    = (int32_t)zc_rd32(c->mem, c->esp + 28u);
     double   angle = 0.0;
     memcpy(&angle, c->mem + c->esp + 32u, 8);
-    int32_t  rot_cx       = (int32_t)zc_rd32(c->mem, c->esp + 40u);
-    int32_t  rot_cy       = (int32_t)zc_rd32(c->mem, c->esp + 44u);
+    int32_t  rot_cx = 0, rot_cy = 0;
+    if (g_is_vc80) {
+        float fcx = 0.0f, fcy = 0.0f;
+        memcpy(&fcx, c->mem + c->esp + 40u, 4);
+        memcpy(&fcy, c->mem + c->esp + 44u, 4);
+        rot_cx = (int32_t)lroundf(fcx);
+        rot_cy = (int32_t)lroundf(fcy);
+    } else {
+        rot_cx = (int32_t)zc_rd32(c->mem, c->esp + 40u);
+        rot_cy = (int32_t)zc_rd32(c->mem, c->esp + 44u);
+    }
 
     float dst_x = 0.0f, dst_y = 0.0f;
     memcpy(&dst_x, &dst_x_bits, 4);
@@ -2205,7 +2360,7 @@ static void gun_draw_scaled_exec(ZcCpu *c, uint32_t expected_eip,
     float scale = 1.0f;
     memcpy(&scale, &sc_bits, 4);
 
-    if (!guest_range_ok(c, gun_va, 0x58u) || !guest_range_ok(c, g_va, 0x20u) ||
+    if (!guest_range_ok(c, gun_va, 0x58u) || !guest_range_ok(c, g_va, ZC_MIN_GFX_SIZE) ||
         scale <= 0.001f || !isfinite((double)scale)) {
         c->ecx = gun_va;
         zc_call_va_bypass_hook(c, fallback_eip);
@@ -2215,8 +2370,8 @@ static void gun_draw_scaled_exec(ZcCpu *c, uint32_t expected_eip,
     uint32_t baked_img_va = zc_rd32(c->mem, gun_va + 0x4Cu);
     uint32_t dst_img_va   = zc_rd32(c->mem, g_va + 0x04u);
     if (!baked_img_va || !dst_img_va ||
-        !guest_range_ok(c, baked_img_va, 0x40u) ||
-        !guest_range_ok(c, dst_img_va, 0x40u)) {
+        !guest_range_ok(c, baked_img_va, ZC_MIN_MEM_IMAGE_SIZE) ||
+        !guest_range_ok(c, dst_img_va, ZC_MIN_MEM_IMAGE_SIZE)) {
         c->ecx = gun_va;
         zc_call_va_bypass_hook(c, fallback_eip);
         return;
@@ -2226,23 +2381,23 @@ static void gun_draw_scaled_exec(ZcCpu *c, uint32_t expected_eip,
     memcpy(&cur_angle,   c->mem + gun_va + 0x04u, 4);
     memcpy(&baked_angle, c->mem + gun_va + 0x50u, 4);
 
-    int32_t sw = (int32_t)zc_rd32(c->mem, baked_img_va + 4u);
-    int32_t sh = (int32_t)zc_rd32(c->mem, baked_img_va + 8u);
+    int32_t sw = (int32_t)zc_rd32(c->mem, baked_img_va + ZC_OFF_IM_W);
+    int32_t sh = (int32_t)zc_rd32(c->mem, baked_img_va + ZC_OFF_IM_H);
     if (sw <= 0 || sh <= 0) {
         c->ecx = gun_va;
         zc_call_va_bypass_hook(c, fallback_eip);
         return;
     }
 
-    int32_t trans_x = (int32_t)zc_rd32(c->mem, g_va + 0x08u);
-    int32_t trans_y = (int32_t)zc_rd32(c->mem, g_va + 0x0Cu);
+    int32_t trans_x = 0, trans_y = 0;
+    read_gfx_trans_xy(c, g_va, &trans_x, &trans_y);
     int32_t gun_x   = (int32_t)zc_rd32(c->mem, gun_va + 0x08u);
     int32_t gun_y   = (int32_t)zc_rd32(c->mem, gun_va + 0x0Cu);
     int32_t clip_rect[4] = {
-        (int32_t)zc_rd32(c->mem, g_va + 0x10u),
-        (int32_t)zc_rd32(c->mem, g_va + 0x14u),
-        (int32_t)zc_rd32(c->mem, g_va + 0x18u),
-        (int32_t)zc_rd32(c->mem, g_va + 0x1Cu)
+        (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 0u),
+        (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 4u),
+        (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 8u),
+        (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 12u)
     };
 
     int cx = sw / 2;
@@ -2332,20 +2487,20 @@ static void hook_DDInterface_SetCursorImage(ZcCpu *c) {
         zc_win32_native_set_custom_cursor(c->shim, NULL, 0, 0, 0, 0);
         return;
     }
-    if (!guest_range_ok(c, img_va, 0x40u)) return;
+    if (!guest_range_ok(c, img_va, ZC_MIN_MEM_IMAGE_SIZE)) return;
 
     uint32_t vt = zc_rd32(c->mem, img_va);
     if (vt != g_syms.va_mem_img_vt && vt != g_syms.va_dd_img_vt) return;
 
-    int32_t w = (int32_t)zc_rd32(c->mem, img_va + 4u);
-    int32_t h = (int32_t)zc_rd32(c->mem, img_va + 8u);
+    int32_t w = (int32_t)zc_rd32(c->mem, img_va + ZC_OFF_IM_W);
+    int32_t h = (int32_t)zc_rd32(c->mem, img_va + ZC_OFF_IM_H);
     if (w <= 0 || h <= 0 || w > 128 || h > 128) return;
 
-    uint32_t bits_va = zc_rd32(c->mem, img_va + 0x14u);
-    uint32_t pal_va  = zc_rd32(c->mem, img_va + 0x24u);
-    uint32_t idx_va  = zc_rd32(c->mem, img_va + 0x28u);
-    uint8_t has_trans = c->mem[img_va + 0x2Du];
-    uint8_t has_alpha = c->mem[img_va + 0x2Eu];
+    uint32_t bits_va = zc_rd32(c->mem, img_va + ZC_OFF_IM_BITS);
+    uint32_t pal_va  = zc_rd32(c->mem, img_va + ZC_OFF_IM_CTAB);
+    uint32_t idx_va  = zc_rd32(c->mem, img_va + ZC_OFF_IM_CIND);
+    uint8_t has_trans = c->mem[img_va + ZC_OFF_IM_TRANS];
+    uint8_t has_alpha = c->mem[img_va + ZC_OFF_IM_ALPHA];
 
     uint32_t tmp[128 * 128];
     uint32_t total = (uint32_t)w * (uint32_t)h;
@@ -2368,8 +2523,8 @@ static void hook_DDInterface_SetCursorImage(ZcCpu *c) {
             tmp[i] = px;
         }
         copied = 1;
-    } else if (vt == g_syms.va_dd_img_vt && guest_range_ok(c, img_va, 0xB8u)) {
-        uint32_t surf_obj_va = zc_rd32(c->mem, img_va + 0x48u);
+    } else if (vt == g_syms.va_dd_img_vt && guest_range_ok(c, img_va, ZC_MIN_DD_IMAGE_SIZE)) {
+        uint32_t surf_obj_va = zc_rd32(c->mem, img_va + ZC_OFF_DD_SURF);
         const ZcNativeDdSurface *sf = find_dd_surface(c->shim, surf_obj_va);
         if (sf && sf->pixels_va && sf->width >= (uint32_t)w && sf->height >= (uint32_t)h &&
             guest_range_ok(c, sf->pixels_va, sf->pitch * (uint32_t)h)) {
@@ -2393,67 +2548,70 @@ static void hook_DDInterface_SetCursorImage(ZcCpu *c) {
  * Step 4B: Native ARM64 StretchBlt (DDImage::StretchBlt & MemoryImage::StretchBlt)
  * ========================================================================= */
 
-static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
-    if (__builtin_expect(zc_arena_is_va_patched(c->arena, expected_eip) ||
+static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip,
+                               int check_patched, uint32_t fallback_va) {
+    if (__builtin_expect((check_patched && zc_arena_is_va_patched(c->arena, expected_eip)) ||
                          c->eip != expected_eip || !c->shim, 0)) {
-        zc_call_va_bypass_hook(c, expected_eip);
+        zc_call_va_bypass_hook(c, fallback_va);
         return;
     }
 
     uint32_t dst_va      = c->ecx;
     uint32_t src_va      = zc_rd32(c->mem, c->esp + 4u);
     uint32_t dst_rect_va = zc_rd32(c->mem, c->esp + 8u);
-    uint32_t src_rect_va = zc_rd32(c->mem, c->esp + 12u); /* FRect: 4x double */
-    uint32_t color_va    = zc_rd32(c->mem, c->esp + 16u);
-    int32_t  draw_mode   = (int32_t)zc_rd32(c->mem, c->esp + 20u);
-    uint8_t  fast_stretch = zc_rd8(c->mem, c->esp + 24u);
+    uint32_t src_rect_va = zc_rd32(c->mem, c->esp + 12u); /* VC70: FRect double[4], VC80: Rect int[4] */
+    uint32_t clip_rect_va = g_is_vc80 ? zc_rd32(c->mem, c->esp + 16u) : 0u;
+    uint32_t color_va    = zc_rd32(c->mem, c->esp + (g_is_vc80 ? 20u : 16u));
+    int32_t  draw_mode   = (int32_t)zc_rd32(c->mem, c->esp + (g_is_vc80 ? 24u : 20u));
+    uint8_t  fast_stretch = zc_rd8(c->mem, c->esp + (g_is_vc80 ? 28u : 24u));
 
-    if (!guest_range_ok(c, dst_va, dst_is_dd ? 0xB8u : 0x40u) ||
-        !guest_range_ok(c, src_va, 0x40u) ||
+    if (!guest_range_ok(c, dst_va, dst_is_dd ? ZC_MIN_DD_IMAGE_SIZE : ZC_MIN_MEM_IMAGE_SIZE) ||
+        !guest_range_ok(c, src_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         !guest_range_ok(c, dst_rect_va, 16u) ||
-        !guest_range_ok(c, src_rect_va, 32u) ||
+        !guest_range_ok(c, src_rect_va, g_is_vc80 ? 16u : 32u) ||
+        (clip_rect_va != 0u && !guest_range_ok(c, clip_rect_va, 16u)) ||
         (color_va != 0u && !guest_range_ok(c, color_va, 16u)) ||
         (draw_mode != 0 && draw_mode != 1)) {
-        zc_call_va_bypass_hook(c, expected_eip);
+        zc_call_va_bypass_hook(c, fallback_va);
         return;
     }
 
     uint32_t src_vt = zc_rd32(c->mem, src_va);
     if (src_vt != g_syms.va_mem_img_vt && src_vt != g_syms.va_dd_img_vt) {
-        zc_call_va_bypass_hook(c, expected_eip);
+        zc_call_va_bypass_hook(c, fallback_va);
         return;
     }
 
     uint8_t *dst_obj = c->mem + dst_va;
     uint8_t *src_obj = c->mem + src_va;
-    if (src_obj[0x2Fu] != 0u) {
-        zc_call_va_bypass_hook(c, expected_eip);
+    if (src_obj[ZC_OFF_IM_VOLATILE] != 0u) {
+        zc_call_va_bypass_hook(c, fallback_va);
         return;
     }
 
     uint8_t *dst_base = NULL;
     int32_t dst_pitch = 0, dst_w = 0, dst_h = 0, dst_has_alpha = 0;
     if (dst_is_dd) {
-        if (dst_obj[0x4Cu] != 0u) {
-            zc_call_va_bypass_hook(c, expected_eip);
+        if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u) {
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
-        uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-        int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-        uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-        uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-        uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-        uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+        uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+        int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+        uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+        uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+        uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+        uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
         if (!surf_obj_va || dst_bpp != 32u ||
             rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
-            zc_call_va_bypass_hook(c, expected_eip);
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
         const ZcNativeDdSurface *dst_sf = find_dd_surface(c->shim, surf_obj_va);
         if (!dst_sf || !dst_sf->pixels_va ||
             (lock_count <= 0 && (dst_sf->is_primary || dst_sf->is_backbuffer)) ||
             !guest_range_ok(c, dst_sf->pixels_va, dst_sf->pitch * dst_sf->height)) {
-            zc_call_va_bypass_hook(c, expected_eip);
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
         dst_base = c->mem + dst_sf->pixels_va;
@@ -2464,30 +2622,30 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
     } else {
         uint32_t dst_vt = zc_rd32(dst_obj, 0u);
         if (dst_vt != g_syms.va_mem_img_vt && dst_vt != g_syms.va_dd_img_vt) {
-            zc_call_va_bypass_hook(c, expected_eip);
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
-        uint32_t dst_bits_va = zc_rd32(dst_obj, 0x14u);
-        uint32_t dst_ctab_va = zc_rd32(dst_obj, 0x24u);
-        dst_w = (int32_t)zc_rd32(dst_obj, 0x04u);
-        dst_h = (int32_t)zc_rd32(dst_obj, 0x08u);
+        uint32_t dst_bits_va = zc_rd32(dst_obj, ZC_OFF_IM_BITS);
+        uint32_t dst_ctab_va = zc_rd32(dst_obj, ZC_OFF_IM_CTAB);
+        dst_w = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_W);
+        dst_h = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_H);
         if (!dst_bits_va || dst_ctab_va != 0u || dst_w <= 0 || dst_h <= 0 ||
             (uint64_t)dst_w * (uint64_t)dst_h * 4ULL > (1ULL << 29) ||
             !guest_range_ok(c, dst_bits_va, (uint32_t)((uint64_t)dst_w * (uint64_t)dst_h * 4ULL))) {
-            zc_call_va_bypass_hook(c, expected_eip);
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
         dst_base = c->mem + dst_bits_va;
         dst_pitch = dst_w * 4;
-        dst_has_alpha = (dst_obj[0x2Eu] != 0u) ? 1 : 0;
-        dst_obj[0x3Cu] = 1u;
+        dst_has_alpha = (dst_obj[ZC_OFF_IM_ALPHA] != 0u) ? 1 : 0;
+        mark_mem_image_dirty(dst_obj);
     }
 
-    int32_t src_w = (int32_t)zc_rd32(src_obj, 0x04u);
-    int32_t src_h = (int32_t)zc_rd32(src_obj, 0x08u);
-    uint32_t src_bits_va = zc_rd32(src_obj, 0x14u);
-    uint32_t src_ctab_va = zc_rd32(src_obj, 0x24u);
-    uint32_t src_ind_va  = zc_rd32(src_obj, 0x28u);
+    int32_t src_w = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_W);
+    int32_t src_h = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_H);
+    uint32_t src_bits_va = zc_rd32(src_obj, ZC_OFF_IM_BITS);
+    uint32_t src_ctab_va = zc_rd32(src_obj, ZC_OFF_IM_CTAB);
+    uint32_t src_ind_va  = zc_rd32(src_obj, ZC_OFF_IM_CIND);
     int is_pal8 = (src_bits_va == 0u && src_ctab_va != 0u && src_ind_va != 0u);
     if (src_w <= 0 || src_h <= 0 ||
         (uint64_t)src_w * (uint64_t)src_h * 4ULL > (1ULL << 29) ||
@@ -2495,17 +2653,18 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
                       !guest_range_ok(c, src_bits_va, (uint32_t)((uint64_t)src_w * (uint64_t)src_h * 4ULL)))) ||
         (is_pal8 && (!guest_range_ok(c, src_ctab_va, 256u * 4u) ||
                      !guest_range_ok(c, src_ind_va, (uint32_t)((uint64_t)src_w * (uint64_t)src_h))))) {
-        zc_call_va_bypass_hook(c, expected_eip);
+        zc_call_va_bypass_hook(c, fallback_va);
         return;
     }
 
-    if (src_obj[0x3Cu] != 0u) {
+    if (src_obj[ZC_OFF_IM_DIRTY] != 0u) {
         if (is_pal8) {
-            zc_call_va_bypass_hook(c, expected_eip);
+            zc_call_va_bypass_hook(c, fallback_va);
             return;
         }
         commit_bits_fast(c, src_va);
     }
+    mark_src_image_drawn(src_obj);
 
     if (dst_is_dd) BLIT_STAT(g_str_dd_fast);
     else           BLIT_STAT(g_str_mem_fast);
@@ -2516,10 +2675,48 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
     int32_t drh = (int32_t)zc_rd32(c->mem, dst_rect_va + 12u);
 
     double dsx = 0.0, dsy = 0.0, dsw = 0.0, dsh = 0.0;
-    memcpy(&dsx, c->mem + src_rect_va + 0u, 8);
-    memcpy(&dsy, c->mem + src_rect_va + 8u, 8);
-    memcpy(&dsw, c->mem + src_rect_va + 16u, 8);
-    memcpy(&dsh, c->mem + src_rect_va + 24u, 8);
+    if (g_is_vc80) {
+        int32_t isx = (int32_t)zc_rd32(c->mem, src_rect_va + 0u);
+        int32_t isy = (int32_t)zc_rd32(c->mem, src_rect_va + 4u);
+        int32_t isw = (int32_t)zc_rd32(c->mem, src_rect_va + 8u);
+        int32_t ish = (int32_t)zc_rd32(c->mem, src_rect_va + 12u);
+        dsx = (double)isx;
+        dsy = (double)isy;
+        dsw = (double)isw;
+        dsh = (double)ish;
+        if (drw > 0 && drh > 0 && isw > 0 && ish > 0 && clip_rect_va != 0u) {
+            int32_t clx = (int32_t)zc_rd32(c->mem, clip_rect_va + 0u);
+            int32_t cly = (int32_t)zc_rd32(c->mem, clip_rect_va + 4u);
+            int32_t clw = (int32_t)zc_rd32(c->mem, clip_rect_va + 8u);
+            int32_t clh = (int32_t)zc_rd32(c->mem, clip_rect_va + 12u);
+            int32_t clx1 = clx + clw;
+            int32_t cly1 = cly + clh;
+            int32_t nx0 = (dx0 > clx) ? dx0 : clx;
+            int32_t ny0 = (dy0 > cly) ? dy0 : cly;
+            int32_t nx1 = ((dx0 + drw) < clx1) ? (dx0 + drw) : clx1;
+            int32_t ny1 = ((dy0 + drh) < cly1) ? (dy0 + drh) : cly1;
+            if (nx1 <= nx0 || ny1 <= ny0) goto stretch_done;
+            if (nx0 != dx0 || nx1 != dx0 + drw) {
+                double sx_scale = dsw / (double)drw;
+                dsx += (double)(nx0 - dx0) * sx_scale;
+                dsw  = (double)(nx1 - nx0) * sx_scale;
+                dx0  = nx0;
+                drw  = nx1 - nx0;
+            }
+            if (ny0 != dy0 || ny1 != dy0 + drh) {
+                double sy_scale = dsh / (double)drh;
+                dsy += (double)(ny0 - dy0) * sy_scale;
+                dsh  = (double)(ny1 - ny0) * sy_scale;
+                dy0  = ny0;
+                drh  = ny1 - ny0;
+            }
+        }
+    } else {
+        memcpy(&dsx, c->mem + src_rect_va + 0u, 8);
+        memcpy(&dsy, c->mem + src_rect_va + 8u, 8);
+        memcpy(&dsw, c->mem + src_rect_va + 16u, 8);
+        memcpy(&dsh, c->mem + src_rect_va + 24u, 8);
+    }
 
     RotColorPrep cp;
     if (color_va != 0u) {
@@ -2552,7 +2749,7 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
             int exact_1to1 = (fabs(dsw - (double)drw) < 1e-4 && fabs(dsh - (double)drh) < 1e-4 &&
                               fabs(dsx - floor(dsx + 0.5)) < 1e-4 && fabs(dsy - floor(dsy + 0.5)) < 1e-4);
             if (exact_1to1 && cp.is_white && !cp.additive && !is_pal8 &&
-                src_obj[0x2Eu] == 0u && src_obj[0x2Du] == 0u && !dst_has_alpha) {
+                src_obj[ZC_OFF_IM_ALPHA] == 0u && src_obj[ZC_OFF_IM_TRANS] == 0u && !dst_has_alpha) {
                 int sx_base = (int)floor(dsx + 0.5) + (cx0 - dx0);
                 int sy_base = (int)floor(dsy + 0.5) + (cy0 - dy0);
                 if (sx_base >= 0 && sx_base + (cx1 - cx0) <= src_w &&
@@ -2570,20 +2767,32 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
             double inv_w = dsw / (double)drw;
             double inv_h = dsh / (double)drh;
             int32_t du_fp = (int32_t)floor(inv_w * 65536.0 + 0.5);
-            int max_sx = src_w - 1, max_sy = src_h - 1;
+            int min_sx = (int)floor(dsx);
+            if (min_sx < 0) min_sx = 0;
+            else if (min_sx >= src_w) min_sx = src_w - 1;
+            int max_sx = (int)ceil(dsx + dsw) - 1;
+            if (max_sx >= src_w) max_sx = src_w - 1;
+            if (max_sx < min_sx) max_sx = min_sx;
+
+            int min_sy = (int)floor(dsy);
+            if (min_sy < 0) min_sy = 0;
+            else if (min_sy >= src_h) min_sy = src_h - 1;
+            int max_sy = (int)ceil(dsy + dsh) - 1;
+            if (max_sy >= src_h) max_sy = src_h - 1;
+            if (max_sy < min_sy) max_sy = min_sy;
             int bw = cx1 - cx0;
 
             if (fast_stretch) {
                 int32_t u_start = (int32_t)floor((dsx + ((double)(cx0 - dx0) + 0.5) * inv_w) * 65536.0);
                 for (int y = cy0; y < cy1; ++y) {
                     int sy = (int)floor(dsy + ((double)(y - dy0) + 0.5) * inv_h);
-                    if (sy < 0) sy = 0; else if (sy > max_sy) sy = max_sy;
+                    if (sy < min_sy) sy = min_sy; else if (sy > max_sy) sy = max_sy;
                     uint32_t *drow = (uint32_t *)(dst_base + (size_t)y * (size_t)dst_pitch) + cx0;
                     size_t row_off = (size_t)sy * (size_t)src_w;
                     int32_t u_fp = u_start;
                     for (int x = 0; x < bw; ++x, u_fp += du_fp) {
                         int sx = u_fp >> 16;
-                        if (sx < 0) sx = 0; else if (sx > max_sx) sx = max_sx;
+                        if (sx < min_sx) sx = min_sx; else if (sx > max_sx) sx = max_sx;
                         uint32_t p = bits32 ? bits32[row_off + (size_t)sx] : pal[ind[row_off + (size_t)sx]];
                         int sa = (int)(p >> 24);
                         if (sa == 0) continue;
@@ -2630,9 +2839,10 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
                     int32_t v_fp = (int32_t)floor((dsy + ((double)(y - dy0) + 0.5) * inv_h - 0.5) * 65536.0 + 0.5);
                     int sy0 = v_fp >> 16;
                     int fy  = (v_fp >> 8) & 0xFF;
-                    if (sy0 < 0) { sy0 = 0; fy = 0; }
-                    int sy1 = sy0 + 1;
-                    if (sy0 >= max_sy) { sy0 = max_sy; sy1 = max_sy; fy = 0; }
+                    int sy1;
+                    if (sy0 < min_sy) { sy0 = min_sy; sy1 = min_sy; fy = 0; }
+                    else if (sy0 >= max_sy) { sy0 = max_sy; sy1 = max_sy; fy = 0; }
+                    else { sy1 = sy0 + 1; }
                     int ify = 256 - fy;
                     size_t row0 = (size_t)sy0 * (size_t)src_w;
                     size_t row1 = (size_t)sy1 * (size_t)src_w;
@@ -2641,9 +2851,10 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
                     for (int x = 0; x < bw; ++x, u_fp += du_fp) {
                         int sx0 = u_fp >> 16;
                         int fx  = (u_fp >> 8) & 0xFF;
-                        if (sx0 < 0) { sx0 = 0; fx = 0; }
-                        int sx1 = sx0 + 1;
-                        if (sx0 >= max_sx) { sx0 = max_sx; sx1 = max_sx; fx = 0; }
+                        int sx1;
+                        if (sx0 < min_sx) { sx0 = min_sx; sx1 = min_sx; fx = 0; }
+                        else if (sx0 >= max_sx) { sx0 = max_sx; sx1 = max_sx; fx = 0; }
+                        else { sx1 = sx0 + 1; }
                         int ifx = 256 - fx;
                         int bw00 = (ifx * ify) >> 8, bw10 = (fx * ify) >> 8;
                         int bw01 = (ifx * fy)  >> 8, bw11 = 256 - bw00 - bw10 - bw01;
@@ -2664,16 +2875,34 @@ static void stretch_blt_common(ZcCpu *c, int dst_is_dd, uint32_t expected_eip) {
 
 stretch_done:;
     uint32_t ret_eip = zc_rd32(c->mem, c->esp);
-    c->esp += 28u; /* __thiscall: ret_eip + 6 DWORD args */
+    c->esp += g_is_vc80 ? 32u : 28u; /* __thiscall: ret_eip + 6 (VC70) or 7 (VC80) DWORD args */
     c->eip = ret_eip;
 }
 
 static void hook_DDImage_StretchBlt(ZcCpu *c) {
-    stretch_blt_common(c, 1, g_syms.va_dd_stretch_blt);
+    if (g_zeo_dd_str_va != 0u && zc_arena_is_va_patched(c->arena, g_syms.va_dd_stretch_blt) &&
+        read_e9_target(c->arena, g_syms.va_dd_stretch_blt) == g_zeo_dd_str_va) {
+        stretch_blt_common(c, 1, g_syms.va_dd_stretch_blt, 0, g_zeo_dd_str_va);
+        return;
+    }
+    stretch_blt_common(c, 1, g_syms.va_dd_stretch_blt, 1, g_syms.va_dd_stretch_blt);
 }
 
 static void hook_MemoryImage_StretchBlt(ZcCpu *c) {
-    stretch_blt_common(c, 0, g_syms.va_mem_stretch_blt);
+    if (g_zeo_mem_str_va != 0u && zc_arena_is_va_patched(c->arena, g_syms.va_mem_stretch_blt) &&
+        read_e9_target(c->arena, g_syms.va_mem_stretch_blt) == g_zeo_mem_str_va) {
+        stretch_blt_common(c, 0, g_syms.va_mem_stretch_blt, 0, g_zeo_mem_str_va);
+        return;
+    }
+    stretch_blt_common(c, 0, g_syms.va_mem_stretch_blt, 1, g_syms.va_mem_stretch_blt);
+}
+
+static void hook_zeo_DDImage_StretchBlt(ZcCpu *c) {
+    stretch_blt_common(c, 1, g_zeo_dd_str_va, 0, g_zeo_dd_str_va);
+}
+
+static void hook_zeo_MemoryImage_StretchBlt(ZcCpu *c) {
+    stretch_blt_common(c, 0, g_zeo_mem_str_va, 0, g_zeo_mem_str_va);
 }
 
 /* =========================================================================
@@ -2946,7 +3175,42 @@ static inline uint8x16_t neon_blend_chan_16(int mode, uint8x16_t d, uint8x16_t s
     }
 }
 
-static void neon_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode, int global_alpha) {
+static inline uint8x16_t neon_hardlight_chan_16(uint8x16_t d, uint8x16_t s) {
+    uint8x16_t v255 = vdupq_n_u8(255);
+    uint8x16_t lt = vcltq_u8(s, vdupq_n_u8(128));
+    uint8x8_t lo_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(d), vget_low_u8(s)), 1));
+    uint8x8_t lo_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(d, s), 1));
+    uint8x16_t res_lo = vcombine_u8(lo_l, lo_h);
+    uint8x16_t id = vsubq_u8(v255, d);
+    uint8x16_t is = vsubq_u8(v255, s);
+    uint8x8_t hi_l = neon_div255_u16(vshlq_n_u16(vmull_u8(vget_low_u8(id), vget_low_u8(is)), 1));
+    uint8x8_t hi_h = neon_div255_u16(vshlq_n_u16(vmull_high_u8(id, is), 1));
+    uint8x16_t res_hi = vsubq_u8(v255, vcombine_u8(hi_l, hi_h));
+    return vbslq_u8(lt, res_lo, res_hi);
+}
+
+static inline uint8x8_t neon_hardlight_chan_8(uint8x8_t d, uint8x8_t s) {
+    uint8x8_t v255 = vdup_n_u8(255);
+    uint8x8_t lt = vclt_u8(s, vdup_n_u8(128));
+    uint8x8_t res_lo = neon_div255_u16(vshlq_n_u16(vmull_u8(d, s), 1));
+    uint8x8_t id = vsub_u8(v255, d);
+    uint8x8_t is = vsub_u8(v255, s);
+    uint8x8_t res_hi = vsub_u8(v255, neon_div255_u16(vshlq_n_u16(vmull_u8(id, is), 1)));
+    return vbsl_u8(lt, res_lo, res_hi);
+}
+
+static inline void neon_lum_q_hl(uint8x16_t r, uint8x16_t g, uint8x16_t b,
+                                   uint16x8_t *out_lo, uint16x8_t *out_hi) {
+    uint8x8_t w77  = vdup_n_u8(77);
+    uint8x8_t w150 = vdup_n_u8(150);
+    uint8x8_t w29  = vdup_n_u8(29);
+    uint16x8_t acc_lo = vmlal_u8(vmlal_u8(vmull_u8(vget_low_u8(r), w77), vget_low_u8(g), w150), vget_low_u8(b), w29);
+    uint16x8_t acc_hi = vmlal_u8(vmlal_u8(vmull_high_u8(r, vdupq_n_u8(77)), vget_high_u8(g), w150), vget_high_u8(b), w29);
+    *out_lo = vrshrq_n_u16(acc_lo, 8);
+    *out_hi = vrshrq_n_u16(acc_hi, 8);
+}
+
+static void neon_blend_row32_color(uint32_t *dst, const uint32_t *src, int w, int global_alpha) {
     int col = 0;
     uint8x16_t q255 = vdupq_n_u8(255);
     uint8x16_t qga  = vdupq_n_u8((uint8_t)global_alpha);
@@ -2958,12 +3222,181 @@ static void neon_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode
         if (global_alpha < 255) {
             sa = neon_mul_div255_q(sa, qga);
         }
+
+        uint16x8_t ld_lo, ld_hi;
+        neon_lum_q_hl(dp.val[2], dp.val[1], dp.val[0], &ld_lo, &ld_hi);
+
+        uint8x16_t b0, g0, r0;
+        uint8x16_t achrom = vandq_u8(vceqq_u8(sp.val[0], sp.val[1]), vceqq_u8(sp.val[1], sp.val[2]));
+        if (vminvq_u8(achrom) == 255u) {
+            b0 = g0 = r0 = vcombine_u8(vmovn_u16(ld_lo), vmovn_u16(ld_hi));
+        } else {
+            uint16x8_t ls_lo, ls_hi;
+            neon_lum_q_hl(sp.val[2], sp.val[1], sp.val[0], &ls_lo, &ls_hi);
+            int16x8_t d_lo = vsubq_s16((int16x8_t)ld_lo, (int16x8_t)ls_lo);
+            int16x8_t d_hi = vsubq_s16((int16x8_t)ld_hi, (int16x8_t)ls_hi);
+
+            int16x8_t tb_lo = vaddq_s16((int16x8_t)vmovl_u8(vget_low_u8(sp.val[0])), d_lo);
+            int16x8_t tg_lo = vaddq_s16((int16x8_t)vmovl_u8(vget_low_u8(sp.val[1])), d_lo);
+            int16x8_t tr_lo = vaddq_s16((int16x8_t)vmovl_u8(vget_low_u8(sp.val[2])), d_lo);
+            int16x8_t tb_hi = vaddq_s16((int16x8_t)vmovl_high_u8(sp.val[0]), d_hi);
+            int16x8_t tg_hi = vaddq_s16((int16x8_t)vmovl_high_u8(sp.val[1]), d_hi);
+            int16x8_t tr_hi = vaddq_s16((int16x8_t)vmovl_high_u8(sp.val[2]), d_hi);
+
+            uint16x8_t chk = vorrq_u16(
+                vorrq_u16(vorrq_u16((uint16x8_t)tb_lo, (uint16x8_t)tg_lo), (uint16x8_t)tr_lo),
+                vorrq_u16(vorrq_u16((uint16x8_t)tb_hi, (uint16x8_t)tg_hi), (uint16x8_t)tr_hi));
+            if (vmaxvq_u16(chk) > 255u) {
+                for (int k = 0; k < 16; ++k) {
+                    uint32_t s = zbl_scale_src_alpha(src[col + k], global_alpha);
+                    if ((s >> 24) != 0u) dst[col + k] = zbl_blend_pixel(25, dst[col + k], s);
+                }
+                continue;
+            }
+            b0 = vcombine_u8(vmovn_u16((uint16x8_t)tb_lo), vmovn_u16((uint16x8_t)tb_hi));
+            g0 = vcombine_u8(vmovn_u16((uint16x8_t)tg_lo), vmovn_u16((uint16x8_t)tg_hi));
+            r0 = vcombine_u8(vmovn_u16((uint16x8_t)tr_lo), vmovn_u16((uint16x8_t)tr_hi));
+        }
+
+        if (global_alpha >= 255 && vminvq_u8(sa) == 255u) {
+            dp.val[0] = b0;
+            dp.val[1] = g0;
+            dp.val[2] = r0;
+            vst4q_u8((uint8_t *)(dst + col), dp);
+            continue;
+        }
         uint8x16_t inv = vsubq_u8(q255, sa);
         uint8x16_t nonzero = vtstq_u8(sa, q255);
+        uint8x16_t ob = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(b0), vget_low_u8(sa)), vget_low_u8(dp.val[0]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(b0, sa), dp.val[0], inv)));
+        uint8x16_t og = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(g0), vget_low_u8(sa)), vget_low_u8(dp.val[1]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(g0, sa), dp.val[1], inv)));
+        uint8x16_t or_ = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(r0), vget_low_u8(sa)), vget_low_u8(dp.val[2]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(r0, sa), dp.val[2], inv)));
+        dp.val[0] = vbslq_u8(nonzero, ob, dp.val[0]);
+        dp.val[1] = vbslq_u8(nonzero, og, dp.val[1]);
+        dp.val[2] = vbslq_u8(nonzero, or_, dp.val[2]);
+        vst4q_u8((uint8_t *)(dst + col), dp);
+    }
+    for (; col < w; ++col) {
+        uint32_t s = zbl_scale_src_alpha(src[col], global_alpha);
+        if ((s >> 24) != 0u) dst[col] = zbl_blend_pixel(25, dst[col], s);
+    }
+}
 
+static void neon_blend_row32_hardlight(uint32_t *dst, const uint32_t *src, int w, int global_alpha) {
+    int col = 0;
+    uint8x16_t q255 = vdupq_n_u8(255);
+    uint8x16_t qga  = vdupq_n_u8((uint8_t)global_alpha);
+    for (; col + 16 <= w; col += 16) {
+        uint8x16x4_t sp = vld4q_u8((const uint8_t *)(src + col));
+        if (vmaxvq_u8(sp.val[3]) == 0u) continue;
+        uint8x16x4_t dp = vld4q_u8((const uint8_t *)(dst + col));
+        uint8x16_t sa = sp.val[3];
+        if (global_alpha < 255) {
+            sa = neon_mul_div255_q(sa, qga);
+        }
+        uint8x16_t b0 = neon_hardlight_chan_16(dp.val[0], sp.val[0]);
+        uint8x16_t g0 = neon_hardlight_chan_16(dp.val[1], sp.val[1]);
+        uint8x16_t r0 = neon_hardlight_chan_16(dp.val[2], sp.val[2]);
+        if (global_alpha >= 255 && vminvq_u8(sa) == 255u) {
+            dp.val[0] = b0;
+            dp.val[1] = g0;
+            dp.val[2] = r0;
+            vst4q_u8((uint8_t *)(dst + col), dp);
+            continue;
+        }
+        uint8x16_t inv = vsubq_u8(q255, sa);
+        uint8x16_t nonzero = vtstq_u8(sa, q255);
+        uint8x16_t ob = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(b0), vget_low_u8(sa)), vget_low_u8(dp.val[0]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(b0, sa), dp.val[0], inv)));
+        uint8x16_t og = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(g0), vget_low_u8(sa)), vget_low_u8(dp.val[1]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(g0, sa), dp.val[1], inv)));
+        uint8x16_t or_ = vcombine_u8(
+            neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(r0), vget_low_u8(sa)), vget_low_u8(dp.val[2]), vget_low_u8(inv))),
+            neon_div255_u16(vmlal_high_u8(vmull_high_u8(r0, sa), dp.val[2], inv)));
+        dp.val[0] = vbslq_u8(nonzero, ob, dp.val[0]);
+        dp.val[1] = vbslq_u8(nonzero, og, dp.val[1]);
+        dp.val[2] = vbslq_u8(nonzero, or_, dp.val[2]);
+        vst4q_u8((uint8_t *)(dst + col), dp);
+    }
+
+    uint8x8_t v255 = vdup_n_u8(255);
+    uint8x8_t vga  = vdup_n_u8((uint8_t)global_alpha);
+    for (; col + 8 <= w; col += 8) {
+        if (((src[col] | src[col+1] | src[col+2] | src[col+3] |
+              src[col+4] | src[col+5] | src[col+6] | src[col+7]) & 0xFF000000u) == 0u) {
+            continue;
+        }
+        uint8x8x4_t sp = vld4_u8((const uint8_t *)(src + col));
+        uint8x8x4_t dp = vld4_u8((const uint8_t *)(dst + col));
+        uint8x8_t sa = sp.val[3];
+        if (global_alpha < 255) {
+            sa = neon_div255_u16(vmull_u8(sa, vga));
+        }
+        uint8x8_t b0 = neon_hardlight_chan_8(dp.val[0], sp.val[0]);
+        uint8x8_t g0 = neon_hardlight_chan_8(dp.val[1], sp.val[1]);
+        uint8x8_t r0 = neon_hardlight_chan_8(dp.val[2], sp.val[2]);
+        if (global_alpha >= 255 && vminv_u8(sa) == 255u) {
+            dp.val[0] = b0;
+            dp.val[1] = g0;
+            dp.val[2] = r0;
+            vst4_u8((uint8_t *)(dst + col), dp);
+            continue;
+        }
+        uint8x8_t inv = vsub_u8(v255, sa);
+        uint8x8_t nonzero = vtst_u8(sa, v255);
+        uint8x8_t ob = neon_div255_u16(vmlal_u8(vmull_u8(b0, sa), dp.val[0], inv));
+        uint8x8_t og = neon_div255_u16(vmlal_u8(vmull_u8(g0, sa), dp.val[1], inv));
+        uint8x8_t or_ = neon_div255_u16(vmlal_u8(vmull_u8(r0, sa), dp.val[2], inv));
+        dp.val[0] = vbsl_u8(nonzero, ob, dp.val[0]);
+        dp.val[1] = vbsl_u8(nonzero, og, dp.val[1]);
+        dp.val[2] = vbsl_u8(nonzero, or_, dp.val[2]);
+        vst4_u8((uint8_t *)(dst + col), dp);
+    }
+    for (; col < w; ++col) {
+        uint32_t s = zbl_scale_src_alpha(src[col], global_alpha);
+        if ((s >> 24) != 0u) dst[col] = zbl_blend_pixel(14, dst[col], s);
+    }
+}
+
+static void neon_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode, int global_alpha) {
+    if (mode == 25) {
+        neon_blend_row32_color(dst, src, w, global_alpha);
+        return;
+    }
+    if (mode == 14) {
+        neon_blend_row32_hardlight(dst, src, w, global_alpha);
+        return;
+    }
+    int col = 0;
+    uint8x16_t q255 = vdupq_n_u8(255);
+    uint8x16_t qga  = vdupq_n_u8((uint8_t)global_alpha);
+    for (; col + 16 <= w; col += 16) {
+        uint8x16x4_t sp = vld4q_u8((const uint8_t *)(src + col));
+        if (vmaxvq_u8(sp.val[3]) == 0u) continue;
+        uint8x16x4_t dp = vld4q_u8((const uint8_t *)(dst + col));
+        uint8x16_t sa = sp.val[3];
+        if (global_alpha < 255) {
+            sa = neon_mul_div255_q(sa, qga);
+        }
         uint8x16_t b0 = neon_blend_chan_16(mode, dp.val[0], sp.val[0]);
         uint8x16_t g0 = neon_blend_chan_16(mode, dp.val[1], sp.val[1]);
         uint8x16_t r0 = neon_blend_chan_16(mode, dp.val[2], sp.val[2]);
+        if (global_alpha >= 255 && vminvq_u8(sa) == 255u) {
+            dp.val[0] = b0;
+            dp.val[1] = g0;
+            dp.val[2] = r0;
+            vst4q_u8((uint8_t *)(dst + col), dp);
+            continue;
+        }
+        uint8x16_t inv = vsubq_u8(q255, sa);
+        uint8x16_t nonzero = vtstq_u8(sa, q255);
 
         uint8x16_t ob = vcombine_u8(
             neon_div255_u16(vmlal_u8(vmull_u8(vget_low_u8(b0), vget_low_u8(sa)), vget_low_u8(dp.val[0]), vget_low_u8(inv))),
@@ -3013,6 +3446,506 @@ static void neon_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode
     for (; col < w; ++col) {
         uint32_t s = zbl_scale_src_alpha(src[col], global_alpha);
         if ((s >> 24) != 0u) dst[col] = zbl_blend_pixel(mode, dst[col], s);
+    }
+}
+#endif
+
+#if defined(__x86_64__)
+static int zc_has_avx2(void) {
+    static int s_init = 0;
+    static int s_has  = 0;
+    if (!s_init) {
+        s_init = 1;
+        s_has = __builtin_cpu_supports("avx2") ? 1 : 0;
+    }
+    return s_has;
+}
+
+static inline __m128i x86_sse2_div255_u16(__m128i x, __m128i c128) {
+    __m128i t = _mm_add_epi16(x, c128);
+    return _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8);
+}
+
+static inline __m128i x86_sse2_blend_chan(__m128i d4, __m128i s4, int mode,
+                                            __m128i zero, __m128i ff, __m128i c128) {
+    switch (mode) {
+        case 0: return s4;
+        case 2: return _mm_min_epu8(d4, s4);
+        case 7: return _mm_max_epu8(d4, s4);
+        case 10: return _mm_adds_epu8(d4, s4);
+        case 19: return _mm_or_si128(_mm_subs_epu8(d4, s4), _mm_subs_epu8(s4, d4));
+        case 3: {
+            __m128i lo = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpacklo_epi8(d4, zero), _mm_unpacklo_epi8(s4, zero)), c128);
+            __m128i hi = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpackhi_epi8(d4, zero), _mm_unpackhi_epi8(s4, zero)), c128);
+            return _mm_packus_epi16(lo, hi);
+        }
+        case 8: {
+            __m128i id = _mm_xor_si128(d4, ff);
+            __m128i is = _mm_xor_si128(s4, ff);
+            __m128i lo = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpacklo_epi8(id, zero), _mm_unpacklo_epi8(is, zero)), c128);
+            __m128i hi = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpackhi_epi8(id, zero), _mm_unpackhi_epi8(is, zero)), c128);
+            return _mm_xor_si128(_mm_packus_epi16(lo, hi), ff);
+        }
+        case 12:
+        case 14: {
+            __m128i gt127 = _mm_cmpgt_epi8(zero, (mode == 14) ? s4 : d4);
+            __m128i df = _mm_xor_si128(d4, gt127);
+            __m128i sf = _mm_xor_si128(s4, gt127);
+            __m128i lo = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpacklo_epi8(df, zero), _mm_slli_epi16(_mm_unpacklo_epi8(sf, zero), 1)), c128);
+            __m128i hi = x86_sse2_div255_u16(_mm_mullo_epi16(_mm_unpackhi_epi8(df, zero), _mm_slli_epi16(_mm_unpackhi_epi8(sf, zero), 1)), c128);
+            return _mm_xor_si128(_mm_packus_epi16(lo, hi), gt127);
+        }
+        default: return s4;
+    }
+}
+
+static inline __m128i x86_sse2_lum4(__m128i px4, __m128i zero, __m128i w_lum, __m128i c128_32) {
+    __m128i p_lo = _mm_madd_epi16(_mm_unpacklo_epi8(px4, zero), w_lum);
+    __m128i p_hi = _mm_madd_epi16(_mm_unpackhi_epi8(px4, zero), w_lum);
+    __m128i s_lo = _mm_add_epi32(p_lo, _mm_shuffle_epi32(p_lo, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m128i s_hi = _mm_add_epi32(p_hi, _mm_shuffle_epi32(p_hi, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m128i sum32 = (__m128i)_mm_shuffle_ps((__m128)s_lo, (__m128)s_hi, _MM_SHUFFLE(2, 0, 2, 0));
+    return _mm_srli_epi32(_mm_add_epi32(sum32, c128_32), 8);
+}
+
+static void x86_sse2_blend_row32_color(uint32_t *dst, const uint32_t *src, int w, int global_alpha) {
+    const __m128i zero      = _mm_setzero_si128();
+    const __m128i ff        = _mm_set1_epi8(-1);
+    const __m128i c128      = _mm_set1_epi16(128);
+    const __m128i c128_32   = _mm_set1_epi32(128);
+    const __m128i c255      = _mm_set1_epi16(255);
+    const __m128i mask_rgb  = _mm_set1_epi32(0x00FFFFFF);
+    const __m128i mask_rg   = _mm_set1_epi32(0x0000FFFF);
+    const __m128i mask_rgb16 = _mm_setr_epi16(-1, -1, -1, 0, -1, -1, -1, 0);
+    const __m128i w_lum     = _mm_setr_epi16(29, 150, 77, 0, 29, 150, 77, 0);
+    const __m128i ga16      = _mm_set1_epi16((short)global_alpha);
+
+    int col = 0;
+    for (; col + 4 <= w; col += 4) {
+        __m128i s4 = _mm_loadu_si128((const __m128i *)(src + col));
+        int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+        if (m0 == 0x8888) continue;
+        int m1 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+
+        __m128i d4 = _mm_loadu_si128((const __m128i *)(dst + col));
+        __m128i ld = x86_sse2_lum4(d4, zero, w_lum, c128_32);
+
+        __m128i b4;
+        __m128i achrom = _mm_and_si128(_mm_xor_si128(s4, _mm_srli_epi32(s4, 8)), mask_rg);
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(achrom, zero)) == 0xFFFF) {
+            b4 = _mm_or_si128(_mm_or_si128(ld, _mm_slli_epi32(ld, 8)), _mm_slli_epi32(ld, 16));
+        } else {
+            __m128i ls      = x86_sse2_lum4(s4, zero, w_lum, c128_32);
+            __m128i d_lum32 = _mm_sub_epi32(ld, ls);
+            __m128i d16     = _mm_packs_epi32(d_lum32, d_lum32);
+            __m128i drep    = _mm_unpacklo_epi16(d16, d16);
+            __m128i d_lo    = _mm_and_si128(_mm_unpacklo_epi32(drep, drep), mask_rgb16);
+            __m128i d_hi    = _mm_and_si128(_mm_unpackhi_epi32(drep, drep), mask_rgb16);
+            __m128i s_rgb   = _mm_and_si128(s4, mask_rgb);
+            __m128i t_lo    = _mm_add_epi16(_mm_unpacklo_epi8(s_rgb, zero), d_lo);
+            __m128i t_hi    = _mm_add_epi16(_mm_unpackhi_epi8(s_rgb, zero), d_hi);
+            __m128i oob     = _mm_or_si128(
+                _mm_or_si128(_mm_cmpgt_epi16(zero, t_lo), _mm_cmpgt_epi16(t_lo, c255)),
+                _mm_or_si128(_mm_cmpgt_epi16(zero, t_hi), _mm_cmpgt_epi16(t_hi, c255)));
+            if (_mm_movemask_epi8(oob) != 0) {
+                for (int k = 0; k < 4; ++k) {
+                    uint32_t s = zbl_scale_src_alpha(src[col + k], global_alpha);
+                    if ((s >> 24) != 0u) dst[col + k] = zbl_blend_pixel(25, dst[col + k], s);
+                }
+                continue;
+            }
+            b4 = _mm_packus_epi16(t_lo, t_hi);
+        }
+
+        __m128i out4;
+        if (global_alpha >= 255 && (m0 | m1) == 0x8888) {
+            __m128i keep_rgb = (m1 == 0x8888) ? mask_rgb : _mm_srli_epi32(_mm_srai_epi32(s4, 31), 8);
+            out4 = _mm_or_si128(_mm_and_si128(keep_rgb, b4), _mm_andnot_si128(keep_rgb, d4));
+        } else {
+            __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+            __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+            __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            if (global_alpha < 255) {
+                sa_lo = x86_sse2_div255_u16(_mm_mullo_epi16(sa_lo, ga16), c128);
+                sa_hi = x86_sse2_div255_u16(_mm_mullo_epi16(sa_hi, ga16), c128);
+            }
+            __m128i d_lo = _mm_unpacklo_epi8(d4, zero);
+            __m128i b_lo = _mm_unpacklo_epi8(b4, zero);
+            __m128i o_lo = x86_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(b_lo, sa_lo),
+                                                             _mm_mullo_epi16(d_lo, _mm_sub_epi16(c255, sa_lo))), c128);
+            __m128i d_hi = _mm_unpackhi_epi8(d4, zero);
+            __m128i b_hi = _mm_unpackhi_epi8(b4, zero);
+            __m128i o_hi = x86_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(b_hi, sa_hi),
+                                                             _mm_mullo_epi16(d_hi, _mm_sub_epi16(c255, sa_hi))), c128);
+            __m128i mixed = _mm_packus_epi16(o_lo, o_hi);
+            out4 = _mm_or_si128(_mm_and_si128(mixed, mask_rgb), _mm_andnot_si128(mask_rgb, d4));
+        }
+        _mm_storeu_si128((__m128i *)(dst + col), out4);
+    }
+    for (; col < w; ++col) {
+        uint32_t s = zbl_scale_src_alpha(src[col], global_alpha);
+        if ((s >> 24) != 0u) dst[col] = zbl_blend_pixel(25, dst[col], s);
+    }
+}
+
+static void x86_sse2_blend_row32(uint32_t *dst, const uint32_t *src, int w, int mode, int global_alpha) {
+    if (mode == 25) {
+        x86_sse2_blend_row32_color(dst, src, w, global_alpha);
+        return;
+    }
+    const __m128i zero     = _mm_setzero_si128();
+    const __m128i ff       = _mm_set1_epi8(-1);
+    const __m128i c128     = _mm_set1_epi16(128);
+    const __m128i c255     = _mm_set1_epi16(255);
+    const __m128i mask_rgb = _mm_set1_epi32(0x00FFFFFF);
+    const __m128i ga16     = _mm_set1_epi16((short)global_alpha);
+
+    int col = 0;
+    for (; col + 4 <= w; col += 4) {
+        __m128i s4 = _mm_loadu_si128((const __m128i *)(src + col));
+        int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+        if (m0 == 0x8888) continue;
+        int m1 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+
+        __m128i d4 = _mm_loadu_si128((const __m128i *)(dst + col));
+        __m128i b4 = x86_sse2_blend_chan(d4, s4, mode, zero, ff, c128);
+
+        __m128i out4;
+        if (global_alpha >= 255 && (m0 | m1) == 0x8888) {
+            __m128i keep_rgb = (m1 == 0x8888) ? mask_rgb : _mm_srli_epi32(_mm_srai_epi32(s4, 31), 8);
+            out4 = _mm_or_si128(_mm_and_si128(keep_rgb, b4), _mm_andnot_si128(keep_rgb, d4));
+        } else {
+            __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+            __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+            __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            if (global_alpha < 255) {
+                sa_lo = x86_sse2_div255_u16(_mm_mullo_epi16(sa_lo, ga16), c128);
+                sa_hi = x86_sse2_div255_u16(_mm_mullo_epi16(sa_hi, ga16), c128);
+            }
+            __m128i d_lo = _mm_unpacklo_epi8(d4, zero);
+            __m128i b_lo = _mm_unpacklo_epi8(b4, zero);
+            __m128i o_lo = x86_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(b_lo, sa_lo),
+                                                             _mm_mullo_epi16(d_lo, _mm_sub_epi16(c255, sa_lo))), c128);
+            __m128i d_hi = _mm_unpackhi_epi8(d4, zero);
+            __m128i b_hi = _mm_unpackhi_epi8(b4, zero);
+            __m128i o_hi = x86_sse2_div255_u16(_mm_add_epi16(_mm_mullo_epi16(b_hi, sa_hi),
+                                                             _mm_mullo_epi16(d_hi, _mm_sub_epi16(c255, sa_hi))), c128);
+            __m128i mixed = _mm_packus_epi16(o_lo, o_hi);
+            out4 = _mm_or_si128(_mm_and_si128(mixed, mask_rgb), _mm_andnot_si128(mask_rgb, d4));
+        }
+        _mm_storeu_si128((__m128i *)(dst + col), out4);
+    }
+    for (; col < w; ++col) {
+        uint32_t s = zbl_scale_src_alpha(src[col], global_alpha);
+        if ((s >> 24) != 0u) dst[col] = zbl_blend_pixel(mode, dst[col], s);
+    }
+}
+
+static inline __attribute__((target("avx2"), always_inline)) __m256i x86_avx2_div255_u16(__m256i x, __m256i c128) {
+    __m256i t = _mm256_add_epi16(x, c128);
+    return _mm256_srli_epi16(_mm256_add_epi16(t, _mm256_srli_epi16(t, 8)), 8);
+}
+
+static inline __attribute__((target("avx2"), always_inline)) __m256i x86_avx2_blend_chan(
+    __m256i d8, __m256i s8, int mode, __m256i zero, __m256i ff, __m256i c128) {
+    switch (mode) {
+        case 0: return s8;
+        case 2: return _mm256_min_epu8(d8, s8);
+        case 7: return _mm256_max_epu8(d8, s8);
+        case 10: return _mm256_adds_epu8(d8, s8);
+        case 19: return _mm256_or_si256(_mm256_subs_epu8(d8, s8), _mm256_subs_epu8(s8, d8));
+        case 3: {
+            __m256i lo = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpacklo_epi8(d8, zero), _mm256_unpacklo_epi8(s8, zero)), c128);
+            __m256i hi = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpackhi_epi8(d8, zero), _mm256_unpackhi_epi8(s8, zero)), c128);
+            return _mm256_packus_epi16(lo, hi);
+        }
+        case 8: {
+            __m256i id = _mm256_xor_si256(d8, ff);
+            __m256i is = _mm256_xor_si256(s8, ff);
+            __m256i lo = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpacklo_epi8(id, zero), _mm256_unpacklo_epi8(is, zero)), c128);
+            __m256i hi = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpackhi_epi8(id, zero), _mm256_unpackhi_epi8(is, zero)), c128);
+            return _mm256_xor_si256(_mm256_packus_epi16(lo, hi), ff);
+        }
+        case 12:
+        case 14: {
+            __m256i gt127 = _mm256_cmpgt_epi8(zero, (mode == 14) ? s8 : d8);
+            __m256i df = _mm256_xor_si256(d8, gt127);
+            __m256i sf = _mm256_xor_si256(s8, gt127);
+            __m256i lo = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpacklo_epi8(df, zero), _mm256_slli_epi16(_mm256_unpacklo_epi8(sf, zero), 1)), c128);
+            __m256i hi = x86_avx2_div255_u16(_mm256_mullo_epi16(_mm256_unpackhi_epi8(df, zero), _mm256_slli_epi16(_mm256_unpackhi_epi8(sf, zero), 1)), c128);
+            return _mm256_xor_si256(_mm256_packus_epi16(lo, hi), gt127);
+        }
+        default: return s8;
+    }
+}
+
+static inline __attribute__((target("avx2"), always_inline)) __m256i x86_avx2_lum8(
+    __m256i px8, __m256i zero, __m256i w_lum, __m256i c128_32) {
+    __m256i p_lo = _mm256_madd_epi16(_mm256_unpacklo_epi8(px8, zero), w_lum);
+    __m256i p_hi = _mm256_madd_epi16(_mm256_unpackhi_epi8(px8, zero), w_lum);
+    __m256i s_lo = _mm256_add_epi32(p_lo, _mm256_shuffle_epi32(p_lo, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m256i s_hi = _mm256_add_epi32(p_hi, _mm256_shuffle_epi32(p_hi, _MM_SHUFFLE(2, 3, 0, 1)));
+    __m256i sum32 = (__m256i)_mm256_shuffle_ps((__m256)s_lo, (__m256)s_hi, _MM_SHUFFLE(2, 0, 2, 0));
+    return _mm256_srli_epi32(_mm256_add_epi32(sum32, c128_32), 8);
+}
+
+static __attribute__((target("avx2"))) void x86_avx2_blend_row32_color(
+    uint32_t *dst, const uint32_t *src, int w, int global_alpha) {
+    const __m256i zero       = _mm256_setzero_si256();
+    const __m256i ff         = _mm256_set1_epi8(-1);
+    const __m256i c128       = _mm256_set1_epi16(128);
+    const __m256i c128_32    = _mm256_set1_epi32(128);
+    const __m256i c255       = _mm256_set1_epi16(255);
+    const __m256i mask_rgb   = _mm256_set1_epi32(0x00FFFFFF);
+    const __m256i mask_rg    = _mm256_set1_epi32(0x0000FFFF);
+    const __m256i mask_rgb16 = _mm256_setr_epi16(
+        -1, -1, -1, 0, -1, -1, -1, 0,
+        -1, -1, -1, 0, -1, -1, -1, 0);
+    const __m256i w_lum      = _mm256_setr_epi16(
+        29, 150, 77, 0, 29, 150, 77, 0,
+        29, 150, 77, 0, 29, 150, 77, 0);
+    const __m256i ga16       = _mm256_set1_epi16((short)global_alpha);
+
+    int col = 0;
+    for (; col + 8 <= w; col += 8) {
+        __m256i s8 = _mm256_loadu_si256((const __m256i *)(src + col));
+        uint32_t m0 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(s8, zero)) & 0x88888888u;
+        if (m0 == 0x88888888u) continue;
+        uint32_t m1 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(s8, ff)) & 0x88888888u;
+
+        __m256i d8 = _mm256_loadu_si256((const __m256i *)(dst + col));
+        __m256i ld = x86_avx2_lum8(d8, zero, w_lum, c128_32);
+
+        __m256i b8;
+        __m256i achrom = _mm256_and_si256(_mm256_xor_si256(s8, _mm256_srli_epi32(s8, 8)), mask_rg);
+        if (_mm256_movemask_epi8(_mm256_cmpeq_epi32(achrom, zero)) == -1) {
+            b8 = _mm256_or_si256(_mm256_or_si256(ld, _mm256_slli_epi32(ld, 8)), _mm256_slli_epi32(ld, 16));
+        } else {
+            __m256i ls      = x86_avx2_lum8(s8, zero, w_lum, c128_32);
+            __m256i d_lum32 = _mm256_sub_epi32(ld, ls);
+            __m256i d16     = _mm256_packs_epi32(d_lum32, d_lum32);
+            __m256i drep    = _mm256_unpacklo_epi16(d16, d16);
+            __m256i d_lo    = _mm256_and_si256(_mm256_unpacklo_epi32(drep, drep), mask_rgb16);
+            __m256i d_hi    = _mm256_and_si256(_mm256_unpackhi_epi32(drep, drep), mask_rgb16);
+            __m256i s_rgb   = _mm256_and_si256(s8, mask_rgb);
+            __m256i t_lo    = _mm256_add_epi16(_mm256_unpacklo_epi8(s_rgb, zero), d_lo);
+            __m256i t_hi    = _mm256_add_epi16(_mm256_unpackhi_epi8(s_rgb, zero), d_hi);
+            __m256i oob     = _mm256_or_si256(
+                _mm256_or_si256(_mm256_cmpgt_epi16(zero, t_lo), _mm256_cmpgt_epi16(t_lo, c255)),
+                _mm256_or_si256(_mm256_cmpgt_epi16(zero, t_hi), _mm256_cmpgt_epi16(t_hi, c255)));
+            if (_mm256_movemask_epi8(oob) != 0) {
+                for (int k = 0; k < 8; ++k) {
+                    uint32_t s = zbl_scale_src_alpha(src[col + k], global_alpha);
+                    if ((s >> 24) != 0u) dst[col + k] = zbl_blend_pixel(25, dst[col + k], s);
+                }
+                continue;
+            }
+            b8 = _mm256_packus_epi16(t_lo, t_hi);
+        }
+
+        __m256i out8;
+        if (global_alpha >= 255 && (m0 | m1) == 0x88888888u) {
+            __m256i keep_rgb = (m1 == 0x88888888u) ? mask_rgb : _mm256_srli_epi32(_mm256_srai_epi32(s8, 31), 8);
+            out8 = _mm256_or_si256(_mm256_and_si256(keep_rgb, b8), _mm256_andnot_si256(keep_rgb, d8));
+        } else {
+            __m256i s_lo  = _mm256_unpacklo_epi8(s8, zero);
+            __m256i sa_lo = _mm256_shufflehi_epi16(_mm256_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            __m256i s_hi  = _mm256_unpackhi_epi8(s8, zero);
+            __m256i sa_hi = _mm256_shufflehi_epi16(_mm256_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            if (global_alpha < 255) {
+                sa_lo = x86_avx2_div255_u16(_mm256_mullo_epi16(sa_lo, ga16), c128);
+                sa_hi = x86_avx2_div255_u16(_mm256_mullo_epi16(sa_hi, ga16), c128);
+            }
+            __m256i d_lo = _mm256_unpacklo_epi8(d8, zero);
+            __m256i b_lo = _mm256_unpacklo_epi8(b8, zero);
+            __m256i o_lo = x86_avx2_div255_u16(_mm256_add_epi16(_mm256_mullo_epi16(b_lo, sa_lo),
+                                                                _mm256_mullo_epi16(d_lo, _mm256_sub_epi16(c255, sa_lo))), c128);
+            __m256i d_hi = _mm256_unpackhi_epi8(d8, zero);
+            __m256i b_hi = _mm256_unpackhi_epi8(b8, zero);
+            __m256i o_hi = x86_avx2_div255_u16(_mm256_add_epi16(_mm256_mullo_epi16(b_hi, sa_hi),
+                                                                _mm256_mullo_epi16(d_hi, _mm256_sub_epi16(c255, sa_hi))), c128);
+            __m256i mixed = _mm256_packus_epi16(o_lo, o_hi);
+            out8 = _mm256_or_si256(_mm256_and_si256(mixed, mask_rgb), _mm256_andnot_si256(mask_rgb, d8));
+        }
+        _mm256_storeu_si256((__m256i *)(dst + col), out8);
+    }
+    if (col < w) {
+        x86_sse2_blend_row32_color(dst + col, src + col, w - col, global_alpha);
+    }
+}
+
+static __attribute__((target("avx2"))) void x86_avx2_blend_row32(
+    uint32_t *dst, const uint32_t *src, int w, int mode, int global_alpha) {
+    if (mode == 25) {
+        x86_avx2_blend_row32_color(dst, src, w, global_alpha);
+        return;
+    }
+    const __m256i zero     = _mm256_setzero_si256();
+    const __m256i ff       = _mm256_set1_epi8(-1);
+    const __m256i c128     = _mm256_set1_epi16(128);
+    const __m256i c255     = _mm256_set1_epi16(255);
+    const __m256i mask_rgb = _mm256_set1_epi32(0x00FFFFFF);
+    const __m256i ga16     = _mm256_set1_epi16((short)global_alpha);
+
+    int col = 0;
+    for (; col + 8 <= w; col += 8) {
+        __m256i s8 = _mm256_loadu_si256((const __m256i *)(src + col));
+        uint32_t m0 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(s8, zero)) & 0x88888888u;
+        if (m0 == 0x88888888u) continue;
+        uint32_t m1 = (uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(s8, ff)) & 0x88888888u;
+
+        __m256i d8 = _mm256_loadu_si256((const __m256i *)(dst + col));
+        __m256i b8 = x86_avx2_blend_chan(d8, s8, mode, zero, ff, c128);
+
+        __m256i out8;
+        if (global_alpha >= 255 && (m0 | m1) == 0x88888888u) {
+            __m256i keep_rgb = (m1 == 0x88888888u) ? mask_rgb : _mm256_srli_epi32(_mm256_srai_epi32(s8, 31), 8);
+            out8 = _mm256_or_si256(_mm256_and_si256(keep_rgb, b8), _mm256_andnot_si256(keep_rgb, d8));
+        } else {
+            __m256i s_lo  = _mm256_unpacklo_epi8(s8, zero);
+            __m256i sa_lo = _mm256_shufflehi_epi16(_mm256_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            __m256i s_hi  = _mm256_unpackhi_epi8(s8, zero);
+            __m256i sa_hi = _mm256_shufflehi_epi16(_mm256_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+            if (global_alpha < 255) {
+                sa_lo = x86_avx2_div255_u16(_mm256_mullo_epi16(sa_lo, ga16), c128);
+                sa_hi = x86_avx2_div255_u16(_mm256_mullo_epi16(sa_hi, ga16), c128);
+            }
+            __m256i d_lo = _mm256_unpacklo_epi8(d8, zero);
+            __m256i b_lo = _mm256_unpacklo_epi8(b8, zero);
+            __m256i o_lo = x86_avx2_div255_u16(_mm256_add_epi16(_mm256_mullo_epi16(b_lo, sa_lo),
+                                                                _mm256_mullo_epi16(d_lo, _mm256_sub_epi16(c255, sa_lo))), c128);
+            __m256i d_hi = _mm256_unpackhi_epi8(d8, zero);
+            __m256i b_hi = _mm256_unpackhi_epi8(b8, zero);
+            __m256i o_hi = x86_avx2_div255_u16(_mm256_add_epi16(_mm256_mullo_epi16(b_hi, sa_hi),
+                                                                _mm256_mullo_epi16(d_hi, _mm256_sub_epi16(c255, sa_hi))), c128);
+            __m256i mixed = _mm256_packus_epi16(o_lo, o_hi);
+            out8 = _mm256_or_si256(_mm256_and_si256(mixed, mask_rgb), _mm256_andnot_si256(mask_rgb, d8));
+        }
+        _mm256_storeu_si256((__m256i *)(dst + col), out8);
+    }
+    if (col < w) {
+        x86_sse2_blend_row32(dst + col, src + col, w - col, mode, global_alpha);
+    }
+}
+#endif
+
+static void zbl_blend_rows_range(
+    uint8_t *surf_ptr, int32_t pitch, const uint32_t *src_bits, int32_t img_w,
+    int32_t x1, int32_t y1, int32_t blit_w, int32_t src_sx, int32_t src_sy,
+    int32_t row_start, int32_t row_end, int32_t mode, int32_t global_alpha, int is_simd_mode)
+{
+    (void)is_simd_mode;
+    for (int32_t row = row_start; row < row_end; ++row) {
+        uint32_t *dst_row = (uint32_t *)(surf_ptr + (size_t)(y1 + row) * (size_t)pitch) + x1;
+        const uint32_t *src_row = src_bits + (size_t)(src_sy + row) * (size_t)img_w + src_sx;
+#if defined(__aarch64__)
+        if (is_simd_mode) {
+            neon_blend_row32(dst_row, src_row, blit_w, mode, global_alpha);
+            continue;
+        }
+#elif defined(__x86_64__)
+        if (is_simd_mode) {
+            if (zc_has_avx2()) {
+                x86_avx2_blend_row32(dst_row, src_row, blit_w, mode, global_alpha);
+            } else {
+                x86_sse2_blend_row32(dst_row, src_row, blit_w, mode, global_alpha);
+            }
+            continue;
+        }
+#endif
+        int32_t col = 0;
+        for (; col + 4 <= blit_w; ) {
+            if (((src_row[col] | src_row[col+1] | src_row[col+2] | src_row[col+3]) & 0xFF000000u) == 0u) {
+                col += 4;
+                continue;
+            }
+            for (int k = 0; k < 4; ++k, ++col) {
+                uint32_t s = zbl_scale_src_alpha(src_row[col], global_alpha);
+                if ((s >> 24) != 0u) dst_row[col] = zbl_blend_pixel(mode, dst_row[col], s);
+            }
+        }
+        for (; col < blit_w; ++col) {
+            uint32_t s = zbl_scale_src_alpha(src_row[col], global_alpha);
+            if ((s >> 24) != 0u) dst_row[col] = zbl_blend_pixel(mode, dst_row[col], s);
+        }
+    }
+}
+
+#if !defined(ZC_DISABLE_BLEND_THREADS)
+#define ZC_BLEND_WORKERS 3
+typedef struct ZcBlendPool {
+    pthread_mutex_t mtx;
+    pthread_cond_t  job_cond;
+    pthread_cond_t  done_cond;
+    uint32_t        job_gen;
+    int             pending;
+    uint8_t        *surf_ptr;
+    int32_t         pitch;
+    const uint32_t *src_bits;
+    int32_t         img_w;
+    int32_t         x1;
+    int32_t         y1;
+    int32_t         blit_w;
+    int32_t         blit_h;
+    int32_t         src_sx;
+    int32_t         src_sy;
+    int32_t         mode;
+    int32_t         global_alpha;
+    int             is_simd_mode;
+} ZcBlendPool;
+
+static ZcBlendPool    g_zbl_pool = { .mtx = PTHREAD_MUTEX_INITIALIZER, .job_cond = PTHREAD_COND_INITIALIZER, .done_cond = PTHREAD_COND_INITIALIZER };
+static pthread_once_t g_zbl_pool_once = PTHREAD_ONCE_INIT;
+static volatile int   g_zbl_pool_busy = 0;
+
+static void *zbl_pool_worker(void *arg) {
+    int wid = (int)(intptr_t)arg;
+    uint32_t seen_gen = 0u;
+    for (;;) {
+        pthread_mutex_lock(&g_zbl_pool.mtx);
+        while (g_zbl_pool.job_gen == seen_gen) {
+            pthread_cond_wait(&g_zbl_pool.job_cond, &g_zbl_pool.mtx);
+        }
+        seen_gen = g_zbl_pool.job_gen;
+        uint8_t        *surf_ptr     = g_zbl_pool.surf_ptr;
+        int32_t         pitch        = g_zbl_pool.pitch;
+        const uint32_t *src_bits     = g_zbl_pool.src_bits;
+        int32_t         img_w        = g_zbl_pool.img_w;
+        int32_t         x1           = g_zbl_pool.x1;
+        int32_t         y1           = g_zbl_pool.y1;
+        int32_t         blit_w       = g_zbl_pool.blit_w;
+        int32_t         blit_h       = g_zbl_pool.blit_h;
+        int32_t         src_sx       = g_zbl_pool.src_sx;
+        int32_t         src_sy       = g_zbl_pool.src_sy;
+        int32_t         mode         = g_zbl_pool.mode;
+        int32_t         global_alpha = g_zbl_pool.global_alpha;
+        int             is_simd_mode = g_zbl_pool.is_simd_mode;
+        pthread_mutex_unlock(&g_zbl_pool.mtx);
+
+        int32_t r0 = ((wid + 1) * blit_h) / (ZC_BLEND_WORKERS + 1);
+        int32_t r1 = ((wid + 2) * blit_h) / (ZC_BLEND_WORKERS + 1);
+        if (r1 > r0) {
+            zbl_blend_rows_range(surf_ptr, pitch, src_bits, img_w, x1, y1,
+                                 blit_w, src_sx, src_sy, r0, r1, mode, global_alpha, is_simd_mode);
+        }
+
+        if (__atomic_sub_fetch(&g_zbl_pool.pending, 1, __ATOMIC_ACQ_REL) == 0) {
+            pthread_mutex_lock(&g_zbl_pool.mtx);
+            pthread_cond_signal(&g_zbl_pool.done_cond);
+            pthread_mutex_unlock(&g_zbl_pool.mtx);
+        }
+    }
+    return NULL;
+}
+
+static void zbl_pool_init_once(void) {
+    for (int i = 0; i < ZC_BLEND_WORKERS; ++i) {
+        pthread_t tid;
+        if (pthread_create(&tid, NULL, zbl_pool_worker, (void *)(intptr_t)i) == 0) {
+            pthread_detach(tid);
+        }
     }
 }
 #endif
@@ -3094,34 +4027,54 @@ static void hook_zumablends_blend_rect(ZcCpu *c) {
             uint8_t *surf_ptr = c->mem + surf_va;
             const uint32_t *src_bits = (const uint32_t *)(c->mem + src_bits_va);
             if (one_to_one) {
-#if defined(__aarch64__)
-                int is_neon_mode = (mode == 0 || mode == 2 || mode == 3 || mode == 7 ||
-                                    mode == 8 || mode == 10 || mode == 12 || mode == 14 || mode == 19);
+#if defined(__aarch64__) || defined(__x86_64__)
+                int is_simd_mode = (mode == 0 || mode == 2 || mode == 3 || mode == 7 ||
+                                    mode == 8 || mode == 10 || mode == 12 || mode == 14 ||
+                                    mode == 19 || mode == 25);
+#else
+                int is_simd_mode = 0;
 #endif
-                for (int32_t row = 0; row < blit_h; ++row) {
-                    uint32_t *dst_row = (uint32_t *)(surf_ptr + (size_t)(y1 + row) * (size_t)pitch) + x1;
-                    const uint32_t *src_row = src_bits + (size_t)(src_sy + row) * (size_t)img_w + src_sx;
-#if defined(__aarch64__)
-                    if (is_neon_mode) {
-                        neon_blend_row32(dst_row, src_row, blit_w, mode, global_alpha);
-                        continue;
+#if !defined(ZC_DISABLE_BLEND_THREADS)
+                if (blit_h >= 128 && (int64_t)blit_w * (int64_t)blit_h >= 131072 &&
+                    __atomic_exchange_n(&g_zbl_pool_busy, 1, __ATOMIC_ACQUIRE) == 0) {
+                    pthread_once(&g_zbl_pool_once, zbl_pool_init_once);
+                    pthread_mutex_lock(&g_zbl_pool.mtx);
+                    g_zbl_pool.surf_ptr     = surf_ptr;
+                    g_zbl_pool.pitch        = pitch;
+                    g_zbl_pool.src_bits     = src_bits;
+                    g_zbl_pool.img_w        = img_w;
+                    g_zbl_pool.x1           = x1;
+                    g_zbl_pool.y1           = y1;
+                    g_zbl_pool.blit_w       = blit_w;
+                    g_zbl_pool.blit_h       = blit_h;
+                    g_zbl_pool.src_sx       = src_sx;
+                    g_zbl_pool.src_sy       = src_sy;
+                    g_zbl_pool.mode         = mode;
+                    g_zbl_pool.global_alpha = global_alpha;
+                    g_zbl_pool.is_simd_mode = is_simd_mode;
+                    __atomic_store_n(&g_zbl_pool.pending, ZC_BLEND_WORKERS, __ATOMIC_RELEASE);
+                    g_zbl_pool.job_gen++;
+                    pthread_cond_broadcast(&g_zbl_pool.job_cond);
+                    pthread_mutex_unlock(&g_zbl_pool.mtx);
+
+                    int32_t r1 = blit_h / (ZC_BLEND_WORKERS + 1);
+                    if (r1 > 0) {
+                        zbl_blend_rows_range(surf_ptr, pitch, src_bits, img_w, x1, y1,
+                                             blit_w, src_sx, src_sy, 0, r1, mode, global_alpha, is_simd_mode);
                     }
+                    if (__atomic_load_n(&g_zbl_pool.pending, __ATOMIC_ACQUIRE) > 0) {
+                        pthread_mutex_lock(&g_zbl_pool.mtx);
+                        while (__atomic_load_n(&g_zbl_pool.pending, __ATOMIC_ACQUIRE) > 0) {
+                            pthread_cond_wait(&g_zbl_pool.done_cond, &g_zbl_pool.mtx);
+                        }
+                        pthread_mutex_unlock(&g_zbl_pool.mtx);
+                    }
+                    __atomic_store_n(&g_zbl_pool_busy, 0, __ATOMIC_RELEASE);
+                } else
 #endif
-                    int32_t col = 0;
-                    for (; col + 4 <= blit_w; ) {
-                        if (((src_row[col] | src_row[col+1] | src_row[col+2] | src_row[col+3]) & 0xFF000000u) == 0u) {
-                            col += 4;
-                            continue;
-                        }
-                        for (int k = 0; k < 4; ++k, ++col) {
-                            uint32_t s = zbl_scale_src_alpha(src_row[col], global_alpha);
-                            if ((s >> 24) != 0u) dst_row[col] = zbl_blend_pixel(mode, dst_row[col], s);
-                        }
-                    }
-                    for (; col < blit_w; ++col) {
-                        uint32_t s = zbl_scale_src_alpha(src_row[col], global_alpha);
-                        if ((s >> 24) != 0u) dst_row[col] = zbl_blend_pixel(mode, dst_row[col], s);
-                    }
+                {
+                    zbl_blend_rows_range(surf_ptr, pitch, src_bits, img_w, x1, y1,
+                                         blit_w, src_sx, src_sy, 0, blit_h, mode, global_alpha, is_simd_mode);
                 }
             } else if (dst_rw > 0 && dst_rh > 0) {
                 for (int32_t row = 0; row < blit_h; ++row) {
@@ -3163,7 +4116,7 @@ static void hook_DDImage_AdditiveFillRect(ZcCpu *c) {
     uint32_t dst_va   = c->ecx;
     uint32_t rect_va  = zc_rd32(c->mem, c->esp + 4u);
     uint32_t color_va = zc_rd32(c->mem, c->esp + 8u);
-    if (!guest_range_ok(c, dst_va, 0xB8u) ||
+    if (!guest_range_ok(c, dst_va, ZC_MIN_DD_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) ||
         !guest_range_ok(c, color_va, 16u)) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_fillrect);
@@ -3171,17 +4124,17 @@ static void hook_DDImage_AdditiveFillRect(ZcCpu *c) {
     }
 
     uint8_t *dst_obj = c->mem + dst_va;
-    if (dst_obj[0x4Cu] != 0u) {
+    if (dst_obj[ZC_OFF_DD_NOLOCK] != 0u) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_fillrect);
         return;
     }
 
-    uint32_t surf_obj_va = zc_rd32(dst_obj, 0x48u);
-    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, 0x50u);
-    uint32_t dst_bpp     = zc_rd32(dst_obj, 0xA8u);
-    uint32_t rmask       = zc_rd32(dst_obj, 0xACu);
-    uint32_t gmask       = zc_rd32(dst_obj, 0xB0u);
-    uint32_t bmask       = zc_rd32(dst_obj, 0xB4u);
+    uint32_t surf_obj_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
+    int32_t  lock_count  = (int32_t)zc_rd32(dst_obj, ZC_OFF_DD_LOCKCNT);
+    uint32_t dst_bpp     = zc_rd32(dst_obj, ZC_OFF_DD_BPP);
+    uint32_t rmask       = zc_rd32(dst_obj, ZC_OFF_DD_RMASK);
+    uint32_t gmask       = zc_rd32(dst_obj, ZC_OFF_DD_GMASK);
+    uint32_t bmask       = zc_rd32(dst_obj, ZC_OFF_DD_BMASK);
     if (!surf_obj_va || dst_bpp != 32u ||
         rmask != 0x00FF0000u || gmask != 0x0000FF00u || bmask != 0x000000FFu) {
         zc_call_va_bypass_hook(c, g_syms.va_additive_fillrect);
@@ -3279,7 +4232,7 @@ static void hook_MemoryImage_Blt(ZcCpu *c) {
         return;
     }
 
-    if (!guest_range_ok(c, dst_va, 0x4Cu) || !guest_range_ok(c, src_va, 0x4Cu) ||
+    if (!guest_range_ok(c, dst_va, ZC_MIN_MEM_IMAGE_SIZE) || !guest_range_ok(c, src_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) || !guest_range_ok(c, color_va, 16u)) {
         zc_call_va_bypass_hook(c, g_syms.va_mem_blt);
         return;
@@ -3304,23 +4257,24 @@ static void hook_MemoryImage_Blt(ZcCpu *c) {
         return;
     }
 
-    int32_t dw = (int32_t)zc_rd32(dst_obj, 4u);
-    int32_t dh = (int32_t)zc_rd32(dst_obj, 8u);
-    uint32_t dst_bits_va = zc_rd32(dst_obj, 0x14u);
-    uint32_t dst_pal_va  = zc_rd32(dst_obj, 0x24u);
+    int32_t dw = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_W);
+    int32_t dh = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_H);
+    uint32_t dst_bits_va = zc_rd32(dst_obj, ZC_OFF_IM_BITS);
+    uint32_t dst_pal_va  = zc_rd32(dst_obj, ZC_OFF_IM_CTAB);
     if (dw <= 0 || dh <= 0 || !dst_bits_va || dst_pal_va != 0u ||
         !guest_range_ok(c, dst_bits_va, (uint32_t)dw * (uint32_t)dh * 4u)) {
         zc_call_va_bypass_hook(c, g_syms.va_mem_blt);
         return;
     }
 
-    int32_t sw = (int32_t)zc_rd32(src_obj, 4u);
-    int32_t sh = (int32_t)zc_rd32(src_obj, 8u);
-    uint32_t src_bits_va = zc_rd32(src_obj, 0x14u);
-    uint32_t src_pal_va  = zc_rd32(src_obj, 0x24u);
-    uint32_t src_idx_va  = zc_rd32(src_obj, 0x28u);
-    uint8_t  has_trans   = src_obj[0x2Du];
-    uint8_t  has_alpha   = src_obj[0x2Eu];
+    int32_t sw = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_W);
+    int32_t sh = (int32_t)zc_rd32(src_obj, ZC_OFF_IM_H);
+    uint32_t src_bits_va = zc_rd32(src_obj, ZC_OFF_IM_BITS);
+    uint32_t src_pal_va  = zc_rd32(src_obj, ZC_OFF_IM_CTAB);
+    uint32_t src_idx_va  = zc_rd32(src_obj, ZC_OFF_IM_CIND);
+    uint8_t  has_trans   = src_obj[ZC_OFF_IM_TRANS];
+    uint8_t  has_alpha   = src_obj[ZC_OFF_IM_ALPHA];
+    mark_src_image_drawn(src_obj);
 
     int is_pal8 = 0;
     if (src_idx_va && src_pal_va &&
@@ -3518,7 +4472,7 @@ static void hook_MemoryImage_Blt(ZcCpu *c) {
                 if (is_pal8) irow += sw; else srow += sw;
             }
         }
-        dst_obj[0x3Cu] = 1u; /* mBitsChanged = true */
+        mark_mem_image_dirty(dst_obj);
     }
 
     uint32_t ret_eip = zc_rd32(c->mem, c->esp);
@@ -3539,7 +4493,7 @@ static void hook_MemoryImage_FillRect(ZcCpu *c) {
     uint32_t color_va = zc_rd32(c->mem, c->esp + 8u);
     int32_t  draw_mode = (int32_t)zc_rd32(c->mem, c->esp + 12u);
     if (draw_mode != 0 ||
-        !guest_range_ok(c, dst_va, 0x40u) ||
+        !guest_range_ok(c, dst_va, ZC_MIN_MEM_IMAGE_SIZE) ||
         !guest_range_ok(c, rect_va, 16u) ||
         !guest_range_ok(c, color_va, 16u)) {
         zc_call_va_bypass_hook(c, g_syms.va_mem_fillrect);
@@ -3552,10 +4506,10 @@ static void hook_MemoryImage_FillRect(ZcCpu *c) {
         return;
     }
 
-    int32_t dw = (int32_t)zc_rd32(dst_obj, 4u);
-    int32_t dh = (int32_t)zc_rd32(dst_obj, 8u);
-    uint32_t dst_bits_va = zc_rd32(dst_obj, 0x14u);
-    uint32_t dst_pal_va  = zc_rd32(dst_obj, 0x24u);
+    int32_t dw = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_W);
+    int32_t dh = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_H);
+    uint32_t dst_bits_va = zc_rd32(dst_obj, ZC_OFF_IM_BITS);
+    uint32_t dst_pal_va  = zc_rd32(dst_obj, ZC_OFF_IM_CTAB);
     if (dw <= 0 || dh <= 0 || !dst_bits_va || dst_pal_va != 0u ||
         !guest_range_ok(c, dst_bits_va, (uint32_t)dw * (uint32_t)dh * 4u)) {
         zc_call_va_bypass_hook(c, g_syms.va_mem_fillrect);
@@ -3645,7 +4599,7 @@ static void hook_MemoryImage_FillRect(ZcCpu *c) {
                 drow += dw;
             }
         }
-        dst_obj[0x3Cu] = 1u; /* mBitsChanged = true */
+        mark_mem_image_dirty(dst_obj);
     }
 
     uint32_t ret_eip = zc_rd32(c->mem, c->esp);
@@ -3909,7 +4863,7 @@ static void hook_zt_upload_player_to_surface(ZcCpu *c) {
         return;
     }
 
-    if (!guest_range_ok(c, player_va, 0x30u) || !guest_range_ok(c, surf_va, 0xB8u)) {
+    if (!guest_range_ok(c, player_va, 0x30u) || !guest_range_ok(c, surf_va, ZC_MIN_DD_IMAGE_SIZE)) {
         zc_call_va_bypass_hook(c, g_zt_upload_va);
         return;
     }
@@ -3918,9 +4872,9 @@ static void hook_zt_upload_player_to_surface(ZcCpu *c) {
     int32_t  sh     = (int32_t)zc_rd32(c->mem, player_va + 0x08u);
     uint32_t src_va = zc_rd32(c->mem, player_va + 0x28u); /* front_pixels */
 
-    int32_t  w       = (int32_t)zc_rd32(c->mem, surf_va + 0x04u);
-    int32_t  h       = (int32_t)zc_rd32(c->mem, surf_va + 0x08u);
-    uint32_t bits_va = zc_rd32(c->mem, surf_va + 0x14u);
+    int32_t  w       = (int32_t)zc_rd32(c->mem, surf_va + ZC_OFF_IM_W);
+    int32_t  h       = (int32_t)zc_rd32(c->mem, surf_va + ZC_OFF_IM_H);
+    uint32_t bits_va = zc_rd32(c->mem, surf_va + ZC_OFF_IM_BITS);
 
     if (!src_va || !bits_va || w <= 0 || h <= 0 || sw <= 0 || sh <= 0 ||
         !guest_range_ok(c, src_va, (uint32_t)sw * (uint32_t)sh * 4u) ||
@@ -3938,7 +4892,7 @@ static void hook_zt_upload_player_to_surface(ZcCpu *c) {
     uint32_t *dd_dst = NULL;
     uint32_t dd_stride = 0u;
     if (zc_rd32(c->mem, surf_va) == g_syms.va_dd_img_vt) {
-        uint32_t sf_va = zc_rd32(c->mem, surf_va + 0x48u);
+        uint32_t sf_va = zc_rd32(c->mem, surf_va + ZC_OFF_DD_SURF);
         dd_sf = find_dd_surface(c->shim, sf_va);
         if (dd_sf && dd_sf->pixels_va && dd_sf->bpp == 32u &&
             dd_sf->width == (uint32_t)w && dd_sf->height == (uint32_t)h &&
@@ -3970,14 +4924,18 @@ static void hook_zt_upload_player_to_surface(ZcCpu *c) {
 
     if (dd_dst) {
         /* Surface pixels already synced and opaque — skip redundant CommitBits scan */
-        c->mem[surf_va + 0x2Du] = 0u; /* mHasTrans = 0 */
-        c->mem[surf_va + 0x2Eu] = 0u; /* mHasAlpha = 0 */
-        c->mem[surf_va + 0x3Cu] = 0u; /* mBitsChanged = 0 */
+        c->mem[surf_va + ZC_OFF_IM_TRANS] = 0u; /* mHasTrans = 0 */
+        c->mem[surf_va + ZC_OFF_IM_ALPHA] = 0u; /* mHasAlpha = 0 */
+        c->mem[surf_va + ZC_OFF_IM_DIRTY] = 0u; /* mBitsChanged = 0 */
+        if (g_is_vc80) {
+            zc_wr32(c->mem, surf_va + ZC_OFF_IM_CHANGED_CNT,
+                    zc_rd32(c->mem, surf_va + ZC_OFF_IM_CHANGED_CNT) + 1u);
+        }
     } else {
         uint32_t saved_esp = c->esp;
         uint32_t vt_va = zc_rd32(c->mem, surf_va);
-        if (guest_range_ok(c, vt_va, 0x48u)) {
-            uint32_t fn_bits_changed = zc_rd32(c->mem, vt_va + 64u);
+        if (guest_range_ok(c, vt_va, ZC_VT_BITS_CHANGED_OFF + 4u)) {
+            uint32_t fn_bits_changed = zc_rd32(c->mem, vt_va + ZC_VT_BITS_CHANGED_OFF);
             if (fn_bits_changed) {
                 uint32_t _se = saved_esp;
                 c->ecx = surf_va;
@@ -4049,13 +5007,13 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
     int32_t  draw_x = (int32_t)zc_rd32(c->mem, saved_esp + 8u);
     int32_t  draw_y = (int32_t)zc_rd32(c->mem, saved_esp + 12u);
 
-    if (!c->shim || !guest_range_ok(c, g_va, 0x20u) || !guest_range_ok(c, img_va, 0x4Cu)) {
+    if (!c->shim || !guest_range_ok(c, g_va, ZC_MIN_GFX_SIZE) || !guest_range_ok(c, img_va, ZC_MIN_MEM_IMAGE_SIZE)) {
         zc_call_va_bypass_hook(c, g_zrh_gaunt_thumb_va);
         return;
     }
 
-    int32_t img_w = (int32_t)zc_rd32(c->mem, img_va + 4u);
-    int32_t img_h = (int32_t)zc_rd32(c->mem, img_va + 8u);
+    int32_t img_w = (int32_t)zc_rd32(c->mem, img_va + ZC_OFF_IM_W);
+    int32_t img_h = (int32_t)zc_rd32(c->mem, img_va + ZC_OFF_IM_H);
     if (img_w <= 0 || img_h <= 0) {
         c->esp = saved_esp + 16u;
         c->eip = ret_eip;
@@ -4087,8 +5045,8 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
     uint32_t img_vt = zc_rd32(c->mem, img_va);
     uint32_t sbits_va = 0u;
     int      src_pitch = img_w;
-    if (img_vt == g_syms.va_dd_img_vt && guest_range_ok(c, img_va, 0xB8u) && c->mem[img_va + 0x3Cu] == 0u) {
-        uint32_t ssf_va = zc_rd32(c->mem, img_va + 0x48u);
+    if (img_vt == g_syms.va_dd_img_vt && guest_range_ok(c, img_va, ZC_MIN_DD_IMAGE_SIZE) && c->mem[img_va + ZC_OFF_IM_DIRTY] == 0u) {
+        uint32_t ssf_va = zc_rd32(c->mem, img_va + ZC_OFF_DD_SURF);
         const ZcNativeDdSurface *src_sf = find_dd_surface(c->shim, ssf_va);
         if (src_sf && src_sf->pixels_va && src_sf->bpp == 32u &&
             src_sf->width >= (uint32_t)img_w && src_sf->height >= (uint32_t)img_h &&
@@ -4098,15 +5056,15 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
         }
     }
     if (!sbits_va) {
-        sbits_va = zc_rd32(c->mem, img_va + 0x14u);
-        if (!sbits_va && guest_range_ok(c, img_vt, 0x60u)) {
-            uint32_t fn_getbits = zc_rd32(c->mem, img_vt + 0x58u);
+        sbits_va = zc_rd32(c->mem, img_va + ZC_OFF_IM_BITS);
+        if (!sbits_va && guest_range_ok(c, img_vt, ZC_VT_GET_BITS_OFF + 4u)) {
+            uint32_t fn_getbits = zc_rd32(c->mem, img_vt + ZC_VT_GET_BITS_OFF);
             if (fn_getbits) {
                 uint32_t _se = saved_esp;
                 c->ecx = img_va;
                 zc_push32(c, ZC_GUEST_CALL_RET_SENTINEL);
                 zc_call_va(c, fn_getbits, ZC_GUEST_CALL_RET_SENTINEL, _se);
-                sbits_va = c->eax ? c->eax : zc_rd32(c->mem, img_va + 0x14u);
+                sbits_va = c->eax ? c->eax : zc_rd32(c->mem, img_va + ZC_OFF_IM_BITS);
                 c->esp = saved_esp;
             }
         }
@@ -4124,7 +5082,7 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
 
     /* Check destination surface BEFORE doing any work */
     uint32_t dst_img_va = zc_rd32(c->mem, g_va + 4u);
-    if (!guest_range_ok(c, dst_img_va, 0x4Cu)) {
+    if (!guest_range_ok(c, dst_img_va, ZC_MIN_MEM_IMAGE_SIZE)) {
         c->ebx = saved_ebx; c->ecx = saved_ecx; c->edx = saved_edx;
         c->esi = saved_esi; c->edi = saved_edi; c->ebp = saved_ebp;
         c->esp = saved_esp;
@@ -4140,8 +5098,8 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
     int32_t  dst_w = 0, dst_h = 0;
     int      dst_is_mem = 0;
 
-    if (g_syms.va_dd_img_vt && dst_vt == g_syms.va_dd_img_vt && guest_range_ok(c, dst_img_va, 0xB8u) && dst_obj[0x4Cu] == 0u) {
-        uint32_t sf_va = zc_rd32(dst_obj, 0x48u);
+    if (g_syms.va_dd_img_vt && dst_vt == g_syms.va_dd_img_vt && guest_range_ok(c, dst_img_va, ZC_MIN_DD_IMAGE_SIZE) && dst_obj[ZC_OFF_DD_NOLOCK] == 0u) {
+        uint32_t sf_va = zc_rd32(dst_obj, ZC_OFF_DD_SURF);
         const ZcNativeDdSurface *sf = find_dd_surface(c->shim, sf_va);
         if (sf && sf->pixels_va && guest_range_ok(c, sf->pixels_va, sf->pitch * sf->height)) {
             dst_px_va = sf->pixels_va;
@@ -4150,10 +5108,10 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
             dst_h = (int32_t)sf->height;
         }
     } else if (g_syms.va_mem_img_vt && dst_vt == g_syms.va_mem_img_vt) {
-        uint32_t bits_va = zc_rd32(dst_obj, 0x14u);
-        int32_t mw_d = (int32_t)zc_rd32(dst_obj, 4u);
-        int32_t mh_d = (int32_t)zc_rd32(dst_obj, 8u);
-        if (bits_va && mw_d > 0 && mh_d > 0 && zc_rd32(dst_obj, 0x24u) == 0u &&
+        uint32_t bits_va = zc_rd32(dst_obj, ZC_OFF_IM_BITS);
+        int32_t mw_d = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_W);
+        int32_t mh_d = (int32_t)zc_rd32(dst_obj, ZC_OFF_IM_H);
+        if (bits_va && mw_d > 0 && mh_d > 0 && zc_rd32(dst_obj, ZC_OFF_IM_CTAB) == 0u &&
             guest_range_ok(c, bits_va, (uint32_t)mw_d * (uint32_t)mh_d * 4u)) {
             dst_px_va = bits_va;
             dst_stride = (uint32_t)mw_d;
@@ -4190,7 +5148,7 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
     if (sy0 + sh > img_h) sh = img_h - sy0;
 
     const uint32_t *sbits = (const uint32_t *)(c->mem + sbits_va);
-    uint32_t sig = zc_rd32(c->mem, img_va + 0x18u) ^ sbits_va ^ ((uint32_t)src_pitch << 16);
+    uint32_t sig = zc_rd32(c->mem, img_va + ZC_OFF_IM_CHANGED_CNT) ^ sbits_va ^ ((uint32_t)src_pitch << 16);
     for (int gy_s = 0; gy_s < 8; ++gy_s) {
         int py_s = (gy_s * img_h) / 8 + (img_h / 16);
         if (py_s >= img_h) py_s = img_h - 1;
@@ -4228,12 +5186,12 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
         g_gaunt_cache_img = img_va; g_gaunt_cache_sig = sig;
     }
 
-    int32_t tx = (int32_t)zc_rd32(c->mem, g_va + 8u);
-    int32_t ty = (int32_t)zc_rd32(c->mem, g_va + 0xCu);
-    int32_t cx = (int32_t)zc_rd32(c->mem, g_va + 0x10u);
-    int32_t cy = (int32_t)zc_rd32(c->mem, g_va + 0x14u);
-    int32_t cw = (int32_t)zc_rd32(c->mem, g_va + 0x18u);
-    int32_t ch = (int32_t)zc_rd32(c->mem, g_va + 0x1Cu);
+    int32_t tx = 0, ty = 0;
+    read_gfx_trans_xy(c, g_va, &tx, &ty);
+    int32_t cx = (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 0u);
+    int32_t cy = (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 4u);
+    int32_t cw = (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 8u);
+    int32_t ch = (int32_t)zc_rd32(c->mem, g_va + ZC_OFF_GFX_CLIP + 12u);
 
     int32_t gx = draw_x + tx;
     int32_t gy = draw_y + ty;
@@ -4259,7 +5217,7 @@ static void hook_zrh_draw_gauntlet_thumbnail(ZcCpu *c) {
             drow += dst_stride;
             srow += frame_w;
         }
-        if (dst_is_mem) dst_obj[0x3Cu] = 1u;
+        if (dst_is_mem) mark_mem_image_dirty(dst_obj);
     }
 
     BLIT_STAT(g_gaunt_thumb_fast);
@@ -4581,24 +5539,28 @@ static uint32_t guest_call_stdcall_or_thiscall(ZcCpu *c, uint32_t target_va,
 }
 
 static uint32_t get_locked_gray_clone_guest(ZcCpu *c, LockedGrayCloneEntry *cache, uint32_t src_img_va) {
-    if (!c || !cache || !src_img_va || !guest_range_ok(c, src_img_va, 0x4Cu)) return 0u;
-    if (cache->src_va == src_img_va && cache->dst_va && guest_range_ok(c, cache->dst_va, 0x4Cu)) {
+    const uint32_t min_img_hdr = g_is_vc80 ? 0x54u : 0x30u;
+    const uint32_t min_dd_sz   = g_is_vc80 ? 0xDCu : 0xB8u;
+    const uint32_t min_vt_sz   = g_is_vc80 ? 0x84u : 0x60u;
+    const uint32_t cb_chk_off  = g_is_vc80 ? 0x98u : 0x68u;
+    if (!c || !cache || !src_img_va || !guest_range_ok(c, src_img_va, min_img_hdr)) return 0u;
+    if (cache->src_va == src_img_va && cache->dst_va && guest_range_ok(c, cache->dst_va, min_img_hdr)) {
         return cache->dst_va;
     }
 
-    int32_t w = (int32_t)zc_rd32(c->mem, src_img_va + 4u);
-    int32_t h = (int32_t)zc_rd32(c->mem, src_img_va + 8u);
+    int32_t w = (int32_t)zc_rd32(c->mem, src_img_va + ZC_OFF_IM_W);
+    int32_t h = (int32_t)zc_rd32(c->mem, src_img_va + ZC_OFF_IM_H);
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return 0u;
 
-    /* Obtain dd_iface from DDImage (+0x44) or active primary surface / app */
+    /* Obtain dd_iface from DDImage (+0x6C VC80 / +0x44 VC70) or active checkbox */
     uint32_t dd_iface = 0u;
-    if (zc_rd32(c->mem, src_img_va) == g_syms.va_dd_img_vt && guest_range_ok(c, src_img_va, 0xB8u)) {
-        dd_iface = zc_rd32(c->mem, src_img_va + 0x44u);
+    if (zc_rd32(c->mem, src_img_va) == g_syms.va_dd_img_vt && guest_range_ok(c, src_img_va, min_dd_sz)) {
+        dd_iface = zc_rd32(c->mem, src_img_va + ZC_OFF_DD_IFACE);
     }
-    if (!dd_iface && g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, 0x70u)) {
-        uint32_t chk_va = zc_rd32(c->mem, g_active_fs_cb_va + 0x68u);
-        if (chk_va && guest_range_ok(c, chk_va, 0xB8u) && zc_rd32(c->mem, chk_va) == g_syms.va_dd_img_vt) {
-            dd_iface = zc_rd32(c->mem, chk_va + 0x44u);
+    if (!dd_iface && g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, cb_chk_off + 8u)) {
+        uint32_t chk_va = zc_rd32(c->mem, g_active_fs_cb_va + cb_chk_off);
+        if (chk_va && guest_range_ok(c, chk_va, min_dd_sz) && zc_rd32(c->mem, chk_va) == g_syms.va_dd_img_vt) {
+            dd_iface = zc_rd32(c->mem, chk_va + ZC_OFF_DD_IFACE);
         }
     }
     if (!dd_iface || !g_syms.va_dd_img_ctor) return 0u;
@@ -4607,36 +5569,37 @@ static uint32_t get_locked_gray_clone_guest(ZcCpu *c, LockedGrayCloneEntry *cach
     uint32_t s_esi = c->esi, s_edi = c->edi, s_ebp = c->ebp, s_eip = c->eip;
     uint32_t out_dst = 0u;
 
-    uint32_t src_bits_va = zc_rd32(c->mem, src_img_va + 0x14u);
+    uint32_t src_bits_va = zc_rd32(c->mem, src_img_va + ZC_OFF_IM_BITS);
     if (!src_bits_va) {
         uint32_t svt = zc_rd32(c->mem, src_img_va);
-        if (guest_range_ok(c, svt, 0x60u)) {
-            uint32_t fn_getbits = zc_rd32(c->mem, svt + 0x58u);
+        if (guest_range_ok(c, svt, min_vt_sz)) {
+            uint32_t fn_getbits = zc_rd32(c->mem, svt + ZC_VT_GET_BITS_OFF);
             if (fn_getbits) {
                 src_bits_va = guest_call_stdcall_or_thiscall(c, fn_getbits, 1, src_img_va, 0, NULL);
-                if (!src_bits_va) src_bits_va = zc_rd32(c->mem, src_img_va + 0x14u);
+                if (!src_bits_va) src_bits_va = zc_rd32(c->mem, src_img_va + ZC_OFF_IM_BITS);
             }
         }
     }
     if (!src_bits_va || !guest_range_ok(c, src_bits_va, (uint32_t)w * (uint32_t)h * 4u)) goto restore_regs;
 
-    uint32_t dst_raw = guest_op_new(c, 0xC0u);
-    if (!dst_raw || !guest_range_ok(c, dst_raw, 0xC0u)) goto restore_regs;
+    uint32_t dd_alloc = g_is_vc80 ? 0xE8u : 0xC0u;
+    uint32_t dst_raw = guest_op_new(c, dd_alloc);
+    if (!dst_raw || !guest_range_ok(c, dst_raw, dd_alloc)) goto restore_regs;
     uint32_t dd_arg[1] = { dd_iface };
     uint32_t dst_img = guest_call_stdcall_or_thiscall(c, g_syms.va_dd_img_ctor, 1, dst_raw, 1, dd_arg);
-    if (!dst_img || !guest_range_ok(c, dst_img, 0xB8u)) goto restore_regs;
+    if (!dst_img || !guest_range_ok(c, dst_img, min_dd_sz)) goto restore_regs;
 
     uint32_t dvt = zc_rd32(c->mem, dst_img);
-    if (!guest_range_ok(c, dvt, 0x60u)) goto restore_regs;
-    uint32_t fn_create  = zc_rd32(c->mem, dvt + 0x54u);
-    uint32_t fn_getbits = zc_rd32(c->mem, dvt + 0x58u);
-    uint32_t fn_changed = zc_rd32(c->mem, dvt + 0x40u);
+    if (!guest_range_ok(c, dvt, min_vt_sz)) goto restore_regs;
+    uint32_t fn_create  = zc_rd32(c->mem, dvt + (g_is_vc80 ? 0x78u : 0x54u));
+    uint32_t fn_getbits = zc_rd32(c->mem, dvt + ZC_VT_GET_BITS_OFF);
+    uint32_t fn_changed = zc_rd32(c->mem, dvt + ZC_VT_BITS_CHANGED_OFF);
     if (!fn_create || !fn_getbits) goto restore_regs;
 
     uint32_t cr_args[2] = { (uint32_t)w, (uint32_t)h };
     guest_call_stdcall_or_thiscall(c, fn_create, 1, dst_img, 2, cr_args);
     uint32_t dst_bits_va = guest_call_stdcall_or_thiscall(c, fn_getbits, 1, dst_img, 0, NULL);
-    if (!dst_bits_va) dst_bits_va = zc_rd32(c->mem, dst_img + 0x14u);
+    if (!dst_bits_va) dst_bits_va = zc_rd32(c->mem, dst_img + ZC_OFF_IM_BITS);
     if (!dst_bits_va || !guest_range_ok(c, dst_bits_va, (uint32_t)w * (uint32_t)h * 4u)) goto restore_regs;
 
     const uint32_t *sp = (const uint32_t *)(c->mem + src_bits_va);
@@ -4663,9 +5626,9 @@ static uint32_t get_locked_gray_clone_guest(ZcCpu *c, LockedGrayCloneEntry *cach
         dp[i] = (a_locked << 24) | (gray << 16) | (gray << 8) | gray;
     }
 
-    c->mem[dst_img + 0x2Cu] = 1u; /* mForcedMode */
-    c->mem[dst_img + 0x2Du] = 1u; /* mHasTrans   */
-    c->mem[dst_img + 0x2Eu] = 1u; /* mHasAlpha   */
+    c->mem[dst_img + ZC_OFF_IM_FMODE] = 1u; /* mForcedMode */
+    c->mem[dst_img + ZC_OFF_IM_TRANS] = 1u; /* mHasTrans   */
+    c->mem[dst_img + ZC_OFF_IM_ALPHA] = 1u; /* mHasAlpha   */
     if (fn_changed) guest_call_stdcall_or_thiscall(c, fn_changed, 1, dst_img, 0, NULL);
 
     cache->src_va = src_img_va;
@@ -4679,22 +5642,28 @@ restore_regs:
 }
 
 static void lock_fullscreen_checkbox(ZcCpu *c, uint32_t cb_va) {
-    if (!cb_va || !guest_range_ok(c, cb_va, 0x70u)) return;
+    const uint32_t cb_min_sz = g_is_vc80 ? 0xA0u : 0x70u;
+    const uint32_t cb_ck_off = g_is_vc80 ? 0x90u : 0x60u;
+    const uint32_t cb_uc_off = g_is_vc80 ? 0x94u : 0x64u;
+    const uint32_t cb_ch_off = g_is_vc80 ? 0x98u : 0x68u;
+    if (!cb_va || !guest_range_ok(c, cb_va, cb_min_sz)) return;
     g_active_fs_cb_va = cb_va;
-    c->mem[cb_va + 0x60u] = 1u;
-    uint32_t chk_va = zc_rd32(c->mem, cb_va + 0x68u);
+    c->mem[cb_va + cb_ck_off] = 1u;
+    uint32_t chk_va = zc_rd32(c->mem, cb_va + cb_ch_off);
     uint32_t l_cb = get_locked_gray_clone_guest(c, &g_fs_cb_clone, chk_va);
     if (l_cb) {
-        zc_wr32(c->mem, cb_va + 0x68u, l_cb);
-        zc_wr32(c->mem, cb_va + 0x64u, l_cb);
+        zc_wr32(c->mem, cb_va + cb_ch_off, l_cb);
+        zc_wr32(c->mem, cb_va + cb_uc_off, l_cb);
     }
 }
 
 static void hook_OptionsDialog_Ctor(ZcCpu *c) {
     uint32_t dlg_va = c->ecx;
     zc_call_va_bypass_hook(c, g_syms.va_opt_ctor);
-    if (!c->stop_flag && !c->fault_code && guest_range_ok(c, dlg_va, 0x148u)) {
-        uint32_t cb_fs = zc_rd32(c->mem, dlg_va + 0x124u);
+    const uint32_t dlg_min_sz = g_is_vc80 ? 0x170u : 0x148u;
+    const uint32_t dlg_fs_off = g_is_vc80 ? 0x164u : 0x124u;
+    if (!c->stop_flag && !c->fault_code && guest_range_ok(c, dlg_va, dlg_min_sz)) {
+        uint32_t cb_fs = zc_rd32(c->mem, dlg_va + dlg_fs_off);
         lock_fullscreen_checkbox(c, cb_fs);
     }
 }
@@ -4702,15 +5671,17 @@ static void hook_OptionsDialog_Ctor(ZcCpu *c) {
 static void hook_DrawCheckboxText(ZcCpu *c) {
     uint32_t g_va  = zc_rd32(c->mem, c->esp + 4u);
     uint32_t cb_va = zc_rd32(c->mem, c->esp + 12u);
+    const uint32_t g_col_off = g_is_vc80 ? 0x30u : 0x20u;
+    const uint32_t g_min_sz  = g_col_off + 16u;
     if (cb_va != 0u && cb_va == g_active_fs_cb_va &&
-        guest_range_ok(c, g_va, 0x30u) &&
+        guest_range_ok(c, g_va, g_min_sz) &&
         g_syms.va_img_sliver_ptr && g_syms.va_img_cap_ptr) {
         uint32_t saved_col[4];
-        for (int i = 0; i < 4; ++i) saved_col[i] = zc_rd32(c->mem, g_va + 0x20u + (uint32_t)i * 4u);
-        zc_wr32(c->mem, g_va + 0x20u, 142u);
-        zc_wr32(c->mem, g_va + 0x24u, 142u);
-        zc_wr32(c->mem, g_va + 0x28u, 142u);
-        zc_wr32(c->mem, g_va + 0x2Cu, 220u);
+        for (int i = 0; i < 4; ++i) saved_col[i] = zc_rd32(c->mem, g_va + g_col_off + (uint32_t)i * 4u);
+        zc_wr32(c->mem, g_va + g_col_off + 0u,  142u);
+        zc_wr32(c->mem, g_va + g_col_off + 4u,  142u);
+        zc_wr32(c->mem, g_va + g_col_off + 8u,  142u);
+        zc_wr32(c->mem, g_va + g_col_off + 12u, 220u);
 
         uint32_t orig_sliver = zc_rd32(c->mem, g_syms.va_img_sliver_ptr);
         uint32_t orig_cap    = zc_rd32(c->mem, g_syms.va_img_cap_ptr);
@@ -4723,7 +5694,7 @@ static void hook_DrawCheckboxText(ZcCpu *c) {
 
         if (l_sliver) zc_wr32(c->mem, g_syms.va_img_sliver_ptr, orig_sliver);
         if (l_cap)    zc_wr32(c->mem, g_syms.va_img_cap_ptr,    orig_cap);
-        for (int i = 0; i < 4; ++i) zc_wr32(c->mem, g_va + 0x20u + (uint32_t)i * 4u, saved_col[i]);
+        for (int i = 0; i < 4; ++i) zc_wr32(c->mem, g_va + g_col_off + (uint32_t)i * 4u, saved_col[i]);
         return;
     }
     zc_call_va_bypass_hook(c, g_syms.va_draw_cb_text);
@@ -4732,8 +5703,10 @@ static void hook_DrawCheckboxText(ZcCpu *c) {
 static void hook_OptionsDialog_CheckboxChecked(ZcCpu *c) {
     uint32_t id = zc_rd32(c->mem, c->esp + 4u);
     if (id == 2u) { /* Fullscreen checkbox locked to TRUE */
-        if (g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, 0x70u)) {
-            c->mem[g_active_fs_cb_va + 0x60u] = 1u;
+        const uint32_t cb_min_sz = g_is_vc80 ? 0xA0u : 0x70u;
+        const uint32_t cb_ck_off = g_is_vc80 ? 0x90u : 0x60u;
+        if (g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, cb_min_sz)) {
+            c->mem[g_active_fs_cb_va + cb_ck_off] = 1u;
         }
         uint32_t ret_eip = zc_rd32(c->mem, c->esp);
         c->esp += 12u;
@@ -4744,15 +5717,41 @@ static void hook_OptionsDialog_CheckboxChecked(ZcCpu *c) {
 }
 
 static void hook_FinishOptionsDialog(ZcCpu *c) {
-    if (g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, 0x70u)) {
-        c->mem[g_active_fs_cb_va + 0x60u] = 1u;
+    const uint32_t cb_min_sz = g_is_vc80 ? 0xA0u : 0x70u;
+    const uint32_t cb_ck_off = g_is_vc80 ? 0x90u : 0x60u;
+    if (g_active_fs_cb_va && guest_range_ok(c, g_active_fs_cb_va, cb_min_sz)) {
+        c->mem[g_active_fs_cb_va + cb_ck_off] = 1u;
     }
     zc_call_va_bypass_hook(c, g_syms.va_finish_opt);
     g_active_fs_cb_va = 0u;
 }
 
+static int native_is_vc80_guest(const ZcWin32Native *shim) {
+    if (!shim || !shim->arena.base) return 0;
+    const ZcNativePeImage *img = &shim->main_image;
+    for (uint32_t s = 0; s < img->section_count; ++s) {
+        const ZcNativePeSection *sec = &img->sections[s];
+        if (strcmp(sec->name, ".zdata") != 0) continue;
+        uint32_t sz = sec->vsize ? sec->vsize : sec->raw_size;
+        if (sz < ZUMA_ABI_ZDATA_OFFSET + 20u) return 0;
+        uint32_t va = sec->va + ZUMA_ABI_ZDATA_OFFSET;
+        if (!zc_arena_is_va_committed(&shim->arena, va) ||
+            !zc_arena_is_va_committed(&shim->arena, va + 19u)) return 0;
+        ZumaAbiHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        memcpy(&hdr, shim->arena.base + va, 20u);
+        if (hdr.magic == ZUMA_ABI_MAGIC && hdr.version == ZUMA_ABI_VER &&
+            (hdr.flags & ZUMA_ABI_F_VC80)) {
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *img) {
     if (!shim || !img || !img->module_name[0]) return;
+    const int is_vc80 = native_is_vc80_guest(shim);
     if (strcasecmp(img->module_name, "zumareshandler.dll") == 0) {
         uint32_t exp_thumb = zc_native_pe_find_export(img, "ZRH_DrawGauntletThumbnail");
         uint32_t exp_dims  = zc_native_pe_find_export(img, "ZRH_GauntletDimsAddrs");
@@ -4767,6 +5766,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
                     exp_thumb, g_zrh_gaunt_frame_w_va);
             return;
         }
+        if (is_vc80) return;
         static const uint8_t sig_thumb[] = {
             0x57, 0x8D, 0x7C, 0x24, 0x08, 0x83, 0xE4, 0xF0,
             0xFF, 0x77, 0xFC, 0x55, 0x89, 0xE5, 0x57, 0x56,
@@ -4819,6 +5819,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
                     exp_up, g_zt_player_ptr_va, g_zt_surf_ptr_va);
             return;
         }
+        if (is_vc80) return;
         for (uint32_t s = 0; s < img->section_count; ++s) {
             const ZcNativePeSection *sec = &img->sections[s];
             if (!(sec->chars & 0x20000000u) || sec->vsize < 24u || sec->va >= ZC_ARENA_SIZE) continue;
@@ -4844,9 +5845,27 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
             if (g_zt_upload_va) break;
         }
     } else if (strcasecmp(img->module_name, "zumaextraoption.dll") == 0) {
-        uint32_t dd_t  = g_syms.va_dd_blt_rotated  ? read_e9_target(&shim->arena, g_syms.va_dd_blt_rotated)  : 0u;
-        uint32_t mem_t = g_syms.va_mem_blt_rotated ? read_e9_target(&shim->arena, g_syms.va_mem_blt_rotated) : 0u;
-        uint32_t gun_t = g_syms.va_gun_draw_scaled ? read_e9_target(&shim->arena, g_syms.va_gun_draw_scaled) : 0u;
+        uint32_t dd_t = 0u, mem_t = 0u, dd_str_t = 0u, mem_str_t = 0u, gun_t = 0u;
+        uint32_t exp_detours = zc_native_pe_find_export(img, "ZEO_BlitterDetours");
+        if (exp_detours != 0u && zc_arena_is_va_committed(&shim->arena, exp_detours + 39u)) {
+            if (is_vc80) {
+                dd_t      = zc_rd32(shim->arena.base, exp_detours + 5u * 4u);
+                mem_t     = zc_rd32(shim->arena.base, exp_detours + 6u * 4u);
+                dd_str_t  = zc_rd32(shim->arena.base, exp_detours + 7u * 4u);
+                mem_str_t = zc_rd32(shim->arena.base, exp_detours + 8u * 4u);
+            } else {
+                dd_t      = zc_rd32(shim->arena.base, exp_detours + 0u * 4u);
+                mem_t     = zc_rd32(shim->arena.base, exp_detours + 1u * 4u);
+                dd_str_t  = zc_rd32(shim->arena.base, exp_detours + 2u * 4u);
+                mem_str_t = zc_rd32(shim->arena.base, exp_detours + 3u * 4u);
+            }
+            gun_t = zc_rd32(shim->arena.base, exp_detours + 4u * 4u);
+        }
+        if (!dd_t      && g_syms.va_dd_blt_rotated)  dd_t      = read_e9_target(&shim->arena, g_syms.va_dd_blt_rotated);
+        if (!mem_t     && g_syms.va_mem_blt_rotated) mem_t     = read_e9_target(&shim->arena, g_syms.va_mem_blt_rotated);
+        if (!dd_str_t  && g_syms.va_dd_stretch_blt)  dd_str_t  = read_e9_target(&shim->arena, g_syms.va_dd_stretch_blt);
+        if (!mem_str_t && g_syms.va_mem_stretch_blt) mem_str_t = read_e9_target(&shim->arena, g_syms.va_mem_stretch_blt);
+        if (!gun_t     && g_syms.va_gun_draw_scaled) gun_t     = read_e9_target(&shim->arena, g_syms.va_gun_draw_scaled);
         if (dd_t >= img->image_base && dd_t < img->image_base + img->image_size) {
             g_zeo_dd_rot_va = dd_t;
             zc_aot_register_native_hook(dd_t, hook_zeo_DDImage_BltRotated);
@@ -4854,6 +5873,14 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
         if (mem_t >= img->image_base && mem_t < img->image_base + img->image_size) {
             g_zeo_mem_rot_va = mem_t;
             zc_aot_register_native_hook(mem_t, hook_zeo_MemoryImage_BltRotated);
+        }
+        if (dd_str_t >= img->image_base && dd_str_t < img->image_base + img->image_size) {
+            g_zeo_dd_str_va = dd_str_t;
+            zc_aot_register_native_hook(dd_str_t, hook_zeo_DDImage_StretchBlt);
+        }
+        if (mem_str_t >= img->image_base && mem_str_t < img->image_base + img->image_size) {
+            g_zeo_mem_str_va = mem_str_t;
+            zc_aot_register_native_hook(mem_str_t, hook_zeo_MemoryImage_StretchBlt);
         }
         if (gun_t >= img->image_base && gun_t < img->image_base + img->image_size) {
             g_zeo_gun_scaled_va = gun_t;
@@ -4876,8 +5903,8 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
                 g_zeo_v3d_var_va = zc_rd32(shim->arena.base, v3d_fn + 4u);
             }
         }
-        ZC_LOGI(TAG, "Intercepted zumaextraoption.dll blitters: DD=0x%08x Mem=0x%08x Gun=0x%08x V3dFn=0x%08x Var=0x%08x",
-                g_zeo_dd_rot_va, g_zeo_mem_rot_va, g_zeo_gun_scaled_va, g_zeo_is_v3d_fn_va, g_zeo_v3d_var_va);
+        ZC_LOGI(TAG, "Intercepted zumaextraoption.dll blitters: DD=0x%08x Mem=0x%08x DDstr=0x%08x MemStr=0x%08x Gun=0x%08x V3dFn=0x%08x Var=0x%08x",
+                g_zeo_dd_rot_va, g_zeo_mem_rot_va, g_zeo_dd_str_va, g_zeo_mem_str_va, g_zeo_gun_scaled_va, g_zeo_is_v3d_fn_va, g_zeo_v3d_var_va);
     } else if (strcasecmp(img->module_name, "zumablends.dll") == 0) {
         uint32_t found_va = zc_native_pe_find_export(img, "ZBL_BlendRectToSurfacePixels");
         if (found_va == 0u) {
@@ -4929,6 +5956,8 @@ void zc_native_blitter_install(ZcWin32Native *shim) {
     if (!shim) return;
     g_zeo_mem_rot_va = 0u;
     g_zeo_dd_rot_va = 0u;
+    g_zeo_mem_str_va = 0u;
+    g_zeo_dd_str_va = 0u;
     g_zeo_gun_scaled_va = 0u;
     g_zeo_is_v3d_fn_va = 0u;
     g_zeo_v3d_var_va = 0u;
@@ -4941,6 +5970,7 @@ void zc_native_blitter_install(ZcWin32Native *shim) {
     g_zrh_gaunt_frame_h_va = 0u;
     g_active_fs_cb_va = 0u;
 
+    g_is_vc80 = native_is_vc80_guest(shim);
     zc_guest_resolve_zuma(&shim->arena, &shim->main_image, &g_syms);
     shim->zuma_app_ptr_va       = g_syms.va_zuma_app_ptr;
     shim->board_pause_off       = g_syms.off_board_paused;

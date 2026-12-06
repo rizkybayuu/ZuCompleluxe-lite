@@ -87,6 +87,16 @@ typedef void    (__attribute__((thiscall)) *ZeoBltRotatedFn)(
     void *dst, void *src, float dst_x, float dst_y,
     const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
     double angle, int rot_cx, int rot_cy);
+typedef void    (__attribute__((thiscall)) *ZeoBltRotatedVC80Fn)(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, float rot_cx, float rot_cy);
+typedef void    (__attribute__((thiscall)) *ZeoStretchBltFn)(
+    void *dst, void *src, const int *dst_rect, const double *src_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch);
+typedef void    (__attribute__((thiscall)) *ZeoStretchBltVC80Fn)(
+    void *dst, void *src, const int *dst_rect, const int *src_rect, const int *clip_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch);
 typedef void    (__attribute__((thiscall)) *ZeoGunDrawScaledFn)(void *gun, void *g, float scale);
 
 /* ------------------------------ Logging ------------------------------ */
@@ -211,6 +221,8 @@ int ZEO_API __cdecl ZEO_IsVisual3DEnabled(void)
     return s_visual3d_enabled ? 1 : 0;
 }
 
+uintptr_t ZEO_BlitterDetours[10] = { 0 };
+
 /* ------------------------------ Resolved Zuma Functions & Hooks ------------------------------ */
 
 static ZeoMakeCheckboxFn  s_fn_make_cb       = NULL;
@@ -238,6 +250,8 @@ static ZHU_Hook s_hk_dd_init;
 static ZHU_Hook s_hk_set3d;
 static ZHU_Hook s_hk_dd_bltrot;
 static ZHU_Hook s_hk_mem_bltrot;
+static ZHU_Hook s_hk_dd_stretch;
+static ZHU_Hook s_hk_mem_stretch;
 static ZHU_Hook s_hk_gun_scaled;
 
 static uintptr_t s_game_visual_lo = 0;
@@ -283,25 +297,26 @@ static void *create_locked_gray_image(void *src_img)
     void **p_app = zhu_get_app_ptr(logf_);
     if (!p_app || IsBadReadPtr(p_app, sizeof(void *)) || !*p_app) return NULL;
     void *app = *p_app;
-    if (IsBadReadPtr((const uint8_t *)app + 0x31C, sizeof(void *))) return NULL;
-    void *dd_iface = *(void **)((const uint8_t *)app + 0x31C);
+    void *dd_iface = zhu_app_dd_iface(app);
     if (!dd_iface || !s_fn_op_new || !s_fn_dd_ctor) return NULL;
 
-    int w = *(const int *)((const uint8_t *)src_img + 4);
-    int h = *(const int *)((const uint8_t *)src_img + 8);
+    const int vc80 = zuma_abi_is_vc80();
+    int w = zhu_img_width(src_img);
+    int h = zhu_img_height(src_img);
     if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return NULL;
 
     uint32_t *src_bits = zhu_img_get_bits(src_img);
     if (!src_bits || IsBadReadPtr(src_bits, (size_t)w * (size_t)h * 4u)) return NULL;
 
-    void *raw = s_fn_op_new(0xC0);
+    void *raw = s_fn_op_new(vc80 ? 0xE0u : 0xC0u);
     if (!raw) return NULL;
     void *dst_img = s_fn_dd_ctor(raw, dd_iface);
     if (!dst_img) return NULL;
 
     void **vt = *(void ***)dst_img;
-    if (!vt || IsBadReadPtr(vt, 0x60)) return NULL;
-    ZeoImgCreateFn fn_create = (ZeoImgCreateFn)(uintptr_t)vt[21]; /* +0x54: Create(w, h) */
+    const int create_slot = vc80 ? 30 : 21;
+    if (!vt || IsBadReadPtr(vt, (size_t)(create_slot + 1) * sizeof(void *))) return NULL;
+    ZeoImgCreateFn fn_create = (ZeoImgCreateFn)(uintptr_t)vt[create_slot]; /* Create(w, h) */
     if (!fn_create || IsBadCodePtr((FARPROC)(uintptr_t)fn_create)) {
         destroy_dd_image(&dst_img);
         return NULL;
@@ -338,9 +353,10 @@ static void *create_locked_gray_image(void *src_img)
         dst_bits[i] = (a_locked << 24) | (gray << 16) | (gray << 8) | gray;
     }
 
-    *((uint8_t *)dst_img + 0x2C) = 1; /* mForcedMode */
-    *((uint8_t *)dst_img + 0x2D) = 1; /* mHasTrans   */
-    *((uint8_t *)dst_img + 0x2E) = 1; /* mHasAlpha   */
+    const uint32_t flags_base = vc80 ? 0x50u : 0x2Cu;
+    *((uint8_t *)dst_img + flags_base + 0u) = 1; /* mForcedMode */
+    *((uint8_t *)dst_img + flags_base + 1u) = 1; /* mHasTrans   */
+    *((uint8_t *)dst_img + flags_base + 2u) = 1; /* mHasAlpha   */
     zhu_img_bits_changed(dst_img);
     return dst_img;
 }
@@ -359,21 +375,23 @@ static void *get_locked_clone(ZeoLockedClone *cache, void *src_img)
 
 static void apply_checkbox_lock_style(void *cb, int avail, int saved_checked)
 {
-    if (!cb || IsBadReadPtr(cb, 0x90)) return;
+    const int vc80 = zuma_abi_is_vc80();
+    if (!cb || IsBadReadPtr(cb, vc80 ? 0xF4u : 0x90u)) return;
     /* Preserve stored true/false state without resetting to false */
-    *((uint8_t *)cb + 0x60) = saved_checked ? 1 : 0;
+    *((uint8_t *)cb + (vc80 ? 0x90u : 0x60u)) = saved_checked ? 1 : 0;
 
     if (!avail) {
-        void *orig_img = *(void **)((uint8_t *)cb + 0x64);
+        const uint32_t uimg_off = vc80 ? 0x94u : 0x64u;
+        void *orig_img = *(void **)((uint8_t *)cb + uimg_off);
         void *locked_img = get_locked_clone(&s_clone_cb, orig_img);
         if (locked_img) {
-            *(void **)((uint8_t *)cb + 0x64) = locked_img; /* mUncheckedImage */
-            *(void **)((uint8_t *)cb + 0x68) = locked_img; /* mCheckedImage   */
+            *(void **)((uint8_t *)cb + uimg_off)      = locked_img; /* mUncheckedImage */
+            *(void **)((uint8_t *)cb + uimg_off + 4u) = locked_img; /* mCheckedImage   */
         }
-        *((uint8_t *)cb + 0x1A) = 0;  /* mMouseVisible = false (non-interactive) */
-        *((uint8_t *)cb + 0x1D) = 1;  /* mDisabled     = true  */
-        *((uint8_t *)cb + 0x22) = 0;  /* mDoFinger     = false (no hand cursor)  */
-        *(int *)((uint8_t *)cb + 0x8C) = -1; /* disable click SFX */
+        *((uint8_t *)cb + (vc80 ? 0x55u : 0x1Au)) = 0;  /* mMouseVisible = false (non-interactive) */
+        *((uint8_t *)cb + (vc80 ? 0x56u : 0x1Du)) = 1;  /* mDisabled     = true  */
+        *((uint8_t *)cb + (vc80 ? 0x5Au : 0x22u)) = 0;  /* mDoFinger     = false (no hand cursor)  */
+        *(int *)((uint8_t *)cb + (vc80 ? 0xECu : 0x8Cu)) = -1; /* disable click SFX */
     }
 }
 
@@ -414,9 +432,10 @@ static void * __attribute__((thiscall)) hk_OptionsDialog_Ctor(void *dlg, char in
 
     refresh_config_and_push_targets(0);
 
+    const int vc80 = zuma_abi_is_vc80();
     destroy_extra_checkboxes();
     s_cur_dlg = dlg;
-    int listener_ptr = (int)((uintptr_t)dlg + 0x118);
+    int listener_ptr = (int)((uintptr_t)dlg + (vc80 ? 0x158u : 0x118u));
 
     s_cb_webp       = s_fn_make_cb(ZEO_CB_ID_WEBP,       listener_ptr);
     s_cb_colorblind = s_fn_make_cb(ZEO_CB_ID_COLORBLIND, listener_ptr);
@@ -424,16 +443,32 @@ static void * __attribute__((thiscall)) hk_OptionsDialog_Ctor(void *dlg, char in
     apply_checkbox_lock_style(s_cb_webp,       s_webp_avail,       s_pending_webp);
     apply_checkbox_lock_style(s_cb_colorblind, s_colorblind_avail, s_pending_colorblind);
 
-    /* Expand OptionsDialog mExtraHeight (+0x144) so GetPreferredHeight makes room for 1 side-by-side row */
-    void *cb_3d = *(void **)((uint8_t *)dlg + 0x12C);
-    if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + 0x60, 1)) {
-        *((uint8_t *)cb_3d + 0x60) = s_visual3d_enabled ? 1 : 0;
+    /* Expand OptionsDialog mExtraHeight so GetPreferredHeight makes room for 1 side-by-side row */
+    void *cb_3d = *(void **)((uint8_t *)dlg + (vc80 ? 0x16Cu : 0x12Cu));
+    const uint32_t chk_off = vc80 ? 0x90u : 0x60u;
+    if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + chk_off, 1)) {
+        *((uint8_t *)cb_3d + chk_off) = s_visual3d_enabled ? 1 : 0;
     }
-    int cb_h = (cb_3d && !IsBadReadPtr(cb_3d, 0x20)) ? *(const int *)((const uint8_t *)cb_3d + 0x14) : 46;
+    int cb_h = (cb_3d && !IsBadReadPtr(cb_3d, vc80 ? 0x44u : 0x20u))
+               ? *(const int *)((const uint8_t *)cb_3d + (vc80 ? 0x3Cu : 0x14u)) : 46;
     if (cb_h <= 0) cb_h = 46;
-    *(int *)((uint8_t *)dlg + 0x144) += cb_h;
+    *(int *)((uint8_t *)dlg + (vc80 ? 0x184u : 0x144u)) += cb_h;
 
     return ret;
+}
+
+static void zeo_mgr_widget_call(void *mgr, ZeoMgrWidgetFn direct_fn, int vt_slot, void *w)
+{
+    if (!mgr || !w) return;
+    if (direct_fn) {
+        direct_fn(mgr, w);
+        return;
+    }
+    void **vt = *(void ***)mgr;
+    if (vt && !IsBadReadPtr(vt, (size_t)(vt_slot + 1) * sizeof(void *))) {
+        ZeoMgrWidgetFn vfn = (ZeoMgrWidgetFn)(uintptr_t)vt[vt_slot];
+        if (vfn && !IsBadCodePtr((FARPROC)(uintptr_t)vfn)) vfn(mgr, w);
+    }
 }
 
 static void __attribute__((thiscall)) hk_OptionsDialog_Dtor(void *dlg)
@@ -449,9 +484,9 @@ static void __attribute__((thiscall)) hk_OptionsDialog_AddedToManager(void *dlg,
 {
     ZeoOptMgrFn orig = (ZeoOptMgrFn)(uintptr_t)s_hk_opt_add.trampoline;
     if (orig) orig(dlg, mgr);
-    if (dlg == s_cur_dlg && s_fn_mgr_add && mgr) {
-        if (s_cb_webp)  s_fn_mgr_add(mgr, s_cb_webp);
-        if (s_cb_colorblind) s_fn_mgr_add(mgr, s_cb_colorblind);
+    if (dlg == s_cur_dlg && mgr) {
+        zeo_mgr_widget_call(mgr, s_fn_mgr_add, 3, s_cb_webp);
+        zeo_mgr_widget_call(mgr, s_fn_mgr_add, 3, s_cb_colorblind);
     }
 }
 
@@ -459,21 +494,23 @@ static void __attribute__((thiscall)) hk_OptionsDialog_RemovedFromManager(void *
 {
     ZeoOptMgrFn orig = (ZeoOptMgrFn)(uintptr_t)s_hk_opt_rem.trampoline;
     if (orig) orig(dlg, mgr);
-    if (dlg == s_cur_dlg && s_fn_mgr_rem && mgr) {
-        if (s_cb_webp)  s_fn_mgr_rem(mgr, s_cb_webp);
-        if (s_cb_colorblind) s_fn_mgr_rem(mgr, s_cb_colorblind);
+    if (dlg == s_cur_dlg && mgr) {
+        zeo_mgr_widget_call(mgr, s_fn_mgr_rem, 4, s_cb_webp);
+        zeo_mgr_widget_call(mgr, s_fn_mgr_rem, 4, s_cb_colorblind);
     }
 }
 
 static void shift_widget_y(void *w, int dy)
 {
-    if (!w || dy == 0 || IsBadReadPtr(w, 0x20)) return;
+    const int vc80 = zuma_abi_is_vc80();
+    if (!w || dy == 0 || IsBadReadPtr(w, vc80 ? 0x40u : 0x20u)) return;
     void **vt = *(void ***)w;
-    if (!vt || IsBadReadPtr(vt, 0x40)) return;
-    ZeoWidgetMoveFn fn_move = (ZeoWidgetMoveFn)(uintptr_t)vt[14]; /* +0x38: Widget::Move(x, y) */
+    const int move_slot = vc80 ? 41 : 14;
+    if (!vt || IsBadReadPtr(vt, (size_t)(move_slot + 1) * sizeof(void *))) return;
+    ZeoWidgetMoveFn fn_move = (ZeoWidgetMoveFn)(uintptr_t)vt[move_slot]; /* Widget::Move(x, y) */
     if (!fn_move || IsBadCodePtr((FARPROC)(uintptr_t)fn_move)) return;
-    int cur_x = *(const int *)((const uint8_t *)w + 0x08);
-    int cur_y = *(const int *)((const uint8_t *)w + 0x0C);
+    int cur_x = *(const int *)((const uint8_t *)w + (vc80 ? 0x30u : 0x08u));
+    int cur_y = *(const int *)((const uint8_t *)w + (vc80 ? 0x34u : 0x0Cu));
     fn_move(w, cur_x, cur_y + dy);
 }
 
@@ -489,13 +526,14 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Resize(void *dlg, int x, 
     if (orig) orig(dlg, x, y, w, h);
 
     if (dlg != s_cur_dlg || !s_fn_widget_layout || !s_cb_webp || !s_cb_colorblind) return;
-    void *cb_fs     = *(void **)((uint8_t *)dlg + 0x124);
-    void *cb_cursor = *(void **)((uint8_t *)dlg + 0x128);
-    void *cb_3d     = *(void **)((uint8_t *)dlg + 0x12C);
-    if (!cb_3d || IsBadReadPtr(cb_3d, 0x20)) return;
+    const int vc80 = zuma_abi_is_vc80();
+    void *cb_fs     = *(void **)((uint8_t *)dlg + (vc80 ? 0x164u : 0x124u));
+    void *cb_cursor = *(void **)((uint8_t *)dlg + (vc80 ? 0x168u : 0x128u));
+    void *cb_3d     = *(void **)((uint8_t *)dlg + (vc80 ? 0x16Cu : 0x12Cu));
+    if (!cb_3d || IsBadReadPtr(cb_3d, vc80 ? 0x44u : 0x20u)) return;
 
     /* Align Custom Cursors on Row 1 right column so it matches Colorblind Mode below */
-    if (cb_fs && cb_cursor && !IsBadReadPtr(cb_fs, 0x20) && !IsBadReadPtr(cb_cursor, 0x20)) {
+    if (cb_fs && cb_cursor && !IsBadReadPtr(cb_fs, vc80 ? 0x44u : 0x20u) && !IsBadReadPtr(cb_cursor, vc80 ? 0x44u : 0x20u)) {
         s_fn_widget_layout(cb_cursor, 0x4400, cb_fs, ZEO_RIGHT_COL_PAD, 0, 0, 0);
     }
 
@@ -503,14 +541,17 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Resize(void *dlg, int x, 
     s_fn_widget_layout(s_cb_webp,       0x1200, cb_3d,     0,                 ZEO_LAY_TOP_PAD, 0, 0);
     s_fn_widget_layout(s_cb_colorblind, 0x4400, s_cb_webp, ZEO_RIGHT_COL_PAD, 0,               0, 0);
 
-    int old_bottom = *(const int *)((const uint8_t *)cb_3d + 0x0C) + *(const int *)((const uint8_t *)cb_3d + 0x14);
-    int new_bottom = *(const int *)((const uint8_t *)s_cb_webp + 0x0C) + *(const int *)((const uint8_t *)s_cb_webp + 0x14);
+    const uint32_t y_off = vc80 ? 0x34u : 0x0Cu;
+    const uint32_t h_off = vc80 ? 0x3Cu : 0x14u;
+    int old_bottom = *(const int *)((const uint8_t *)cb_3d + y_off) + *(const int *)((const uint8_t *)cb_3d + h_off);
+    int new_bottom = *(const int *)((const uint8_t *)s_cb_webp + y_off) + *(const int *)((const uint8_t *)s_cb_webp + h_off);
     int dy = new_bottom - old_bottom;
     if (dy != 0) {
-        shift_widget_y(*(void **)((uint8_t *)dlg + 0x130), dy); /* Help              */
-        shift_widget_y(*(void **)((uint8_t *)dlg + 0x134), dy); /* Register          */
-        shift_widget_y(*(void **)((uint8_t *)dlg + 0x138), dy); /* Check For Updates */
-        shift_widget_y(*(void **)((uint8_t *)dlg + 0x13C), dy); /* Back To Main Menu */
+        const uint32_t btn_base = vc80 ? 0x170u : 0x130u;
+        shift_widget_y(*(void **)((uint8_t *)dlg + btn_base + 0x00u), dy); /* Help              */
+        shift_widget_y(*(void **)((uint8_t *)dlg + btn_base + 0x04u), dy); /* Register          */
+        shift_widget_y(*(void **)((uint8_t *)dlg + btn_base + 0x08u), dy); /* Check For Updates */
+        shift_widget_y(*(void **)((uint8_t *)dlg + btn_base + 0x0Cu), dy); /* Back To Main Menu */
     }
 }
 
@@ -518,14 +559,19 @@ static void draw_extra_checkbox_label(void *dlg, void *g, void *cb, const char *
 {
     if (!dlg || !g || !cb || !base_label || !s_fn_draw_cb_text) return;
 
+    const int vc80 = zuma_abi_is_vc80();
     ZHU_MsvcString ms_label;
     zhu_init_temp_msvc_string(&ms_label, base_label);
 
     /* Apply custom resolution offset (matches zumareshandler.dll's hk_draw_checkbox cleanly) */
-    int xo = *(const int *)((const uint8_t *)g + 8)  - *(const int *)((const uint8_t *)dlg + 8);
-    int yo = *(const int *)((const uint8_t *)g + 12) - *(const int *)((const uint8_t *)dlg + 12);
-    int *px = (int *)((uint8_t *)cb + 8);
-    int *py = (int *)((uint8_t *)cb + 12);
+    int gx = 0, gy = 0;
+    zhu_gfx_trans_xy(g, &gx, &gy);
+    const uint32_t x_off = vc80 ? 0x30u : 0x08u;
+    const uint32_t y_off = vc80 ? 0x34u : 0x0Cu;
+    int xo = gx - *(const int *)((const uint8_t *)dlg + x_off);
+    int yo = gy - *(const int *)((const uint8_t *)dlg + y_off);
+    int *px = (int *)((uint8_t *)cb + x_off);
+    int *py = (int *)((uint8_t *)cb + y_off);
     *px += xo;
     *py += yo;
 
@@ -555,7 +601,7 @@ static void draw_extra_checkbox_label(void *dlg, void *g, void *cb, const char *
             }
         }
     } else if (s_fn_set_color) {
-        const void *colors = *(void * const *)((const uint8_t *)dlg + 0x2C);
+        const void *colors = *(void * const *)((const uint8_t *)dlg + (vc80 ? 0x60u : 0x2Cu));
         if (colors && !IsBadReadPtr((const uint8_t *)colors + 0x10, 16)) {
             s_fn_set_color(g, (const int *)((const uint8_t *)colors + 0x10));
         }
@@ -576,8 +622,9 @@ static void __cdecl hk_DrawCheckboxText(void *g, void *msvc_str, void *cb)
 
     void *use_str = msvc_str;
     ZHU_MsvcString ms_v3d;
-    if (s_cur_dlg && !IsBadReadPtr((const uint8_t *)s_cur_dlg + 0x12C, sizeof(void *))) {
-        void *cb_3d = *(void * const *)((const uint8_t *)s_cur_dlg + 0x12C);
+    const uint32_t cb3d_off = zuma_abi_is_vc80() ? 0x16Cu : 0x12Cu;
+    if (s_cur_dlg && !IsBadReadPtr((const uint8_t *)s_cur_dlg + cb3d_off, sizeof(void *))) {
+        void *cb_3d = *(void * const *)((const uint8_t *)s_cur_dlg + cb3d_off);
         if (cb && cb == cb_3d) {
             zhu_init_temp_msvc_string(&ms_v3d, "    3-D Visual Acceleration            ");
             use_str = &ms_v3d;
@@ -598,6 +645,7 @@ static void __attribute__((thiscall)) hk_OptionsDialog_Draw(void *dlg, void *g)
 
 static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *listener_this, int id, char checked)
 {
+    const uint32_t chk_off = zuma_abi_is_vc80() ? 0x90u : 0x60u;
     if (id == 4) {
         s_pending_visual3d = (checked != 0) ? 1 : 0;
         logf_("Staged Visual3D -> %d (pending apply, D3D7 Test3D bypassed)", s_pending_visual3d);
@@ -606,7 +654,7 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
 
     if (id == ZEO_CB_ID_WEBP) {
         if (!s_webp_avail) {
-            if (s_cb_webp) *((uint8_t *)s_cb_webp + 0x60) = s_webp_checked ? 1 : 0;
+            if (s_cb_webp) *((uint8_t *)s_cb_webp + chk_off) = s_webp_checked ? 1 : 0;
             return;
         }
         s_pending_webp = (checked != 0) ? 1 : 0;
@@ -616,7 +664,7 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
 
     if (id == ZEO_CB_ID_COLORBLIND) {
         if (!s_colorblind_avail) {
-            if (s_cb_colorblind) *((uint8_t *)s_cb_colorblind + 0x60) = s_colorblind_checked ? 1 : 0;
+            if (s_cb_colorblind) *((uint8_t *)s_cb_colorblind + chk_off) = s_colorblind_checked ? 1 : 0;
             return;
         }
         s_pending_colorblind = (checked != 0) ? 1 : 0;
@@ -630,6 +678,10 @@ static void __attribute__((thiscall)) hk_OptionsDialog_CheckboxChecked(void *lis
 
 static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char save_settings)
 {
+    const int vc80 = zuma_abi_is_vc80();
+    const uint32_t cb3d_off = vc80 ? 0x16Cu : 0x12Cu;
+    const uint32_t chk_off  = vc80 ? 0x90u  : 0x60u;
+
     int commit = (save_settings != 0 && s_cur_dlg != NULL);
     int apply_visual3d   = s_visual3d_enabled;
     int apply_webp       = s_webp_checked;
@@ -637,23 +689,23 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
 
     /* Capture staged checkbox state BEFORE orig(app, save_settings) destroys OptionsDialog */
     if (commit) {
-        void *cb_3d = !IsBadReadPtr((const uint8_t *)s_cur_dlg + 0x12C, sizeof(void *))
-                    ? *(void * const *)((const uint8_t *)s_cur_dlg + 0x12C) : NULL;
-        if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + 0x60, 1)) {
-            apply_visual3d = (*((const uint8_t *)cb_3d + 0x60) != 0) ? 1 : 0;
+        void *cb_3d = !IsBadReadPtr((const uint8_t *)s_cur_dlg + cb3d_off, sizeof(void *))
+                    ? *(void * const *)((const uint8_t *)s_cur_dlg + cb3d_off) : NULL;
+        if (cb_3d && !IsBadWritePtr((uint8_t *)cb_3d + chk_off, 1)) {
+            apply_visual3d = (*((const uint8_t *)cb_3d + chk_off) != 0) ? 1 : 0;
             /* Always force underlying DirectDraw mIs3D = 0 inside vanilla commit */
-            *((uint8_t *)cb_3d + 0x60) = 0;
+            *((uint8_t *)cb_3d + chk_off) = 0;
         } else {
             apply_visual3d = s_pending_visual3d;
         }
         if (s_webp_avail) {
-            apply_webp = (s_cb_webp && !IsBadReadPtr((const uint8_t *)s_cb_webp + 0x60, 1))
-                       ? (*((const uint8_t *)s_cb_webp + 0x60) != 0 ? 1 : 0)
+            apply_webp = (s_cb_webp && !IsBadReadPtr((const uint8_t *)s_cb_webp + chk_off, 1))
+                       ? (*((const uint8_t *)s_cb_webp + chk_off) != 0 ? 1 : 0)
                        : s_pending_webp;
         }
         if (s_colorblind_avail) {
-            apply_colorblind = (s_cb_colorblind && !IsBadReadPtr((const uint8_t *)s_cb_colorblind + 0x60, 1))
-                             ? (*((const uint8_t *)s_cb_colorblind + 0x60) != 0 ? 1 : 0)
+            apply_colorblind = (s_cb_colorblind && !IsBadReadPtr((const uint8_t *)s_cb_colorblind + chk_off, 1))
+                             ? (*((const uint8_t *)s_cb_colorblind + chk_off) != 0 ? 1 : 0)
                              : s_pending_colorblind;
         }
     }
@@ -699,13 +751,14 @@ static void __attribute__((thiscall)) hk_FinishOptionsDialog(void *app, char sav
 
 static int __attribute__((thiscall)) hk_DDInterface_Init(void *dd_iface, HWND hwnd, int *param2)
 {
-    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
-        *((uint8_t *)dd_iface + 0x10) = 0; /* Always keep DirectDraw surface in fast 2D RAM mode */
+    const uint32_t is3d_off = zuma_abi_is_vc80() ? 0x38u : 0x10u;
+    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + is3d_off, 1)) {
+        *((uint8_t *)dd_iface + is3d_off) = 0; /* Always keep DirectDraw surface in fast 2D RAM mode */
     }
     ZeoDDInitFn orig = (ZeoDDInitFn)(uintptr_t)s_hk_dd_init.trampoline;
     int rc = orig ? orig(dd_iface, hwnd, param2) : 0;
-    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
-        *((uint8_t *)dd_iface + 0x10) = 0;
+    if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + is3d_off, 1)) {
+        *((uint8_t *)dd_iface + is3d_off) = 0;
     }
     return rc;
 }
@@ -715,10 +768,11 @@ static void __attribute__((thiscall)) hk_Set3DAccelerated(void *app, char enable
     (void)enable;
     ZeoSet3DAccelFn orig = (ZeoSet3DAccelFn)(uintptr_t)s_hk_set3d.trampoline;
     if (orig) orig(app, 0, reinit);
-    if (app && !IsBadReadPtr((const uint8_t *)app + 0x31C, sizeof(void *))) {
-        void *dd_iface = *(void * const *)((const uint8_t *)app + 0x31C);
-        if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + 0x10, 1)) {
-            *((uint8_t *)dd_iface + 0x10) = 0;
+    if (app) {
+        void *dd_iface = zhu_app_dd_iface(app);
+        const uint32_t is3d_off = zuma_abi_is_vc80() ? 0x38u : 0x10u;
+        if (dd_iface && !IsBadWritePtr((uint8_t *)dd_iface + is3d_off, 1)) {
+            *((uint8_t *)dd_iface + is3d_off) = 0;
         }
     }
 }
@@ -728,7 +782,7 @@ static uint8_t __attribute__((thiscall)) hk_Is3DAccelerated(void *app)
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     if (s_visual3d_enabled && s_game_visual_hi && ret >= s_game_visual_lo && ret < s_game_visual_hi) {
         /* Guard vanilla Gun::DrawScaled from calling D3DInterface::BltTransformed with NULL mD3DInterface */
-        if (s_gun_scaled_lo && ret >= s_gun_scaled_lo && ret < s_gun_scaled_lo + 0x180) {
+        if (s_gun_scaled_lo && ret >= s_gun_scaled_lo && ret < s_gun_scaled_lo + 0x1E0) {
             return 0;
         }
         return 1;
@@ -751,6 +805,20 @@ static void __attribute__((thiscall)) hk_DDImage_BltRotated(
     if (orig) orig(dst, src, dst_x, dst_y, src_rect, clip_rect, color, draw_mode, angle, rot_cx, rot_cy);
 }
 
+static void __attribute__((thiscall)) hk_DDImage_BltRotated_VC80(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, float rot_cx, float rot_cy)
+{
+    if (!dst || !src) return;
+    if (zr_blt_rotated_scaled_to_dd(dst, src, dst_x, dst_y, src_rect, clip_rect,
+                                    color, draw_mode, angle, (int)lroundf(rot_cx), (int)lroundf(rot_cy), 1.0f)) {
+        return;
+    }
+    ZeoBltRotatedVC80Fn orig = (ZeoBltRotatedVC80Fn)(uintptr_t)s_hk_dd_bltrot.trampoline;
+    if (orig) orig(dst, src, dst_x, dst_y, src_rect, clip_rect, color, draw_mode, angle, rot_cx, rot_cy);
+}
+
 static void __attribute__((thiscall)) hk_MemoryImage_BltRotated(
     void *dst, void *src, float dst_x, float dst_y,
     const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
@@ -761,10 +829,104 @@ static void __attribute__((thiscall)) hk_MemoryImage_BltRotated(
                                  color, draw_mode, angle, rot_cx, rot_cy, 1.0f);
 }
 
+static void __attribute__((thiscall)) hk_MemoryImage_BltRotated_VC80(
+    void *dst, void *src, float dst_x, float dst_y,
+    const int *src_rect, const int *clip_rect, const int *color, int draw_mode,
+    double angle, float rot_cx, float rot_cy)
+{
+    if (!dst || !src) return;
+    zr_blt_rotated_scaled_to_mem(dst, src, dst_x, dst_y, src_rect, clip_rect,
+                                 color, draw_mode, angle, (int)lroundf(rot_cx), (int)lroundf(rot_cy), 1.0f);
+}
+
+static int eo_clip_stretch_vc80(const int dst_rect[4], const int src_rect[4], const int *clip_rect,
+                                int out_dst[4], double out_src[4])
+{
+    if (!dst_rect || !src_rect || dst_rect[2] <= 0 || dst_rect[3] <= 0 || src_rect[2] <= 0 || src_rect[3] <= 0) {
+        return 0;
+    }
+    int dx = dst_rect[0], dy = dst_rect[1], dw = dst_rect[2], dh = dst_rect[3];
+    double sx = (double)src_rect[0], sy = (double)src_rect[1];
+    double sw = (double)src_rect[2], sh = (double)src_rect[3];
+    if (clip_rect) {
+        int cx0 = clip_rect[0], cy0 = clip_rect[1];
+        int cx1 = cx0 + clip_rect[2], cy1 = cy0 + clip_rect[3];
+        int nx0 = (dx > cx0) ? dx : cx0;
+        int ny0 = (dy > cy0) ? dy : cy0;
+        int nx1 = ((dx + dw) < cx1) ? (dx + dw) : cx1;
+        int ny1 = ((dy + dh) < cy1) ? (dy + dh) : cy1;
+        if (nx1 <= nx0 || ny1 <= ny0) return 0;
+        if (nx0 != dx || nx1 != dx + dw) {
+            double scale_x = sw / (double)dw;
+            sx += (double)(nx0 - dx) * scale_x;
+            sw = (double)(nx1 - nx0) * scale_x;
+            dx = nx0;
+            dw = nx1 - nx0;
+        }
+        if (ny0 != dy || ny1 != dy + dh) {
+            double scale_y = sh / (double)dh;
+            sy += (double)(ny0 - dy) * scale_y;
+            sh = (double)(ny1 - ny0) * scale_y;
+            dy = ny0;
+            dh = ny1 - ny0;
+        }
+    }
+    out_dst[0] = dx; out_dst[1] = dy; out_dst[2] = dw; out_dst[3] = dh;
+    out_src[0] = sx; out_src[1] = sy; out_src[2] = sw; out_src[3] = sh;
+    return 1;
+}
+
+static void __attribute__((thiscall)) hk_DDImage_StretchBlt(
+    void *dst, void *src, const int *dst_rect, const double *src_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch)
+{
+    if (!dst || !src || !dst_rect || !src_rect) return;
+    if (zr_stretch_blt_to_dd(dst, src, dst_rect, src_rect, color, draw_mode, fast_stretch != 0)) {
+        return;
+    }
+    ZeoStretchBltFn orig = (ZeoStretchBltFn)(uintptr_t)s_hk_dd_stretch.trampoline;
+    if (orig) orig(dst, src, dst_rect, src_rect, color, draw_mode, fast_stretch);
+}
+
+static void __attribute__((thiscall)) hk_DDImage_StretchBlt_VC80(
+    void *dst, void *src, const int *dst_rect, const int *src_rect, const int *clip_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch)
+{
+    if (!dst || !src || !dst_rect || !src_rect) return;
+    int cdst[4];
+    double dsrc[4];
+    if (!eo_clip_stretch_vc80(dst_rect, src_rect, clip_rect, cdst, dsrc)) return;
+    if (zr_stretch_blt_to_dd(dst, src, cdst, dsrc, color, draw_mode, fast_stretch != 0)) {
+        return;
+    }
+    ZeoStretchBltVC80Fn orig = (ZeoStretchBltVC80Fn)(uintptr_t)s_hk_dd_stretch.trampoline;
+    if (orig) orig(dst, src, dst_rect, src_rect, clip_rect, color, draw_mode, fast_stretch);
+}
+
+static void __attribute__((thiscall)) hk_MemoryImage_StretchBlt(
+    void *dst, void *src, const int *dst_rect, const double *src_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch)
+{
+    if (!dst || !src || !dst_rect || !src_rect) return;
+    zr_stretch_blt_to_mem(dst, src, dst_rect, src_rect, color, draw_mode, fast_stretch != 0);
+}
+
+static void __attribute__((thiscall)) hk_MemoryImage_StretchBlt_VC80(
+    void *dst, void *src, const int *dst_rect, const int *src_rect, const int *clip_rect,
+    const int *color, int draw_mode, uint8_t fast_stretch)
+{
+    if (!dst || !src || !dst_rect || !src_rect) return;
+    int cdst[4];
+    double dsrc[4];
+    if (!eo_clip_stretch_vc80(dst_rect, src_rect, clip_rect, cdst, dsrc)) return;
+    zr_stretch_blt_to_mem(dst, src, cdst, dsrc, color, draw_mode, fast_stretch != 0);
+}
+
 static void __attribute__((thiscall)) hk_Gun_DrawScaled(void *gun, void *g, float scale)
 {
+    const int vc80 = zuma_abi_is_vc80();
     ZeoGunDrawScaledFn orig = (ZeoGunDrawScaledFn)(uintptr_t)s_hk_gun_scaled.trampoline;
-    if (!gun || !g || scale <= 0.001f || IsBadReadPtr(gun, 0x58) || IsBadReadPtr(g, 0x20)) {
+    if (!gun || !g || scale <= 0.001f || IsBadReadPtr(gun, 0x58) || IsBadReadPtr(g, vc80 ? 0x30u : 0x20u)) {
         if (orig) orig(gun, g, scale);
         return;
     }
@@ -780,16 +942,19 @@ static void __attribute__((thiscall)) hk_Gun_DrawScaled(void *gun, void *g, floa
         return;
     }
 
-    int sw = *(const int *)((const uint8_t *)baked_img + 4);
-    int sh = *(const int *)((const uint8_t *)baked_img + 8);
+    int sw = zhu_img_width(baked_img);
+    int sh = zhu_img_height(baked_img);
     if (sw <= 0 || sh <= 0) return;
 
     int src_rect[4] = { 0, 0, sw, sh };
     int cx = sw / 2;
     int cy = sh / 2;
-    const int *clip_rect = (const int *)((const uint8_t *)g + 0x10);
-    float px = (float)(*(const int *)((const uint8_t *)g + 0x08) + *(const int *)((const uint8_t *)gun + 0x08) - cx);
-    float py = (float)(*(const int *)((const uint8_t *)g + 0x0C) + *(const int *)((const uint8_t *)gun + 0x0C) - cy);
+    const int *clip_rect = zhu_gfx_clip_rect(g);
+    int gx_i = 0, gy_i = 0;
+    zhu_gfx_trans_xy(g, &gx_i, &gy_i);
+    float gx = (float)gx_i, gy = (float)gy_i;
+    float px = gx + (float)(*(const int *)((const uint8_t *)gun + 0x08) - cx);
+    float py = gy + (float)(*(const int *)((const uint8_t *)gun + 0x0C) - cy);
     double rot = (double)(cur_angle - baked_angle);
     int is_dd = zhu_is_ddimage(dst_img, logf_);
 
@@ -828,64 +993,121 @@ static void *resolve_rel_call(const uint8_t *call_insn)
 
 static void init_hooks(void)
 {
+    const int vc80 = zuma_abi_is_vc80();
+    const int is_stm = zuma_abi_is_steam();
+    const uint32_t ed = zuma_abi_edition();
+
     s_fn_op_new        = (ZeoOpNewFn)(uintptr_t)zhu_get_operator_new(logf_);
     s_fn_dd_ctor       = (ZeoDDImgCtorFn)(uintptr_t)zhu_get_ddimage_ctor(logf_);
-    s_fn_make_cb       = (ZeoMakeCheckboxFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 51 53 56 8B 35",
-        "MakeCheckbox", logf_);
+    if (!vc80) {
+        s_fn_make_cb   = (ZeoMakeCheckboxFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 51 53 56 8B 35",
+            "MakeCheckbox", logf_);
+    }
     s_fn_draw_cb_text  = (ZeoDrawCbTextFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 83 EC 14 8B 45 10 8B 50 08 53 56",
+        vc80
+        ? "55 8B EC 83 EC 14 53 8B 5D 08 56 57 8B 7D 10 8B 47 38 03 47 30"
+        : "55 8B EC 83 EC 14 8B 45 10 8B 50 08 53 56",
         "DrawCheckboxText", logf_);
     s_fn_widget_layout = (ZeoWidgetLayoutFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 83 EC 18 8B 45 0C 8B D1 8B 48 10",
+        vc80
+        ? "83 EC 18 8B 44 24 20 8B D1 3B 42 14 8B 48 30"
+        : "55 8B EC 83 EC 18 8B 45 0C 8B D1 8B 48 10",
         "Widget::Layout", logf_);
-    s_fn_mgr_add       = (ZeoMgrWidgetFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 56 8B F1 8B 4E 34 8B C1 85 C0 74 02 8B 00 3B C1 57 74 12",
-        "WidgetManager::AddWidget", logf_);
-    s_fn_mgr_rem       = (ZeoMgrWidgetFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 56 57 8B F9 8B 47 34 8B C8 85 C9 75 04 33 F6 EB 02 8B 31 3B F0",
-        "WidgetManager::RemoveWidget", logf_);
+    if (!vc80) {
+        s_fn_mgr_add = (ZeoMgrWidgetFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 56 8B F1 8B 4E 34 8B C1 85 C0 74 02 8B 00 3B C1 57 74 12",
+            "WidgetManager::AddWidget", logf_);
+        s_fn_mgr_rem = (ZeoMgrWidgetFn)(uintptr_t)zhu_find_unique_pattern(
+            "55 8B EC 56 57 8B F9 8B 47 34 8B C8 85 C9 75 04 33 F6 EB 02 8B 31 3B F0",
+            "WidgetManager::RemoveWidget", logf_);
+    }
     s_fn_set_color     = (ZeoSetColorFn)(uintptr_t)zhu_find_unique_pattern(
-        "55 8B EC 8B 45 08 8B 10 83 C1 20 89 11",
+        vc80
+        ? "8B 44 24 04 8B 10 89 51 30 8B 50 04 89 51 34"
+        : "55 8B EC 8B 45 08 8B 10 83 C1 20 89 11",
         "Graphics::SetColor", logf_);
 
     if (s_fn_draw_cb_text) {
         const uint8_t *dcb = (const uint8_t *)s_fn_draw_cb_text;
-        const uint8_t *sliv = zhu_find_pattern_in_range(dcb + 0x35, 0x30, "8B 15 ?? ?? ?? 00 83 C3 05");
-        if (sliv) s_p_img_sliver = *(void ***)(sliv + 2);
-        const uint8_t *cap = zhu_find_pattern_in_range(dcb + 0x90, 0x40, "8B 15 ?? ?? ?? 00 83 C1 1D");
-        if (cap) s_p_img_cap = *(void ***)(cap + 2);
+        if (vc80) {
+            const uint8_t *sliv = zhu_find_pattern_in_range(dcb + 0x48, 0x38, "8B 1D ?? ?? ?? 00 83 EE 05");
+            if (sliv) s_p_img_sliver = *(void ***)(sliv + 2);
+            const uint8_t *cap = zhu_find_pattern_in_range(dcb + 0x98, 0x48, "8B 15 ?? ?? ?? 00 83 C0 1D");
+            if (cap) s_p_img_cap = *(void ***)(cap + 2);
+        } else {
+            const uint8_t *sliv = zhu_find_pattern_in_range(dcb + 0x35, 0x30, "8B 15 ?? ?? ?? 00 83 C3 05");
+            if (sliv) s_p_img_sliver = *(void ***)(sliv + 2);
+            const uint8_t *cap = zhu_find_pattern_in_range(dcb + 0x90, 0x40, "8B 15 ?? ?? ?? 00 83 C1 1D");
+            if (cap) s_p_img_cap = *(void ***)(cap + 2);
+        }
     }
 
     uint8_t *p_ctor = (uint8_t *)zhu_find_unique_pattern(
-        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 78 8A 45 08 53 56 33 DB",
+        vc80
+        ? "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 78 53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F1 89 75 EC 33 DB 38 5D 08 BA"
+        : "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 78 8A 45 08 53 56 33 DB",
         "OptionsDialog::Ctor", logf_);
-    void *p_cb_chk = zhu_find_unique_pattern(
-        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC FC 00 00 00 8B 45",
-        "OptionsDialog::CheckboxChecked", logf_);
+    void *p_cb_chk = NULL;
+    if (!vc80) {
+        p_cb_chk = zhu_find_unique_pattern(
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC FC 00 00 00 8B 45",
+            "OptionsDialog::CheckboxChecked", logf_);
+    }
 
     if (p_ctor) {
         zhu_install_trampoline(&s_hk_opt_ctor, p_ctor, 5,
                                (void *)(uintptr_t)hk_OptionsDialog_Ctor, "OptionsDialog::Ctor", logf_);
 
-        const uint8_t *vt_store = zhu_find_pattern_in_range(p_ctor + 0x100, 0x120, "C7 06 ?? ?? ?? 00 C7 46 58");
-        if (vt_store) {
-            uintptr_t *vtbl = *(uintptr_t **)(vt_store + 2);
-            if (vtbl && !IsBadReadPtr(vtbl, 0x48)) {
-                void *p_add    = (void *)vtbl[1];
-                void *p_rem    = (void *)vtbl[2];
-                void *p_resize = (void *)vtbl[13];
-                void *p_draw   = (void *)vtbl[16];
-                void *p_dtor   = NULL;
-                const uint8_t *sdel = (const uint8_t *)vtbl[0];
-                const uint8_t *ecall = zhu_find_pattern_in_range(sdel, 0x20, "E8 ?? ?? ?? ??");
-                if (ecall) p_dtor = resolve_rel_call(ecall);
+        if (vc80) {
+            const uint8_t *vt_store = zhu_find_pattern_in_range(p_ctor + 0x120, 0xA0, "C7 06 ?? ?? ?? 00 C7 86 88 00 00 00");
+            if (vt_store) {
+                uintptr_t *vtbl = *(uintptr_t **)(vt_store + 2);
+                if (vtbl && !IsBadReadPtr(vtbl, 42 * sizeof(void *))) {
+                    void *p_add    = (void *)vtbl[20];
+                    void *p_rem    = (void *)vtbl[21];
+                    void *p_draw   = (void *)vtbl[26];
+                    void *p_resize = (void *)vtbl[40];
+                    void *p_dtor   = NULL;
+                    const uint8_t *sdel = (const uint8_t *)vtbl[0];
+                    const uint8_t *ecall = zhu_find_pattern_in_range(sdel, 0x20, "E8 ?? ?? ?? ??");
+                    if (ecall) p_dtor = resolve_rel_call(ecall);
 
-                if (p_dtor)   zhu_install_trampoline(&s_hk_opt_dtor,   p_dtor,   5, (void *)(uintptr_t)hk_OptionsDialog_Dtor,               "OptionsDialog::Dtor",   logf_);
-                if (p_add)    zhu_install_trampoline(&s_hk_opt_add,    p_add,    5, (void *)(uintptr_t)hk_OptionsDialog_AddedToManager,     "OptionsDialog::AddMgr", logf_);
-                if (p_rem)    zhu_install_trampoline(&s_hk_opt_rem,    p_rem,    5, (void *)(uintptr_t)hk_OptionsDialog_RemovedFromManager, "OptionsDialog::RemMgr", logf_);
-                if (p_resize) zhu_install_trampoline(&s_hk_opt_resize, p_resize, 6, (void *)(uintptr_t)hk_OptionsDialog_Resize,             "OptionsDialog::Resize", logf_);
-                if (p_draw)   zhu_install_trampoline(&s_hk_opt_draw,   p_draw,   5, (void *)(uintptr_t)hk_OptionsDialog_Draw,               "OptionsDialog::Draw",   logf_);
+                    if (p_dtor)   zhu_install_trampoline(&s_hk_opt_dtor,   p_dtor,   5, (void *)(uintptr_t)hk_OptionsDialog_Dtor,               "OptionsDialog::Dtor",   logf_);
+                    if (p_add)    zhu_install_trampoline(&s_hk_opt_add,    p_add,    7, (void *)(uintptr_t)hk_OptionsDialog_AddedToManager,     "OptionsDialog::AddMgr", logf_);
+                    if (p_rem)    zhu_install_trampoline(&s_hk_opt_rem,    p_rem,    7, (void *)(uintptr_t)hk_OptionsDialog_RemovedFromManager, "OptionsDialog::RemMgr", logf_);
+                    if (p_resize) zhu_install_trampoline(&s_hk_opt_resize, p_resize, 6, (void *)(uintptr_t)hk_OptionsDialog_Resize,             "OptionsDialog::Resize", logf_);
+                    if (p_draw)   zhu_install_trampoline(&s_hk_opt_draw,   p_draw,   5, (void *)(uintptr_t)hk_OptionsDialog_Draw,               "OptionsDialog::Draw",   logf_);
+                }
+                if (vt_store[26] == 0xC7 && vt_store[27] == 0x07) {
+                    uintptr_t *cbl_vt = *(uintptr_t **)(vt_store + 28);
+                    if (cbl_vt && !IsBadReadPtr(cbl_vt, sizeof(void *))) {
+                        p_cb_chk = (void *)cbl_vt[0];
+                    }
+                }
+            }
+            const uint8_t *mk_hit = zhu_find_pattern_in_range(p_ctor + 0x240, 0x90, "89 86 64 01 00 00 E8");
+            if (mk_hit) s_fn_make_cb = (ZeoMakeCheckboxFn)(uintptr_t)resolve_rel_call(mk_hit + 6);
+        } else {
+            const uint8_t *vt_store = zhu_find_pattern_in_range(p_ctor + 0x100, 0x120, "C7 06 ?? ?? ?? 00 C7 46 58");
+            if (vt_store) {
+                uintptr_t *vtbl = *(uintptr_t **)(vt_store + 2);
+                if (vtbl && !IsBadReadPtr(vtbl, 0x48)) {
+                    void *p_add    = (void *)vtbl[1];
+                    void *p_rem    = (void *)vtbl[2];
+                    void *p_resize = (void *)vtbl[13];
+                    void *p_draw   = (void *)vtbl[16];
+                    void *p_dtor   = NULL;
+                    const uint8_t *sdel = (const uint8_t *)vtbl[0];
+                    const uint8_t *ecall = zhu_find_pattern_in_range(sdel, 0x20, "E8 ?? ?? ?? ??");
+                    if (ecall) p_dtor = resolve_rel_call(ecall);
+
+                    if (p_dtor)   zhu_install_trampoline(&s_hk_opt_dtor,   p_dtor,   5, (void *)(uintptr_t)hk_OptionsDialog_Dtor,               "OptionsDialog::Dtor",   logf_);
+                    if (p_add)    zhu_install_trampoline(&s_hk_opt_add,    p_add,    5, (void *)(uintptr_t)hk_OptionsDialog_AddedToManager,     "OptionsDialog::AddMgr", logf_);
+                    if (p_rem)    zhu_install_trampoline(&s_hk_opt_rem,    p_rem,    5, (void *)(uintptr_t)hk_OptionsDialog_RemovedFromManager, "OptionsDialog::RemMgr", logf_);
+                    if (p_resize) zhu_install_trampoline(&s_hk_opt_resize, p_resize, 6, (void *)(uintptr_t)hk_OptionsDialog_Resize,             "OptionsDialog::Resize", logf_);
+                    if (p_draw)   zhu_install_trampoline(&s_hk_opt_draw,   p_draw,   5, (void *)(uintptr_t)hk_OptionsDialog_Draw,               "OptionsDialog::Draw",   logf_);
+                }
             }
         }
     }
@@ -896,10 +1118,12 @@ static void init_hooks(void)
     }
 
     void *p_finish_opt = zhu_find_unique_pattern(
-        "55 8B EC 51 56 57 8B F1 8B 06 6A 00 FF 90 D8 00 00 00 8B F8 85 FF 74 ?? 8A 45 08 84 C0",
+        vc80
+        ? "55 8B EC 51 56 8B F1 8B 06 8B 90 ?? 01 00 00 57 6A 00 FF D2 8B F8 85 FF"
+        : "55 8B EC 51 56 57 8B F1 8B 06 6A 00 FF 90 D8 00 00 00 8B F8 85 FF 74 ?? 8A 45 08 84 C0",
         "ZumaApp::FinishOptionsDialog", logf_);
     if (p_finish_opt) {
-        zhu_install_trampoline(&s_hk_finish_opt, p_finish_opt, 6,
+        zhu_install_trampoline(&s_hk_finish_opt, p_finish_opt, vc80 ? 5 : 6,
                                (void *)(uintptr_t)hk_FinishOptionsDialog, "ZumaApp::FinishOptionsDialog", logf_);
     }
 
@@ -908,35 +1132,127 @@ static void init_hooks(void)
                                (void *)(uintptr_t)hk_DrawCheckboxText, "DrawCheckboxText", logf_);
     }
 
-    void *p_rot_pivot = zhu_find_unique_pattern(
-        "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
-        "Graphics::DrawImageRotatedPivot", logf_);
+    void *p_rot_pivot = NULL;
+    if (vc80) {
+        static const char *const k_rot_pats[] = {
+            "55 8B EC 83 E4 C0 8B C1 D9 40 08 83 EC 34",
+            "8B C1 D9 40 08 83 EC 10 D8 44 24 18"
+        };
+        p_rot_pivot = zhu_find_first_pattern_any(k_rot_pats, 2, "Graphics::DrawImageRotatedPivot", logf_);
+    } else {
+        p_rot_pivot = zhu_find_unique_pattern(
+            "55 8B EC 83 EC 10 8B C1 DB 40 08 53 56 8B 75 24",
+            "Graphics::DrawImageRotatedPivot", logf_);
+    }
     void *p_gun_scaled = zhu_find_unique_pattern(
-        "55 8B EC 83 EC 50 53 56 8B F1 8B 5E 4C 8B 4B 04 8B C1 99 2B C2 57 8B F8",
+        vc80
+        ? "55 8B EC 83 EC 50 53 56 8B F1 8B 5E 4C 8B 4B 24 8B C1 99 2B C2 57 8B F8"
+        : "55 8B EC 83 EC 50 53 56 8B F1 8B 5E 4C 8B 4B 04 8B C1 99 2B C2 57 8B F8",
         "Gun::DrawScaled", logf_);
-    void *p_dd_init = zhu_find_unique_pattern(
-        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 14 01 00 00 53 56",
-        "DDInterface::Init", logf_);
+    void *p_dd_init = NULL;
+    if (vc80) {
+        static const char *const k_dd_init_pats[] = {
+            /* Steam VC80 DDInterface::Init @ 0x00401B90 (ret 8) */
+            "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC 24 01 00 00 53 55 56 57",
+            /* PopCap/GDrive VC80 DDInterface::Init @ 0x004797D0 (ret 8) */
+            "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 81 EC 2C 01 00 00 53 55 56 57 A1 ?? ?? ?? ?? 33 C4 50 8D 84 24 40 01 00 00 64 A3 00 00 00 00 8B F1 8D 5E 3C"
+        };
+        p_dd_init = zhu_find_first_pattern_any(k_dd_init_pats, 2, "DDInterface::Init", logf_);
+    } else {
+        p_dd_init = zhu_find_unique_pattern(
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 14 01 00 00 53 56",
+            "DDInterface::Init", logf_);
+    }
     void *p_set3d = zhu_find_unique_pattern(
-        "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 70 53 8A 5D 08 56",
+        vc80
+        ? "8B 44 24 04 ?? 8B ?? 38 ?? 70 03 00 00 74"
+        : "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 70 53 8A 5D 08 56",
         "SexyAppBase::Set3DAccelerated", logf_);
     void *p_is3d = zhu_find_unique_pattern(
-        "8B 81 1C 03 00 00 8A 40 10 C3",
+        vc80
+        ? "8B 81 6C 03 00 00 8A 40 38 C3"
+        : "8B 81 1C 03 00 00 8A 40 10 C3",
         "SexyAppBase::Is3DAccelerated", logf_);
-    void *p_dd_bltrot = zhu_find_unique_pattern(
-        "55 8B EC 81 EC A4 00 00 00 53 56 8B F1 8A 46 4C 84 C0 57 89 75 DC 0F 85 FA 14 00 00",
-        "DDImage::BltRotated", logf_);
-    void *p_mem_bltrot = zhu_find_unique_pattern(
-        "55 8B EC 81 EC 80 00 00 00 8B 45 30 53 8B 5D 14 56 8B 75 08 57 50 8B 45 28 8B F9 8B 4D 2C",
-        "MemoryImage::BltRotated", logf_);
 
-    s_game_visual_lo = (uintptr_t)GetModuleHandleA(NULL) + 0x1000u;
-    s_game_visual_hi = p_rot_pivot ? (uintptr_t)p_rot_pivot : 0u;
+    void *p_dd_bltrot = NULL, *p_mem_bltrot = NULL, *p_dd_stretch = NULL, *p_mem_stretch = NULL;
+    int dd_rot_steal = 9, mem_rot_steal = 9, dd_st_steal = 5, mem_st_steal = 6;
+    if (vc80) {
+        uintptr_t dd_vt_addr = 0;
+        zhu_get_ddimage_dtor_and_vtbl(NULL, &dd_vt_addr, logf_);
+        if (dd_vt_addr && !IsBadReadPtr((const void *)dd_vt_addr, 13 * sizeof(void *))) {
+            p_dd_bltrot  = ((void **)dd_vt_addr)[11];
+            p_dd_stretch = ((void **)dd_vt_addr)[12];
+            dd_rot_steal = 6;
+            if (p_dd_stretch && !IsBadReadPtr(p_dd_stretch, 1)) {
+                dd_st_steal = (((const uint8_t *)p_dd_stretch)[0] == 0x6A) ? 7 : 6;
+            }
+        }
+        if (s_fn_dd_ctor && !IsBadReadPtr((const void *)s_fn_dd_ctor, 0x38)) {
+            const uint8_t *dc = (const uint8_t *)(uintptr_t)s_fn_dd_ctor;
+            const uint8_t *mi_call = zhu_find_pattern_in_range(dc + 0x15, 0x24, "E8 ?? ?? ?? ??");
+            if (mi_call) {
+                const uint8_t *mi_ctor = (const uint8_t *)resolve_rel_call(mi_call);
+                if (mi_ctor && !IsBadReadPtr(mi_ctor, 0x50)) {
+                    const uint8_t *mvt_ins = zhu_find_pattern_in_range(mi_ctor, 0x50, "C7 06 ?? ?? ?? 00");
+                    if (mvt_ins) {
+                        void **mi_vt = *(void ***)(mvt_ins + 2);
+                        if (mi_vt && !IsBadReadPtr(mi_vt, 13 * sizeof(void *))) {
+                            p_mem_bltrot  = mi_vt[11];
+                            p_mem_stretch = mi_vt[12];
+                            mem_rot_steal = 6;
+                            if (p_mem_stretch && !IsBadReadPtr(p_mem_stretch, 1)) {
+                                mem_st_steal = (((const uint8_t *)p_mem_stretch)[0] == 0x83) ? 5 : 6;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        p_dd_bltrot = zhu_find_unique_pattern(
+            "55 8B EC 81 EC A4 00 00 00 53 56 8B F1 8A 46 4C 84 C0 57 89 75 DC 0F 85 FA 14 00 00",
+            "DDImage::BltRotated", logf_);
+        p_mem_bltrot = zhu_find_unique_pattern(
+            "55 8B EC 81 EC 80 00 00 00 8B 45 30 53 8B 5D 14 56 8B 75 08 57 50 8B 45 28 8B F9 8B 4D 2C",
+            "MemoryImage::BltRotated", logf_);
+        p_dd_stretch = zhu_find_unique_pattern(
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 81 EC 20 01 00 00 53 56",
+            "DDImage::StretchBlt", logf_);
+        if (!p_dd_stretch) {
+            uintptr_t dd_vt_addr = 0;
+            zhu_get_ddimage_dtor_and_vtbl(NULL, &dd_vt_addr, logf_);
+            if (dd_vt_addr && !IsBadReadPtr((const void *)dd_vt_addr, 10 * sizeof(void *))) {
+                void *cand = ((void **)dd_vt_addr)[9];
+                if (cand && !IsBadReadPtr(cand, 5)) {
+                    const uint8_t *b = (const uint8_t *)cand;
+                    if ((b[0] == 0x55 && b[1] == 0x8B && b[2] == 0xEC && b[3] == 0x6A && b[4] == 0xFF) ||
+                        b[0] == 0xE9) {
+                        p_dd_stretch = cand;
+                    }
+                }
+            }
+        }
+        p_mem_stretch = zhu_find_unique_pattern(
+            "55 8B EC 8A 45 1C 84 C0 74 1D 8B 45 18 8B 55 14 50 8B 45 10 52 8B 55 0C",
+            "MemoryImage::StretchBlt", logf_);
+    }
+
+    uintptr_t exe_base = (uintptr_t)GetModuleHandleA(NULL);
+    if (is_stm) {
+        s_game_visual_lo = p_gun_scaled ? ((uintptr_t)p_gun_scaled - 0x5000u) : 0u;
+        s_game_visual_hi = p_finish_opt ? ((uintptr_t)p_finish_opt + 0x8000u) : 0u;
+    } else if (ed == ZUMA_ED_VC80_POPCAP) {
+        s_game_visual_lo = exe_base + 0x1000u;
+        s_game_visual_hi = s_fn_set_color ? (uintptr_t)s_fn_set_color : 0u;
+    } else {
+        s_game_visual_lo = exe_base + 0x1000u;
+        s_game_visual_hi = p_rot_pivot ? (uintptr_t)p_rot_pivot : 0u;
+    }
     s_gun_scaled_lo  = (uintptr_t)p_gun_scaled;
 
     /* Install hooks safely: keep DirectDraw mIs3D = 0 before enabling Visual3D & blitter hooks */
     if (p_dd_init) {
-        zhu_install_trampoline(&s_hk_dd_init, p_dd_init, 5,
+        zhu_install_trampoline(&s_hk_dd_init, p_dd_init, vc80 ? 7 : 5,
                                (void *)(uintptr_t)hk_DDInterface_Init, "DDInterface::Init", logf_);
     }
     if (p_set3d) {
@@ -944,21 +1260,44 @@ static void init_hooks(void)
                                (void *)(uintptr_t)hk_Set3DAccelerated, "SexyAppBase::Set3DAccelerated", logf_);
     }
     if (p_dd_bltrot) {
-        zhu_install_trampoline(&s_hk_dd_bltrot, p_dd_bltrot, 9,
-                               (void *)(uintptr_t)hk_DDImage_BltRotated, "DDImage::BltRotated", logf_);
+        zhu_install_trampoline(&s_hk_dd_bltrot, p_dd_bltrot, dd_rot_steal,
+                               vc80 ? (void *)(uintptr_t)hk_DDImage_BltRotated_VC80 : (void *)(uintptr_t)hk_DDImage_BltRotated,
+                               "DDImage::BltRotated", logf_);
     }
     if (p_mem_bltrot) {
-        zhu_install_trampoline(&s_hk_mem_bltrot, p_mem_bltrot, 9,
-                               (void *)(uintptr_t)hk_MemoryImage_BltRotated, "MemoryImage::BltRotated", logf_);
+        zhu_install_trampoline(&s_hk_mem_bltrot, p_mem_bltrot, mem_rot_steal,
+                               vc80 ? (void *)(uintptr_t)hk_MemoryImage_BltRotated_VC80 : (void *)(uintptr_t)hk_MemoryImage_BltRotated,
+                               "MemoryImage::BltRotated", logf_);
+    }
+    if (p_dd_stretch) {
+        zhu_install_trampoline(&s_hk_dd_stretch, p_dd_stretch, dd_st_steal,
+                               vc80 ? (void *)(uintptr_t)hk_DDImage_StretchBlt_VC80 : (void *)(uintptr_t)hk_DDImage_StretchBlt,
+                               "DDImage::StretchBlt", logf_);
+    }
+    if (p_mem_stretch) {
+        zhu_install_trampoline(&s_hk_mem_stretch, p_mem_stretch, mem_st_steal,
+                               vc80 ? (void *)(uintptr_t)hk_MemoryImage_StretchBlt_VC80 : (void *)(uintptr_t)hk_MemoryImage_StretchBlt,
+                               "MemoryImage::StretchBlt", logf_);
     }
     if (p_gun_scaled) {
         zhu_install_trampoline(&s_hk_gun_scaled, p_gun_scaled, 6,
                                (void *)(uintptr_t)hk_Gun_DrawScaled, "Gun::DrawScaled", logf_);
     }
-    if (p_is3d && p_rot_pivot) {
+    if (p_is3d && s_game_visual_hi > s_game_visual_lo) {
         zhu_install_trampoline(&s_hk_is3d, p_is3d, 6,
                                (void *)(uintptr_t)hk_Is3DAccelerated, "SexyAppBase::Is3DAccelerated", logf_);
     }
+
+    ZEO_BlitterDetours[0] = (uintptr_t)hk_DDImage_BltRotated;
+    ZEO_BlitterDetours[1] = (uintptr_t)hk_MemoryImage_BltRotated;
+    ZEO_BlitterDetours[2] = (uintptr_t)hk_DDImage_StretchBlt;
+    ZEO_BlitterDetours[3] = (uintptr_t)hk_MemoryImage_StretchBlt;
+    ZEO_BlitterDetours[4] = (uintptr_t)hk_Gun_DrawScaled;
+    ZEO_BlitterDetours[5] = (uintptr_t)hk_DDImage_BltRotated_VC80;
+    ZEO_BlitterDetours[6] = (uintptr_t)hk_MemoryImage_BltRotated_VC80;
+    ZEO_BlitterDetours[7] = (uintptr_t)hk_DDImage_StretchBlt_VC80;
+    ZEO_BlitterDetours[8] = (uintptr_t)hk_MemoryImage_StretchBlt_VC80;
+    ZEO_BlitterDetours[9] = 0u;
 
     refresh_config_and_push_targets(1);
     logf_("zumaextraoption.dll active (Visual3D=%d, SIMD=%s)",
@@ -973,6 +1312,8 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
     } else if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
         zhu_uninstall_trampoline(&s_hk_is3d);
         zhu_uninstall_trampoline(&s_hk_gun_scaled);
+        zhu_uninstall_trampoline(&s_hk_mem_stretch);
+        zhu_uninstall_trampoline(&s_hk_dd_stretch);
         zhu_uninstall_trampoline(&s_hk_mem_bltrot);
         zhu_uninstall_trampoline(&s_hk_dd_bltrot);
         zhu_uninstall_trampoline(&s_hk_set3d);

@@ -26,7 +26,7 @@ extern "C" {
 #define ZC_GITLAB_API_LITE_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe-lite/releases?per_page=1"
 #define ZC_GITLAB_PROJ_FULL_URL "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe"
 
-#define ZC_APP_VERSION_STR "v0.8.0.4"
+#define ZC_APP_VERSION_STR "v0.8.1"
 #define ZC_GITHUB_OAUTH_CLIENT_ID ""
 #define ZC_GITLAB_OAUTH_CLIENT_ID ""
 

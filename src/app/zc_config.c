@@ -184,6 +184,14 @@ bool zc_is_win11_or_later(void) {
     return (maj > 10 || (maj == 10 && bld >= 22000));
 }
 
+bool zc_is_winxp_or_older(void) {
+    DWORD maj = 0, min = 0, bld = 0;
+    zc_get_os_version(&maj, &min, &bld);
+    (void)min;
+    (void)bld;
+    return (maj < 6);
+}
+
 HRESULT zc_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb) {
     typedef HRESULT (WINAPI *pfnDwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
     static LONG s_loaded = 0;
@@ -427,7 +435,7 @@ static const struct {
     const char *dll_name;
 } k_zc_sidecar_inf_map[] = {
     {   1, "zumaextracolor.dll"  },
-    {   2, "zumaextrapath.dll"   },
+    {   2, "zumaextracurve.dll"  },
     {   3, "zumapriority.dll"    },
     {   4, "zumacustommap.dll"   },
     {   5, "zumacplxcredit.dll"  },
@@ -442,7 +450,10 @@ static const struct {
     { 133, "zumatransition.dll"  },
     { 135, "zumaextraoption.dll" },
     { 136, "zumacolorblind.dll"  },
-    { 140, "zumaerrorreport.dll" }
+    { 140, "zumaerrorreport.dll" },
+    { 141, "zumaextraskin.dll"   },
+    { 142, "zumacustompath.dll"  },
+    { 143, "zumacolorramp.dll"   }
 };
 
 static void read_sidecars_section(const char *inf_path, bool comp[ZC_COMP_COUNT]) {
@@ -455,6 +466,8 @@ static void read_sidecars_section(const char *inf_path, bool comp[ZC_COMP_COUNT]
         int val = (int)GetPrivateProfileIntA("Sidecars", k_zc_sidecar_inf_map[i].dll_name, -1, inf_path);
         if (val == -1 && idx == 136) {
             val = (int)GetPrivateProfileIntA("Sidecars", "zumablindcolor.dll", -1, inf_path);
+        } else if (val == -1 && idx == 2) {
+            val = (int)GetPrivateProfileIntA("Sidecars", "zumaextrapath.dll", -1, inf_path);
         }
         if (val == 0 || val == 1) {
             comp[idx] = (val != 0);
@@ -480,8 +493,9 @@ static void write_sidecars_section(const char *inf_path, const bool comp[ZC_COMP
         WritePrivateProfileStringA("Sidecars", k_zc_sidecar_inf_map[i].dll_name,
                                    comp[idx] ? "1" : "0", inf_path);
     }
-    /* Migrate away from legacy typo key when saving */
+    /* Migrate away from legacy typo/renamed keys when saving */
     WritePrivateProfileStringA("Sidecars", "zumablindcolor.dll", NULL, inf_path);
+    WritePrivateProfileStringA("Sidecars", "zumaextrapath.dll", NULL, inf_path);
 }
 
 static bool zc_grant_users_write_acl(const char *file_path) {

@@ -77,6 +77,12 @@ static struct {
     bool clay_init_done;
 } s_gl;
 
+#define ZC_TEXT_BATCH_MAX_GLYPHS 2048
+static float         s_text_batch_verts[ZC_TEXT_BATCH_MAX_GLYPHS * 6 * 4];
+static int           s_text_batch_glyphs = 0;
+static unsigned char s_text_batch_rgba[4] = {0, 0, 0, 0};
+static GLuint        s_active_prog = 0;
+
 static const char *kVertSrc =
     "attribute vec2 aPos;\n"
     "attribute vec2 aUv;\n"
@@ -408,6 +414,8 @@ void zc_clay_gles_shutdown(void) {
         s_gl.display = EGL_NO_DISPLAY;
     }
     s_gl.window = NULL;
+    s_active_prog = 0;
+    s_text_batch_glyphs = 0;
     pthread_mutex_lock(&s_gl_lock);
     if (s_gl.atlas_rgba) s_gl.atlas_dirty = true;
     s_gl.atlas.uploaded = false;
@@ -513,6 +521,8 @@ void zc_clay_gles_shutdown(void) {
     }
     s_gl.sdl_window = NULL;
     s_gl.sdl_ctx = NULL;
+    s_active_prog = 0;
+    s_text_batch_glyphs = 0;
     pthread_mutex_lock(&s_gl_lock);
     if (s_gl.atlas_rgba) s_gl.atlas_dirty = true;
     if (s_gl.app_icon_rgba) s_gl.app_icon_dirty = true;
@@ -642,6 +652,33 @@ Clay_Dimensions zc_clay_gles_measure_text(Clay_StringSlice text, Clay_TextElemen
     return (Clay_Dimensions){ w, lh };
 }
 
+static void use_prog_cached(GLuint prog) {
+    if (s_active_prog != prog) {
+        glUseProgram(prog);
+        s_active_prog = prog;
+    }
+}
+
+static void flush_text_batch(void) {
+    if (s_text_batch_glyphs <= 0) return;
+    use_prog_cached(s_gl.text_prog.prog);
+    glUniform2f(s_gl.text_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, s_gl.atlas_tex);
+    glUniform1i(s_gl.text_prog.u_tex, 0);
+    glUniform4f(s_gl.text_prog.u_color,
+                s_text_batch_rgba[0] / 255.0f,
+                s_text_batch_rgba[1] / 255.0f,
+                s_text_batch_rgba[2] / 255.0f,
+                s_text_batch_rgba[3] / 255.0f);
+    glEnableVertexAttribArray((GLuint)s_gl.text_prog.a_pos);
+    glVertexAttribPointer((GLuint)s_gl.text_prog.a_pos, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), s_text_batch_verts);
+    glEnableVertexAttribArray((GLuint)s_gl.text_prog.a_uv);
+    glVertexAttribPointer((GLuint)s_gl.text_prog.a_uv, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), s_text_batch_verts + 2);
+    glDrawArrays(GL_TRIANGLES, 0, s_text_batch_glyphs * 6);
+    s_text_batch_glyphs = 0;
+}
+
 static void draw_quad_prog(const gl_prog_t *p, float x0, float y0, float x1, float y1,
                            float u0, float v0, float u1, float v1) {
     const float verts[16] = {
@@ -749,6 +786,8 @@ bool zc_clay_gles_begin_frame(float clear_r, float clear_g, float clear_b) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glClearColor(clear_r, clear_g, clear_b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
+    s_active_prog = 0;
+    s_text_batch_glyphs = 0;
     return true;
 }
 
@@ -765,8 +804,9 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
 
         switch (cmd->commandType) {
             case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
+                flush_text_batch();
                 Clay_RectangleRenderData *rd = &cmd->renderData.rectangle;
-                glUseProgram(s_gl.rect_prog.prog);
+                use_prog_cached(s_gl.rect_prog.prog);
                 glUniform2f(s_gl.rect_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                 glUniform1i(s_gl.rect_prog.u_mode, 0);
                 glUniform4f(s_gl.rect_prog.u_rect, bb.x, bb.y, bb.width, bb.height);
@@ -777,8 +817,9 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                 break;
             }
             case CLAY_RENDER_COMMAND_TYPE_BORDER: {
+                flush_text_batch();
                 Clay_BorderRenderData *bd = &cmd->renderData.border;
-                glUseProgram(s_gl.rect_prog.prog);
+                use_prog_cached(s_gl.rect_prog.prog);
                 glUniform2f(s_gl.rect_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                 glUniform1i(s_gl.rect_prog.u_mode, 1);
                 glUniform4f(s_gl.rect_prog.u_rect, bb.x, bb.y, bb.width, bb.height);
@@ -805,12 +846,16 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                 float cursor_y = bb.y + y_off;
                 if (snap1) cursor_y = roundf(cursor_y);
 
-                glUseProgram(s_gl.text_prog.prog);
-                glUniform2f(s_gl.text_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, s_gl.atlas_tex);
-                glUniform1i(s_gl.text_prog.u_tex, 0);
-                set_prog_color(&s_gl.text_prog, td->textColor);
+                unsigned char rgba[4] = {
+                    (unsigned char)(td->textColor.r < 0.0f ? 0.0f : (td->textColor.r > 255.0f ? 255.0f : td->textColor.r)),
+                    (unsigned char)(td->textColor.g < 0.0f ? 0.0f : (td->textColor.g > 255.0f ? 255.0f : td->textColor.g)),
+                    (unsigned char)(td->textColor.b < 0.0f ? 0.0f : (td->textColor.b > 255.0f ? 255.0f : td->textColor.b)),
+                    (unsigned char)(td->textColor.a < 0.0f ? 0.0f : (td->textColor.a > 255.0f ? 255.0f : td->textColor.a))
+                };
+                if (s_text_batch_glyphs > 0 && memcmp(rgba, s_text_batch_rgba, 4) != 0) {
+                    flush_text_batch();
+                }
+                memcpy(s_text_batch_rgba, rgba, 4);
 
                 for (int32_t j = 0; j < td->stringContents.length; ++j) {
                     unsigned char ch = (unsigned char)td->stringContents.chars[j];
@@ -820,25 +865,38 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                     float gh = s_gl.atlas.gh[fid][gi] * k;
                     float adv = s_gl.atlas.advance[fid][gi] * k + (float)td->letterSpacing;
                     if (gw > 0.1f && gh > 0.1f && ch != ' ') {
+                        if (s_text_batch_glyphs >= ZC_TEXT_BATCH_MAX_GLYPHS) {
+                            flush_text_batch();
+                        }
                         float gx = snap1 ? roundf(cursor_x) : cursor_x;
                         float draw_w = snap1 ? roundf(gw) : gw;
                         float draw_h = snap1 ? roundf(gh) : gh;
-                        draw_quad_prog(&s_gl.text_prog, gx, cursor_y, gx + draw_w, cursor_y + draw_h,
-                                       s_gl.atlas.u0[fid][gi], s_gl.atlas.v0[fid][gi],
-                                       s_gl.atlas.u1[fid][gi], s_gl.atlas.v1[fid][gi]);
+                        float gx1 = gx + draw_w;
+                        float gy1 = cursor_y + draw_h;
+                        float u0 = s_gl.atlas.u0[fid][gi], v0 = s_gl.atlas.v0[fid][gi];
+                        float u1 = s_gl.atlas.u1[fid][gi], v1 = s_gl.atlas.v1[fid][gi];
+                        float *v = s_text_batch_verts + (s_text_batch_glyphs * 24);
+                        v[0]  = gx;  v[1]  = cursor_y; v[2]  = u0; v[3]  = v0;
+                        v[4]  = gx1; v[5]  = cursor_y; v[6]  = u1; v[7]  = v0;
+                        v[8]  = gx;  v[9]  = gy1;      v[10] = u0; v[11] = v1;
+                        v[12] = gx;  v[13] = gy1;      v[14] = u0; v[15] = v1;
+                        v[16] = gx1; v[17] = cursor_y; v[18] = u1; v[19] = v0;
+                        v[20] = gx1; v[21] = gy1;      v[22] = u1; v[23] = v1;
+                        s_text_batch_glyphs++;
                     }
                     cursor_x += adv;
                 }
                 break;
             }
             case CLAY_RENDER_COMMAND_TYPE_CUSTOM: {
+                flush_text_batch();
                 Clay_CustomRenderData *cd = &cmd->renderData.custom;
                 uintptr_t tag = (uintptr_t)cd->customData;
                 /* 1) Draw checkbox rounded background pill if provided (tag 7/10/11..18 or 0x8xxxxxxx draw vector glyphs only) */
                 bool no_bg_tag = (tag == 7 || tag == 10 || (tag >= 11 && tag <= 18) ||
                                   ((tag & 0xF0000000u) == 0x80000000u));
                 if (!no_bg_tag && cd->backgroundColor.a > 0.5f) {
-                    glUseProgram(s_gl.rect_prog.prog);
+                    use_prog_cached(s_gl.rect_prog.prog);
                     glUniform2f(s_gl.rect_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                     glUniform1i(s_gl.rect_prog.u_mode, 0);
                     glUniform4f(s_gl.rect_prog.u_rect, bb.x, bb.y, bb.width, bb.height);
@@ -861,7 +919,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                                       : (tag == 18) ? (Clay_Color){ 0, 0, 0, 255 }
                                       : (tag == 10) ? (Clay_Color){ 85, 92, 105, 255 }
                                                     : (Clay_Color){ 160, 168, 182, 255 };
-                    glUseProgram(s_gl.solid_prog.prog);
+                    use_prog_cached(s_gl.solid_prog.prog);
                     glUniform2f(s_gl.solid_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                     set_prog_color(&s_gl.solid_prog, chev_c);
                     glEnableVertexAttribArray((GLuint)s_gl.solid_prog.a_pos);
@@ -880,7 +938,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                                      : (tag == 16) ? (Clay_Color){ 0, 0, 0, 255 }
                                      : (tag == 14) ? (Clay_Color){ 135, 140, 150, 255 }
                                                    : (Clay_Color){ 138, 140, 148, 255 };
-                    glUseProgram(s_gl.solid_prog.prog);
+                    use_prog_cached(s_gl.solid_prog.prog);
                     glUniform2f(s_gl.solid_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                     set_prog_color(&s_gl.solid_prog, sub_c);
                     glEnableVertexAttribArray((GLuint)s_gl.solid_prog.a_pos);
@@ -888,7 +946,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                     if (s_gl.solid_prog.a_uv >= 0) glDisableVertexAttribArray((GLuint)s_gl.solid_prog.a_uv);
                     glDrawArrays(GL_TRIANGLES, 0, 3);
                 } else if (tag == 1 || tag == 2 || tag == 8 || tag == 9 || tag == 11 || tag == 12) {
-                    glUseProgram(s_gl.solid_prog.prog);
+                    use_prog_cached(s_gl.solid_prog.prog);
                     glUniform2f(s_gl.solid_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                     if (tag == 1 || tag == 8 || tag == 9 || tag == 11 || tag == 12) {
                         Clay_Color chk_c = (tag == 11) ? (Clay_Color){ 90, 205, 255, 255 }
@@ -919,7 +977,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                         (float)(tag & 0xFFu),
                         255.0f
                     };
-                    glUseProgram(s_gl.solid_prog.prog);
+                    use_prog_cached(s_gl.solid_prog.prog);
                     glUniform2f(s_gl.solid_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                     set_prog_color(&s_gl.solid_prog, col);
                     if (kind == 1u) {
@@ -946,7 +1004,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                                 : ((tag == 5) ? s_gl.brand_gh_dark_tex : s_gl.brand_gh_light_tex));
                     if (btex && s_gl.tex_prog.prog) {
                         float pad = (tag == 6) ? 0.0f : (bb.width * 0.10f);
-                        glUseProgram(s_gl.tex_prog.prog);
+                        use_prog_cached(s_gl.tex_prog.prog);
                         glUniform2f(s_gl.tex_prog.u_screen, s_gl.logical_w, s_gl.logical_h);
                         glActiveTexture(GL_TEXTURE0);
                         glBindTexture(GL_TEXTURE_2D, btex);
@@ -960,6 +1018,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                 break;
             }
             case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
+                flush_text_batch();
                 float sx = (float)s_gl.fb_w / s_gl.logical_w;
                 float sy = (float)s_gl.fb_h / s_gl.logical_h;
                 int x0 = (int)floorf(bb.x * sx);
@@ -980,6 +1039,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                 break;
             }
             case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END: {
+                flush_text_batch();
                 if (sc_top > 0) sc_top--;
                 if (sc_top == 0) {
                     glDisable(GL_SCISSOR_TEST);
@@ -993,6 +1053,7 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
                 break;
         }
     }
+    flush_text_batch();
     glDisable(GL_SCISSOR_TEST);
 }
 

@@ -8,9 +8,9 @@
 105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
 106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"
 
-/* 13 Lite Sidecar DLL Modules (zlib packed) */
+/* 17 Lite Sidecar DLL Modules (zlib packed) */
 2001 RCDATA ".build/packed_lite_modules/zumadllchecker.zdll"
-2004 RCDATA ".build/packed_lite_modules/zumaextrapath.zdll"
+2004 RCDATA ".build/packed_lite_modules/zumaextracurve.zdll"
 2005 RCDATA ".build/packed_lite_modules/zumaextracolor.zdll"
 2006 RCDATA ".build/packed_lite_modules/zumacustommap.zdll"
 2007 RCDATA ".build/packed_lite_modules/zumacplxcredit.zdll"
@@ -23,6 +23,9 @@
 2016 RCDATA ".build/packed_lite_modules/zumaextraoption.zdll"
 2017 RCDATA ".build/packed_lite_modules/zumacolorblind.zdll"
 2018 RCDATA ".build/packed_lite_modules/zumaerrorreport.zdll"
+2019 RCDATA ".build/packed_lite_modules/zumaextraskin.zdll"
+2020 RCDATA ".build/packed_lite_modules/zumacustompath.zdll"
+2021 RCDATA ".build/packed_lite_modules/zumacolorramp.zdll"
 
 2100 RCDATA "assets/patch-only/properties/layout.xml"
 
@@ -33,45 +36,13 @@
 2204 RCDATA "assets/patch-only/images/baBallNavy.gif"
 2205 RCDATA "assets/patch-only/images/baBallOrange.gif"
 2215 RCDATA "assets/patch-only/images/baBallBrown.gif"
-2206 RCDATA "assets/patch-only/images/advdoor5.jpg"
-2207 RCDATA "assets/patch-only/images/advtemple5.jpg"
-2208 RCDATA "assets/patch-only/images/_advtemple5.gif"
-2209 RCDATA "assets/patch-only/images/helpback_dev.jpg"
-2210 RCDATA "assets/patch-only/images/helpfront_dev.jpg"
-2211 RCDATA "assets/patch-only/images/_helpfront_dev.gif"
-2212 RCDATA "assets/patch-only/images/tut_mouse_m.jpg"
-2213 RCDATA "assets/patch-only/images/outscreen.jpg"
 2216 RCDATA "assets/patch-only/images/_baSymbol.jpg"
 2217 RCDATA "assets/patch-only/images/_baDotSymbol.jpg"
 2218 RCDATA "assets/patch-only/images/zumacompleluxelogo.png"
 
-/* 22 Menubar Reconstruction Tiles */
-2260 RCDATA "assets/patch-only/images/menubar_bridge_a.png"
-2261 RCDATA "assets/patch-only/images/_menubar_bridge_a.png"
-2262 RCDATA "assets/patch-only/images/menubar_bridge_b.png"
-2263 RCDATA "assets/patch-only/images/_menubar_bridge_b.png"
-2264 RCDATA "assets/patch-only/images/menubar_bridge_c.png"
-2265 RCDATA "assets/patch-only/images/_menubar_bridge_c.png"
-2266 RCDATA "assets/patch-only/images/menubar_bridge_d.png"
-2267 RCDATA "assets/patch-only/images/_menubar_bridge_d.png"
-2268 RCDATA "assets/patch-only/images/menubar_tile_swirl_15px.png"
-2269 RCDATA "assets/patch-only/images/_menubar_tile_swirl_15px.png"
-2270 RCDATA "assets/patch-only/images/menubar_tile_swirl_26px_b.png"
-2271 RCDATA "assets/patch-only/images/_menubar_tile_swirl_26px_b.png"
-2272 RCDATA "assets/patch-only/images/menubar_tile_swirl_26px_c.png"
-2273 RCDATA "assets/patch-only/images/_menubar_tile_swirl_26px_c.png"
-2274 RCDATA "assets/patch-only/images/menubar_tile_pillar_l.png"
-2275 RCDATA "assets/patch-only/images/_menubar_tile_pillar_l.png"
-2276 RCDATA "assets/patch-only/images/menubar_tile_pillar_r.png"
-2277 RCDATA "assets/patch-only/images/_menubar_tile_pillar_r.png"
-2278 RCDATA "assets/patch-only/images/menubar_tile_bottom_l.png"
-2279 RCDATA "assets/patch-only/images/_menubar_tile_bottom_l.png"
-2280 RCDATA "assets/patch-only/images/menubar_tile_bottom_r.png"
-2281 RCDATA "assets/patch-only/images/_menubar_tile_bottom_r.png"
-
 1 VERSIONINFO
-FILEVERSION 0,8,0,4
-PRODUCTVERSION 0,8,0,4
+FILEVERSION 0,8,1,0
+PRODUCTVERSION 0,8,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -84,12 +55,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Rizky Bayuu"
             VALUE "FileDescription", "ZuCompleluxe Lite"
-            VALUE "FileVersion", "0.8.0.4"
+            VALUE "FileVersion", "0.8.1.0"
             VALUE "InternalName", "ZuCompleluxe Lite"
             VALUE "LegalCopyright", "Copyright (C) 2026 Rizky Bayuu. GPLv3 License."
             VALUE "OriginalFilename", "ZuCompleluxe-lite.exe"
             VALUE "ProductName", "ZuCompleluxe Lite"
-            VALUE "ProductVersion", "0.8.0.4"
+            VALUE "ProductVersion", "0.8.1.0"
         END
     END
     BLOCK "VarFileInfo"

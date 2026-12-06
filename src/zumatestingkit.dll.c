@@ -13,6 +13,7 @@
 
 #include <windows.h>
 #include "zrh_layout.h"
+#include "zuma_hook_util.h"
 
 typedef const ZRH_LayoutConfig* (__cdecl *fn_ZRH_GetLayout)(void);
 static const ZRH_LayoutConfig* ztk_get_layout(void)
@@ -290,6 +291,10 @@ static void ztk_resolve_engine_core(void)
     if (g_engine_core_resolved) return;
     g_engine_core_resolved = 1;
 
+    if (!g_app_ptr) {
+        g_app_ptr = (void ***)zhu_get_app_ptr(ztk_log);
+    }
+
     unsigned char *base = (unsigned char*)GetModuleHandleA(NULL);
     if (!base) return;
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER*)base;
@@ -305,6 +310,43 @@ static void ztk_resolve_engine_core(void)
         }
     }
     if (!text_ptr || text_size < 32) return;
+
+    if (zuma_abi_is_vc80()) {
+        const uint8_t *p = zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 8B 0D ?? ?? ?? ?? 83 EC 10 53 56 8B 75 08");
+        if (p) {
+            g_pfn_SetupDialog = (fn_SetupDialog)p;
+            ztk_log("Resolved SetupDialog dynamically (VC80): %p", g_pfn_SetupDialog);
+        }
+
+        const uint8_t *sa = zhu_find_pattern_in_range(text_ptr, text_size,
+            "53 55 56 8B F1 8B 4E 18 83 F9 10 8D 5E 04 72 04");
+        if (!sa) {
+            sa = zhu_find_pattern_in_range(text_ptr, text_size,
+                "55 8B EC 53 56 8B F1 8B 4E 18 83 F9 10 57 8D 5E 04 72 04");
+        }
+        if (sa) {
+            g_pfn_StrAssign = (fn_StrAssign)sa;
+            ztk_log("Resolved StrAssign dynamically (VC80): %p", g_pfn_StrAssign);
+        }
+
+        const uint8_t *ud = zhu_find_pattern_in_range(text_ptr, text_size,
+            "68 F8 00 00 00 89 5D 88 88 9D 78 FF FF FF C7 06");
+        if (ud) {
+            if (ud + 30 <= text_ptr + text_size &&
+                ud[20] == 0xC7 && ud[21] == 0x86 &&
+                *(const uint32_t *)(ud + 22) == 0x88u) {
+                g_vtUserDialogListener = *(void * const *)(ud + 26);
+                ztk_log("Resolved UserDialog::ButtonListener vtable dynamically (VC80): %p", g_vtUserDialogListener);
+            }
+            if (ud >= text_ptr + 24 && ud[-23] == 0xE8) {
+                int rel = *(const int *)(ud - 22);
+                g_pfn_Free = (fn_Free)(ud - 23 + 5 + rel);
+                ztk_log("Resolved Free dynamically (VC80): %p", g_pfn_Free);
+            }
+        }
+        return;
+    }
 
     for (size_t i = 0; i <= text_size - 30; i++) {
         /* 1. g_app_ptr via: 55 8B EC A1 ?? ?? ?? ?? 8B 88 C0 04 00 00 */
@@ -381,6 +423,7 @@ static void ztk_resolve_engine_core(void)
 
 static inline void ***ztk_get_app_ptr(void)
 {
+    if (!g_app_ptr) g_app_ptr = (void ***)zhu_get_app_ptr(ztk_log);
     if (!g_app_ptr) ztk_resolve_engine_core();
     return g_app_ptr;
 }
@@ -390,14 +433,15 @@ static void *g_active_user_listbox = NULL;
 
 static int ztk_validate_user_dialog_button(void *btn, int *out_is_dev)
 {
-    if (!ztk_is_valid_ptr(btn, 0x110)) return 0;
+    const int vc80 = zuma_abi_is_vc80();
+    if (!ztk_is_valid_ptr(btn, vc80 ? 0x150u : 0x110u)) return 0;
 
     /* 1. Fast hot-path check: Button ID must be 0 (Rename) or 1 (Delete) */
-    int btn_id = *(int*)((char*)btn + 0x58);
+    int btn_id = *(int*)((char*)btn + (vc80 ? 0x88 : 0x58));
     if (btn_id != 0 && btn_id != 1) return 0;
 
-    /* 2. Retrieve listener pointer from btn + 0xC0 */
-    void *listener = *(void**)((char*)btn + 0xC0);
+    /* 2. Retrieve listener pointer from btn */
+    void *listener = *(void**)((char*)btn + (vc80 ? 0x104 : 0xC0));
     if (!ztk_is_valid_ptr(listener, sizeof(void*))) return 0;
 
     /* 3. STRICT CHECK: listener VTable MUST match UserDialog::ButtonListener! */
@@ -408,35 +452,40 @@ static int ztk_validate_user_dialog_button(void *btn, int *out_is_dev)
         return 0;
     }
 
-    /* 4. Compute dialog = listener - 0x58 */
-    char *dialog = (char*)listener - 0x58;
-    if (!ztk_is_valid_ptr(dialog, 0x130)) return 0;
+    /* 4. Compute dialog = listener - offset */
+    char *dialog = (char*)listener - (vc80 ? 0x88 : 0x58);
+    if (!ztk_is_valid_ptr(dialog, vc80 ? 0x168u : 0x130u)) return 0;
 
     /* 5. Check dialog ID: UserDialog ID is strictly 7 (or 8/9 if custom) */
-    int dlg_id = *(int*)(dialog + 0x100);
+    int dlg_id = *(int*)(dialog + (vc80 ? 0x13C : 0x100));
     if (dlg_id != 7 && dlg_id != 8 && dlg_id != 9) return 0;
 
-    /* 6. Verify button is registered child of dialog (Rename at +0x120, Delete at +0x124) */
-    void *registered_btn = (btn_id == 0) ? *(void**)(dialog + 0x120) : *(void**)(dialog + 0x124);
+    /* 6. Verify button is registered child of dialog */
+    void *registered_btn = (btn_id == 0)
+        ? *(void**)(dialog + (vc80 ? 0x160 : 0x120))
+        : *(void**)(dialog + (vc80 ? 0x164 : 0x124));
     if (registered_btn != btn) return 0;
 
-    /* 7. Check ListBox at dialog + 0x118 (or 0x11C) and retrieve selected item name */
-    void *listbox = *(void**)(dialog + 0x118);
-    if (!ztk_is_valid_ptr(listbox, 0xB0) || *(int*)((char*)listbox + 0xA4) < -1) {
-        listbox = *(void**)(dialog + 0x11C);
+    /* 7. Check ListBox and retrieve selected item name */
+    size_t lb_bytes = vc80 ? 0xE0u : 0xB0u;
+    size_t lb_sel_off = vc80 ? 0xD4u : 0xA4u;
+    void *listbox = *(void**)(dialog + (vc80 ? 0x158 : 0x118));
+    if (!ztk_is_valid_ptr(listbox, lb_bytes) || *(int*)((char*)listbox + lb_sel_off) < -1) {
+        listbox = *(void**)(dialog + (vc80 ? 0x15C : 0x11C));
     }
-    if (!ztk_is_valid_ptr(listbox, 0xB0) && g_active_user_listbox) {
+    if (!ztk_is_valid_ptr(listbox, lb_bytes) && g_active_user_listbox) {
         listbox = g_active_user_listbox;
     }
-    if (!ztk_is_valid_ptr(listbox, 0xB0)) return 0;
+    if (!ztk_is_valid_ptr(listbox, lb_bytes)) return 0;
 
-    int sel_idx = *(int*)((char*)listbox + 0xA4);
+    int sel_idx = *(int*)((char*)listbox + lb_sel_off);
     if (sel_idx < 0) return 0;
 
     /* Check if selected line in ListBox is "DevTester" */
     int is_dev = 0;
-    StdString *entries = *(StdString**)((char*)listbox + 0x70);
-    StdString *entries_end = *(StdString**)((char*)listbox + 0x74);
+    size_t lines_off = vc80 ? 0xA0u : 0x70u;
+    StdString *entries = *(StdString**)((char*)listbox + lines_off);
+    StdString *entries_end = *(StdString**)((char*)listbox + lines_off + 4u);
     if (entries && entries_end && ztk_is_valid_ptr(entries, sizeof(StdString))) {
         size_t count = (size_t)(entries_end - entries);
         if ((size_t)sel_idx < count) {
@@ -460,10 +509,11 @@ __declspec(dllexport) void __cdecl ZTK_OnUserDialogInit(void *listbox, void *use
     if (!ZTK_IsActive()) return;
     if (!listbox) return;
 
+    const int vc80 = zuma_abi_is_vc80();
     g_active_user_dialog = user_dialog;
     g_active_user_listbox = listbox;
     if (user_dialog && !g_vtUserDialogListener) {
-        void *listener = (char*)user_dialog + 0x58;
+        void *listener = (char*)user_dialog + (vc80 ? 0x88 : 0x58);
         if (ztk_is_valid_ptr(listener, sizeof(void*))) {
             g_vtUserDialogListener = *(void**)listener;
             ztk_log("Captured UserDialog::ButtonListener vtable directly from instance: %p", g_vtUserDialogListener);
@@ -481,7 +531,7 @@ __declspec(dllexport) void __cdecl ZTK_OnUserDialogInit(void *listbox, void *use
     dev_str.capacity = 15;
 
     void **vtable = *(void***)listbox;
-    fn_AddLine addLine = (fn_AddLine)vtable[0xBC / 4];
+    fn_AddLine addLine = (fn_AddLine)vtable[vc80 ? 73 : (0xBC / 4)];
 
     /* Insert DevTester right after index 0 "(Create a New User)" -> becomes index 1 */
     int idx = addLine(listbox, &dev_str, 0);
@@ -490,9 +540,9 @@ __declspec(dllexport) void __cdecl ZTK_OnUserDialogInit(void *listbox, void *use
     /* Check if current active user is DevTester */
     void ***app_ptr = ztk_get_app_ptr();
     if (app_ptr && *app_ptr) {
-        void *cur_user = (*app_ptr)[0x614 / 4];
+        void *cur_user = zhu_app_profile(*app_ptr);
         if (is_dev_tester(cur_user)) {
-            fn_SelectLine selectLine = (fn_SelectLine)vtable[0xE0 / 4];
+            fn_SelectLine selectLine = (fn_SelectLine)vtable[vc80 ? 83 : (0xE0 / 4)];
             selectLine(listbox, idx);
             ztk_log("Selected DevTester line at index %d", idx);
         }
@@ -510,8 +560,9 @@ __declspec(dllexport) PopCapColor * __cdecl ZTK_GetItemColor(PopCapColor *in_col
 {
     if (!ZTK_IsActive() || !listbox) return in_color;
     /* Check if item at item_idx is DevTester */
-    StdString *entries = *(StdString**)((char*)listbox + 0x70);
-    StdString *entries_end = *(StdString**)((char*)listbox + 0x74);
+    size_t lines_off = zuma_abi_is_vc80() ? 0xA0u : 0x70u;
+    StdString *entries = *(StdString**)((char*)listbox + lines_off);
+    StdString *entries_end = *(StdString**)((char*)listbox + lines_off + 4u);
     if (entries && entries_end && ztk_is_valid_ptr(entries, sizeof(StdString))) {
         size_t count = (size_t)(entries_end - entries);
         if ((size_t)item_idx < count) {
@@ -531,7 +582,7 @@ __declspec(dllexport) unsigned int __cdecl ZTK_GetWelcomeColor(void)
 
     void ***app_ptr = ztk_get_app_ptr();
     if (app_ptr && *app_ptr) {
-        void *cur_user = (*app_ptr)[0x614 / 4];
+        void *cur_user = zhu_app_profile(*app_ptr);
         if (is_dev_tester(cur_user)) {
             /* Keep mSelectedStage reset to 0 (Random map) and mode to Practice whenever on Main Menu */
             g_DevTesterProfile.mSelectedStage = 0;
@@ -582,13 +633,15 @@ static void ztk_center_dialog(void *dlg, int width)
      * PopCap's SetupDialog adds a massive vertical offset (+210) to avoid overlapping the welcome banner.
      * We explicitly re-center the dialog vertically and horizontally on the actual screen.
      */
+    const int vc80 = zuma_abi_is_vc80();
     void ***app_ptr = ztk_get_app_ptr();
     int screen_w = 640;
     int screen_h = 480;
     if (app_ptr && *app_ptr) {
         void *app = *app_ptr;
-        int aw = *(int *)((char *)app + 0x5C);
-        int ah = *(int *)((char *)app + 0x60);
+        size_t off_w = vc80 ? 0xC0u : 0x5Cu;
+        int aw = *(int *)((char *)app + off_w);
+        int ah = *(int *)((char *)app + off_w + 4u);
         if (aw > 0 && ah > 0) {
             screen_w = aw;
             screen_h = ah;
@@ -596,10 +649,11 @@ static void ztk_center_dialog(void *dlg, int width)
     }
 
     void *app_obj = (app_ptr && *app_ptr) ? *app_ptr : NULL;
-    void *board = app_obj ? *(void **)((char *)app_obj + 0x5E4) : NULL;
+    void *board = app_obj ? zhu_app_board(app_obj) : NULL;
 
-    int w = *(int *)((char *)dlg + 0x10);
-    int h = *(int *)((char *)dlg + 0x14);
+    size_t dlg_dim_off = vc80 ? 0x38u : 0x10u;
+    int w = *(int *)((char *)dlg + dlg_dim_off);
+    int h = *(int *)((char *)dlg + dlg_dim_off + 4u);
     if (w > 0 && h > 0) {
         int cx = 0, cy = 0;
         if (board) {
@@ -623,7 +677,7 @@ static void ztk_center_dialog(void *dlg, int width)
 
         void **vt = *(void ***)dlg;
         typedef void (__thiscall *fWidgetResize)(void *this_ptr, int x, int y, int w, int h);
-        fWidgetResize resize = (fWidgetResize)vt[0x34 / 4];
+        fWidgetResize resize = (fWidgetResize)vt[vc80 ? 40 : (0x34 / 4)];
         resize(dlg, cx, cy, w, h);
     }
 }
@@ -635,7 +689,8 @@ static void ztk_show_dev_access_dialog(void)
 
     void *app = *app_ptr;
     void **vtable = *(void***)app;
-    fn_DoDialog doDialog = (fn_DoDialog)vtable[0xD4 / 4];
+    size_t dodlg_slot = zuma_abi_is_steam() ? 71u : (zuma_abi_is_vc80() ? 72u : (size_t)(0xD4 / 4));
+    fn_DoDialog doDialog = (fn_DoDialog)vtable[dodlg_slot];
 
     char str_title[32];
     char str_lines[32];
@@ -683,13 +738,14 @@ __declspec(dllexport) void __cdecl ZTK_SyncPractice(void *practiceScreen, char *
     if (!ZTK_IsActive()) return;
     void ***app_ptr = ztk_get_app_ptr();
     if (!app_ptr || !*app_ptr) return;
-    void *cur_user = (*app_ptr)[0x614 / 4];
+    void *cur_user = zhu_app_profile(*app_ptr);
     if (!is_dev_tester(cur_user)) return;
 
     /* Max rank Sun God (3) and unlock for all maps */
-    *(int*)((char*)practiceScreen + 0x8C) = 3;
-    *(int*)((char*)practiceScreen + 0x84) = 3;
-    *(int*)((char*)practiceScreen + 0x88) = -1;
+    size_t wb = (size_t)zuma_abi_widget_bias();
+    *(int*)((char*)practiceScreen + 0x8C + wb) = 3;
+    *(int*)((char*)practiceScreen + 0x84 + wb) = 3;
+    *(int*)((char*)practiceScreen + 0x88 + wb) = -1;
     if (is_unlocked) *is_unlocked = 1;
 }
 
@@ -701,7 +757,7 @@ __declspec(dllexport) int __cdecl ZTK_CheckStageUnlock(void *stageNode)
     }
     void ***app_ptr = ztk_get_app_ptr();
     if (app_ptr && *app_ptr) {
-        void *cur_user = (*app_ptr)[0x614 / 4];
+        void *cur_user = zhu_app_profile(*app_ptr);
         if (is_dev_tester(cur_user)) return 1; /* All stages 1..12 unlocked */
     }
     if (!stageNode) return 0;
@@ -727,26 +783,121 @@ static void *g_imgHelpBackDev = NULL;
 static int g_Door5Hover = 0;
 static int g_Door5Selected = 0;
 
+static void *ztk_resmgr_find_image_rbtree(void *res_mgr, const char *id)
+{
+    if (!res_mgr || !id || !id[0]) return NULL;
+    const int vc80 = zuma_abi_is_vc80();
+    const ZumaAbiHeader *abi = zuma_get_abi();
+    uint32_t imgmap_off = (abi && abi->size >= (uint32_t)sizeof(ZumaAbiHeader) && abi->resmgr_imgmap_offset)
+        ? abi->resmgr_imgmap_offset : (vc80 ? 0x14u : 0x08u);
+    if (IsBadReadPtr((const uint8_t *)res_mgr + imgmap_off, sizeof(void *))) return NULL;
+    const uint8_t *head = *(const uint8_t * const *)((const uint8_t *)res_mgr + imgmap_off);
+    if (!head || IsBadReadPtr(head, 0x10u)) return NULL;
+    const uint8_t *node = *(const uint8_t * const *)(head + 0x04u);
+    int budget = 8192;
+
+    while (node && node != head && budget-- > 0) {
+        if (IsBadReadPtr(node, 0x30u) || *(node + 0x2Du) != 0) break;
+        const uint8_t *ks = node + 0x0Cu;
+        uint32_t len = *(const uint32_t *)(ks + 0x14u);
+        uint32_t cap = *(const uint32_t *)(ks + 0x18u);
+        const char *key = (cap >= 16u) ? *(const char * const *)(ks + 0x04u) : (const char *)(ks + 0x04u);
+        if (!key || len > 512u || IsBadReadPtr(key, (size_t)len + 1u)) break;
+        int cmp = strcmp(id, key);
+        if (cmp == 0) {
+            const void *res = *(const void * const *)(node + 0x28u);
+            return zhu_imgres_get_ddimage(res);
+        }
+        node = (cmp < 0) ? *(const uint8_t * const *)(node + 0x00u)
+                         : *(const uint8_t * const *)(node + 0x08u);
+    }
+    return NULL;
+}
+
 static void *ztk_get_res_image(void *res_mgr, const char *str_name)
 {
-    if (!res_mgr) {
-        if (g_ResMgr) {
-            res_mgr = g_ResMgr;
-        } else {
-            void ***app_ptr = ztk_get_app_ptr();
-            if (app_ptr && *app_ptr) {
-                res_mgr = (*app_ptr)[0x5D8 / 4];
+    const int vc80 = zuma_abi_is_vc80();
+    void ***app_ptr = ztk_get_app_ptr();
+
+    if (vc80 && str_name) {
+        unsigned char *base = (unsigned char *)GetModuleHandleA(NULL);
+        if (base) {
+            IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+            IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+            IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+            const unsigned char *text_ptr = NULL, *rdata_ptr = NULL;
+            size_t text_size = 0, rdata_size = 0;
+            for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+                if (memcmp(sec[i].Name, ".text", 5) == 0) {
+                    text_ptr = base + sec[i].VirtualAddress;
+                    text_size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+                } else if (memcmp(sec[i].Name, ".rdata", 6) == 0) {
+                    rdata_ptr = base + sec[i].VirtualAddress;
+                    rdata_size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+                }
+            }
+            if (text_ptr && rdata_ptr) {
+                size_t id_len = strlen(str_name) + 1;
+                for (size_t s = 0; s + id_len <= rdata_size; s++) {
+                    if (rdata_ptr[s] == (unsigned char)str_name[0] && memcmp(rdata_ptr + s, str_name, id_len) == 0) {
+                        uint32_t s_va = (uint32_t)(uintptr_t)(rdata_ptr + s);
+                        for (size_t t = 0; t + 5 <= text_size; t++) {
+                            if (text_ptr[t] == 0x68 && *(const uint32_t *)(text_ptr + t + 1) == s_va) {
+                                for (size_t k = 0; k < 96 && t + k + 5 <= text_size; k++) {
+                                    if (text_ptr[t + k] == 0xA3) {
+                                        void **gp = *(void ***)(text_ptr + t + k + 1);
+                                        if (gp && !IsBadReadPtr(gp, sizeof(void *)) && *gp) return *gp;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        break;
+                    }
+                }
             }
         }
     }
-    if (!res_mgr || !str_name) return NULL;
-    char str_obj[32];
-    ztk_init_string(str_obj, str_name);
 
-    if (!g_pfn_FindImage) ztk_resolve_engine_core();
-    void *img = g_pfn_FindImage ? g_pfn_FindImage(res_mgr, str_obj) : NULL;
+    if (!res_mgr) {
+        if (g_ResMgr) {
+            res_mgr = g_ResMgr;
+        } else if (app_ptr && *app_ptr) {
+            size_t rm_off = vc80 ? (0x4D8u + zuma_abi_app_bias()) : 0x5D8u;
+            res_mgr = *(void **)((char *)(*app_ptr) + rm_off);
+        }
+    }
+    if (!str_name) return NULL;
 
-    ztk_free_string(str_obj);
+    void *img = NULL;
+    if (vc80) {
+        int has_slash = (strchr(str_name, '/') != NULL || strchr(str_name, '\\') != NULL);
+        if (res_mgr && !has_slash) {
+            img = ztk_resmgr_find_image_rbtree(res_mgr, str_name);
+        }
+        if (!img && has_slash && app_ptr && *app_ptr) {
+            char str_obj[32];
+            ztk_init_string(str_obj, str_name);
+            static void *s_fn_get_image = NULL;
+            static int s_tried_get_image = 0;
+            if (!s_tried_get_image) {
+                s_tried_get_image = 1;
+                s_fn_get_image = zhu_get_sexy_get_image(ztk_log);
+            }
+            if (s_fn_get_image) {
+                img = zhu_call_sexy_get_image(s_fn_get_image, *app_ptr, str_obj, 0);
+            }
+            ztk_free_string(str_obj);
+        }
+        return img;
+    } else if (res_mgr) {
+        char str_obj[32];
+        ztk_init_string(str_obj, str_name);
+        if (!g_pfn_FindImage) ztk_resolve_engine_core();
+        img = g_pfn_FindImage ? g_pfn_FindImage(res_mgr, str_obj) : NULL;
+        ztk_free_string(str_obj);
+    }
+
     return img;
 }
 
@@ -777,12 +928,13 @@ __declspec(dllexport) void __cdecl ZTK_PreButtonDraw(void *btn, void *g, fn_Orig
         return;
     }
 
+    const int vc80 = zuma_abi_is_vc80();
     int is_dev = 0;
     int is_target = ztk_validate_user_dialog_button(btn, &is_dev);
 
-    void **btn_img_ptr = (void**)((char*)btn + 0xE0); /* mButtonImage */
+    void **btn_img_ptr = (void**)((char*)btn + (vc80 ? 0x120 : 0xE0)); /* mButtonImage */
     void *saved_img = *btn_img_ptr;
-    PopCapColor *colors = *(PopCapColor**)((char*)btn + 0x2C); /* std::vector<PopCapColor> */
+    PopCapColor *colors = *(PopCapColor**)((char*)btn + (vc80 ? 0x60 : 0x2C)); /* std::vector<PopCapColor> */
     PopCapColor saved_c0, saved_c1;
     int colors_saved = 0;
 
@@ -809,7 +961,7 @@ __declspec(dllexport) void __cdecl ZTK_PreButtonDraw(void *btn, void *g, fn_Orig
             colors[1].mRed = 128; colors[1].mGreen = 128; colors[1].mBlue = 128; colors[1].mAlpha = 255;
         }
         /* Never activate finger pulse overlay on Rename/Delete (prevents green-to-purple animation loop) */
-        *(char*)((char*)btn + 0x10d) = 0;
+        *(char*)((char*)btn + (vc80 ? 0x14D : 0x10d)) = 0;
     }
 
     /* Execute original ButtonWidget::Draw */
@@ -866,7 +1018,8 @@ __declspec(dllexport) int __cdecl ZTK_CheckUserDialogAction(const StdString *nam
             if (app_ptr && *app_ptr) {
                 void *app = *app_ptr;
                 void **vtable = *(void***)app;
-                fn_DoDialog doDialog = (fn_DoDialog)vtable[0xD4 / 4];
+                size_t dodlg_slot = zuma_abi_is_steam() ? 71u : (zuma_abi_is_vc80() ? 72u : (size_t)(0xD4 / 4));
+                fn_DoDialog doDialog = (fn_DoDialog)vtable[dodlg_slot];
 
                 char str_title[32];
                 char str_lines[32];
@@ -899,7 +1052,7 @@ static int is_current_user_dev_tester(void)
     if (!ZTK_IsActive()) return 0;
     void ***app_ptr = ztk_get_app_ptr();
     if (!app_ptr || !*app_ptr) return 0;
-    void *cur_user = (*app_ptr)[0x614 / 4];
+    void *cur_user = zhu_app_profile(*app_ptr);
     return is_dev_tester(cur_user);
 }
 
@@ -920,16 +1073,27 @@ typedef int (__thiscall *fn_StringWidth)(void *font, void *str);
 
 static void *g_fn_DrawImage = NULL;
 static void *g_fn_DrawImageCel = NULL;
-static void *g_fn_DrawImageRotatedF = (void*)0x00450740;
+static void *g_fn_DrawImageRotatedF = NULL;
 static void *g_fn_SetFont = NULL;
 static void *g_fn_SetColor = NULL;
+static void *g_fn_SetColorizeImages = NULL;
 static void *g_fn_DrawString = NULL;
 static void **g_ppFontBrownTitle = NULL;
 static void **g_ppFontDialog = NULL;
 static void **g_ppFontPlain = NULL;
 static void **g_ppFontCancun10 = NULL;
 static void **g_ppFontCancun14 = NULL;
+static void **g_ppFontMain14 = NULL;
+static void **g_ppFontTitle32 = NULL;
+static void **g_ppFontBrowser = NULL;
 static void **g_ppImageHelpBack = NULL;
+static void **g_ppImageAdvMiddle = NULL;
+static void **g_ppImageAdvStage = NULL;
+static void **g_ppImageBallRed = NULL;
+static void **g_ppImageBallYellow = NULL;
+static void **g_ppImageBallGreen = NULL;
+static void **g_ppImageBallBlue = NULL;
+static void **g_ppImageBallPurple = NULL;
 __attribute__((unused)) static void *g_ImageBallBlue = NULL;
 __attribute__((unused)) static void *g_ImageBallYellow = NULL;
 __attribute__((unused)) static void *g_ImageBallRed = NULL;
@@ -968,7 +1132,7 @@ static void **ztk_resolve_res_global_ptr(const unsigned char *text_ptr, size_t t
     const unsigned char *p_hit = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_push, sizeof(pat_push));
     if (!p_hit) return NULL;
 
-    for (size_t i = 0; i < 50 && (p_hit + i + 5) <= (text_ptr + text_size); i++) {
+    for (size_t i = 0; i < 96 && (p_hit + i + 5) <= (text_ptr + text_size); i++) {
         if (p_hit[i] == 0xA3) {
             uint32_t g_va = *(const uint32_t*)&p_hit[i + 1];
             return (void**)(uintptr_t)g_va;
@@ -1015,77 +1179,117 @@ static void ztk_resolve_help_signatures(void)
     g_ppFontPlain      = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_PLAIN");
     g_ppFontCancun10   = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_MAIN10");
     g_ppFontCancun14   = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_FLOAT");
+    g_ppFontMain14     = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_MAIN14");
+    g_ppFontTitle32    = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_TITLE32");
+    g_ppFontBrowser    = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_BROWSER");
+    if (!g_ppFontMain14)  g_ppFontMain14  = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_DIALOG");
+    if (!g_ppFontTitle32) g_ppFontTitle32 = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_BROWNTITLE");
+    if (!g_ppFontBrowser) g_ppFontBrowser = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "FONT_MAIN10OUTLINE2");
     g_ppImageHelpBack  = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_HELP_BACK");
+    g_ppImageAdvMiddle = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_ADVMIDDLE");
+    g_ppImageAdvStage  = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_ADVSTAGE");
+    g_ppImageBallRed    = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_RED_BALL");
+    g_ppImageBallYellow = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_YELLOW_BALL");
+    g_ppImageBallGreen  = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_GREEN_BALL");
+    g_ppImageBallBlue   = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_BLUE_BALL");
+    g_ppImageBallPurple = ztk_resolve_res_global_ptr(text_ptr, text_size, rdata_ptr, rdata_size, "IMAGE_PURPLE_BALL");
 
-    /* 2. Resolve DrawImage via IMAGE_HELP_BACK draw widget (0x00434443) which is never patched:
-     *    A1 <g_ppImageHelpBack> 8B 4D 08 6A 33 6A 0B 50 E8 <rel32>
-     */
-    if (g_ppImageHelpBack) {
-        uint32_t va_hb = (uint32_t)(uintptr_t)g_ppImageHelpBack;
-        unsigned char pat_mov_hb[5];
-        pat_mov_hb[0] = 0xA1;
-        memcpy(&pat_mov_hb[1], &va_hb, 4);
-
-        const unsigned char *hit_hb = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov_hb, sizeof(pat_mov_hb));
-        if (hit_hb && (hit_hb + 18) <= (text_ptr + text_size)) {
-            if (hit_hb[13] == 0xE8) {
-                int rel_draw = *(const int*)(hit_hb + 14);
-                g_fn_DrawImage = (void*)((hit_hb + 13) + 5 + rel_draw);
+    if (zuma_abi_is_vc80()) {
+        const ZHU_GraphicsFns *gfns = zhu_get_graphics_fns(ztk_log);
+        if (gfns && gfns->draw_xy) {
+            g_fn_DrawImage = gfns->draw_xy;
+        } else {
+            g_fn_DrawImage = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+                "55 8B EC 83 E4 F8 D9 E8 83 EC 24");
+            if (!g_fn_DrawImage) {
+                g_fn_DrawImage = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+                    "D9 E8 83 EC 20 56 8B F1 D8 56 10");
             }
         }
-    }
+        g_fn_DrawImageCel = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "8B 44 24 10 56 8B 74 24 08 57 8B 7E 30 99 F7 FF");
+        g_fn_DrawString = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "8B C1 83 78 40 00 74 24 8B 48 40 8B 11 56 8D 70 20 56 8D 70 30");
+        g_fn_SetFont = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "8B 44 24 04 89 41 40 C2 04 00");
+        g_fn_SetColor = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "8B 44 24 04 8B 10 89 51 30 8B 50 04 89 51 34");
+        g_fn_SetColorizeImages = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "8A 44 24 04 88 41 48 C2 04 00");
+        g_fn_DrawImageRotatedF = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 83 E4 C0 8B C1 D9 40 08 83 EC 34");
+        if (!g_fn_DrawImageRotatedF) {
+            g_fn_DrawImageRotatedF = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+                "8B C1 D9 40 08 83 EC 10 D8 44 24 18 53 56");
+        }
+    } else {
+        /* 2. Resolve DrawImage via IMAGE_HELP_BACK draw widget (0x00434443) which is never patched:
+         *    A1 <g_ppImageHelpBack> 8B 4D 08 6A 33 6A 0B 50 E8 <rel32>
+         */
+        if (g_ppImageHelpBack) {
+            uint32_t va_hb = (uint32_t)(uintptr_t)g_ppImageHelpBack;
+            unsigned char pat_mov_hb[5];
+            pat_mov_hb[0] = 0xA1;
+            memcpy(&pat_mov_hb[1], &va_hb, 4);
 
-    /* 3. SetFont, SetColor via "Don't show this screen at startup." string in .rdata */
-    const char str_dont[] = "Don't show this screen at startup.";
-    const unsigned char *s_dont = (const unsigned char*)ztk_memmem(rdata_ptr, rdata_size, str_dont, sizeof(str_dont));
-    if (s_dont) {
-        uint32_t va_dont = (uint32_t)(uintptr_t)s_dont;
-        unsigned char pat_mov[5];
-        pat_mov[0] = 0xB8;
-        memcpy(&pat_mov[1], &va_dont, 4);
-
-        const unsigned char *hit_dont = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov, sizeof(pat_mov));
-        if (hit_dont && hit_dont >= (text_ptr + 30)) {
-            if (hit_dont[-29] == 0xE8) {
-                int rel_font = *(const int*)(hit_dont - 28);
-                g_fn_SetFont = (void*)((hit_dont - 29) + 5 + rel_font);
-            }
-            if (hit_dont[-5] == 0xE8) {
-                int rel_col = *(const int*)(hit_dont - 4);
-                g_fn_SetColor = (void*)((hit_dont - 5) + 5 + rel_col);
+            const unsigned char *hit_hb = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov_hb, sizeof(pat_mov_hb));
+            if (hit_hb && (hit_hb + 18) <= (text_ptr + text_size)) {
+                if (hit_hb[13] == 0xE8) {
+                    int rel_draw = *(const int*)(hit_hb + 14);
+                    g_fn_DrawImage = (void*)((hit_hb + 13) + 5 + rel_draw);
+                }
             }
         }
-    }
 
-    /* 4. DrawString, DrawImageCel via "Right mouse button will swap the balls." string in .rdata */
-    const char str_rmouse[] = "Right mouse button will swap the balls.";
-    const unsigned char *s_rmouse = (const unsigned char*)ztk_memmem(rdata_ptr, rdata_size, str_rmouse, sizeof(str_rmouse));
-    if (s_rmouse) {
-        uint32_t va_rmouse = (uint32_t)(uintptr_t)s_rmouse;
-        unsigned char pat_mov_r[5];
-        pat_mov_r[0] = 0xB8;
-        memcpy(&pat_mov_r[1], &va_rmouse, 4);
+        /* 3. SetFont, SetColor via "Don't show this screen at startup." string in .rdata */
+        const char str_dont[] = "Don't show this screen at startup.";
+        const unsigned char *s_dont = (const unsigned char*)ztk_memmem(rdata_ptr, rdata_size, str_dont, sizeof(str_dont));
+        if (s_dont) {
+            uint32_t va_dont = (uint32_t)(uintptr_t)s_dont;
+            unsigned char pat_mov[5];
+            pat_mov[0] = 0xB8;
+            memcpy(&pat_mov[1], &va_dont, 4);
 
-        const unsigned char *hit_rmouse = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov_r, sizeof(pat_mov_r));
-        if (hit_rmouse && hit_rmouse >= (text_ptr + 95)) {
-            if (hit_rmouse[-92] == 0xE8) {
-                int rel_str = *(const int*)(hit_rmouse - 91);
-                g_fn_DrawString = (void*)((hit_rmouse - 92) + 5 + rel_str);
-            }
-            if (hit_rmouse[-29] == 0xE8) {
-                int rel_cel = *(const int*)(hit_rmouse - 28);
-                g_fn_DrawImageCel = (void*)((hit_rmouse - 29) + 5 + rel_cel);
+            const unsigned char *hit_dont = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov, sizeof(pat_mov));
+            if (hit_dont && hit_dont >= (text_ptr + 30)) {
+                if (hit_dont[-29] == 0xE8) {
+                    int rel_font = *(const int*)(hit_dont - 28);
+                    g_fn_SetFont = (void*)((hit_dont - 29) + 5 + rel_font);
+                }
+                if (hit_dont[-5] == 0xE8) {
+                    int rel_col = *(const int*)(hit_dont - 4);
+                    g_fn_SetColor = (void*)((hit_dont - 5) + 5 + rel_col);
+                }
             }
         }
-    }
 
-    /* 5. DrawImageRotatedF (Graphics::DrawImageRotatedF at 0x00450740) */
-    const unsigned char pat_rot[] = { 0x55, 0x8B, 0xEC, 0x56, 0x8B, 0xF1, 0x8B, 0x4D, 0x1C };
-    if (text_ptr && ((uintptr_t)0x00450740 >= (uintptr_t)text_ptr) &&
-        ((uintptr_t)0x00450740 + sizeof(pat_rot) <= (uintptr_t)text_ptr + text_size)) {
-        if (memcmp((void*)0x00450740, pat_rot, sizeof(pat_rot)) == 0) {
-            g_fn_DrawImageRotatedF = (void*)0x00450740;
+        /* 4. DrawString, DrawImageCel via "Right mouse button will swap the balls." string in .rdata */
+        const char str_rmouse[] = "Right mouse button will swap the balls.";
+        const unsigned char *s_rmouse = (const unsigned char*)ztk_memmem(rdata_ptr, rdata_size, str_rmouse, sizeof(str_rmouse));
+        if (s_rmouse) {
+            uint32_t va_rmouse = (uint32_t)(uintptr_t)s_rmouse;
+            unsigned char pat_mov_r[5];
+            pat_mov_r[0] = 0xB8;
+            memcpy(&pat_mov_r[1], &va_rmouse, 4);
+
+            const unsigned char *hit_rmouse = (const unsigned char*)ztk_memmem(text_ptr, text_size, pat_mov_r, sizeof(pat_mov_r));
+            if (hit_rmouse && hit_rmouse >= (text_ptr + 95)) {
+                if (hit_rmouse[-92] == 0xE8) {
+                    int rel_str = *(const int*)(hit_rmouse - 91);
+                    g_fn_DrawString = (void*)((hit_rmouse - 92) + 5 + rel_str);
+                }
+                if (hit_rmouse[-29] == 0xE8) {
+                    int rel_cel = *(const int*)(hit_rmouse - 28);
+                    g_fn_DrawImageCel = (void*)((hit_rmouse - 29) + 5 + rel_cel);
+                }
+            }
         }
+
+        /* 5. SetColorizeImages & DrawImageRotatedF (VC70) */
+        g_fn_SetColorizeImages = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 8A 45 08 88 41 48 5D C2 04 00");
+        g_fn_DrawImageRotatedF = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 56 8B F1 8B 4D 1C 85 C9 75 37");
     }
 
     ztk_log("Help Signatures Resolved (zero hardcoded addresses):");
@@ -1094,6 +1298,7 @@ static void ztk_resolve_help_signatures(void)
     ztk_log("  DrawImageRotatedF  = %p", g_fn_DrawImageRotatedF);
     ztk_log("  SetFont            = %p", g_fn_SetFont);
     ztk_log("  SetColor           = %p", g_fn_SetColor);
+    ztk_log("  SetColorizeImages  = %p", g_fn_SetColorizeImages);
     ztk_log("  DrawString         = %p", g_fn_DrawString);
     ztk_log("  FontBrownTitle     = %p (%p)", g_ppFontBrownTitle, g_ppFontBrownTitle ? *g_ppFontBrownTitle : NULL);
     ztk_log("  FontDialog         = %p (%p)", g_ppFontDialog, g_ppFontDialog ? *g_ppFontDialog : NULL);
@@ -1215,10 +1420,29 @@ __declspec(dllexport) int __cdecl ZTK_CheckDoor5Hit(void *mapScreen, int mouseX,
     return -1;
 }
 
+static void *ztk_resolve_start_adventure(void)
+{
+    static void *s_fn = NULL;
+    static int s_tried = 0;
+    if (s_tried) return s_fn;
+    s_tried = 1;
+    if (zuma_abi_is_vc80()) {
+        s_fn = zhu_find_unique_pattern(
+            "55 8B EC 56 8B F1 8B 8E ?? 07 00 00 85 C9 57 8B 7D 08 74 27 57 E8 ?? ?? ?? ?? 84 C0",
+            "ZumaApp::StartAdventure", ztk_log);
+    } else {
+        s_fn = zhu_find_unique_pattern(
+            "55 8B EC 56 8B F1 8A 86 38 06 00 00 84 C0 57 8B 7D 08 74 27",
+            "ZumaApp::StartAdventure", ztk_log);
+    }
+    return s_fn;
+}
+
 __declspec(dllexport) int __cdecl ZTK_CheckDoor5Click(void *mapScreen, int mouseX, int mouseY)
 {
     if (!is_current_user_dev_tester()) return 0;
 
+    const int vc80 = zuma_abi_is_vc80();
     ZTK_T5Geom g;
     ztk_t5_geom(&g);
     if (mouseX >= g.dx && mouseX < g.dx2 && mouseY >= g.dy && mouseY < g.dy2) {
@@ -1226,12 +1450,12 @@ __declspec(dllexport) int __cdecl ZTK_CheckDoor5Click(void *mapScreen, int mouse
             /* First click: select Door 5 */
             g_Door5Selected = 1;
             /* Deselect vanilla doors so MapScreen::Draw does not read local_48[4] and crash */
-            *(int*)((char*)mapScreen + 0x1B8) = -1;
+            *(int*)((char*)mapScreen + (vc80 ? 0x1E8 : 0x1B8)) = -1;
 
             /* MarkDirty */
             void **vtable = *(void***)mapScreen;
             typedef void (__thiscall *fn_MarkDirty)(void *this_ptr);
-            fn_MarkDirty markDirty = (fn_MarkDirty)vtable[0xAC / 4];
+            fn_MarkDirty markDirty = (fn_MarkDirty)vtable[vc80 ? 17 : (0xAC / 4)];
             markDirty(mapScreen);
             ztk_log("Door 5 selected by DevTester (Stage 13)");
             return 1;
@@ -1239,12 +1463,12 @@ __declspec(dllexport) int __cdecl ZTK_CheckDoor5Click(void *mapScreen, int mouse
             /* Second click: launch Stage 13-1 directly */
             ztk_log("Door 5 double-clicked: Launching Stage 13-1!");
             g_Door5Selected = 0;
-            void ***app_ptr = (void***)0x0057EF00;
+            void ***app_ptr = ztk_get_app_ptr();
             if (app_ptr && *app_ptr) {
                 void *app = *app_ptr;
                 typedef void (__thiscall *fn_StartAdventure)(void *app, int stage);
-                fn_StartAdventure startAdv = (fn_StartAdventure)0x00440990;
-                startAdv(app, 12);
+                fn_StartAdventure startAdv = (fn_StartAdventure)ztk_resolve_start_adventure();
+                if (startAdv) startAdv(app, 12);
             }
             return 1;
         }
@@ -1263,13 +1487,14 @@ __declspec(dllexport) void __cdecl ZTK_DrawTemple5(void *mapScreen, void *graphi
         return;
     }
 
-    /* If entering Adventure mode with mMaxStage >= 12, vanilla set [mapScreen + 0x1B8] >= 12.
-     * Auto-select Door 5 and keep [0x1B8] = -1 to avoid vanilla stack buffer overrun.
+    const size_t cur_sel_off = zuma_abi_is_vc80() ? 0x1E8u : 0x1B8u;
+    /* If entering Adventure mode with mMaxStage >= 12, vanilla set cur_sel >= 12.
+     * Auto-select Door 5 and keep cur_sel = -1 to avoid vanilla stack buffer overrun.
      */
-    int cur_sel = *(int*)((char*)mapScreen + 0x1B8);
+    int cur_sel = *(int*)((char*)mapScreen + cur_sel_off);
     if (cur_sel >= 12) {
         g_Door5Selected = 1;
-        *(int*)((char*)mapScreen + 0x1B8) = -1;
+        *(int*)((char*)mapScreen + cur_sel_off) = -1;
         ztk_log("DevTester entered MapScreen: Auto-selected Door 5 (Stage 13)");
     } else if (cur_sel != -1) {
         /* Player explicitly clicked a vanilla door 0..11 */
@@ -1292,10 +1517,13 @@ __declspec(dllexport) void __cdecl ZTK_DrawTemple5(void *mapScreen, void *graphi
 
     if (!g_ImageAdvTemple5 || !g_ImageAdvDoor5) return;
 
-    fn_DrawImage drawImage = (fn_DrawImage)0x0044D470;
-    fn_DrawImageCel drawImageCel = (fn_DrawImageCel)0x00450840;
-    fn_SetColorizeImages setColorize = (fn_SetColorizeImages)0x004478B0;
-    fn_SetColor setColor = (fn_SetColor)0x00447850;
+    if (!g_help_resolved) ztk_resolve_help_signatures();
+    if (!g_fn_DrawImage || !g_fn_DrawImageCel || !g_fn_SetColorizeImages || !g_fn_SetColor) return;
+
+    fn_DrawImage drawImage = (fn_DrawImage)g_fn_DrawImage;
+    fn_DrawImageCel drawImageCel = (fn_DrawImageCel)g_fn_DrawImageCel;
+    fn_SetColorizeImages setColorize = (fn_SetColorizeImages)g_fn_SetColorizeImages;
+    fn_SetColor setColor = (fn_SetColor)g_fn_SetColor;
 
     ZTK_T5Geom geom;
     ztk_t5_geom(&geom);
@@ -1313,7 +1541,7 @@ __declspec(dllexport) void __cdecl ZTK_DrawTemple5(void *mapScreen, void *graphi
     drawImageCel(graphics, g_ImageAdvDoor5, geom.dx, geom.dy, door_cel);
 
     /* 3. Re-apply 50% Fog via IMAGE_ADVMIDDLE overlay */
-    void *advmiddle = *(void**)0x00547EB4;
+    void *advmiddle = g_ppImageAdvMiddle ? *g_ppImageAdvMiddle : NULL;
     if (advmiddle) {
         setColorize(graphics, 1);
         PopCapColor fogColor = { 255, 255, 255, 128 }; /* 50% opacity */
@@ -1328,15 +1556,18 @@ __declspec(dllexport) void __cdecl ZTK_DrawStage13Banner(void *mapScreen, void *
     (void)mapScreen;
     if (!is_current_user_dev_tester() || !g_Door5Selected || !graphics) return;
 
-    fn_DrawImage drawImage = (fn_DrawImage)0x0044D470;
-    fn_SetFont setFont = (fn_SetFont)0x00447840;
-    fn_SetColor setColor = (fn_SetColor)0x00447850;
-    fn_DrawString drawStr = (fn_DrawString)0x00447DF0;
+    if (!g_help_resolved) ztk_resolve_help_signatures();
+    if (!g_fn_DrawImage || !g_fn_SetFont || !g_fn_SetColor || !g_fn_DrawString) return;
 
-    void *stageBadge = *(void**)0x00548080;  /* IMAGE_ADVSTAGE */
-    void *fontMain14 = *(void**)0x00547EF8;  /* FONT_MAIN14 */
-    void *fontTitle32 = *(void**)0x00547F50; /* FONT_TITLE32 */
-    void *fontBrowser = *(void**)0x00547FE0; /* FONT_BROWSER */
+    fn_DrawImage drawImage = (fn_DrawImage)g_fn_DrawImage;
+    fn_SetFont setFont = (fn_SetFont)g_fn_SetFont;
+    fn_SetColor setColor = (fn_SetColor)g_fn_SetColor;
+    fn_DrawString drawStr = (fn_DrawString)g_fn_DrawString;
+
+    void *stageBadge  = g_ppImageAdvStage ? *g_ppImageAdvStage : NULL; /* IMAGE_ADVSTAGE */
+    void *fontMain14  = g_ppFontMain14    ? *g_ppFontMain14    : NULL; /* FONT_MAIN14 */
+    void *fontTitle32 = g_ppFontTitle32   ? *g_ppFontTitle32   : NULL; /* FONT_TITLE32 */
+    void *fontBrowser = g_ppFontBrowser   ? *g_ppFontBrowser   : NULL; /* FONT_BROWSER */
 
     PopCapColor colorWhite = { 255, 255, 255, 255 };
     PopCapColor colorGold  = { 255, 234, 1, 255 }; /* 0xFFEA01 matching vanilla description color */
@@ -1396,7 +1627,7 @@ __declspec(dllexport) int __cdecl ZTK_GetSelectedStage(void *mapScreen)
         return 12; /* Stage 13-1 (space) */
     }
     if (!mapScreen) return -1;
-    return *(int*)((char*)mapScreen + 0x1B8);
+    return *(int*)((char*)mapScreen + (zuma_abi_is_vc80() ? 0x1E8 : 0x1B8));
 }
 
 /* =========================================================================
@@ -1439,6 +1670,36 @@ static void ztk_resolve_cheat_signatures(void)
     }
 
     if (!text_ptr || text_size == 0) return;
+
+    if (zuma_abi_is_vc80()) {
+        g_fn_IncScore = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 8B 45 08 85 C0 56 8B F1 0F 8E BC 00 00 00 8B 8E E8 00 00 00");
+        g_fn_DestroyAll = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 51 8B 41 30 53 8D 59 2C 56 57 8B 38 89 4D FC");
+        g_fn_FT_Ctor = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 83 EC 34 53 56 57 A1 ?? ?? ?? ?? 33 C5 50 8D 45 F4 64 A3 00 00 00 00 8B F1 BB 0F 00 00 00 33 FF 89 5D D8 89 7D D4 C6 45 C4 00 8D 45 C0 50 89 7D FC E8");
+        g_fn_FT_Add = (void *)zhu_find_pattern_in_range(text_ptr, text_size,
+            "55 8B EC 83 EC 0C 53 56 57 8B F9 8B 77 04 33 DB 3B F3 0F 84 ?? ?? ?? ?? 8B 4F 08 2B CE B8 E9 A2 8B 2E F7 E9 C1 FA 03");
+        g_fn_FT_Dtor = NULL; /* inlined by VC80; elements freed via ztk_free_string() */
+        if (!g_pfn_Free) ztk_resolve_engine_core();
+        if (!g_pfn_Free && g_fn_FT_Ctor) {
+            const uint8_t *del_hit = zhu_find_pattern_in_range((const uint8_t *)g_fn_FT_Ctor, 0x80u,
+                "72 0C 8B 4D C4 51 E8");
+            if (del_hit) {
+                int rel32 = *(const int *)(del_hit + 7);
+                g_pfn_Free = (fn_Free)(uintptr_t)(del_hit + 11 + rel32);
+            }
+        }
+        g_fn_free = (void *)g_pfn_Free;
+
+        ztk_log("Cheat Signatures Resolved (VC80):");
+        ztk_log("  IncScore   = 0x%p", g_fn_IncScore);
+        ztk_log("  FT_Ctor    = 0x%p", g_fn_FT_Ctor);
+        ztk_log("  FT_Add     = 0x%p", g_fn_FT_Add);
+        ztk_log("  CRT_Free   = 0x%p", g_fn_free);
+        ztk_log("  DestroyAll = 0x%p", g_fn_DestroyAll);
+        return;
+    }
 
     /* 1. IncScore: 55 8b ec 8b 45 08 85 c0 56 8b f1 0f 8e be 00 00 00 8b 8e b8 */
     static const unsigned char pat_inc[] = {
@@ -1497,15 +1758,54 @@ static void ztk_resolve_cheat_signatures(void)
     ztk_log("  DestroyAll = 0x%p", g_fn_DestroyAll);
 }
 
+typedef void (__attribute__((thiscall)) *fn_ZtkBoardMouseDown)(void *board, int x, int y, int btnCount);
+static fn_ZtkBoardMouseDown g_fn_ZtkOrigBoardMouseDown = NULL;
+
+static void __attribute__((thiscall)) ztk_hk_board_mousedown(void *board, int x, int y, int btnCount)
+{
+    if (btnCount == 3 || btnCount == -3) return;
+    if (g_fn_ZtkOrigBoardMouseDown) {
+        g_fn_ZtkOrigBoardMouseDown(board, x, y, btnCount);
+    }
+}
+
+static void ztk_ensure_vc80_mbutton_guard(void *board)
+{
+    static int s_checked = 0;
+    if (s_checked || !board || !zuma_abi_is_vc80()) return;
+    s_checked = 1;
+    /* Install fallback only when zumareshandler.dll is absent so FindVTableSlot stays clean */
+    if (GetModuleHandleA("zumareshandler.dll") != NULL) return;
+    if (IsBadReadPtr(board, sizeof(void *))) return;
+    void **vt = *(void ***)board;
+    if (!vt || IsBadReadPtr(vt, 55u * sizeof(void *))) return;
+    unsigned char *fn = (unsigned char *)vt[54];
+    if (!fn || IsBadReadPtr(fn, 12u) ||
+        memcmp(fn, "\x55\x8B\xEC\x8B\x45\x08\x53\x8B\x5D\x10\x56\x57", 12) != 0) {
+        return;
+    }
+    DWORD old_prot = 0;
+    if (VirtualProtect(&vt[54], sizeof(void *), PAGE_EXECUTE_READWRITE, &old_prot)) {
+        g_fn_ZtkOrigBoardMouseDown = (fn_ZtkBoardMouseDown)fn;
+        vt[54] = (void *)(uintptr_t)ztk_hk_board_mousedown;
+        VirtualProtect(&vt[54], sizeof(void *), old_prot, &old_prot);
+        ztk_log("Installed VC80 fallback Board::MouseDown MMB guard @ %p (orig=%p)", &vt[54], fn);
+    }
+}
+
 __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
 {
     if (!ZTK_IsActive() || !is_current_user_dev_tester() || !board) return;
 
+    const int vc80 = zuma_abi_is_vc80();
+    const size_t wb = (size_t)zuma_abi_widget_bias();
+    if (vc80) ztk_ensure_vc80_mbutton_guard(board);
+
     /* Ensure execution only while gameplay is active:
-     * [board + 0xC8] (mGameState) == 1 (Board::UpdatePlaying)
-     * [board + 0xCC] (mPauseCount) == 0 (not paused / no modal dialog active) */
-    int game_state = *(int*)((char*)board + 0xC8);
-    int pause_count = *(int*)((char*)board + 0xCC);
+     * mGameState == 1 (Board::UpdatePlaying)
+     * mPauseCount == 0 (not paused / no modal dialog active) */
+    int game_state = *(int*)((char*)board + 0xC8 + wb);
+    int pause_count = *(int*)((char*)board + 0xCC + wb);
     if (game_state != 1 || pause_count != 0) return;
 
     /* Rising-edge debounce for VK_MBUTTON */
@@ -1524,8 +1824,8 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
         ztk_resolve_cheat_signatures();
     }
 
-    int cur_score = *(int*)((char*)board + 0xB8);
-    int target_score = *(int*)((char*)board + 0x134);
+    int cur_score = *(int*)((char*)board + 0xB8 + wb);
+    int target_score = *(int*)((char*)board + 0x134 + wb);
     int diff = target_score - cur_score;
 
     /* 1. Add score difference to Board so score reaches targetScore */
@@ -1534,21 +1834,20 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
             typedef void (__thiscall *fn_IncScore)(void *b, int amt, char p2);
             ((fn_IncScore)g_fn_IncScore)(board, diff, 1);
         } else {
-            *(int*)((char*)board + 0xB8) = target_score;
+            *(int*)((char*)board + 0xB8 + wb) = target_score;
         }
 
         /* 2. Spawn FloatingText "+<diff>" precisely at mouse pointer position */
         int fx_x = 0, fx_y = 0;
-        void *app = *(void**)((char*)board + 0xB4);
-        void *wm = *(void**)((char*)board + 0x24);
-        if (!wm && app) wm = *(void**)((char*)app + 0x2DC);
+        void *app = *(void**)((char*)board + 0xB4 + wb);
+        void *wm = app ? zhu_app_widget_mgr(app) : NULL;
+        if (!wm) wm = *(void**)((char*)board + (vc80 ? 0x10 : 0x24));
         if (wm) {
-            fx_x = *(int*)((char*)wm + 0x54);
-            fx_y = *(int*)((char*)wm + 0x58);
+            zhu_wm_mouse_xy(wm, &fx_x, &fx_y);
         } else {
             POINT pt;
             GetCursorPos(&pt);
-            HWND hwnd = app ? *(HWND*)((char*)app + 0x2FC) : GetActiveWindow();
+            HWND hwnd = app ? zhu_app_hwnd(app) : GetActiveWindow();
             if (hwnd) ScreenToClient(hwnd, &pt);
             fx_x = pt.x;
             fx_y = pt.y;
@@ -1561,7 +1860,7 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
             }
         }
 
-        if (g_fn_FT_Ctor && g_fn_FT_Add && g_fn_FT_Dtor) {
+        if (g_fn_FT_Ctor && g_fn_FT_Add && (g_fn_FT_Dtor || vc80)) {
             char text_buf[32];
             sprintf(text_buf, "+%d", diff);
 
@@ -1576,7 +1875,7 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
             typedef void (__thiscall *fn_FT_Ctor)(void *vec, void *s, int font_id, int color);
             ((fn_FT_Ctor)g_fn_FT_Ctor)(vec_buf, str_obj, 0x0B, 0xFFFF00);
 
-            void *fx_mgr = *(void**)((char*)board + 0x7C);
+            void *fx_mgr = *(void**)((char*)board + 0x7C + wb);
             if (fx_mgr) {
                 typedef void (__thiscall *fn_FT_Add)(void *vec, void *fx, int x, int y, int delay, int extra);
                 ((fn_FT_Add)g_fn_FT_Add)(vec_buf, fx_mgr, fx_x, fx_y, 0, 0);
@@ -1587,8 +1886,12 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
             void *last  = *(void**)((char*)vec_buf + 8);
             if (first) {
                 for (char *p = (char*)first; p != (char*)last; p += 0x2C) {
-                    typedef void (__thiscall *fn_FT_Dtor)(void *ft, int flags);
-                    ((fn_FT_Dtor)g_fn_FT_Dtor)(p, 0);
+                    if (g_fn_FT_Dtor) {
+                        typedef void (__thiscall *fn_FT_Dtor)(void *ft, int flags);
+                        ((fn_FT_Dtor)g_fn_FT_Dtor)(p, 0);
+                    } else {
+                        ztk_free_string(p);
+                    }
                 }
                 if (g_fn_free) {
                     typedef void (__cdecl *fn_CRT_Free)(void *ptr);
@@ -1602,49 +1905,26 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
         }
     }
 
-    /* 3. Trigger native Zuma Bar-Full + DestroyAll transition on next FUN_00421a10 tick:
-     *    - DO NOT modify [board + 0x15B] (mIsSurvival)!
-     *    - DO NOT invoke WinLevel forcefully!
-     *    - [board + 0x140] = 0x100: bar state ready
-     *    - [board + 0x144] = 0x100: progress bar full
-     *    - [board + 0x154] = 0: activate DestroyAll flag on Board
-     *    - [board + 0x155] = 0: reset mHasZuma so block 0x00421AC7 executes on next tick,
-     *      invoking FUN_00411310 across all curves, playing ZUMA! + DestroyAll sound,
-     *      and clearing the stage automatically once all balls detonate */
-    *(int*)((char*)board + 0x140)  = 0x100;
-    *(int*)((char*)board + 0x144)  = 0x100;
-    *(char*)((char*)board + 0x154) = 0;
-    *(char*)((char*)board + 0x155) = 0;
+    *(int*)((char*)board + 0x140 + wb)  = 0x100;
+    *(int*)((char*)board + 0x144 + wb)  = 0x100;
+    *(char*)((char*)board + 0x154 + wb) = 0;
+    *(char*)((char*)board + 0x155 + wb) = 0;
 
-    /* 4. Survival mode handling ([board + 0x15B] != 0):
-     *    In vanilla Survival mode, block 0x00421B1F skips the CurveMgr::DestroyAll call (0x00411310).
-     *    Invoke CurveMgr::DestroyAll explicitly on each active curve so balls on the board
-     *    detonate immediately when cheat is triggered, matching Adventure and Practice modes!
-     *
-     *    POPCAP ENGINE & ZUMAEXTRAPATH ARCHITECTURE NOTES:
-     *    In vanilla Zuma / Lite Edition, curves 0..2 are stored as inline pointers at
-     *    [board + 0x5C + i*4], while [board + 0x68] is mStagingCurves[0] (a Curve* object,
-     *    NOT an array of pointers!).
-     *    Only when zumaextrapath.dll is active does patch_extrapath.py replace [board + 0x68]
-     *    with a dynamically allocated heap array of pointers (Curve**).
-     *    Therefore, we always inspect the first curve at [board + 0x5C] to retrieve the
-     *    legitimate Curve vftable, and verify every candidate pointer against that vftable
-     *    before invoking DestroyAll. */
-    if (*(char*)((char*)board + 0x15B) != 0 && g_fn_DestroyAll) {
-        int num_curves = *(int*)((char*)board + 0x8C);
+    if (*(char*)((char*)board + 0x15B + wb) != 0 && g_fn_DestroyAll) {
+        int num_curves = *(int*)((char*)board + 0x8C + wb);
         if (num_curves < 1) num_curves = 1;
         if (num_curves > 10) num_curves = 10;
 
-        void *curve0 = *(void**)((char*)board + 0x5C);
+        void *curve0 = *(void**)((char*)board + 0x5C + wb);
         void *curve_vftable = NULL;
         if (curve0 && !IsBadReadPtr(curve0, sizeof(void*))) {
             curve_vftable = *(void**)curve0;
         }
 
-        int has_extrapath = (GetModuleHandleA("zumaextrapath.dll") != NULL);
+        int has_extracurve = (GetModuleHandleA("zumaextracurve.dll") != NULL);
         void **extra_curves = NULL;
-        if (has_extrapath) {
-            void *ptr68 = *(void**)((char*)board + 0x68);
+        if (has_extracurve) {
+            void *ptr68 = *(void**)((char*)board + 0x68 + wb);
             if (ptr68 && !IsBadReadPtr(ptr68, sizeof(void*) * num_curves)) {
                 if (!curve_vftable || *(void**)ptr68 != curve_vftable) {
                     extra_curves = (void**)ptr68;
@@ -1655,7 +1935,7 @@ __declspec(dllexport) void __cdecl ZTK_UpdateDevCheat(void *board)
         for (int i = 0; i < num_curves; i++) {
             void *curve = NULL;
             if (i < 3) {
-                curve = *(void**)((char*)board + 0x5C + i * 4);
+                curve = *(void**)((char*)board + 0x5C + wb + (size_t)i * 4);
             } else if (extra_curves) {
                 curve = extra_curves[i];
             }
@@ -1683,16 +1963,17 @@ __declspec(dllexport) void* __cdecl ZTK_GetActiveHelpBackdrop(void)
     if (!g_imgHelpBackDev && g_ResMgr) {
         g_imgHelpBackDev = ztk_get_res_image(g_ResMgr, "IMAGE_HELP_BACK_DEV");
     }
+    const size_t min_img = zhu_img_min_bytes();
     void *best = NULL;
-    if (g_imgHelpFrontDev && !IsBadReadPtr(g_imgHelpFrontDev, 0x10)) {
+    if (g_imgHelpFrontDev && !IsBadReadPtr(g_imgHelpFrontDev, min_img)) {
         best = g_imgHelpFrontDev;
     }
-    if (g_imgHelpBackDev && !IsBadReadPtr(g_imgHelpBackDev, 0x10)) {
+    if (g_imgHelpBackDev && !IsBadReadPtr(g_imgHelpBackDev, min_img)) {
         if (!best) {
             best = g_imgHelpBackDev;
         } else {
-            int fw = *(int *)((char *)best + 4);
-            int bw = *(int *)((char *)g_imgHelpBackDev + 4);
+            int fw = zhu_img_width(best);
+            int bw = zhu_img_width(g_imgHelpBackDev);
             if (bw > fw) best = g_imgHelpBackDev;
         }
     }
@@ -1719,13 +2000,21 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
         return 0;
     }
 
-    /* 1. Hide the four vanilla tutorial sibling widgets (+0x60, +0x64, +0x68, +0x6C)
-     *    by setting field mVisible (+0x19) = 0.
-     *    Keep Checkbox (+0x70) and OK button (+0x74) active and visible. */
-    for (int off = 0x60; off <= 0x6C; off += 4) {
-        void *w = *(void**)((char*)helpScreen + off);
-        if (w) {
-            *(char*)((char*)w + 0x19) = 0; /* mVisible = false */
+    const int vc80 = zuma_abi_is_vc80();
+    /* 1. Hide the four vanilla tutorial sibling widgets */
+    if (vc80) {
+        for (int off = 0x90; off <= 0x9C; off += 4) {
+            void *w = *(void**)((char*)helpScreen + off);
+            if (ztk_is_valid_ptr(w, 0x60)) {
+                *(char*)((char*)w + 0x54) = 0; /* mVisible = false */
+            }
+        }
+    } else {
+        for (int off = 0x60; off <= 0x6C; off += 4) {
+            void *w = *(void**)((char*)helpScreen + off);
+            if (w) {
+                *(char*)((char*)w + 0x19) = 0; /* mVisible = false */
+            }
         }
     }
 
@@ -1743,12 +2032,11 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     void *imgBallGreen  = ztk_get_res_image(g_ResMgr, "IMAGE_GREEN_BALL");
     void *imgBallBlue   = ztk_get_res_image(g_ResMgr, "IMAGE_BLUE_BALL");
     void *imgBallPurple = ztk_get_res_image(g_ResMgr, "IMAGE_PURPLE_BALL");
-
-    if (!imgBallRed)    imgBallRed    = *(void**)0x00547FF8;
-    if (!imgBallYellow) imgBallYellow = *(void**)0x00547ED8;
-    if (!imgBallGreen)  imgBallGreen  = *(void**)0x00547E48;
-    if (!imgBallBlue)   imgBallBlue   = *(void**)0x00547F08;
-    if (!imgBallPurple) imgBallPurple = *(void**)0x00547FE4;
+    if (!imgBallRed    && g_ppImageBallRed)    imgBallRed    = *g_ppImageBallRed;
+    if (!imgBallYellow && g_ppImageBallYellow) imgBallYellow = *g_ppImageBallYellow;
+    if (!imgBallGreen  && g_ppImageBallGreen)  imgBallGreen  = *g_ppImageBallGreen;
+    if (!imgBallBlue   && g_ppImageBallBlue)   imgBallBlue   = *g_ppImageBallBlue;
+    if (!imgBallPurple && g_ppImageBallPurple) imgBallPurple = *g_ppImageBallPurple;
     if (!g_ImageExplosion) g_ImageExplosion  = ztk_get_res_image(g_ResMgr, "IMAGE_EXPLOSION");
 
     if (!imgHelpBackDev && g_ppImageHelpBack) {
@@ -1762,13 +2050,14 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     fn_DrawImageCel drawImageCel = (fn_DrawImageCel)g_fn_DrawImageCel;
 
     /* 3. Dynamic Resolution Scaling: Adaptively retrieve HelpScreen dimensions across all resolutions */
-    int scr_w = *(int*)((char*)helpScreen + 0x10);
-    int scr_h = *(int*)((char*)helpScreen + 0x14);
+    size_t hs_dim_off = vc80 ? 0x38u : 0x10u;
+    int scr_w = *(int*)((char*)helpScreen + hs_dim_off);
+    int scr_h = *(int*)((char*)helpScreen + hs_dim_off + 4u);
+    void ***app_ptr_dim = ztk_get_app_ptr();
     if (scr_w <= 0 || scr_h <= 0) {
-        void ***app_ptr = (void***)0x0057EF00;
-        if (app_ptr && *app_ptr) {
-            scr_w = *(int*)((char*)*app_ptr + 0x5C);
-            scr_h = *(int*)((char*)*app_ptr + 0x60);
+        if (app_ptr_dim && *app_ptr_dim) {
+            scr_w = zhu_app_screen_w(*app_ptr_dim);
+            scr_h = zhu_app_screen_h(*app_ptr_dim);
         } else {
             scr_w = 640;
             scr_h = 480;
@@ -1792,10 +2081,9 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     /* Compute full window (W, H) and 4:3 offsets (xo, yo, cw, ch) to center widescreen HelpScreen backdrops */
     int win_w = scr_w;
     int win_h = scr_h;
-    void ***app_ptr_dim = (void***)0x0057EF00;
-    if (app_ptr_dim && *app_ptr_dim && !IsBadReadPtr(*app_ptr_dim, 0x64)) {
-        int aw = *(int*)((char*)*app_ptr_dim + 0x5C);
-        int ah = *(int*)((char*)*app_ptr_dim + 0x60);
+    if (app_ptr_dim && *app_ptr_dim) {
+        int aw = zhu_app_screen_w(*app_ptr_dim);
+        int ah = zhu_app_screen_h(*app_ptr_dim);
         if (aw > 0 && ah > 0) {
             win_w = aw;
             win_h = ah;
@@ -1810,9 +2098,10 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     int yo = (win_h - ch_full) / 2;
 
     /* Render solid stone background and gold masked frame in local coordinate space */
+    const size_t min_img = zhu_img_min_bytes();
     if (imgHelpBackDev) {
-        int bw = !IsBadReadPtr(imgHelpBackDev, 0x10) ? *(int*)((char*)imgHelpBackDev + 4) : 0;
-        int bh = !IsBadReadPtr(imgHelpBackDev, 0x10) ? *(int*)((char*)imgHelpBackDev + 8) : 0;
+        int bw = !IsBadReadPtr(imgHelpBackDev, min_img) ? zhu_img_width(imgHelpBackDev) : 0;
+        int bh = !IsBadReadPtr(imgHelpBackDev, min_img) ? zhu_img_height(imgHelpBackDev) : 0;
         int back_x = D_CFG_X(help_back_x, 11);
         int back_y = D_CFG_Y(help_back_y, 51);
         if (bw > cw_full) {
@@ -1824,8 +2113,8 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
         drawImage(graphics, imgHelpBackDev, back_x, back_y);
     }
     {
-        int fw = !IsBadReadPtr(imgHelpFrontDev, 0x10) ? *(int*)((char*)imgHelpFrontDev + 4) : 0;
-        int fh = !IsBadReadPtr(imgHelpFrontDev, 0x10) ? *(int*)((char*)imgHelpFrontDev + 8) : 0;
+        int fw = !IsBadReadPtr(imgHelpFrontDev, min_img) ? zhu_img_width(imgHelpFrontDev) : 0;
+        int fh = !IsBadReadPtr(imgHelpFrontDev, min_img) ? zhu_img_height(imgHelpFrontDev) : 0;
         int fx = (fw > 0) ? (((win_w - fw) / 2) - xo) : 0;
         int fy = (fh > 0) ? (((win_h - fh) / 2) - yo) : 0;
         drawImage(graphics, imgHelpFrontDev, fx, fy);
@@ -1938,7 +2227,8 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
     /* =========================================================================
      * INTERACTIVE DEMO: 5 BALLS + MIDDLE CLICK DESTROYALL ANIMATION (Center: col2_cx)
      * ========================================================================= */
-    int update_cnt = *(int*)((char*)helpScreen + 0x4C);
+    int update_cnt = *(int*)((char*)helpScreen + (vc80 ? 0x24 : 0x4C));
+    if (update_cnt <= 0) update_cnt = (int)(GetTickCount() / 10u);
     int cycle = update_cnt % 180;
     int is_clicking = (cycle >= 100 && cycle <= 145);
 
@@ -1970,7 +2260,7 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
         /* PHASE 1: 5 balls rotating clockwise with 90 degree CCW orientation (-PI/2) */
         for (int i = 0; i < 5; i++) {
             if (ball_imgs[i]) {
-                int rows = *(int*)((char*)ball_imgs[i] + 0xC);
+                int rows = zhu_img_num_rows(ball_imgs[i]);
                 if (rows <= 0) rows = 50;
                 int cel = (update_cnt / 3) % rows;
                 if (g_fn_DrawImageRotatedF) {
@@ -1979,8 +2269,17 @@ __declspec(dllexport) int __cdecl ZTK_DrawHelpScreen(void *helpScreen, void *gra
                     rc.mY = cel * 32;
                     rc.mWidth = 32;
                     rc.mHeight = 32;
-                    ((fn_DrawImageRotatedF)g_fn_DrawImageRotatedF)(graphics, ball_imgs[i],
-                        (float)ball_x[i], (float)ball_y, -1.5707963267948966, &rc);
+                    if (vc80) {
+                        typedef void (__thiscall *fn_DrawImageRotatedF_VC80)(
+                            void *g, void *img, float x, float y, double rot,
+                            float rot_cx, float rot_cy, const PopCapRect *srcRect);
+                        ((fn_DrawImageRotatedF_VC80)g_fn_DrawImageRotatedF)(graphics, ball_imgs[i],
+                            (float)ball_x[i], (float)ball_y, -1.5707963267948966,
+                            rc.mWidth * 0.5f, rc.mHeight * 0.5f, &rc);
+                    } else {
+                        ((fn_DrawImageRotatedF)g_fn_DrawImageRotatedF)(graphics, ball_imgs[i],
+                            (float)ball_x[i], (float)ball_y, -1.5707963267948966, &rc);
+                    }
                 } else {
                     drawImageCel(graphics, ball_imgs[i], ball_x[i], ball_y, cel);
                 }

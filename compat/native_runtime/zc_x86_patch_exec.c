@@ -676,44 +676,49 @@ static int exec_0f(ZcCpu *c, const uint8_t *p, uint32_t *len,
             }
             return 0;
         }
-        case 0xA3: { /* BT r/m, r */
+        case 0xA3:
+        case 0xAB:
+        case 0xB3:
+        case 0xBB: { /* BT / BTS / BTR / BTC r/m, r */
             ModRM m = decode_modrm(c, p, len, seg_base);
-            uint32_t bit = get_reg32(c, m.reg) & 31u;
-            c->cf = (uint8_t)((rd_rm32(c, &m) >> bit) & 1u);
-            return 0;
-        }
-        case 0xAB: { /* BTS r/m, r */
-            ModRM m = decode_modrm(c, p, len, seg_base);
-            uint32_t bit = get_reg32(c, m.reg) & 31u;
-            uint32_t v = rd_rm32(c, &m);
-            c->cf = (uint8_t)((v >> bit) & 1u);
-            wr_rm32(c, &m, v | (1u << bit));
-            return 0;
-        }
-        case 0xB3: { /* BTR r/m, r */
-            ModRM m = decode_modrm(c, p, len, seg_base);
-            uint32_t bit = get_reg32(c, m.reg) & 31u;
-            uint32_t v = rd_rm32(c, &m);
-            c->cf = (uint8_t)((v >> bit) & 1u);
-            wr_rm32(c, &m, v & ~(1u << bit));
-            return 0;
-        }
-        case 0xBB: { /* BTC r/m, r */
-            ModRM m = decode_modrm(c, p, len, seg_base);
-            uint32_t bit = get_reg32(c, m.reg) & 31u;
-            uint32_t v = rd_rm32(c, &m);
-            c->cf = (uint8_t)((v >> bit) & 1u);
-            wr_rm32(c, &m, v ^ (1u << bit));
+            if (opsize16) {
+                int16_t off = (int16_t)get_reg16(c, m.reg);
+                uint32_t bit = (uint32_t)off & 15u;
+                if (m.is_mem) m.ea += (uint32_t)((int32_t)(off >> 4) * 2);
+                uint16_t v = rd_rm16(c, &m);
+                c->cf = (uint8_t)((v >> bit) & 1u);
+                if (op2 == 0xABu)      wr_rm16(c, &m, (uint16_t)(v | (uint16_t)(1u << bit)));
+                else if (op2 == 0xB3u) wr_rm16(c, &m, (uint16_t)(v & (uint16_t)~(1u << bit)));
+                else if (op2 == 0xBBu) wr_rm16(c, &m, (uint16_t)(v ^ (uint16_t)(1u << bit)));
+            } else {
+                int32_t off = (int32_t)get_reg32(c, m.reg);
+                uint32_t bit = (uint32_t)off & 31u;
+                if (m.is_mem) m.ea += (uint32_t)((off >> 5) * 4);
+                uint32_t v = rd_rm32(c, &m);
+                c->cf = (uint8_t)((v >> bit) & 1u);
+                if (op2 == 0xABu)      wr_rm32(c, &m, v | (1u << bit));
+                else if (op2 == 0xB3u) wr_rm32(c, &m, v & ~(1u << bit));
+                else if (op2 == 0xBBu) wr_rm32(c, &m, v ^ (1u << bit));
+            }
             return 0;
         }
         case 0xBA: { /* Grp8 BT/BTS/BTR/BTC imm8 */
             ModRM m = decode_modrm(c, p, len, seg_base);
-            uint8_t imm = p[(*len)++] & 31u;
-            uint32_t v = rd_rm32(c, &m);
-            c->cf = (uint8_t)((v >> imm) & 1u);
-            if (m.reg == 5) wr_rm32(c, &m, v | (1u << imm));
-            else if (m.reg == 6) wr_rm32(c, &m, v & ~(1u << imm));
-            else if (m.reg == 7) wr_rm32(c, &m, v ^ (1u << imm));
+            if (opsize16) {
+                uint8_t imm = p[(*len)++] & 15u;
+                uint16_t v = rd_rm16(c, &m);
+                c->cf = (uint8_t)((v >> imm) & 1u);
+                if (m.reg == 5)      wr_rm16(c, &m, (uint16_t)(v | (uint16_t)(1u << imm)));
+                else if (m.reg == 6) wr_rm16(c, &m, (uint16_t)(v & (uint16_t)~(1u << imm)));
+                else if (m.reg == 7) wr_rm16(c, &m, (uint16_t)(v ^ (uint16_t)(1u << imm)));
+            } else {
+                uint8_t imm = p[(*len)++] & 31u;
+                uint32_t v = rd_rm32(c, &m);
+                c->cf = (uint8_t)((v >> imm) & 1u);
+                if (m.reg == 5)      wr_rm32(c, &m, v | (1u << imm));
+                else if (m.reg == 6) wr_rm32(c, &m, v & ~(1u << imm));
+                else if (m.reg == 7) wr_rm32(c, &m, v ^ (1u << imm));
+            }
             return 0;
         }
         case 0xBC: { /* BSF / TZCNT */
@@ -1444,9 +1449,23 @@ int zc_x86_exec_one(ZcCpu *c) {
             if (opsize16) set_reg16(c, m.reg, rd_rm16(c, &m)); else set_reg32(c, m.reg, rd_rm32(c, &m));
             break;
         }
+        case 0x8C: { /* MOV r/m16, Sreg */
+            static const uint16_t sreg_vals[8] = { 0x23u, 0x1Bu, 0x23u, 0x23u, 0x3Bu, 0x00u, 0x00u, 0x00u };
+            ModRM m = decode_modrm(c, p, &len, seg_base);
+            uint16_t sel = sreg_vals[m.reg & 7u];
+            if (m.is_mem) zc_wr16(c->mem, m.ea, sel);
+            else if (opsize16) set_reg16(c, m.rm, sel);
+            else set_reg32(c, m.rm, (uint32_t)sel);
+            break;
+        }
         case 0x8D: { /* LEA */
             ModRM m = decode_modrm(c, p, &len, 0u);
             set_reg32(c, m.reg, m.ea);
+            break;
+        }
+        case 0x8E: { /* MOV Sreg, r/m16 */
+            ModRM m = decode_modrm(c, p, &len, seg_base);
+            (void)rd_rm16(c, &m);
             break;
         }
         case 0x8F: { /* POP r/m32 */

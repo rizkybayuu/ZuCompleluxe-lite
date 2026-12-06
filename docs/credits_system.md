@@ -30,7 +30,7 @@ struct CreditEntry {
 };
 ```
 
-### Extended Entries (38–68, `ZCC_CREDITS_TOTAL = 69`)
+### Extended Entries (38–69, `ZCC_CREDITS_TOTAL = 70`)
 
 The following entries are appended after the 38 vanilla credits (`0..37`, terminating with `Tristan Monnastes` at `spacing = 40`):
 
@@ -42,11 +42,11 @@ The following entries are appended after the 38 vanilla credits (`0..37`, termin
 | `47..51` | `FONT_HEADER` / `FONT_NAME` | `2D Concept Artist`, `UI Art Designer`, `Music Composer`, `Sound Designer` -> `RizyDr "OrbSlingers/MUZ"` | 2D screen concepts, UI art, custom music & sound design |
 | `52..54` | `FONT_HEADER` / `FONT_NAME` | `Sphere Set Designer`, `Colorblind Symbol Designer` -> `JCB Game Studios` | Extra Colors Sphere Set & Colorblind symbol design |
 | `55..57` | `FONT_HEADER` / `FONT_NAME` / `FONT_DIALOG` | `Sphere Set Tutorial Author` -> `exavity` + **`Tutorial`** button | Interactive `IMAGE_DIALOG_BUTTON` (`120x48`) opening the Google Docs sphere set tutorial |
-| `58..64` | `FONT_HEADER` / `FONT_NAME` | `Beta Testers` -> `Alex Zuma`, `JCB Game Studios`, `Scavanger "Hostile"`, `RizyDr "OrbSlingers/MUZ"`, `Baldi145`, `Aizad Md Saleh` | Ordered by testing contribution |
-| `65..67` | `FONT_HEADER` / `FONT_NAME` | `Special Thanks To` -> `Teal "Blitz"`, `IMCurseDC` | Feedback & testing contributors |
-| `68` | `FONT_DIALOG` | **`GitHub`** + **`GitLab`** buttons | Side-by-side interactive `IMAGE_DIALOG_BUTTON`s (`120x48`) opening the GitHub & GitLab repositories |
+| `58..65` | `FONT_HEADER` / `FONT_NAME` | `Beta Testers` -> `Alex Zuma`, `JCB Game Studios`, `Scavanger "Hostile"`, `RizyDr "OrbSlingers/MUZ"`, `p6t15`, `Baldi145`, `Aizad Md Saleh` | Ordered by testing contribution |
+| `66..68` | `FONT_HEADER` / `FONT_NAME` | `Special Thanks To` -> `Teal "Blitz"`, `IMCurseDC` | Feedback & testing contributors |
+| `69` | `FONT_DIALOG` | **`GitHub`** + **`GitLab`** buttons | Side-by-side interactive `IMAGE_DIALOG_BUTTON`s (`120x48`) opening the GitHub & GitLab repositories |
 
-The interactive buttons (`Tutorial` at entry `57`, plus `GitHub` and `GitLab` at entry `68`) share the `ZccLinkButton` state array (`ZCC_BTN_COUNT = 3`), rendering `IMAGE_DIALOG_BUTTON` hover/press states and `IDC_HAND` cursor feedback without stealing clicks or flickering between buttons.
+The interactive buttons (`Tutorial` at entry `57`, plus `GitHub` and `GitLab` at entry `69`) share the `ZccLinkButton` state array (`ZCC_BTN_COUNT = 3`), rendering `IMAGE_DIALOG_BUTTON` hover/press states and `IDC_HAND` cursor feedback without stealing clicks or flickering between buttons.
 
 ---
 

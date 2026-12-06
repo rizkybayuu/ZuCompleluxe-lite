@@ -342,6 +342,7 @@ typedef struct {
     bool text_edit_numeric;
     char text_edit_title[128];
     char text_edit_buf[512];
+    bool ui_dirty;
 
     zc_patcher_host_cbs_t cbs;
 } zc_app_state_t;
@@ -441,7 +442,7 @@ static const struct {
     const char *dll_name;
 } k_zc_sidecar_inf_map[] = {
     {   1, "zumaextracolor.dll"  },
-    {   2, "zumaextrapath.dll"   },
+    {   2, "zumaextracurve.dll"  },
     {   3, "zumapriority.dll"    },
     {   4, "zumacustommap.dll"   },
     {   5, "zumacplxcredit.dll"  },
@@ -456,7 +457,10 @@ static const struct {
     { 133, "zumatransition.dll"  },
     { 135, "zumaextraoption.dll" },
     { 136, "zumacolorblind.dll"  },
-    { 140, "zumaerrorreport.dll" }
+    { 140, "zumaerrorreport.dll" },
+    { 141, "zumaextraskin.dll"   },
+    { 142, "zumacustompath.dll"  },
+    { 143, "zumacolorramp.dll"   }
 };
 
 static bool dir_exists_unlocked(const char *path) {
@@ -765,7 +769,8 @@ static bool pull_sidecars_from_inf(const char *inf_path, bool comp[ZC_COMP_COUNT
 
         for (size_t i = 0; i < sizeof(k_zc_sidecar_inf_map) / sizeof(k_zc_sidecar_inf_map[0]); ++i) {
             if (strcasecmp(k, k_zc_sidecar_inf_map[i].dll_name) == 0 ||
-                (k_zc_sidecar_inf_map[i].comp_idx == 136 && strcasecmp(k, "zumablindcolor.dll") == 0)) {
+                (k_zc_sidecar_inf_map[i].comp_idx == 136 && strcasecmp(k, "zumablindcolor.dll") == 0) ||
+                (k_zc_sidecar_inf_map[i].comp_idx == 2 && strcasecmp(k, "zumaextrapath.dll") == 0)) {
                 int idx = k_zc_sidecar_inf_map[i].comp_idx;
                 if (!is_comp_omitted(idx)) {
                     comp[idx] = (val != 0);
@@ -1207,11 +1212,32 @@ void zc_patcher_app_init(bool is_lite, const char *config_dir, const char *defau
     sanitize_omitted_components();
 
     log_unlocked(is_lite
-                 ? "ZuCompleluxe Lite v0.8.0.4 initialized."
-                 : "ZuCompleluxe v0.8.0.4 initialized.");
+                 ? "ZuCompleluxe Lite v0.8.1 initialized."
+                 : "ZuCompleluxe v0.8.1 initialized.");
     emit_folder_inspection_logs_unlocked(true);
+    s_ui.ui_dirty = true;
     s_ui.initialized = true;
     pthread_mutex_unlock(&s_lock);
+}
+
+bool zc_patcher_app_needs_anim_tick(void) {
+    pthread_mutex_lock(&s_lock);
+    bool anim = (s_ui.inline_wh_target != 0 ||
+                 s_ui.text_edit_target != ZC_TEXT_TARGET_NONE ||
+                 s_ui.copy_feedback_timer > 0.0f ||
+                 s_ui.repo_ui[0].mode == ZC_REPO_UI_TOKEN_INPUT ||
+                 s_ui.repo_ui[1].mode == ZC_REPO_UI_TOKEN_INPUT ||
+                 s_ui.scroll_console_to_bottom);
+    pthread_mutex_unlock(&s_lock);
+    return anim;
+}
+
+bool zc_patcher_app_consume_dirty(void) {
+    pthread_mutex_lock(&s_lock);
+    bool d = s_ui.ui_dirty;
+    s_ui.ui_dirty = false;
+    pthread_mutex_unlock(&s_lock);
+    return d;
 }
 
 void zc_patcher_app_set_permissions(bool has_all_files, bool has_install_unknown) {
@@ -1226,6 +1252,7 @@ void zc_patcher_app_set_permissions(bool has_all_files, bool has_install_unknown
             sanitize_omitted_components();
         }
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1247,16 +1274,23 @@ void zc_patcher_app_set_folder(const char *dir_path) {
     }
     save_config_unlocked();
     emit_folder_inspection_logs_unlocked(false);
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
 void zc_patcher_app_set_game_running(bool running, int pid) {
     pthread_mutex_lock(&s_lock);
     bool was = s_ui.is_game_running;
+    int old_pid = s_ui.game_pid;
+    int new_pid = running ? pid : 0;
     s_ui.is_game_running = running;
-    s_ui.game_pid = running ? pid : 0;
+    s_ui.game_pid = new_pid;
+    if (was != running || old_pid != new_pid) {
+        s_ui.ui_dirty = true;
+    }
     if (was && !running) {
         log_unlocked("[GAME] Active Zuma process ended.");
+        s_ui.ui_dirty = true;
     }
     pthread_mutex_unlock(&s_lock);
 }
@@ -1369,11 +1403,13 @@ void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
         int prov = (target_id == ZC_TEXT_TARGET_GL_TOKEN) ? 1 : 0;
         snprintf(s_ui.repo_ui[prov].token_input, sizeof(s_ui.repo_ui[prov].token_input), "%s", text);
         s_ui.caret_anim_t = 0.0f;
+        s_ui.ui_dirty = true;
         void (*fn)(int, const char *) = s_ui.cbs.on_repo_token_submitted;
         pthread_mutex_unlock(&s_lock);
         if (fn) fn(prov, text);
         return;
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1394,6 +1430,7 @@ void zc_patcher_app_set_busy(bool busy, const char *status_text) {
     if (!busy) {
         zc_android_inspect_zuma_dir(s_ui.dir_path, &s_ui.dir_status);
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1404,12 +1441,14 @@ void zc_patcher_app_set_status(int led_kind, const char *status_text) {
         snprintf(s_ui.status_text, sizeof(s_ui.status_text), "%s", status_text);
     }
     zc_android_inspect_zuma_dir(s_ui.dir_path, &s_ui.dir_status);
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
 void zc_patcher_app_log(const char *line) {
     pthread_mutex_lock(&s_lock);
     log_unlocked(line);
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1417,13 +1456,16 @@ void zc_patcher_app_clear_log(void) {
     pthread_mutex_lock(&s_lock);
     s_ui.log_count = 0;
     s_ui.console_scroll_y = 0.0f;
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
 void zc_patcher_app_set_system_dark(bool is_dark) {
     pthread_mutex_lock(&s_lock);
+    bool changed = (s_ui.system_dark != is_dark);
     s_ui.system_dark = is_dark;
     sync_resolved_theme_unlocked();
+    if (changed) s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1485,6 +1527,7 @@ void zc_patcher_app_set_repo_session(int provider, bool connected, bool busy,
     } else {
         s_ui.repo_ui[provider].mode = ZC_REPO_UI_TOKEN_INPUT;
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1519,6 +1562,7 @@ void zc_patcher_app_set_repo_flow_state(int provider, int mode,
     if (eff_mode == ZC_REPO_UI_TOKEN_INPUT) {
         s_ui.caret_anim_t = 0.0f;
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -1572,6 +1616,7 @@ void zc_patcher_app_set_update_state(int state, int provider, bool auth_required
         s_ui.open_modal = ZC_MODAL_UPDATES;
         s_ui.modal_scroll_y = 0.0f;
     }
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 
@@ -2034,6 +2079,8 @@ void zc_patcher_app_on_mouse_move(float px_x, float px_y) {
     float ly = px_y / sc;
 
     pthread_mutex_lock(&s_lock);
+    bool moved = (!s_ui.has_hover || fabsf(s_ui.hover_lx - lx) > 0.25f || fabsf(s_ui.hover_ly - ly) > 0.25f);
+    if (moved) s_ui.ui_dirty = true;
     s_ui.hover_lx = lx;
     s_ui.hover_ly = ly;
     s_ui.has_hover = true;
@@ -6025,8 +6072,8 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                 ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA"
                                 : "Any W x H Resolution, Universal WebP Loader & Player, Stacked Overlays, 32-bit RGBA",
                             s_ui.is_lite
-                                ? "14 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextrapath (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
-                                : "18 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport",
+                                ? "17 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextracurve (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
+                                : "21 Active DLLs: zumadllchecker, zumaextracolor, zumaextracurve, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp",
                             "GPLv3 License (Copyleft Open Source)",
                             "Copyright (c) 2026 Rizky Bayuu. All rights reserved."
                         };
@@ -6035,7 +6082,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                   { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                         CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                   { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                        CLAY_TEXT(CLAY_STRING("Version v0.8.0.4"),
+                        CLAY_TEXT(CLAY_STRING("Version v0.8.1"),
                                   { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                         CLAY_TEXT(cs(a_desc), { .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_WORDS });
                         CLAY(CLAY_ID("ZCAboutCard"), {
@@ -6138,7 +6185,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                           { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                                 CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                           { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                                CLAY_TEXT(CLAY_STRING("Version v0.8.0.4"),
+                                CLAY_TEXT(CLAY_STRING("Version v0.8.1"),
                                           { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                             }
                         }
@@ -6437,7 +6484,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Update Available: %s",
                                      s_ui.upd_tag[0] ? s_ui.upd_tag : "New Release");
                         } else if (s_ui.upd_state == 2) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.0.4)");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.1)");
                         } else if (s_ui.upd_state == 1) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Checking for Updates...");
                         } else if (s_ui.upd_state == 5) {
@@ -6994,7 +7041,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
                 }) {
-                    CLAY_TEXT(CLAY_STRING("v0.8.0.4"), {
+                    CLAY_TEXT(CLAY_STRING("v0.8.1"), {
                         .textColor = th->text_accent_blue, .fontSize = 12, .fontId = ZC_FONT_MONO_BOLD, .wrapMode = CLAY_TEXT_WRAP_NONE
                     });
                 }
@@ -7532,6 +7579,7 @@ void zc_patcher_app_begin_inline_text_edit(int target_id, const char *title,
     s_ui.open_dropdown = ZC_DROPDOWN_NONE;
     s_ui.open_modal = ZC_MODAL_TEXT_EDIT;
     s_ui.modal_scroll_y = 0.0f;
+    s_ui.ui_dirty = true;
     pthread_mutex_unlock(&s_lock);
 }
 

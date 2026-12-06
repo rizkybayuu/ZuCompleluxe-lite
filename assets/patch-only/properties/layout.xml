@@ -122,6 +122,7 @@
         <MainMenu visible="true" />
         <Survival visible="true" />
         <Practice visible="true" />
+        <SkinSwitcher visible="true" />
     </GauntletButtons>
 
     <!-- ===================================================================== -->

@@ -13,7 +13,10 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <commdlg.h>
+#include <commctrl.h>
 #include <tlhelp32.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,7 +27,14 @@
 
 zc_ui_state_t g_ui_state;
 
-static uint8_t s_clay_arena_mem[16 * 1024 * 1024];
+#define ZC_CLAY_ARENA_CAP (16u * 1024u * 1024u)
+static uint8_t *s_clay_arena_mem = NULL;
+static uint8_t *zc_get_clay_arena_mem(void) {
+    if (!s_clay_arena_mem) {
+        s_clay_arena_mem = (uint8_t *)calloc(1, ZC_CLAY_ARENA_CAP);
+    }
+    return s_clay_arena_mem;
+}
 static bool s_clay_init_done = false;
 static HDC s_measure_dc = NULL;
 
@@ -79,8 +89,8 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Core DLL Checker - Validates integrity and prerequisites for all loaded sidecars." },
     { "zumaextracolor.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "12-Ball Color Expansion Module - Enables 6 extra ball colors and corresponding powerups." },
-    { "zumaextrapath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Extra Path Track Engine - Unlocks multi-track and custom path curve loading." },
+    { "zumaextracurve.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Extra Curve Track Engine - Unlocks multi-track and custom curve loading." },
     { "zumapriority.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Priority Layer Engine (0..20) - Renders sprites, cutouts, curves, balls & sparkles across priorities 0..20 with Earthquake Bake." },
     { "zumacustommap.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
@@ -357,6 +367,12 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumacplxcredit.dll - Zuma Compleluxe logo banner rendered on the Credits screen." },
     { "zumaerrorreport.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Modern Clay Error & Crash Reporter - Replaces legacy Win32 crash dialogs with an adaptive Light/Dark UI, generates crash.txt, and provides Copy & GitHub/GitLab issue reporting." },
+    { "zumaextraskin.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Parameterized Level Variants & Skins - Enables conditional when= sprites/cutouts/bgalphas/treasurepoints per StageProgression varN, per-profile Adventure unlocks, Gauntlet stone skin switcher, and Random-within-Random." },
+    { "zumacustompath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Relative Level Asset Path Engine - Enables forward/backward relative paths (./, ../, /, @/) for id, dir, image, curve, sprite, cutout, bgalpha, and skin assets clamped to the game root." },
+    { "zumacolorramp.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Dynamic Color Ramp-Up & Balance Engine - Gradually ramps active ball colors from 4..12 with Zuma Bar progress, scales repeat/single pairs, and balances high-stage pacing in RAM across Full & Patch-Only modes." },
 };
 
 #define ZC_COMP_CAT_COUNT 4
@@ -530,6 +546,62 @@ static void zc_commit_custom_res_edit(void) {
 
 static bool pt_in_rc(const RECT *rc, int x, int y) {
     return (x >= rc->left && x <= rc->right && y >= rc->top && y <= rc->bottom);
+}
+
+/* Cached GDI SolidBrush & Pen Pool (avoids per-frame Create/Delete kernel churn) */
+typedef struct { COLORREF col; HBRUSH h; } zc_brush_cache_entry_t;
+typedef struct { int width; COLORREF col; HPEN h; } zc_pen_cache_entry_t;
+#define ZC_BRUSH_CACHE_CAP 64
+#define ZC_PEN_CACHE_CAP   32
+static zc_brush_cache_entry_t s_brush_cache[ZC_BRUSH_CACHE_CAP];
+static int s_brush_cache_cnt = 0;
+static int s_brush_cache_next = 0;
+static zc_pen_cache_entry_t s_pen_cache[ZC_PEN_CACHE_CAP];
+static int s_pen_cache_cnt = 0;
+static int s_pen_cache_next = 0;
+
+static HBRUSH zc_cached_brush(COLORREF col) {
+    for (int i = 0; i < s_brush_cache_cnt; ++i) {
+        if (s_brush_cache[i].col == col && s_brush_cache[i].h) return s_brush_cache[i].h;
+    }
+    HBRUSH h = CreateSolidBrush(col);
+    if (!h) return (HBRUSH)GetStockObject(NULL_BRUSH);
+    int slot = (s_brush_cache_cnt < ZC_BRUSH_CACHE_CAP) ? s_brush_cache_cnt++ : s_brush_cache_next;
+    if (s_brush_cache_cnt == ZC_BRUSH_CACHE_CAP) {
+        if (s_brush_cache[slot].h) DeleteObject(s_brush_cache[slot].h);
+        s_brush_cache_next = (s_brush_cache_next + 1) % ZC_BRUSH_CACHE_CAP;
+    }
+    s_brush_cache[slot].col = col;
+    s_brush_cache[slot].h = h;
+    return h;
+}
+
+static HPEN zc_cached_pen(int width, COLORREF col) {
+    for (int i = 0; i < s_pen_cache_cnt; ++i) {
+        if (s_pen_cache[i].width == width && s_pen_cache[i].col == col && s_pen_cache[i].h) return s_pen_cache[i].h;
+    }
+    HPEN h = CreatePen(PS_SOLID, width, col);
+    if (!h) return (HPEN)GetStockObject(BLACK_PEN);
+    int slot = (s_pen_cache_cnt < ZC_PEN_CACHE_CAP) ? s_pen_cache_cnt++ : s_pen_cache_next;
+    if (s_pen_cache_cnt == ZC_PEN_CACHE_CAP) {
+        if (s_pen_cache[slot].h) DeleteObject(s_pen_cache[slot].h);
+        s_pen_cache_next = (s_pen_cache_next + 1) % ZC_PEN_CACHE_CAP;
+    }
+    s_pen_cache[slot].width = width;
+    s_pen_cache[slot].col = col;
+    s_pen_cache[slot].h = h;
+    return h;
+}
+
+static void zc_free_gdi_caches(void) {
+    for (int i = 0; i < s_brush_cache_cnt; ++i) {
+        if (s_brush_cache[i].h) { DeleteObject(s_brush_cache[i].h); s_brush_cache[i].h = NULL; }
+    }
+    for (int i = 0; i < s_pen_cache_cnt; ++i) {
+        if (s_pen_cache[i].h) { DeleteObject(s_pen_cache[i].h); s_pen_cache[i].h = NULL; }
+    }
+    s_brush_cache_cnt = 0; s_brush_cache_next = 0;
+    s_pen_cache_cnt = 0; s_pen_cache_next = 0;
 }
 
 static RECT zc_get_clay_rect(Clay_ElementId id) {
@@ -1012,7 +1084,7 @@ bool zc_ui_init(HWND hwnd, bool is_lite) {
     init_embedded_fonts();
 
     if (!s_clay_init_done) {
-        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(sizeof(s_clay_arena_mem), s_clay_arena_mem);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(ZC_CLAY_ARENA_CAP, zc_get_clay_arena_mem());
         Clay_Dimensions dim = { (float)g_ui_state.window_w, (float)g_ui_state.window_h };
         Clay_ErrorHandler err = { clay_error_cb, NULL };
         Clay_Initialize(arena, dim, err);
@@ -1054,6 +1126,7 @@ void zc_ui_cleanup(void) {
     if (g_ui_state.mem_bmp) DeleteObject(g_ui_state.mem_bmp);
     if (g_ui_state.mem_dc)  DeleteDC(g_ui_state.mem_dc);
     if (s_measure_dc)       DeleteDC(s_measure_dc);
+    zc_free_gdi_caches();
 }
 
 void zc_ui_set_dimensions(int width, int height) {
@@ -1062,21 +1135,74 @@ void zc_ui_set_dimensions(int width, int height) {
     Clay_SetLayoutDimensions((Clay_Dimensions){ (float)width, (float)height });
 }
 
+static uint64_t zc_compute_hover_signature(int x, int y) {
+    uint64_t sig = 14695981039346656037ULL;
+    #define ZC_HOV_BIT(cond) do { sig ^= (uint64_t)((cond) ? 1u : 0u); sig *= 1099511628211ULL; } while (0)
+    ZC_HOV_BIT(pt_in_rc(&s_rc_seg_patch_only, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_seg_full_game, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_input_dir, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_browse, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_combo_res, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_combo_spheres, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_input_w, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_input_h, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_comp_check_all, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_comp_desel_all, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_comp_scroll_thumb, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_log_copy, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_log_clear, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_scroll_thumb, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_hscroll_thumb, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_restore, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_launch, x, y));
+    ZC_HOV_BIT(pt_in_rc(&s_rc_btn_patch, x, y));
+    bool in_cbox = pt_in_rc(&s_rc_comp_box, x, y);
+    ZC_HOV_BIT(in_cbox);
+    if (in_cbox) {
+        for (int c = 0; c < ZC_COMP_CAT_COUNT; ++c) {
+            ZC_HOV_BIT(pt_in_rc(&s_rc_comp_cat_all[c], x, y));
+            ZC_HOV_BIT(pt_in_rc(&s_rc_comp_cat_none[c], x, y));
+        }
+        for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+            ZC_HOV_BIT(pt_in_rc(&s_rc_comp_items[i], x, y));
+        }
+    }
+    if (g_ui_state.open_dropdown == ZC_DROPDOWN_RES) {
+        for (int i = 0; i < 3; ++i) ZC_HOV_BIT(pt_in_rc(&s_rc_menu_res_items[i], x, y));
+    }
+    if (g_ui_state.open_dropdown == ZC_DROPDOWN_SPHERES) {
+        for (int i = 0; i < 2; ++i) ZC_HOV_BIT(pt_in_rc(&s_rc_menu_sph_items[i], x, y));
+    }
+    #undef ZC_HOV_BIT
+    return sig;
+}
+
 void zc_ui_set_mouse(int x, int y, bool is_down) {
+    static uint64_t s_prev_hover_sig = 0;
+    static bool s_prev_mouse_down = false;
+    bool need_redraw = false;
+
     g_ui_state.mouse_x = x;
     g_ui_state.mouse_y = y;
     g_ui_state.mouse_down = is_down;
     Clay_SetPointerState((Clay_Vector2){ (float)x, (float)y }, is_down);
 
+    if (is_down != s_prev_mouse_down) {
+        s_prev_mouse_down = is_down;
+        need_redraw = true;
+    }
+
     if (!is_down) {
         if (s_is_dragging_comp_scroll) {
             s_is_dragging_comp_scroll = false;
             ReleaseCapture();
+            need_redraw = true;
         }
         if (g_ui_state.is_dragging_scroll || g_ui_state.is_dragging_hscroll) {
             g_ui_state.is_dragging_scroll = false;
             g_ui_state.is_dragging_hscroll = false;
             ReleaseCapture();
+            need_redraw = true;
         }
     }
 
@@ -1094,8 +1220,10 @@ void zc_ui_set_mouse(int x, int y, bool is_down) {
             int new_scroll = g_ui_state.drag_start_scroll + (int)(scroll_ratio * max_scroll);
             if (new_scroll < 0) new_scroll = 0;
             if (new_scroll > max_scroll) new_scroll = max_scroll;
-            g_ui_state.log_scroll = new_scroll;
-            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            if (new_scroll != g_ui_state.log_scroll) {
+                g_ui_state.log_scroll = new_scroll;
+                need_redraw = true;
+            }
         }
     }
 
@@ -1110,8 +1238,10 @@ void zc_ui_set_mouse(int x, int y, bool is_down) {
             int new_sx = g_ui_state.drag_start_scroll_x + (int)(scroll_ratio * g_ui_state.log_max_scroll_x);
             if (new_sx < 0) new_sx = 0;
             if (new_sx > g_ui_state.log_max_scroll_x) new_sx = g_ui_state.log_max_scroll_x;
-            g_ui_state.log_scroll_x = new_sx;
-            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            if (new_sx != g_ui_state.log_scroll_x) {
+                g_ui_state.log_scroll_x = new_sx;
+                need_redraw = true;
+            }
         }
     }
 
@@ -1127,8 +1257,10 @@ void zc_ui_set_mouse(int x, int y, bool is_down) {
             int new_scroll = s_drag_comp_start_scroll + (int)(scroll_ratio * max_comp_scroll);
             if (new_scroll < 0) new_scroll = 0;
             if (new_scroll > max_comp_scroll) new_scroll = max_comp_scroll;
-            g_ui_state.comp_scroll_y = new_scroll;
-            if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+            if (new_scroll != g_ui_state.comp_scroll_y) {
+                g_ui_state.comp_scroll_y = new_scroll;
+                need_redraw = true;
+            }
         }
     }
 
@@ -1145,7 +1277,17 @@ void zc_ui_set_mouse(int x, int y, bool is_down) {
     }
     if (new_hov != prev_hov) {
         g_ui_state.comp_hovered_idx = new_hov;
-        if (g_ui_state.hwnd) InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
+        need_redraw = true;
+    }
+
+    uint64_t hover_sig = zc_compute_hover_signature(x, y);
+    if (hover_sig != s_prev_hover_sig) {
+        s_prev_hover_sig = hover_sig;
+        need_redraw = true;
+    }
+
+    if (need_redraw && g_ui_state.hwnd) {
+        InvalidateRect(g_ui_state.hwnd, NULL, FALSE);
     }
 }
 
@@ -1418,6 +1560,448 @@ void zc_ui_set_zuma_dir(const char *new_dir) {
     }
 }
 
+#ifndef OFN_DONTADDTORECENT
+#define OFN_DONTADDTORECENT 0x02000000
+#endif
+#ifndef CDM_GETFILEPATH
+#define CDM_GETFILEPATH (CDM_FIRST + 0x0001)
+#endif
+#ifndef CDM_GETFOLDERPATH
+#define CDM_GETFOLDERPATH (CDM_FIRST + 0x0002)
+#endif
+#ifndef CDM_SETCONTROLTEXT
+#define CDM_SETCONTROLTEXT (CDM_FIRST + 0x0004)
+#endif
+#ifndef stc3
+#define stc3 0x0442
+#endif
+#ifndef edt1
+#define edt1 0x0480
+#endif
+#ifndef cmb13
+#define cmb13 0x047C
+#endif
+#ifndef LVM_GETSELECTEDCOUNT
+#define LVM_GETSELECTEDCOUNT (0x1000 + 50)
+#endif
+#ifndef BIF_NEWDIALOGSTYLE
+#define BIF_NEWDIALOGSTYLE 0x0040
+#endif
+#ifndef BIF_EDITBOX
+#define BIF_EDITBOX 0x0010
+#endif
+
+static const char *const ZC_XP_FOLDER_PROP = "ZC_XpFolderPickCtx";
+
+typedef struct {
+    const char *ok_label;
+    char initial_dir[MAX_PATH];
+    char last_dir[MAX_PATH];
+    char out_path[MAX_PATH];
+    WNDPROC orig_proc;
+    HWND owner;
+    bool accepted;
+    bool updating_text;
+} zc_xp_folder_ctx_t;
+
+static bool zc_xp_is_existing_dir(const char *path) {
+    if (!path || !*path) return false;
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
+
+static bool zc_xp_is_abs_path(const char *p) {
+    if (!p || !*p) return false;
+    if (isalpha((unsigned char)p[0]) && p[1] == ':' &&
+        (p[2] == '\\' || p[2] == '/' || p[2] == '\0')) {
+        return true;
+    }
+    return (p[0] == '\\' && p[1] == '\\');
+}
+
+static void zc_xp_strip_trailing_slash(char *path) {
+    if (!path) return;
+    size_t len = strlen(path);
+    while (len > 0 && (path[len - 1] == '\\' || path[len - 1] == '/')) {
+        /* Preserve drive root like "C:\" */
+        if (len == 3 && isalpha((unsigned char)path[0]) && path[1] == ':') break;
+        /* Preserve UNC prefix "\\" */
+        if (len <= 2 && path[0] == '\\' && path[1] == '\\') break;
+        path[--len] = '\0';
+    }
+}
+
+static void zc_xp_trim_quotes_spaces(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    while (*src && (isspace((unsigned char)*src) || *src == '"')) src++;
+    size_t len = strlen(src);
+    while (len > 0 && (isspace((unsigned char)src[len - 1]) || src[len - 1] == '"')) len--;
+    if (len >= dst_sz) len = dst_sz - 1;
+    if (len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static void zc_xp_get_dir_display_name(const char *dir, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!dir || !*dir) return;
+    char tmp[MAX_PATH];
+    strncpy(tmp, dir, sizeof(tmp) - 1);
+    tmp[sizeof(tmp) - 1] = '\0';
+    zc_xp_strip_trailing_slash(tmp);
+    size_t len = strlen(tmp);
+    if (len <= 3 && isalpha((unsigned char)tmp[0]) && tmp[1] == ':') {
+        strncpy(out, tmp, out_sz - 1);
+        out[out_sz - 1] = '\0';
+        return;
+    }
+    const char *slash1 = strrchr(tmp, '\\');
+    const char *slash2 = strrchr(tmp, '/');
+    const char *sep = (slash1 && (!slash2 || slash1 > slash2)) ? slash1 : slash2;
+    const char *name = (sep && sep[1] != '\0') ? (sep + 1) : tmp;
+    strncpy(out, name, out_sz - 1);
+    out[out_sz - 1] = '\0';
+}
+
+static HWND zc_xp_find_filename_edit(HWND hDlg) {
+    HWND hCmb = GetDlgItem(hDlg, cmb13);
+    if (hCmb) {
+        HWND hEdit = FindWindowExA(hCmb, NULL, "Edit", NULL);
+        if (hEdit) return hEdit;
+        HWND hInnerCmb = FindWindowExA(hCmb, NULL, "ComboBox", NULL);
+        if (hInnerCmb) {
+            hEdit = FindWindowExA(hInnerCmb, NULL, "Edit", NULL);
+            if (hEdit) return hEdit;
+        }
+    }
+    return GetDlgItem(hDlg, edt1);
+}
+
+static int zc_xp_get_shell_selected_count(HWND hDlg) {
+    HWND hView = FindWindowExA(hDlg, NULL, "SHELLDLL_DefView", NULL);
+    if (!hView) return 0;
+    HWND hList = FindWindowExA(hView, NULL, "SysListView32", NULL);
+    if (!hList) return 0;
+    return (int)SendMessageA(hList, LVM_GETSELECTEDCOUNT, 0, 0);
+}
+
+static void zc_xp_set_folder_box_text(HWND hDlg, zc_xp_folder_ctx_t *ctx, const char *text) {
+    if (!hDlg || !ctx) return;
+    ctx->updating_text = true;
+    SendMessageA(hDlg, CDM_SETCONTROLTEXT, edt1, (LPARAM)(text ? text : ""));
+    HWND hEdit = zc_xp_find_filename_edit(hDlg);
+    if (hEdit) {
+        SendMessageA(hEdit, EM_SETMODIFY, FALSE, 0);
+    }
+    ctx->updating_text = false;
+}
+
+static void zc_xp_read_folder_box_text(HWND hDlg, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    HWND hEdit = zc_xp_find_filename_edit(hDlg);
+    if (hEdit) {
+        GetWindowTextA(hEdit, out, (int)out_sz);
+        return;
+    }
+    if (!GetDlgItemTextA(hDlg, cmb13, out, (int)out_sz)) {
+        GetDlgItemTextA(hDlg, edt1, out, (int)out_sz);
+    }
+}
+
+static void zc_xp_center_dialog(HWND hDlg, HWND hOwner) {
+    RECT rcDlg, rcRef, rcWork;
+    if (!GetWindowRect(hDlg, &rcDlg)) return;
+    int dlg_w = rcDlg.right - rcDlg.left;
+    int dlg_h = rcDlg.bottom - rcDlg.top;
+
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &rcWork, 0)) {
+        rcWork.left = 0;
+        rcWork.top = 0;
+        rcWork.right = GetSystemMetrics(SM_CXSCREEN);
+        rcWork.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+
+    if (hOwner && IsWindow(hOwner) && !IsIconic(hOwner) && GetWindowRect(hOwner, &rcRef)) {
+        /* Center relative to owner window */
+    } else {
+        rcRef = rcWork;
+    }
+
+    int x = rcRef.left + ((rcRef.right - rcRef.left) - dlg_w) / 2;
+    int y = rcRef.top + ((rcRef.bottom - rcRef.top) - dlg_h) / 2;
+    if (x + dlg_w > rcWork.right) x = rcWork.right - dlg_w;
+    if (y + dlg_h > rcWork.bottom) y = rcWork.bottom - dlg_h;
+    if (x < rcWork.left) x = rcWork.left;
+    if (y < rcWork.top) y = rcWork.top;
+
+    SetWindowPos(hDlg, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void zc_xp_copy_str(char *dst, size_t dst_sz, const char *src) {
+    if (!dst || dst_sz == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t len = strlen(src);
+    if (len >= dst_sz) len = dst_sz - 1;
+    if (len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static void zc_xp_resolve_folder_candidate(
+    const char *cur_dir,
+    const char *sel_path,
+    int sel_cnt,
+    const char *edit_raw,
+    char *out_candidate,
+    size_t out_sz
+) {
+    if (!out_candidate || out_sz == 0) return;
+    out_candidate[0] = '\0';
+
+    char edit_clean[MAX_PATH];
+    zc_xp_trim_quotes_spaces(edit_raw, edit_clean, sizeof(edit_clean));
+
+    /* Priority 1: explicit absolute directory typed into Folder box */
+    if (zc_xp_is_abs_path(edit_clean) && zc_xp_is_existing_dir(edit_clean)) {
+        zc_xp_copy_str(out_candidate, out_sz, edit_clean);
+        zc_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 2: single/active selected subfolder inside Explorer view */
+    if (sel_cnt > 0 && sel_path && sel_path[0] != '\0' &&
+        (!cur_dir || _stricmp(sel_path, cur_dir) != 0) &&
+        zc_xp_is_existing_dir(sel_path)) {
+        zc_xp_copy_str(out_candidate, out_sz, sel_path);
+        zc_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 3: directory currently opened in Explorer view */
+    if (cur_dir && cur_dir[0] != '\0' && zc_xp_is_existing_dir(cur_dir)) {
+        zc_xp_copy_str(out_candidate, out_sz, cur_dir);
+        zc_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 4: relative subfolder typed into Folder box */
+    if (cur_dir && cur_dir[0] != '\0' && edit_clean[0] != '\0') {
+        char combined[MAX_PATH * 2];
+        size_t clen = strlen(cur_dir);
+        if (clen > 0 && (cur_dir[clen - 1] == '\\' || cur_dir[clen - 1] == '/')) {
+            snprintf(combined, sizeof(combined), "%s%s", cur_dir, edit_clean);
+        } else {
+            snprintf(combined, sizeof(combined), "%s\\%s", cur_dir, edit_clean);
+        }
+        if (strlen(combined) < out_sz && zc_xp_is_existing_dir(combined)) {
+            zc_xp_copy_str(out_candidate, out_sz, combined);
+            zc_xp_strip_trailing_slash(out_candidate);
+        }
+    }
+}
+
+static LRESULT CALLBACK zc_xp_folder_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    zc_xp_folder_ctx_t *ctx = (zc_xp_folder_ctx_t *)GetPropA(hDlg, ZC_XP_FOLDER_PROP);
+    WNDPROC orig = ctx ? ctx->orig_proc : NULL;
+
+    if (msg == WM_COMMAND && LOWORD(wParam) == IDOK && HIWORD(wParam) == BN_CLICKED && ctx) {
+        HWND hFocus = GetFocus();
+        HWND hEdit = zc_xp_find_filename_edit(hDlg);
+        HWND hCmb = GetDlgItem(hDlg, cmb13);
+        bool focus_in_edit = (hFocus && (hFocus == hEdit || hFocus == hCmb || (hCmb && IsChild(hCmb, hFocus))));
+        bool edit_modified = (hEdit && SendMessageA(hEdit, EM_GETMODIFY, 0, 0) != 0);
+
+        /* If the user typed inside Folder: and pressed Enter, let comdlg32 navigate there */
+        if (focus_in_edit && edit_modified) {
+            return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam) : 0;
+        }
+
+        char cur_dir[MAX_PATH] = {0};
+        char sel_path[MAX_PATH] = {0};
+        char edit_raw[MAX_PATH] = {0};
+        char candidate[MAX_PATH] = {0};
+
+        if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) <= 0) {
+            cur_dir[0] = '\0';
+        }
+        if (SendMessageA(hDlg, CDM_GETFILEPATH, (WPARAM)sizeof(sel_path), (LPARAM)sel_path) <= 0) {
+            sel_path[0] = '\0';
+        }
+        int sel_cnt = zc_xp_get_shell_selected_count(hDlg);
+
+        HWND hView = FindWindowExA(hDlg, NULL, "SHELLDLL_DefView", NULL);
+        bool focus_in_view = (hFocus && hView && (hFocus == hView || IsChild(hView, hFocus)));
+        if (focus_in_view && sel_cnt > 0 && sel_path[0] != '\0' && zc_xp_is_existing_dir(sel_path)) {
+            return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam) : 0;
+        }
+
+        zc_xp_read_folder_box_text(hDlg, edit_raw, sizeof(edit_raw));
+
+        zc_xp_resolve_folder_candidate(cur_dir, sel_path, sel_cnt, edit_raw, candidate, sizeof(candidate));
+        if (candidate[0] != '\0') {
+            strncpy(ctx->out_path, candidate, sizeof(ctx->out_path) - 1);
+            ctx->out_path[sizeof(ctx->out_path) - 1] = '\0';
+            ctx->accepted = true;
+            PostMessageA(hDlg, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), (LPARAM)GetDlgItem(hDlg, IDCANCEL));
+            return 0;
+        }
+
+        MessageBeep(MB_ICONEXCLAMATION);
+    } else if (msg == WM_NCDESTROY) {
+        if (orig) {
+            SetWindowLongPtrA(hDlg, GWLP_WNDPROC, (LONG_PTR)orig);
+        }
+        RemovePropA(hDlg, ZC_XP_FOLDER_PROP);
+    }
+
+    return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam)
+                : DefWindowProcA(hDlg, msg, wParam, lParam);
+}
+
+static UINT_PTR CALLBACK zc_xp_folder_ofn_hook(HWND hdlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    (void)wParam;
+    if (msg == WM_INITDIALOG && lParam) {
+        OPENFILENAMEA *ofn = (OPENFILENAMEA *)lParam;
+        SetPropA(hdlg, ZC_XP_FOLDER_PROP, (HANDLE)ofn->lCustData);
+        return 1;
+    }
+
+    zc_xp_folder_ctx_t *ctx = (zc_xp_folder_ctx_t *)GetPropA(hdlg, ZC_XP_FOLDER_PROP);
+    if (msg == WM_NOTIFY && lParam && ctx) {
+        OFNOTIFYA *pnm = (OFNOTIFYA *)lParam;
+        HWND hDlg = GetParent(hdlg);
+        if (pnm->hdr.code == CDN_INITDONE) {
+            SetPropA(hDlg, ZC_XP_FOLDER_PROP, (HANDLE)ctx);
+            if (!ctx->orig_proc) {
+                ctx->orig_proc = (WNDPROC)SetWindowLongPtrA(hDlg, GWLP_WNDPROC, (LONG_PTR)zc_xp_folder_dlg_proc);
+            }
+            SendMessageA(hDlg, CDM_SETCONTROLTEXT, IDOK, (LPARAM)(ctx->ok_label ? ctx->ok_label : "Select Folder"));
+            SendMessageA(hDlg, CDM_SETCONTROLTEXT, stc3, (LPARAM)"Folder:");
+            zc_xp_center_dialog(hDlg, ctx->owner);
+
+            char cur_dir[MAX_PATH] = {0};
+            if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) > 0 && cur_dir[0] != '\0') {
+                strncpy(ctx->last_dir, cur_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            } else if (ctx->initial_dir[0] != '\0') {
+                strncpy(ctx->last_dir, ctx->initial_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            }
+
+            char disp[MAX_PATH] = {0};
+            zc_xp_get_dir_display_name(ctx->last_dir, disp, sizeof(disp));
+            zc_xp_set_folder_box_text(hDlg, ctx, disp);
+        } else if (pnm->hdr.code == CDN_FOLDERCHANGE) {
+            char cur_dir[MAX_PATH] = {0};
+            ctx->last_dir[0] = '\0';
+            if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) > 0 && cur_dir[0] != '\0') {
+                strncpy(ctx->last_dir, cur_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            }
+            char disp[MAX_PATH] = {0};
+            zc_xp_get_dir_display_name(ctx->last_dir, disp, sizeof(disp));
+            zc_xp_set_folder_box_text(hDlg, ctx, disp);
+        } else if (pnm->hdr.code == CDN_SELCHANGE) {
+            if (!ctx->updating_text) {
+                char cur_dir[MAX_PATH] = {0};
+                char sel_path[MAX_PATH] = {0};
+                if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) <= 0) {
+                    cur_dir[0] = '\0';
+                }
+                if (SendMessageA(hDlg, CDM_GETFILEPATH, (WPARAM)sizeof(sel_path), (LPARAM)sel_path) <= 0) {
+                    sel_path[0] = '\0';
+                }
+                int sel_cnt = zc_xp_get_shell_selected_count(hDlg);
+                char disp[MAX_PATH] = {0};
+                if (sel_cnt > 0 && zc_xp_is_existing_dir(sel_path)) {
+                    zc_xp_get_dir_display_name(sel_path, disp, sizeof(disp));
+                    zc_xp_set_folder_box_text(hDlg, ctx, disp);
+                } else if (cur_dir[0] != '\0') {
+                    zc_xp_get_dir_display_name(cur_dir, disp, sizeof(disp));
+                    zc_xp_set_folder_box_text(hDlg, ctx, disp);
+                }
+            }
+        } else if (pnm->hdr.code == CDN_FILEOK) {
+            /* Prevent double-clicking an ordinary file from accepting as folder */
+            SetWindowLongPtrA(hdlg, DWLP_MSGRESULT, 1);
+            return 1;
+        }
+    } else if (msg == WM_DESTROY) {
+        RemovePropA(hdlg, ZC_XP_FOLDER_PROP);
+    }
+    return 0;
+}
+
+static bool zc_xp_pick_folder_explorer(
+    HWND owner,
+    const char *title,
+    const char *ok_label,
+    const char *initial_dir,
+    char *out_path,
+    size_t out_sz,
+    bool *out_cancelled
+) {
+    if (out_cancelled) *out_cancelled = false;
+    if (!out_path || out_sz == 0) return false;
+
+    zc_xp_folder_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.ok_label = ok_label ? ok_label : "Select Folder";
+    ctx.owner = owner;
+    if (initial_dir && zc_xp_is_existing_dir(initial_dir)) {
+        strncpy(ctx.initial_dir, initial_dir, sizeof(ctx.initial_dir) - 1);
+        ctx.initial_dir[sizeof(ctx.initial_dir) - 1] = '\0';
+        zc_xp_strip_trailing_slash(ctx.initial_dir);
+    }
+
+    char file_buf[MAX_PATH];
+    memset(file_buf, 0, sizeof(file_buf));
+
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(OPENFILENAMEA);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = "All Files (*.*)\0*.*\0Folders Only\0*.__zc_folders_only__\0\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = (DWORD)sizeof(file_buf);
+    ofn.lpstrInitialDir = (ctx.initial_dir[0] != '\0') ? ctx.initial_dir : NULL;
+    ofn.lpstrTitle = title ? title : "Select Folder";
+    ofn.Flags = OFN_EXPLORER | OFN_ENABLESIZING | OFN_ENABLEHOOK |
+                OFN_HIDEREADONLY | OFN_NOVALIDATE | OFN_DONTADDTORECENT | OFN_NOCHANGEDIR;
+    ofn.lCustData = (LPARAM)&ctx;
+    ofn.lpfnHook = zc_xp_folder_ofn_hook;
+
+    GetOpenFileNameA(&ofn);
+
+    if (ctx.accepted && ctx.out_path[0] != '\0') {
+        strncpy(out_path, ctx.out_path, out_sz - 1);
+        out_path[out_sz - 1] = '\0';
+        return true;
+    }
+
+    if (CommDlgExtendedError() == 0) {
+        if (out_cancelled) *out_cancelled = true;
+    }
+    return false;
+}
+
+static int CALLBACK zc_sh_browse_callback(HWND hwnd, UINT uMsg, LPARAM lParam, LPARAM lpData) {
+    (void)lParam;
+    if (uMsg == BFFM_INITIALIZED && lpData) {
+        const char *init_dir = (const char *)lpData;
+        if (init_dir[0] != '\0') {
+            SendMessageA(hwnd, BFFM_SETSELECTIONA, TRUE, (LPARAM)init_dir);
+        }
+    }
+    return 0;
+}
+
 bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size_t out_sz) {
     if (!out_path || out_sz == 0) return false;
     out_path[0] = '\0';
@@ -1525,19 +2109,45 @@ bool zc_ui_pick_folder(HWND owner, const char *initial_dir, char *out_path, size
     }
 
     if (!picked && hr != (HRESULT)0x800704C7 && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-        /* Fallback to legacy SHBrowseForFolderA if IFileOpenDialog fails or cannot be shown */
-        BROWSEINFOA bi;
-        memset(&bi, 0, sizeof(bi));
-        bi.hwndOwner = h_owner;
-        bi.lpszTitle = "Select Zuma Deluxe Installation Directory:";
-        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+        /* Tier 2 (Windows XP fallback): Explorer File Manager folder picker via GetOpenFileNameA */
+        bool xp_cancelled = false;
+        picked = zc_xp_pick_folder_explorer(
+            h_owner,
+            "Select Zuma Deluxe Installation Directory",
+            "Select Folder",
+            init_dir,
+            out_path,
+            out_sz,
+            &xp_cancelled
+        );
 
-        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
-        if (pidl) {
-            if (SHGetPathFromIDListA(pidl, out_path)) {
-                picked = true;
+        if (!picked && !xp_cancelled) {
+            /* Tier 3 (Emergency fallback): SHBrowseForFolderA with OleInitialize + edit box */
+            HRESULT hr_ole = OleInitialize(NULL);
+            char browse_init[MAX_PATH] = {0};
+            if (init_dir && zc_xp_is_existing_dir(init_dir)) {
+                strncpy(browse_init, init_dir, sizeof(browse_init) - 1);
+                browse_init[sizeof(browse_init) - 1] = '\0';
+                zc_xp_strip_trailing_slash(browse_init);
             }
-            CoTaskMemFree(pidl);
+            BROWSEINFOA bi;
+            memset(&bi, 0, sizeof(bi));
+            bi.hwndOwner = h_owner;
+            bi.lpszTitle = "Select Zuma Deluxe Installation Directory:";
+            bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+            bi.lpfn = zc_sh_browse_callback;
+            bi.lParam = (LPARAM)(browse_init[0] != '\0' ? browse_init : NULL);
+
+            PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
+            if (pidl) {
+                if (SHGetPathFromIDListA(pidl, out_path) && out_path[0] != '\0') {
+                    picked = true;
+                }
+                CoTaskMemFree(pidl);
+            }
+            if (SUCCEEDED(hr_ole)) {
+                OleUninitialize();
+            }
         }
     }
 
@@ -2613,15 +3223,13 @@ void zc_ui_handle_click(int x, int y) {
 
 /* Helper Drawing Functions (Directly matching ZuPather's GDI engine) */
 static void draw_zupather_card(HDC hdc, int x, int y, int w, int h, const char *title, const zc_theme_colors_t *th, bool is_dark) {
-    HBRUSH br = CreateSolidBrush(th->card_bg);
-    HPEN pen = CreatePen(PS_SOLID, 1, th->card_border);
+    HBRUSH br = zc_cached_brush(th->card_bg);
+    HPEN pen = zc_cached_pen(1, th->card_border);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     RoundRect(hdc, x, y, x + w, y + h, 6, 6);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(br);
-    DeleteObject(pen);
 
     if (title && title[0]) {
         RECT rc_t = { x + 12, y + 8, x + w - 12, y + 26 };
@@ -2632,12 +3240,11 @@ static void draw_zupather_card(HDC hdc, int x, int y, int w, int h, const char *
         SelectObject(hdc, old_f);
 
         int sep_y = y + 28;
-        HPEN sep_pen = CreatePen(PS_SOLID, 1, th->card_border);
+        HPEN sep_pen = zc_cached_pen(1, th->card_border);
         HPEN old_sp = (HPEN)SelectObject(hdc, sep_pen);
         MoveToEx(hdc, x + 12, sep_y, NULL);
         LineTo(hdc, x + w - 12, sep_y);
         SelectObject(hdc, old_sp);
-        DeleteObject(sep_pen);
     }
 }
 
@@ -2680,15 +3287,13 @@ static void draw_zupather_button_ex(HDC hdc, const RECT *rc, const char *label, 
         text_col = blend_color_50(text_col, bg_col);
     }
 
-    HBRUSH br = CreateSolidBrush(bg_col);
-    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HBRUSH br = zc_cached_brush(bg_col);
+    HPEN pen = zc_cached_pen(1, border_col);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     RoundRect(hdc, rc->left, rc->top, rc->right, rc->bottom, 4, 4);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(br);
-    DeleteObject(pen);
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, text_col);
@@ -2709,15 +3314,13 @@ static void draw_zupather_num_input(HDC hdc, RECT rc, int val, bool is_editing, 
     COLORREF border = is_locked ? (is_dark ? RGB(55, 62, 75) : RGB(175, 182, 192))
                                 : (is_editing ? th->text_accent_blue : th->card_border);
 
-    HBRUSH br = CreateSolidBrush(bg);
-    HPEN pen = CreatePen(PS_SOLID, 1, border);
+    HBRUSH br = zc_cached_brush(bg);
+    HPEN pen = zc_cached_pen(1, border);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(br);
-    DeleteObject(pen);
 
     char txt[32];
     if (is_editing && !is_locked) {
@@ -2742,12 +3345,11 @@ static void draw_zupather_num_input(HDC hdc, RECT rc, int val, bool is_editing, 
         if (cx > rc.right - 4) cx = rc.right - 4;
         int cy1 = rc.top + 4;
         int cy2 = rc.bottom - 4;
-        HPEN caret_pen = CreatePen(PS_SOLID, 2, th->text_accent_blue);
+        HPEN caret_pen = zc_cached_pen(2, th->text_accent_blue);
         HPEN old_cp = (HPEN)SelectObject(hdc, caret_pen);
         MoveToEx(hdc, cx, cy1, NULL);
         LineTo(hdc, cx, cy2);
         SelectObject(hdc, old_cp);
-        DeleteObject(caret_pen);
     }
 }
 
@@ -2766,15 +3368,13 @@ static void draw_zupather_pill(HDC hdc, const RECT *rc, const char *label, bool 
         txt_col = th->text_primary;
     }
 
-    HBRUSH br = CreateSolidBrush(bg_col);
-    HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
+    HBRUSH br = zc_cached_brush(bg_col);
+    HPEN pen = zc_cached_pen(1, bd_col);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     RoundRect(hdc, rc->left, rc->top, rc->right, rc->bottom, 4, 4);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(br);
-    DeleteObject(pen);
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, txt_col);
@@ -2786,9 +3386,7 @@ static void draw_zupather_pill(HDC hdc, const RECT *rc, const char *label, bool 
 /* ZuPather Segmented Switch Tab Drawing (Matches Curve Tools tab style exactly) */
 static void draw_zupather_segment(HDC hdc, const RECT *rc, const char *label, bool is_active, bool is_hover, const zc_theme_colors_t *th, bool is_dark, HFONT font) {
     if (is_active) {
-        HBRUSH br = CreateSolidBrush(th->text_accent_blue);
-        FillRect(hdc, rc, br);
-        DeleteObject(br);
+        FillRect(hdc, rc, zc_cached_brush(th->text_accent_blue));
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, is_dark ? RGB(18, 20, 24) : RGB(255, 255, 255));
         HFONT old_f = (HFONT)SelectObject(hdc, g_ui_state.font_primary_bold);
@@ -2796,9 +3394,7 @@ static void draw_zupather_segment(HDC hdc, const RECT *rc, const char *label, bo
         SelectObject(hdc, old_f);
     } else {
         COLORREF bg = is_hover ? (is_dark ? RGB(45, 52, 65) : RGB(222, 228, 238)) : (is_dark ? RGB(36, 40, 48) : RGB(236, 240, 246));
-        HBRUSH br = CreateSolidBrush(bg);
-        FillRect(hdc, rc, br);
-        DeleteObject(br);
+        FillRect(hdc, rc, zc_cached_brush(bg));
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, is_hover ? th->text_primary : th->text_secondary);
         HFONT old_f = (HFONT)SelectObject(hdc, font ? font : g_ui_state.font_primary_regular);
@@ -2820,26 +3416,22 @@ static void draw_zupather_combobox(HDC hdc, RECT rc, const char *text, bool is_d
     }
     COLORREF arrow_col = is_dark ? RGB(160, 168, 182) : RGB(85, 92, 105);
 
-    HBRUSH bg_br = CreateSolidBrush(bg_col);
-    FillRect(hdc, &rc, bg_br);
-    DeleteObject(bg_br);
+    FillRect(hdc, &rc, zc_cached_brush(bg_col));
 
-    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HPEN pen = zc_cached_pen(1, border_col);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(pen);
 
     int btn_w = 18;
     if (!is_single_choice) {
-        HPEN sep_pen = CreatePen(PS_SOLID, 1, border_col);
+        HPEN sep_pen = zc_cached_pen(1, border_col);
         old_pen = (HPEN)SelectObject(hdc, sep_pen);
         MoveToEx(hdc, rc.right - btn_w, rc.top + 3, NULL);
         LineTo(hdc, rc.right - btn_w, rc.bottom - 3);
         SelectObject(hdc, old_pen);
-        DeleteObject(sep_pen);
 
         int arrow_cx = rc.right - btn_w / 2;
         int arrow_cy = (rc.top + rc.bottom) / 2;
@@ -2848,15 +3440,13 @@ static void draw_zupather_combobox(HDC hdc, RECT rc, const char *text, bool is_d
         pts[1].x = arrow_cx + 4; pts[1].y = arrow_cy - 2;
         pts[2].x = arrow_cx;     pts[2].y = arrow_cy + 2;
 
-        HBRUSH ar_br = CreateSolidBrush(arrow_col);
-        HPEN ar_pen = CreatePen(PS_SOLID, 1, arrow_col);
+        HBRUSH ar_br = zc_cached_brush(arrow_col);
+        HPEN ar_pen = zc_cached_pen(1, arrow_col);
         old_pen = (HPEN)SelectObject(hdc, ar_pen);
         old_br = (HBRUSH)SelectObject(hdc, ar_br);
         Polygon(hdc, pts, 3);
         SelectObject(hdc, old_br);
         SelectObject(hdc, old_pen);
-        DeleteObject(ar_br);
-        DeleteObject(ar_pen);
     }
 
     const char *render_text = text;
@@ -2888,17 +3478,14 @@ static void draw_zupather_dropdown_popup(HDC hdc, RECT combo_rc, const char **it
     COLORREF text_col = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
     COLORREF sel_text = is_dark ? RGB(255, 255, 255) : RGB(10, 30, 60);
 
-    HBRUSH bg_br = CreateSolidBrush(pop_bg);
-    FillRect(hdc, &pop_rc, bg_br);
-    DeleteObject(bg_br);
+    FillRect(hdc, &pop_rc, zc_cached_brush(pop_bg));
 
-    HPEN pen = CreatePen(PS_SOLID, 1, pop_border);
+    HPEN pen = zc_cached_pen(1, pop_border);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, pop_rc.left, pop_rc.top, pop_rc.right, pop_rc.bottom);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
-    DeleteObject(pen);
 
     HFONT old_f = (HFONT)SelectObject(hdc, g_ui_state.font_primary_regular);
     for (int i = 0; i < item_count; ++i) {
@@ -2911,9 +3498,7 @@ static void draw_zupather_dropdown_popup(HDC hdc, RECT combo_rc, const char **it
         bool is_hov = pt_in_rc(&item_rc, mouse_x, mouse_y);
 
         if (is_sel || is_hov) {
-            HBRUSH sel_br = CreateSolidBrush(sel_bg);
-            FillRect(hdc, &item_rc, sel_br);
-            DeleteObject(sel_br);
+            FillRect(hdc, &item_rc, zc_cached_brush(sel_bg));
         }
 
         RECT text_rc = item_rc;
@@ -2933,13 +3518,25 @@ void zc_ui_render(HDC hdc) {
 
     HDC screen_dc = hdc ? hdc : GetDC(NULL);
 
-    // Double-buffered GDI context
+    // 32-bit top-down DIB Section backbuffer (eliminates DDB conversion overhead)
     if (!g_ui_state.mem_dc) {
         g_ui_state.mem_dc = CreateCompatibleDC(screen_dc);
     }
     if (!g_ui_state.mem_bmp || g_ui_state.mem_w != w || g_ui_state.mem_h != h) {
         if (g_ui_state.mem_bmp) DeleteObject(g_ui_state.mem_bmp);
-        g_ui_state.mem_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth       = w;
+        bmi.bmiHeader.biHeight      = -h;
+        bmi.bmiHeader.biPlanes      = 1;
+        bmi.bmiHeader.biBitCount    = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *dib_bits = NULL;
+        g_ui_state.mem_bmp = CreateDIBSection(screen_dc, &bmi, DIB_RGB_COLORS, &dib_bits, NULL, 0);
+        if (!g_ui_state.mem_bmp) {
+            g_ui_state.mem_bmp = CreateCompatibleBitmap(screen_dc, w, h);
+        }
         g_ui_state.mem_w = w;
         g_ui_state.mem_h = h;
         SelectObject(g_ui_state.mem_dc, g_ui_state.mem_bmp);
@@ -2955,9 +3552,7 @@ void zc_ui_render(HDC hdc) {
 
     // 1. Fill Workspace Background
     RECT rc_bg = { 0, 0, w, h };
-    HBRUSH br_ws = CreateSolidBrush(th->workspace_bg);
-    FillRect(mem, &rc_bg, br_ws);
-    DeleteObject(br_ws);
+    FillRect(mem, &rc_bg, zc_cached_brush(th->workspace_bg));
 
     // 1. Measure Segment Tab Widths via ZuPather Rule (Text width + 18px padding)
     int seg1_w = 88;
@@ -3539,9 +4134,7 @@ void zc_ui_render(HDC hdc) {
         RECT r_cat = s_rc_comp_cat_headers[c];
         int cat_id = s_comp_cats[c].cat_id;
         if (r_cat.bottom > s_rc_comp_box.top && r_cat.top < s_rc_comp_box.bottom) {
-            HBRUSH br_cat = CreateSolidBrush(is_dark ? RGB(28, 32, 42) : RGB(228, 233, 242));
-            FillRect(mem, &r_cat, br_cat);
-            DeleteObject(br_cat);
+            FillRect(mem, &r_cat, zc_cached_brush(is_dark ? RGB(28, 32, 42) : RGB(228, 233, 242)));
 
             bool is_cat3_omitted = (cat_id == 3 && g_ui_state.custom_w == 640 && g_ui_state.custom_h == 480);
             const char *cat_title = s_comp_cats[c].title;
@@ -3573,9 +4166,7 @@ void zc_ui_render(HDC hdc) {
 
             bool is_hov = pt_in_rc(&r_item, g_ui_state.mouse_x, g_ui_state.mouse_y) && pt_in_rc(&s_rc_comp_box, g_ui_state.mouse_x, g_ui_state.mouse_y);
             if (is_hov) {
-                HBRUSH br_ihov = CreateSolidBrush(is_dark ? RGB(32, 37, 48) : RGB(232, 237, 246));
-                FillRect(mem, &r_item, br_ihov);
-                DeleteObject(br_ihov);
+                FillRect(mem, &r_item, zc_cached_brush(is_dark ? RGB(32, 37, 48) : RGB(232, 237, 246)));
             }
 
             bool is_omitted = zc_ui_is_comp_omitted(i);
@@ -3609,34 +4200,30 @@ void zc_ui_render(HDC hdc) {
                 ? (is_dark ? RGB(55, 62, 75) : RGB(175, 182, 192))
                 : accent_col;
 
-            HBRUSH br_cb = CreateSolidBrush(cb_bg);
-            HPEN pen_cb = CreatePen(PS_SOLID, 1, cb_border);
+            HBRUSH br_cb = zc_cached_brush(cb_bg);
+            HPEN pen_cb = zc_cached_pen(1, cb_border);
             HBRUSH old_br_cb = (HBRUSH)SelectObject(mem, br_cb);
             HPEN old_pen_cb = (HPEN)SelectObject(mem, pen_cb);
             RoundRect(mem, rc_cb.left, rc_cb.top, rc_cb.right, rc_cb.bottom, 3, 3);
             SelectObject(mem, old_br_cb);
             SelectObject(mem, old_pen_cb);
-            DeleteObject(br_cb);
-            DeleteObject(pen_cb);
 
             if (is_omitted) {
                 // 50% opacity horizontal dash '-'
-                HPEN pen_dash = CreatePen(PS_SOLID, 2, accent_col);
+                HPEN pen_dash = zc_cached_pen(2, accent_col);
                 HPEN old_pd = (HPEN)SelectObject(mem, pen_dash);
                 MoveToEx(mem, rc_cb.left + 3, rc_cb.top + 6, NULL);
                 LineTo(mem, rc_cb.right - 3, rc_cb.top + 6);
                 SelectObject(mem, old_pd);
-                DeleteObject(pen_dash);
             } else if (is_chk) {
                 // Checkmark (dimmed if locked)
                 COLORREF chk_col = is_locked ? (is_dark ? RGB(110, 120, 136) : RGB(150, 158, 170)) : RGB(255, 255, 255);
-                HPEN pen_chk = CreatePen(PS_SOLID, 2, chk_col);
+                HPEN pen_chk = zc_cached_pen(2, chk_col);
                 HPEN old_pc = (HPEN)SelectObject(mem, pen_chk);
                 MoveToEx(mem, rc_cb.left + 3, rc_cb.top + 6, NULL);
                 LineTo(mem, rc_cb.left + 5, rc_cb.top + 9);
                 LineTo(mem, rc_cb.right - 3, rc_cb.top + 3);
                 SelectObject(mem, old_pc);
-                DeleteObject(pen_chk);
             }
 
             // Component Title Label
@@ -4141,7 +4728,7 @@ bool zc_clay_layout_modal(
 
     if (!s_clay_init_done) {
         init_embedded_fonts();
-        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(sizeof(s_clay_arena_mem), s_clay_arena_mem);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(ZC_CLAY_ARENA_CAP, zc_get_clay_arena_mem());
         Clay_Dimensions dim = { (float)width, (float)total_h };
         Clay_ErrorHandler err = { clay_error_cb, NULL };
         Clay_Initialize(arena, dim, err);
@@ -4339,7 +4926,7 @@ bool zc_clay_layout_about(
 
     if (!s_clay_init_done) {
         init_embedded_fonts();
-        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(sizeof(s_clay_arena_mem), s_clay_arena_mem);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(ZC_CLAY_ARENA_CAP, zc_get_clay_arena_mem());
         Clay_Dimensions dim = { (float)width, 420.0f };
         Clay_ErrorHandler err = { clay_error_cb, NULL };
         Clay_Initialize(arena, dim, err);
@@ -4515,7 +5102,7 @@ bool zc_clay_layout_shortcuts(
 
     if (!s_clay_init_done) {
         init_embedded_fonts();
-        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(sizeof(s_clay_arena_mem), s_clay_arena_mem);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(ZC_CLAY_ARENA_CAP, zc_get_clay_arena_mem());
         Clay_Dimensions dim = { (float)width, 700.0f };
         Clay_ErrorHandler err = { clay_error_cb, NULL };
         Clay_Initialize(arena, dim, err);
@@ -4668,7 +5255,7 @@ bool zc_clay_layout_shortcuts(
 static void ensure_clay_ready(int width, int height) {
     if (!s_clay_init_done) {
         init_embedded_fonts();
-        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(sizeof(s_clay_arena_mem), s_clay_arena_mem);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(ZC_CLAY_ARENA_CAP, zc_get_clay_arena_mem());
         Clay_Dimensions dim = { (float)width, (float)height };
         Clay_ErrorHandler err = { clay_error_cb, NULL };
         Clay_Initialize(arena, dim, err);

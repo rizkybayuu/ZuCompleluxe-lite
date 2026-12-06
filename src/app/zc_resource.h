@@ -22,7 +22,7 @@ extern "C" {
 #define IDR_DLL_CHECKER     2001
 #define IDR_DLL_WEBPLOADER  2002
 #define IDR_DLL_WEBPPLAYER  2003
-#define IDR_DLL_EXTRAPATH   2004
+#define IDR_DLL_EXTRACURVE  2004
 #define IDR_DLL_EXTRACOLOR  2005
 #define IDR_DLL_CUSTOMMAP   2006
 #define IDR_DLL_CPLXCREDIT  2007
@@ -37,6 +37,9 @@ extern "C" {
 #define IDR_DLL_EXTRAOPTION 2016
 #define IDR_DLL_COLORBLIND  2017
 #define IDR_DLL_ERRORREPORT 2018
+#define IDR_DLL_EXTRASKIN   2019
+#define IDR_DLL_CUSTOMPATH  2020
+#define IDR_DLL_COLORRAMP   2021
 
 /* Configuration XMLs */
 #define IDR_XML_LAYOUT      2100
@@ -50,42 +53,10 @@ extern "C" {
 #define IDR_ASSET_BALL_NAVY          2204
 #define IDR_ASSET_BALL_ORANGE        2205
 #define IDR_ASSET_BALL_BROWN         2215
-#define IDR_ASSET_ADVDOOR5           2206
-#define IDR_ASSET_ADVTEMPLE5         2207
-#define IDR_ASSET_ADVTEMPLE5_MASK    2208
-#define IDR_ASSET_HELPBACK           2209
-#define IDR_ASSET_HELPFRONT          2210
-#define IDR_ASSET_HELPFRONT_MASK     2211
-#define IDR_ASSET_TUT_MOUSE          2212
-#define IDR_ASSET_OUTSCREEN          2213
 #define IDR_ASSET_BADOTZ_EXTRA       2214
 #define IDR_ASSET_BASYMBOL           2216
 #define IDR_ASSET_BADOTSYMBOL        2217
 #define IDR_ASSET_ZCLOGO             2218
-
-/* 22 Menubar Reconstruction Tiles (2260 - 2281) */
-#define IDR_MB_BRIDGE_A              2260
-#define IDR_MB_MASK_BRIDGE_A         2261
-#define IDR_MB_BRIDGE_B              2262
-#define IDR_MB_MASK_BRIDGE_B         2263
-#define IDR_MB_BRIDGE_C              2264
-#define IDR_MB_MASK_BRIDGE_C         2265
-#define IDR_MB_BRIDGE_D              2266
-#define IDR_MB_MASK_BRIDGE_D         2267
-#define IDR_MB_SWIRL_15              2268
-#define IDR_MB_MASK_SWIRL_15         2269
-#define IDR_MB_SWIRL_26B             2270
-#define IDR_MB_MASK_SWIRL_26B        2271
-#define IDR_MB_SWIRL_26C             2272
-#define IDR_MB_MASK_SWIRL_26C        2273
-#define IDR_MB_PILLAR_L              2274
-#define IDR_MB_MASK_PILLAR_L         2275
-#define IDR_MB_PILLAR_R              2276
-#define IDR_MB_MASK_PILLAR_R         2277
-#define IDR_MB_BOTTOM_L              2278
-#define IDR_MB_MASK_BOTTOM_L         2279
-#define IDR_MB_BOTTOM_R              2280
-#define IDR_MB_MASK_BOTTOM_R         2281
 
 typedef void (*zc_log_fn)(const char *msg);
 

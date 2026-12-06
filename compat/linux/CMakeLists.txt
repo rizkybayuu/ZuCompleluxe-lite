@@ -4,7 +4,7 @@ project(ZuCompleluxeLinuxCompat LANGUAGES C)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 
-option(ZUCOMPLELUXE_EDITION_LITE "Build Lite edition limits (13 DLLs incl. ExtraColor/ExtraPath; WebP/Overlay/Transition omitted)" OFF)
+option(ZUCOMPLELUXE_EDITION_LITE "Build Lite edition limits (13 DLLs incl. ExtraColor/ExtraCurve; WebP/Overlay/Transition omitted)" OFF)
 
 set(ZC_COMPAT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(ZC_REPO_ROOT   "${CMAKE_CURRENT_SOURCE_DIR}/../..")
@@ -33,9 +33,14 @@ endif()
 
 set(ZC_COMMON_COMPILE_OPTS
     -O2 -fno-strict-aliasing
+    -fstack-protector-strong -ffunction-sections -fdata-sections
     -Wall -Wextra
     -Wno-unused-parameter -Wno-unused-function -Wno-unused-variable
     -Wno-sign-compare -Wno-missing-field-initializers
+)
+
+set(ZC_COMMON_LINK_OPTS
+    -Wl,-z,relro,-z,now -Wl,--gc-sections
 )
 
 set(ZC_COMMON_INCLUDE_DIRS
@@ -87,6 +92,7 @@ target_compile_definitions(zucompleluxe-runner PRIVATE
     ZUCOMPLELUXE_EDITION_LITE=$<BOOL:${ZUCOMPLELUXE_EDITION_LITE}>
 )
 target_compile_options(zucompleluxe-runner PRIVATE ${ZC_COMMON_COMPILE_OPTS})
+target_link_options(zucompleluxe-runner PRIVATE ${ZC_COMMON_LINK_OPTS})
 target_link_libraries(zucompleluxe-runner PRIVATE
     PkgConfig::SDL2
     PkgConfig::GLES2
@@ -110,6 +116,7 @@ add_executable(zucompleluxe-patcher
     "${ZC_COMPAT_ROOT}/common/zc_curv.c"
     "${ZC_COMPAT_ROOT}/common/zc_ico_extract.c"
     "${ZC_COMPAT_ROOT}/common/zc_android_image_scaler.c"
+    "${ZC_REPO_ROOT}/src/app/zc_proc_assets.c"
     "${ZC_COMPAT_ROOT}/common/zc_android_pe_patcher.c"
     "${ZC_COMPAT_ROOT}/native_runtime/zc_elf_emit.c"
     "${ZC_COMPAT_ROOT}/native_runtime/zc_arm64_emit.c"
@@ -135,6 +142,7 @@ target_compile_definitions(zucompleluxe-patcher PRIVATE
     ZUCOMPLELUXE_EDITION_LITE=$<BOOL:${ZUCOMPLELUXE_EDITION_LITE}>
 )
 target_compile_options(zucompleluxe-patcher PRIVATE ${ZC_COMMON_COMPILE_OPTS})
+target_link_options(zucompleluxe-patcher PRIVATE ${ZC_COMMON_LINK_OPTS})
 target_link_libraries(zucompleluxe-patcher PRIVATE
     PkgConfig::JPEG
     PkgConfig::PNG
@@ -153,6 +161,7 @@ add_executable(zucompleluxe-gui
     "${ZC_COMPAT_ROOT}/common/zc_curv.c"
     "${ZC_COMPAT_ROOT}/common/zc_ico_extract.c"
     "${ZC_COMPAT_ROOT}/common/zc_android_image_scaler.c"
+    "${ZC_REPO_ROOT}/src/app/zc_proc_assets.c"
     "${ZC_COMPAT_ROOT}/common/zc_android_pe_patcher.c"
     "${ZC_COMPAT_ROOT}/native_runtime/zc_elf_emit.c"
     "${ZC_COMPAT_ROOT}/native_runtime/zc_arm64_emit.c"
@@ -183,6 +192,7 @@ target_compile_definitions(zucompleluxe-gui PRIVATE
     ZUCOMPLELUXE_EDITION_LITE=$<BOOL:${ZUCOMPLELUXE_EDITION_LITE}>
 )
 target_compile_options(zucompleluxe-gui PRIVATE ${ZC_COMMON_COMPILE_OPTS})
+target_link_options(zucompleluxe-gui PRIVATE ${ZC_COMMON_LINK_OPTS})
 target_link_libraries(zucompleluxe-gui PRIVATE
     PkgConfig::SDL2
     PkgConfig::GLES2

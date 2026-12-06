@@ -6,7 +6,7 @@ REM Close previous running instances if any
 taskkill /f /im ZuCompleluxe-lite.exe >nul 2>&1
 
 echo =======================================================
-echo    ZuCompleluxe v0.8.0.4 Lite - Native Standalone App Builder
+echo    ZuCompleluxe v0.8.1 Lite - Native Standalone App Builder
 echo    Zero Python Runtime - Self-Contained Binary
 echo =======================================================
 echo.
@@ -69,7 +69,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.0.4\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.1\"" -DTARGET_W=1200 -DTARGET_H=675 -o ".build\lite_modules\zumadllchecker.dll" "src\zumadllchecker.dll.c" -static -lversion -lgdi32 -luser32 -ladvapi32 -lshell32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumadllchecker.dll
     if "%~1"=="" pause
@@ -99,7 +99,7 @@ if errorlevel 1 (
     if "%~1"=="" pause
     exit /b 1
 )
-gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.0.4\"" -o ".build\lite_modules\zumaerrorreport.dll" "src\zumaerrorreport.c" "src\zumaerrorreport.def" .build\zumaerrorreport_res.o -static -luser32 -lgdi32 -lshell32 -ladvapi32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
+gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -DZUCOMPLELUXE_LITE=1 -DZUCOMPLELUXE_VERSION="\"v0.8.1\"" -o ".build\lite_modules\zumaerrorreport.dll" "src\zumaerrorreport.c" "src\zumaerrorreport.def" .build\zumaerrorreport_res.o -static -luser32 -lgdi32 -lshell32 -ladvapi32 -lkernel32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
 if errorlevel 1 (
     echo [ERROR] Lite sidecar build failed: zumaerrorreport.dll
     if "%~1"=="" pause
@@ -144,12 +144,20 @@ if not exist "bin\modules\zumadisplay.dll" (
     gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -DTARGET_W=1200 -DTARGET_H=675 -o "bin\modules\zumadisplay.dll" "src\zumadisplay.dll.c" -static -luser32 -lgdi32 -Wl,--kill-at -Wl,--enable-stdcall-fixup
     if errorlevel 1 exit /b 1
 )
-if not exist "bin\modules\zumaextrapath.dll" (
-    gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumaextrapath.dll" "src\zumaextrapath.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
+if not exist "bin\modules\zumaextracurve.dll" (
+    gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumaextracurve.dll" "src\zumaextracurve.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
     if errorlevel 1 exit /b 1
 )
 if not exist "bin\modules\zumaextracolor.dll" (
     gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -o "bin\modules\zumaextracolor.dll" "src\zumaextracolor.dll.c" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
+    if errorlevel 1 exit /b 1
+)
+if not exist "bin\modules\zumacustompath.dll" (
+    gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumacustompath.dll" "src\zumacustompath.c" "src\zumacustompath.def" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
+    if errorlevel 1 exit /b 1
+)
+if not exist "bin\modules\zumacolorramp.dll" (
+    gcc.exe -m32 -O2 -mstackrealign -s -shared -Wall -Werror=int-conversion -Isrc -o "bin\modules\zumacolorramp.dll" "src\zumacolorramp.c" "src\zumacolorramp.def" -static -Wl,--kill-at -Wl,--enable-stdcall-fixup
     if errorlevel 1 exit /b 1
 )
 
@@ -161,7 +169,7 @@ for %%M in (zumadllchecker zumacplxcredit zumatestingkit zumareshandler zumaerro
         exit /b 1
     )
 )
-for %%M in (zumaextrapath zumaextracolor zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind) do (
+for %%M in (zumaextracurve zumaextracolor zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind zumacustompath zumacolorramp) do (
     .build\zc_zdll_pack.exe pack "bin\modules\%%M.dll" ".build\packed_lite_modules\%%M.zdll"
     if errorlevel 1 (
         echo [ERROR] Failed to pack shared module: %%M.dll
@@ -183,11 +191,20 @@ echo [OK] Resources compiled: .build\zucompleluxe_lite_res.o
 echo.
 
 echo [2/4] Compiling standalone Lite native binary (ZuCompleluxe-lite.exe)...
-gcc.exe -O2 -s -mwindows -march=i686 -mno-sse -mno-sse2 -mstackrealign -I.build -DZC_BUILD_LITE -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 ^
+set "BEARSSL_OBJ_DIR=.build\bearssl"
+if not exist "!BEARSSL_OBJ_DIR!" mkdir "!BEARSSL_OBJ_DIR!"
+set "BEARSSL_OBJS="
+for /r "third_party\bearssl\src" %%f in (*.c) do (
+    set "OBJ_NAME=!BEARSSL_OBJ_DIR!\%%~nf.o"
+    gcc.exe -O2 -march=i686 -mno-sse -mno-sse2 -mstackrealign -DBR_SSE2=0 -DBR_AES_X86NI=0 -DBR_RDRAND=0 -DBR_USE_WIN32_RAND=1 -DBR_USE_WIN32_TIME=1 -Ithird_party\bearssl\inc -Ithird_party\bearssl\src -c "%%f" -o "!OBJ_NAME!"
+    set "BEARSSL_OBJS=!BEARSSL_OBJS! !OBJ_NAME!"
+)
+gcc.exe -Os -g0 -static -mwindows -fno-asynchronous-unwind-tables -fno-unwind-tables -march=i686 -mno-sse -mno-sse2 -mstackrealign -I.build -Ithird_party\bearssl\inc -DZC_BUILD_LITE -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 ^
     src\app\zc_main.c ^
     src\app\zc_clay_ui.c ^
     src\app\zc_config.c ^
     src\app\zc_menu.c ^
+    src\app\zc_tls12_http.c ^
     src\app\zc_update.c ^
     src\app\zc_pe_patcher.c ^
     src\app\zc_pe_core.c ^
@@ -200,9 +217,11 @@ gcc.exe -O2 -s -mwindows -march=i686 -mno-sse -mno-sse2 -mstackrealign -I.build 
     src\app\zc_resource.c ^
     src\app\zc_asset_patcher.c ^
     src\app\zc_image_scaler.c ^
+    src\app\zc_proc_assets.c ^
+    !BEARSSL_OBJS! ^
     .build\zucompleluxe_lite_res.o ^
     -o "ZuCompleluxe-lite.exe" ^
-    -luser32 -lgdi32 -lcomctl32 -lshell32 -lole32 -luuid -lwininet -lz -ladvapi32 -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
+    -luser32 -lgdi32 -lcomctl32 -lcomdlg32 -lshell32 -lole32 -loleaut32 -luuid -lz -ladvapi32 -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1 -Wl,--build-id,--nxcompat,--dynamicbase
 
 if errorlevel 1 (
     echo [ERROR] Native Lite application compilation failed.

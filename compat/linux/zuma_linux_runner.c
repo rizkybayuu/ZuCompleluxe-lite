@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "../android/jni/zc_audio_openmpt.h"
 #include "../common/zc_edition_caps.h"
 #include "../common/zc_ico_extract.h"
@@ -7,6 +10,10 @@
 #include "../native_runtime/zc_elf_emit.h"
 #include "../native_runtime/zc_native_blitter_inject.h"
 #include "../native_runtime/zc_native_runner.h"
+#if !defined(ZUCOMPLELUXE_EDITION_LITE) || !ZUCOMPLELUXE_EDITION_LITE
+#include "../native_runtime/zc_native_webp_inject.h"
+#endif
+#include "../../src/zuma_abi.h"
 #include "zuma_linux_checker_ui.h"
 #include "zuma_linux_error_ui.h"
 
@@ -16,8 +23,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+#if defined(__x86_64__) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <png.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -250,34 +264,58 @@ static void read_pe_zres_dimensions(const char *exe_path, int *out_w, int *out_h
     int w = 640, h = 480;
     FILE *fp = (exe_path && exe_path[0]) ? fopen(exe_path, "rb") : NULL;
     if (fp) {
-        uint8_t hdr[4096];
-        size_t n = fread(hdr, 1, sizeof(hdr), fp);
-        if (n >= 0x40u && hdr[0] == 'M' && hdr[1] == 'Z') {
-            uint32_t lfa = rd_le32(hdr + 0x3Cu);
-            if (lfa + 24u <= n && memcmp(hdr + lfa, "PE\0\0", 4) == 0) {
-                uint16_t nsec = rd_le16(hdr + lfa + 6u);
-                uint16_t opt_sz = rd_le16(hdr + lfa + 20u);
-                uint32_t sec_off = lfa + 24u + opt_sz;
-                for (uint16_t i = 0; i < nsec && sec_off + (uint32_t)i * 40u + 40u <= n; ++i) {
-                    const uint8_t *sh = hdr + sec_off + (uint32_t)i * 40u;
-                    if (memcmp(sh, ".zres", 5) == 0) {
-                        uint32_t raw_ptr = rd_le32(sh + 20u);
-                        uint32_t raw_sz  = rd_le32(sh + 16u);
-                        if (raw_sz >= 0x50u && fseek(fp, (long)raw_ptr, SEEK_SET) == 0) {
-                            uint8_t zr[0x50];
-                            if (fread(zr, 1, sizeof(zr), fp) == sizeof(zr) &&
-                                rd_le32(zr) == 0x53455A52u) { /* 'RZES' */
-                                int32_t zw = (int32_t)rd_le32(zr + 0x48u);
-                                int32_t zh = (int32_t)rd_le32(zr + 0x4Cu);
-                                if (zw >= 320 && zh >= 240 && zw <= 16384 && zh <= 16384) {
-                                    w = zw;
-                                    h = zh;
+        if (fseek(fp, 0, SEEK_END) == 0) {
+            long fsz = ftell(fp);
+            if (fsz >= 0x100L && fsz <= 32L * 1024L * 1024L && fseek(fp, 0, SEEK_SET) == 0) {
+                uint8_t *raw = (uint8_t *)malloc((size_t)fsz);
+                if (raw && fread(raw, 1, (size_t)fsz, fp) == (size_t)fsz) {
+                    size_t cont_off = 0, cont_len = (size_t)fsz;
+                    zuma_slice_popcap_container_pe(raw, (size_t)fsz, &cont_off, &cont_len);
+                    const uint8_t *hdr = raw + cont_off;
+                    if (cont_len >= 0x40u && hdr[0] == 'M' && hdr[1] == 'Z') {
+                        uint32_t lfa = rd_le32(hdr + 0x3Cu);
+                        if ((size_t)lfa + 24u <= cont_len && memcmp(hdr + lfa, "PE\0\0", 4) == 0) {
+                            uint16_t nsec = rd_le16(hdr + lfa + 6u);
+                            uint16_t opt_sz = rd_le16(hdr + lfa + 20u);
+                            uint32_t sec_off = lfa + 24u + opt_sz;
+                            for (uint16_t i = 0; i < nsec && (size_t)sec_off + (size_t)i * 40u + 40u <= cont_len; ++i) {
+                                const uint8_t *sh = hdr + sec_off + (uint32_t)i * 40u;
+                                if (memcmp(sh, ".zdata\0\0", 8) == 0) {
+                                    uint32_t raw_ptr = rd_le32(sh + 20u);
+                                    uint32_t raw_sz  = rd_le32(sh + 16u);
+                                    if (raw_sz >= 0x1850u && (size_t)raw_ptr + 0x1850u <= cont_len) {
+                                        const uint8_t *zt = hdr + raw_ptr + 0x1800u;
+                                        if (rd_le32(zt) == 0x53455A52u) { /* 'RZES' */
+                                            int32_t zw = (int32_t)rd_le32(zt + 0x48u);
+                                            int32_t zh = (int32_t)rd_le32(zt + 0x4Cu);
+                                            if (zw >= 320 && zh >= 240 && zw <= 16384 && zh <= 16384) {
+                                                w = zw;
+                                                h = zh;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                } else if (memcmp(sh, ".zres", 5) == 0) {
+                                    uint32_t raw_ptr = rd_le32(sh + 20u);
+                                    uint32_t raw_sz  = rd_le32(sh + 16u);
+                                    if (raw_sz >= 0x50u && (size_t)raw_ptr + 0x50u <= cont_len) {
+                                        const uint8_t *zr = hdr + raw_ptr;
+                                        if (rd_le32(zr) == 0x53455A52u) { /* 'RZES' */
+                                            int32_t zw = (int32_t)rd_le32(zr + 0x48u);
+                                            int32_t zh = (int32_t)rd_le32(zr + 0x4Cu);
+                                            if (zw >= 320 && zh >= 240 && zw <= 16384 && zh <= 16384) {
+                                                w = zw;
+                                                h = zh;
+                                            }
+                                        }
+                                    }
+                                    break;
                                 }
                             }
                         }
-                        break;
                     }
                 }
+                free(raw);
             }
         }
         fclose(fp);
@@ -324,6 +362,164 @@ static int frame_has_non_black(const uint32_t *rgba, uint32_t w, uint32_t h) {
     for (uint32_t i = 0u; i < n; i += 7u) {
         if ((rgba[i] & 0x00FFFFFFu) != 0u) return 1;
     }
+    return 0;
+}
+
+static void compute_aspect_dst_rect(int out_w, int out_h, uint32_t fw, uint32_t fh, SDL_Rect *dst) {
+    if (out_w <= 0) out_w = 1;
+    if (out_h <= 0) out_h = 1;
+    if (fw == 0u || fh == 0u) {
+        dst->x = 0; dst->y = 0; dst->w = out_w; dst->h = out_h;
+        return;
+    }
+    float sx = (float)out_w / (float)fw;
+    float sy = (float)out_h / (float)fh;
+    float sc = (sx < sy) ? sx : sy;
+    if (sc <= 0.0f) sc = 1.0f;
+    dst->w = (int)((float)fw * sc + 0.5f);
+    dst->h = (int)((float)fh * sc + 0.5f);
+    if (dst->w <= 0) dst->w = 1;
+    if (dst->h <= 0) dst->h = 1;
+    dst->x = (out_w - dst->w) / 2;
+    dst->y = (out_h - dst->h) / 2;
+}
+
+static void copy_abgr_row_to_bgra32(uint32_t *dst, const uint32_t *src, uint32_t n) {
+    uint32_t x = 0u;
+#if defined(__x86_64__) || defined(__SSE2__)
+    const __m128i m_r = _mm_set1_epi32(0x000000FF);
+    const __m128i m_g = _mm_set1_epi32(0x0000FF00);
+    const __m128i m_b = _mm_set1_epi32(0x00FF0000);
+    const __m128i m_a = _mm_set1_epi32((int)0xFF000000u);
+    for (; x + 4u <= n; x += 4u) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(src + x));
+        __m128i rb = _mm_or_si128(
+            _mm_slli_epi32(_mm_and_si128(v, m_r), 16),
+            _mm_srli_epi32(_mm_and_si128(v, m_b), 16));
+        __m128i ga = _mm_or_si128(_mm_and_si128(v, m_g), m_a);
+        _mm_storeu_si128((__m128i *)(void *)(dst + x), _mm_or_si128(rb, ga));
+    }
+#endif
+    for (; x < n; ++x) {
+        uint32_t p = src[x];
+        dst[x] = 0xFF000000u | ((p & 0x000000FFu) << 16) | (p & 0x0000FF00u) | ((p & 0x00FF0000u) >> 16);
+    }
+}
+
+static void fill_surface_letterbox_bars(SDL_Surface *ws, const SDL_Rect *dst) {
+    if (!ws || !dst) return;
+    if (dst->y > 0) {
+        SDL_Rect top = {0, 0, ws->w, dst->y};
+        SDL_FillRect(ws, &top, 0u);
+    }
+    int bot_y = dst->y + dst->h;
+    if (bot_y < ws->h) {
+        SDL_Rect bot = {0, bot_y, ws->w, ws->h - bot_y};
+        SDL_FillRect(ws, &bot, 0u);
+    }
+    if (dst->x > 0) {
+        SDL_Rect left = {0, dst->y, dst->x, dst->h};
+        SDL_FillRect(ws, &left, 0u);
+    }
+    int right_x = dst->x + dst->w;
+    if (right_x < ws->w) {
+        SDL_Rect right = {right_x, dst->y, ws->w - right_x, dst->h};
+        SDL_FillRect(ws, &right, 0u);
+    }
+}
+
+static int present_fb_to_window_surface(SDL_Window *win, SDL_Surface **p_ws,
+                                        const uint32_t *fb_rgba, uint32_t fw, uint32_t fh) {
+    if (!win || !p_ws) return -1;
+    if (!*p_ws) *p_ws = SDL_GetWindowSurface(win);
+    SDL_Surface *ws = *p_ws;
+    if (!ws) return -1;
+
+    if (!fb_rgba || fw == 0u || fh == 0u) {
+        SDL_FillRect(ws, NULL, 0u);
+        SDL_UpdateWindowSurface(win);
+        return 0;
+    }
+
+    SDL_Rect dst;
+    compute_aspect_dst_rect(ws->w, ws->h, fw, fh, &dst);
+    fill_surface_letterbox_bars(ws, &dst);
+
+    const uint32_t rmask = ws->format ? ws->format->Rmask : 0u;
+    const uint32_t gmask = ws->format ? ws->format->Gmask : 0u;
+    const uint32_t bmask = ws->format ? ws->format->Bmask : 0u;
+    const uint8_t  bpp   = ws->format ? ws->format->BytesPerPixel : 0u;
+    const int same_abgr  = (bpp == 4u && rmask == 0x000000FFu && gmask == 0x0000FF00u && bmask == 0x00FF0000u);
+    const int is_bgra32  = (bpp == 4u && rmask == 0x00FF0000u && gmask == 0x0000FF00u && bmask == 0x000000FFu);
+
+    if (!same_abgr && !is_bgra32) {
+        SDL_Surface *src_surf = SDL_CreateRGBSurfaceFrom(
+            (void *)(uintptr_t)fb_rgba, (int)fw, (int)fh, 32, (int)fw * 4,
+            0x000000FFu, 0x0000FF00u, 0x00FF0000u, 0xFF000000u);
+        if (src_surf) {
+            SDL_SetSurfaceBlendMode(src_surf, SDL_BLENDMODE_NONE);
+            SDL_Rect blt_dst = dst;
+            SDL_BlitScaled(src_surf, NULL, ws, &blt_dst);
+            SDL_FreeSurface(src_surf);
+        }
+        SDL_UpdateWindowSurface(win);
+        return 0;
+    }
+
+    int need_lock = SDL_MUSTLOCK(ws);
+    if (need_lock && SDL_LockSurface(ws) != 0) return -1;
+
+    if (ws->pixels) {
+        int x0 = dst.x < 0 ? 0 : dst.x;
+        int y0 = dst.y < 0 ? 0 : dst.y;
+        int x1 = (dst.x + dst.w > ws->w) ? ws->w : (dst.x + dst.w);
+        int y1 = (dst.y + dst.h > ws->h) ? ws->h : (dst.y + dst.h);
+        if (x1 > x0 && y1 > y0) {
+            if (dst.w == (int)fw && dst.h == (int)fh) {
+                uint32_t copy_w = (uint32_t)(x1 - x0);
+                uint32_t src_x0 = (uint32_t)(x0 - dst.x);
+                for (int dy = y0; dy < y1; ++dy) {
+                    const uint32_t *srow = fb_rgba + (size_t)(dy - dst.y) * (size_t)fw + src_x0;
+                    uint32_t *drow = (uint32_t *)(void *)((uint8_t *)ws->pixels + (size_t)dy * (size_t)ws->pitch) + x0;
+                    if (same_abgr) {
+                        memcpy(drow, srow, (size_t)copy_w * 4u);
+                    } else {
+                        copy_abgr_row_to_bgra32(drow, srow, copy_w);
+                    }
+                }
+            } else {
+                uint32_t copy_w = (uint32_t)(x1 - x0);
+                int stack_lut[2048];
+                int *xlut = (copy_w <= 2048u) ? stack_lut : (int *)malloc((size_t)copy_w * sizeof(int));
+                if (xlut) {
+                    for (uint32_t dx = 0u; dx < copy_w; ++dx) {
+                        uint32_t sx = (uint32_t)(((uint64_t)((x0 - dst.x) + (int)dx) * fw) / (uint32_t)dst.w);
+                        if (sx >= fw) sx = fw - 1u;
+                        xlut[dx] = (int)sx;
+                    }
+                    for (int dy = y0; dy < y1; ++dy) {
+                        uint32_t sy = (uint32_t)(((uint64_t)(dy - dst.y) * fh) / (uint32_t)dst.h);
+                        if (sy >= fh) sy = fh - 1u;
+                        const uint32_t *srow = fb_rgba + (size_t)sy * (size_t)fw;
+                        uint32_t *drow = (uint32_t *)(void *)((uint8_t *)ws->pixels + (size_t)dy * (size_t)ws->pitch) + x0;
+                        if (same_abgr) {
+                            for (uint32_t dx = 0u; dx < copy_w; ++dx) drow[dx] = srow[xlut[dx]];
+                        } else {
+                            for (uint32_t dx = 0u; dx < copy_w; ++dx) {
+                                uint32_t p = srow[xlut[dx]];
+                                drow[dx] = 0xFF000000u | ((p & 0x000000FFu) << 16) |
+                                           (p & 0x0000FF00u) | ((p & 0x00FF0000u) >> 16);
+                            }
+                        }
+                    }
+                    if (xlut != stack_lut) free(xlut);
+                }
+            }
+        }
+    }
+
+    if (need_lock) SDL_UnlockSurface(ws);
+    SDL_UpdateWindowSurface(win);
     return 0;
 }
 
@@ -550,16 +746,114 @@ static int write_ppm_rgba(const char *path, const uint32_t *rgba, uint32_t w, ui
 }
 
 /* ========================================================================= */
-/* Emulation Thread                                                          */
+/* Emulation Thread & Synchronous Fault Capture                              */
 /* ========================================================================= */
+
+static _Thread_local sigjmp_buf g_emu_fault_jmp;
+static _Thread_local volatile sig_atomic_t g_emu_fault_armed = 0;
+static _Thread_local volatile sig_atomic_t g_emu_fault_sig = 0;
+static _Thread_local volatile uintptr_t g_emu_fault_addr = 0;
+static _Thread_local volatile int g_emu_fault_si_code = 0;
+
+static void emu_fault_sigaction(int sig, siginfo_t *si, void *ucontext) {
+    (void)ucontext;
+    if (g_emu_fault_armed) {
+        g_emu_fault_armed = 0;
+        g_emu_fault_sig = sig;
+        g_emu_fault_addr = si ? (uintptr_t)si->si_addr : 0u;
+        g_emu_fault_si_code = si ? si->si_code : 0;
+        siglongjmp(g_emu_fault_jmp, 1);
+    }
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, NULL);
+    raise(sig);
+}
+
+static void install_emu_fault_handlers(void) {
+    static int installed = 0;
+    if (installed) return;
+    installed = 1;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = emu_fault_sigaction;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS,  &sa, NULL);
+    sigaction(SIGFPE,  &sa, NULL);
+    sigaction(SIGILL,  &sa, NULL);
+}
 
 static void *emu_thread_main(void *arg) {
     (void)arg;
+    stack_t ss, oss;
+    memset(&ss, 0, sizeof(ss));
+    memset(&oss, 0, sizeof(oss));
+    void *alt_mem = calloc(1, 65536u);
+    int altstack_ok = 0;
+    if (alt_mem) {
+        ss.ss_sp = alt_mem;
+        ss.ss_size = 65536u;
+        ss.ss_flags = 0;
+        if (sigaltstack(&ss, &oss) == 0) {
+            altstack_ok = 1;
+        }
+    }
+
     while (!g_stop) {
         int rc = 0;
         pthread_mutex_lock(&g_runner_mtx);
         if (__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) {
-            rc = zc_native_runner_step(&g_runner, 4000000ULL);
+            if (sigsetjmp(g_emu_fault_jmp, 1) == 0) {
+                g_emu_fault_armed = 1;
+                rc = zc_native_runner_step(&g_runner, 4000000ULL);
+                g_emu_fault_armed = 0;
+            } else {
+                g_emu_fault_armed = 0;
+                int fsig = (int)g_emu_fault_sig;
+                uintptr_t faddr = g_emu_fault_addr;
+                int fcode = (int)g_emu_fault_si_code;
+
+                const char *ftitle = "Fatal Native Fault";
+                if (fsig == SIGSEGV)      ftitle = "Access Violation (SIGSEGV) (0xC0000005)";
+                else if (fsig == SIGBUS)  ftitle = "Bus Error (SIGBUS)";
+                else if (fsig == SIGFPE)  ftitle = "Arithmetic Exception (SIGFPE)";
+                else if (fsig == SIGILL)  ftitle = "Illegal Instruction (SIGILL)";
+
+                char fsummary[256];
+                char fdetails[512];
+                uintptr_t arena_base = (uintptr_t)g_runner.shim.arena.base;
+                if (arena_base && faddr >= arena_base && faddr < arena_base + (uintptr_t)ZC_ARENA_SIZE) {
+                    uint32_t guest_va = (uint32_t)(faddr - arena_base);
+                    snprintf(fsummary, sizeof(fsummary),
+                             "%s accessing unmapped/protected guest VA 0x%08X (EIP=0x%08X).",
+                             ftitle, guest_va, g_runner.shim.main_cpu.eip);
+                    snprintf(fdetails, sizeof(fdetails),
+                             "Host signal=%d (si_code=%d) host_addr=0x%llX inside guest arena -> guest VA 0x%08X (last guest EIP=0x%08X).",
+                             fsig, fcode, (unsigned long long)faddr, guest_va, g_runner.shim.main_cpu.eip);
+                } else {
+                    snprintf(fsummary, sizeof(fsummary),
+                             "%s at host address 0x%llX (last guest EIP=0x%08X).",
+                             ftitle, (unsigned long long)faddr, g_runner.shim.main_cpu.eip);
+                    snprintf(fdetails, sizeof(fdetails),
+                             "Host signal=%d (si_code=%d) host_addr=0x%llX (last guest EIP=0x%08X).",
+                             fsig, fcode, (unsigned long long)faddr, g_runner.shim.main_cpu.eip);
+                }
+
+                snprintf(g_runner.shim.stats.last_halt_reason,
+                         sizeof(g_runner.shim.stats.last_halt_reason),
+                         "%s", fsummary);
+                zc_win32_native_record_crash(&g_runner.shim, &g_runner.shim.main_cpu,
+                                             ftitle, fsummary, fdetails);
+                g_emu_exit_rc = -99;
+                g_emu_exited = 1;
+                rc = -99;
+                pthread_mutex_unlock(&g_runner_mtx);
+                break;
+            }
             if (rc != 0) {
                 g_emu_exit_rc = rc;
                 g_emu_exited = 1;
@@ -578,6 +872,14 @@ static void *emu_thread_main(void *arg) {
         pthread_mutex_unlock(&g_runner_mtx);
         if (rc != 0) break;
     }
+
+    if (altstack_ok) {
+        stack_t dis;
+        memset(&dis, 0, sizeof(dis));
+        dis.ss_flags = SS_DISABLE;
+        sigaltstack(&dis, NULL);
+    }
+    free(alt_mem);
     return NULL;
 }
 
@@ -787,6 +1089,10 @@ static void print_usage(const char *prog) {
 }
 
 int main(int argc, char **argv) {
+#if defined(__GLIBC__)
+    mallopt(M_ARENA_MAX, 2);
+    mallopt(M_TRIM_THRESHOLD, 128 * 1024);
+#endif
     signal(SIGCHLD, SIG_IGN);
     signal(SIGINT,  on_sig_stop);
     signal(SIGTERM, on_sig_stop);
@@ -1077,6 +1383,7 @@ int main(int argc, char **argv) {
     zc_native_runner_set_initial_fullscreen(&g_runner, start_fullscreen);
     __atomic_store_n(&g_runner_ready, 1, __ATOMIC_RELEASE);
 
+    install_emu_fault_handlers();
     if (pthread_create(&g_emu_thread, NULL, emu_thread_main, NULL) != 0) {
         fprintf(stderr, "[ERROR] Failed to start emulation thread\n");
         zc_native_runner_destroy(&g_runner);
@@ -1092,18 +1399,82 @@ int main(int argc, char **argv) {
     /* Headless Verification Mode (Zero Display Server Required)             */
     /* ===================================================================== */
     if (headless_frames > 0) {
-        const uint32_t max_pixels = 2048u * 2048u;
-        uint32_t *frame_buf = (uint32_t *)calloc(max_pixels, sizeof(uint32_t));
+        typedef struct AutoClickEvt { int frame; int x; int y; char btn; int release_frame; int sent; int released; } AutoClickEvt;
+        AutoClickEvt clicks[32];
+        int n_clicks = 0;
+        const char *ac_env = getenv("ZC_AUTO_TEST_CLICKS");
+        if (ac_env && ac_env[0]) {
+            const char *p = ac_env;
+            while (*p && n_clicks < 32) {
+                int f = 0, cx = 0, cy = 0;
+                char btn = 'L';
+                int parsed = sscanf(p, "%d:%d,%d,%c", &f, &cx, &cy, &btn);
+                if (parsed >= 3) {
+                    clicks[n_clicks].frame = f;
+                    clicks[n_clicks].x = cx;
+                    clicks[n_clicks].y = cy;
+                    clicks[n_clicks].btn = (parsed == 4) ? btn : 'L';
+                    clicks[n_clicks].release_frame = f + 4;
+                    clicks[n_clicks].sent = 0;
+                    clicks[n_clicks].released = 0;
+                    n_clicks++;
+                }
+                const char *semi = strchr(p, ';');
+                if (!semi) break;
+                p = semi + 1;
+            }
+        }
+
+        uint32_t max_pixels = 1280u * 720u;
+        uint32_t *frame_buf = (uint32_t *)malloc((size_t)max_pixels * sizeof(uint32_t));
         uint32_t fw = 0, fh = 0;
         uint64_t fid = (uint64_t)-1;
         uint64_t last_fid = (uint64_t)-1;
         double t0 = zc_time_now_sec();
 
         while (!g_stop && !g_emu_exited) {
+            uint32_t sw = g_runner.shim.fb_w;
+            uint32_t sh = g_runner.shim.fb_h;
+            if (sw > 0u && sh > 0u && sw <= 2048u && sh <= 2048u) {
+                uint32_t need_px = sw * sh;
+                if (need_px > max_pixels) {
+                    uint32_t *nb = (uint32_t *)realloc(frame_buf, (size_t)need_px * sizeof(uint32_t));
+                    if (nb) {
+                        frame_buf = nb;
+                        max_pixels = need_px;
+                    }
+                }
+            }
             int copy_rc = zc_native_runner_wait_copy_frame(&g_runner, frame_buf, max_pixels,
                                                            last_fid, 100u, &fw, &fh, &fid);
             if (copy_rc == 1) {
                 last_fid = fid;
+            }
+            for (int ci = 0; ci < n_clicks; ++ci) {
+                if (!clicks[ci].sent && g_runner.shim.frames_presented >= (uint64_t)clicks[ci].frame) {
+                    clicks[ci].sent = 1;
+                    zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0200u, 0u);
+                    if (clicks[ci].btn == 'M' || clicks[ci].btn == 'm') {
+                        clicks[ci].release_frame = (int)g_runner.shim.frames_presented + 4;
+                        zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0207u, 0x0010u);
+                    } else if (clicks[ci].btn == 'R' || clicks[ci].btn == 'r') {
+                        zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0204u, 0x0002u);
+                        zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0205u, 0u);
+                        clicks[ci].released = 1;
+                    } else {
+                        zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0201u, 0x0001u);
+                        zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0202u, 0u);
+                        clicks[ci].released = 1;
+                    }
+                    printf("AUTO_CLICK frame=%llu btn=%c at=(%d,%d)\n",
+                           (unsigned long long)g_runner.shim.frames_presented,
+                           clicks[ci].btn, clicks[ci].x, clicks[ci].y);
+                } else if (clicks[ci].sent && !clicks[ci].released &&
+                           (clicks[ci].btn == 'M' || clicks[ci].btn == 'm') &&
+                           g_runner.shim.frames_presented >= (uint64_t)clicks[ci].release_frame) {
+                    clicks[ci].released = 1;
+                    zc_native_runner_push_mouse(&g_runner, clicks[ci].x, clicks[ci].y, 0x0208u, 0u);
+                }
             }
             if (g_runner.shim.frames_presented >= (uint64_t)headless_frames) {
                 zc_native_runner_copy_frame(&g_runner, frame_buf, max_pixels, &fw, &fh, &fid);
@@ -1178,27 +1549,40 @@ int main(int argc, char **argv) {
 
     apply_window_icon(win, game_dir, exe_path);
 
-    SDL_Renderer *ren = SDL_CreateRenderer(
-        win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!ren) {
-        ren = SDL_CreateRenderer(win, -1, 0);
+    SDL_Surface *ws = SDL_GetWindowSurface(win);
+    SDL_Renderer *ren = NULL;
+    if (!ws) {
+        ren = SDL_CreateRenderer(
+            win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        if (!ren) {
+            ren = SDL_CreateRenderer(win, -1, 0);
+        }
+        if (!ren) {
+            fprintf(stderr, "[ERROR] SDL_GetWindowSurface and SDL_CreateRenderer failed: %s\n", SDL_GetError());
+            SDL_DestroyWindow(win);
+            g_stop = 1;
+            zc_native_runner_request_stop(&g_runner);
+            pthread_join(g_emu_thread, NULL);
+            zc_native_runner_destroy(&g_runner);
+            zc_audio_engine_shutdown();
+            SDL_Quit();
+            return 7;
+        }
     }
-    if (!ren) {
-        fprintf(stderr, "[ERROR] SDL_CreateRenderer failed: %s\n", SDL_GetError());
-        SDL_DestroyWindow(win);
-        g_stop = 1;
-        zc_native_runner_request_stop(&g_runner);
-        pthread_join(g_emu_thread, NULL);
-        zc_native_runner_destroy(&g_runner);
-        zc_audio_engine_shutdown();
-        SDL_Quit();
-        return 7;
+
+    int refresh_hz = 60;
+    {
+        SDL_DisplayMode dm;
+        int didx = SDL_GetWindowDisplayIndex(win);
+        if (didx < 0) didx = 0;
+        if (SDL_GetCurrentDisplayMode(didx, &dm) == 0 && dm.refresh_rate > 0) {
+            refresh_hz = dm.refresh_rate;
+        }
     }
+    const double min_present_dt = 1.0 / (double)refresh_hz;
 
     zc_native_runner_set_hw_pointer(&g_runner, 1);
 
-    const uint32_t max_pixels = 2048u * 2048u;
-    uint32_t *frame_buf = (uint32_t *)calloc(max_pixels, sizeof(uint32_t));
     uint32_t *cur_argb = (uint32_t *)malloc(128u * 128u * sizeof(uint32_t));
     SDL_Texture *tex = NULL;
     uint32_t tex_w = 0, tex_h = 0;
@@ -1210,8 +1594,12 @@ int main(int argc, char **argv) {
     int win_shown = 0;
     int has_visible_frame = 0;
     double show_t0 = zc_time_now_sec();
+    double last_trim_t = show_t0;
+    double last_present_t = 0.0;
     uint32_t fs_gen = 0;
     int cursor_hidden = 0;
+    int need_present = 1;
+    int force_present = 1;
 
     while (!g_stop && !g_emu_exited) {
         if (g_raise_requested) {
@@ -1219,17 +1607,28 @@ int main(int argc, char **argv) {
             SDL_RestoreWindow(win);
             SDL_ShowWindow(win);
             SDL_RaiseWindow(win);
+            if (!ren) ws = SDL_GetWindowSurface(win);
+            need_present = 1;
+            force_present = 1;
         }
-
-        int out_w = fixed_w, out_h = fixed_h;
-        SDL_GetRendererOutputSize(ren, &out_w, &out_h);
-        if (out_w <= 0) out_w = 1;
-        if (out_h <= 0) out_h = 1;
 
         int win_w = fixed_w, win_h = fixed_h;
         SDL_GetWindowSize(win, &win_w, &win_h);
         if (win_w <= 0) win_w = 1;
         if (win_h <= 0) win_h = 1;
+
+        int out_w = win_w, out_h = win_h;
+        if (ren) {
+            SDL_GetRendererOutputSize(ren, &out_w, &out_h);
+        } else {
+            if (!ws) ws = SDL_GetWindowSurface(win);
+            if (ws && ws->w > 0 && ws->h > 0) {
+                out_w = ws->w;
+                out_h = ws->h;
+            }
+        }
+        if (out_w <= 0) out_w = 1;
+        if (out_h <= 0) out_h = 1;
 
         uint32_t active_fw = (tex_w > 0) ? tex_w : (g_runner.shim.fb_w ? g_runner.shim.fb_w : (uint32_t)target_w);
         uint32_t active_fh = (tex_h > 0) ? tex_h : (g_runner.shim.fb_h ? g_runner.shim.fb_h : (uint32_t)target_h);
@@ -1253,7 +1652,10 @@ int main(int argc, char **argv) {
                 is_fullscreen = guest_fs;
                 if (win_shown) {
                     apply_sdl_fullscreen(win, is_fullscreen, fixed_w, fixed_h);
+                    if (!ren) ws = NULL;
                 }
+                need_present = 1;
+                force_present = 1;
             }
         }
 
@@ -1270,6 +1672,17 @@ int main(int argc, char **argv) {
                                ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                         zc_audio_set_app_paused(0);
                     }
+                    if (ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+                        ev.window.event == SDL_WINDOWEVENT_RESIZED) {
+                        if (!ren) ws = NULL;
+                        need_present = 1;
+                        force_present = 1;
+                    } else if (ev.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                               ev.window.event == SDL_WINDOWEVENT_RESTORED ||
+                               ev.window.event == SDL_WINDOWEVENT_SHOWN) {
+                        need_present = 1;
+                        force_present = 1;
+                    }
                     break;
                 case SDL_KEYDOWN:
                 case SDL_KEYUP: {
@@ -1281,9 +1694,12 @@ int main(int argc, char **argv) {
                             is_fullscreen = !is_fullscreen;
                             if (win_shown) {
                                 apply_sdl_fullscreen(win, is_fullscreen, fixed_w, fixed_h);
+                                if (!ren) ws = NULL;
                             }
                             zc_native_runner_set_guest_fullscreen(&g_runner, is_fullscreen);
                             zc_native_runner_poll_fullscreen(&g_runner, &fs_gen, NULL);
+                            need_present = 1;
+                            force_present = 1;
                             break;
                         }
                     }
@@ -1393,63 +1809,98 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* Fetch and present latest guest framebuffer */
+        /* Fetch and present latest guest framebuffer directly from shared fb_rgba (zero redundant copy) */
+#if defined(__GLIBC__)
+        double trim_now = zc_time_now_sec();
+        if ((trim_now - last_trim_t) >= 5.0) {
+            last_trim_t = trim_now;
+            malloc_trim(0);
+        }
+#endif
         uint32_t fw = 0, fh = 0;
         uint64_t fid = last_fid;
-        int copy_rc = zc_native_runner_wait_copy_frame(&g_runner, frame_buf, max_pixels,
-                                                       last_fid, 8u, &fw, &fh, &fid);
-        if (copy_rc == 1 && fw > 0 && fh > 0 && frame_buf) {
-            if (!tex || fw != tex_w || fh != tex_h) {
-                if (tex) SDL_DestroyTexture(tex);
-                /* fb_rgba stores RGBA bytes in memory (0xAABBGGRR little-endian) */
-                tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888,
-                                        SDL_TEXTUREACCESS_STREAMING, (int)fw, (int)fh);
+        int ready = zc_win32_native_wait_frame(&g_runner.shim, last_fid, 8u, &fw, &fh, &fid);
+        if (ready == 1 && fw > 0u && fh > 0u) {
+            if (fw != tex_w || fh != tex_h || (ren && !tex)) {
+                if (ren) {
+                    if (tex) SDL_DestroyTexture(tex);
+                    /* fb_rgba stores RGBA bytes in memory (0xAABBGGRR little-endian) */
+                    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888,
+                                            SDL_TEXTUREACCESS_STREAMING, (int)fw, (int)fh);
+                }
                 tex_w = fw;
                 tex_h = fh;
                 compute_fixed_window_size((int)fw, (int)fh, &fixed_w, &fixed_h);
                 if (!is_fullscreen) {
                     SDL_SetWindowSize(win, fixed_w, fixed_h);
                     SDL_SetWindowPosition(win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+                    if (!ren) ws = NULL;
+                }
+                force_present = 1;
+            }
+            pthread_mutex_lock(&g_runner.shim.fb_mtx);
+            if (g_runner.shim.fb_rgba && g_runner.shim.fb_w == fw && g_runner.shim.fb_h == fh) {
+                if (ren && tex) {
+                    SDL_UpdateTexture(tex, NULL, g_runner.shim.fb_rgba, (int)fw * 4);
+                }
+                if (!has_visible_frame && frame_has_non_black(g_runner.shim.fb_rgba, fw, fh)) {
+                    has_visible_frame = 1;
                 }
             }
-            if (tex) {
-                SDL_UpdateTexture(tex, NULL, frame_buf, (int)fw * 4);
-            }
-            if (!has_visible_frame && frame_has_non_black(frame_buf, fw, fh)) {
-                has_visible_frame = 1;
-            }
+            pthread_mutex_unlock(&g_runner.shim.fb_mtx);
             last_fid = fid;
+            need_present = 1;
         }
 
         if (!win_shown && (has_visible_frame || (zc_time_now_sec() - show_t0) >= 5.0)) {
             if (is_fullscreen) {
                 apply_sdl_fullscreen(win, 1, fixed_w, fixed_h);
+                if (!ren) ws = NULL;
             }
             SDL_ShowWindow(win);
             SDL_RaiseWindow(win);
+            if (!ren) ws = SDL_GetWindowSurface(win);
             win_shown = 1;
+            need_present = 1;
+            force_present = 1;
+#if !defined(ZUCOMPLELUXE_EDITION_LITE) || !ZUCOMPLELUXE_EDITION_LITE
+            zc_native_webp_release_disk_cache();
+#endif
+#if defined(__GLIBC__)
+            malloc_trim(0);
+#endif
         }
 
         if (!win_shown) {
             continue;
         }
 
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        if (tex && tex_w > 0 && tex_h > 0) {
-            SDL_GetRendererOutputSize(ren, &out_w, &out_h);
-            if (out_w <= 0) out_w = 1;
-            if (out_h <= 0) out_h = 1;
-            sx = (float)out_w / (float)tex_w;
-            sy = (float)out_h / (float)tex_h;
-            sc = (sx < sy) ? sx : sy;
-            dst_rect.w = (int)((float)tex_w * sc + 0.5f);
-            dst_rect.h = (int)((float)tex_h * sc + 0.5f);
-            dst_rect.x = (out_w - dst_rect.w) / 2;
-            dst_rect.y = (out_h - dst_rect.h) / 2;
-            SDL_RenderCopy(ren, tex, NULL, &dst_rect);
+        if (need_present) {
+            double pnow = zc_time_now_sec();
+            if (ren) {
+                SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+                SDL_RenderClear(ren);
+                if (tex && tex_w > 0 && tex_h > 0) {
+                    SDL_GetRendererOutputSize(ren, &out_w, &out_h);
+                    if (out_w <= 0) out_w = 1;
+                    if (out_h <= 0) out_h = 1;
+                    compute_aspect_dst_rect(out_w, out_h, tex_w, tex_h, &dst_rect);
+                    SDL_RenderCopy(ren, tex, NULL, &dst_rect);
+                }
+                SDL_RenderPresent(ren);
+                need_present = 0;
+                force_present = 0;
+            } else if (force_present || (pnow - last_present_t) >= min_present_dt) {
+                pthread_mutex_lock(&g_runner.shim.fb_mtx);
+                present_fb_to_window_surface(
+                    win, &ws,
+                    g_runner.shim.fb_rgba, g_runner.shim.fb_w, g_runner.shim.fb_h);
+                pthread_mutex_unlock(&g_runner.shim.fb_mtx);
+                last_present_t = pnow;
+                need_present = 0;
+                force_present = 0;
+            }
         }
-        SDL_RenderPresent(ren);
     }
 
     g_stop = 1;
@@ -1464,9 +1915,8 @@ int main(int argc, char **argv) {
         if (sys_cursors[i]) SDL_FreeCursor(sys_cursors[i]);
     }
     free(cur_argb);
-    free(frame_buf);
     if (tex) SDL_DestroyTexture(tex);
-    SDL_DestroyRenderer(ren);
+    if (ren) SDL_DestroyRenderer(ren);
     SDL_DestroyWindow(win);
 
     zc_audio_engine_shutdown();

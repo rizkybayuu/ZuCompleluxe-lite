@@ -3,6 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef IMAGE_DIRECTORY_ENTRY_SECURITY
+#define IMAGE_DIRECTORY_ENTRY_SECURITY 4
+#endif
+
 static uint16_t u16_le(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
@@ -34,6 +38,266 @@ bool zc_pe_is_upx(const zc_pe_t *pe) {
         if (memcmp(pe->data + i, "UPX!", 4) == 0) return true;
     }
     return false;
+}
+
+static size_t pe_max_raw_section_end(const zc_pe_t *pe) {
+    if (!pe || !pe->sections || pe->num_sections == 0) return 0;
+    size_t max_end = 0;
+    for (WORD i = 0; i < pe->num_sections; ++i) {
+        const IMAGE_SECTION_HEADER *sec = &pe->sections[i];
+        if (sec->PointerToRawData > 0 && sec->SizeOfRawData > 0) {
+            size_t end = (size_t)sec->PointerToRawData + (size_t)sec->SizeOfRawData;
+            if (end > max_end) max_end = end;
+        }
+    }
+    return max_end;
+}
+
+static size_t find_popcap_container_marker(const zc_pe_t *pe) {
+    static const char k_magic[18] = "!popcapdrmprotect!";
+    if (!pe || !pe->data || !pe->nt || pe->size < 0x1000) return (size_t)-1;
+    size_t raw_end = pe_max_raw_section_end(pe);
+    if (raw_end == 0 || raw_end + 0x200 >= pe->size) return (size_t)-1;
+    size_t limit = raw_end + 0x4000;
+    if (limit > pe->size - 18) limit = pe->size - 18;
+    for (size_t i = raw_end; i <= limit; ++i) {
+        if (pe->data[i] == '!' && memcmp(pe->data + i, k_magic, 18) == 0) {
+            return i;
+        }
+    }
+    return (size_t)-1;
+}
+
+bool zc_pe_is_popcap_container(const zc_pe_t *pe) {
+    return find_popcap_container_marker(pe) != (size_t)-1;
+}
+
+static bool unwrap_popcap_container(zc_pe_t *pe, zc_upx_log_fn logger) {
+    size_t marker_off = find_popcap_container_marker(pe);
+    if (marker_off == (size_t)-1) return false;
+
+    size_t scan_lo = marker_off + 18;
+    size_t scan_hi = marker_off + 0x600;
+    if (pe->size < 0x200) return false;
+    if (scan_hi > pe->size - 0x200) scan_hi = pe->size - 0x200;
+
+    size_t found_off = (size_t)-1;
+    size_t inner_raw_end = 0;
+    for (size_t cand = scan_lo; cand <= scan_hi; ++cand) {
+        if (pe->data[cand] != 'M' || pe->data[cand + 1] != 'Z') continue;
+        uint32_t lfanew = u32_le(pe->data + cand + 0x3C);
+        if (lfanew < 0x40 || lfanew > 0x400) continue;
+        if (cand + lfanew + sizeof(IMAGE_NT_HEADERS32) > pe->size) continue;
+        const uint8_t *nt = pe->data + cand + lfanew;
+        if (memcmp(nt, "PE\0\0", 4) != 0) continue;
+        if (u16_le(nt + 4) != 0x014C || u16_le(nt + 24) != 0x010B) continue;
+
+        WORD nsec = u16_le(nt + 6);
+        WORD opt_sz = u16_le(nt + 20);
+        size_t sec_hdr_off = cand + lfanew + 24u + (size_t)opt_sz;
+        if (nsec < 1 || nsec > 32 || sec_hdr_off + (size_t)nsec * 40u > pe->size) continue;
+
+        size_t max_end = 0;
+        for (WORD i = 0; i < nsec; ++i) {
+            const uint8_t *sh = pe->data + sec_hdr_off + (size_t)i * 40u;
+            uint32_t rsz = u32_le(sh + 16);
+            uint32_t roff = u32_le(sh + 20);
+            if (roff > 0 && rsz > 0) {
+                size_t end = (size_t)roff + (size_t)rsz;
+                if (end > max_end) max_end = end;
+            }
+        }
+        if (max_end >= 0x10000 && cand + max_end <= pe->size) {
+            found_off = cand;
+            inner_raw_end = max_end;
+            break;
+        }
+    }
+
+    if (found_off == (size_t)-1) {
+        if (logger) logger("[ERROR] [CONTAINER] !popcapdrmprotect! marker found but valid inner PE32 header not located.");
+        return false;
+    }
+
+    zc_pe_t inner_pe;
+    if (!zc_pe_load_memory(pe->data + found_off, inner_raw_end, &inner_pe)) {
+        if (logger) logger("[ERROR] [CONTAINER] Failed to parse unwrapped inner PE32 image.");
+        return false;
+    }
+
+    if (inner_pe.nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_SECURITY) {
+        zc_pe_set_data_directory(&inner_pe, IMAGE_DIRECTORY_ENTRY_SECURITY, 0, 0);
+    }
+    inner_pe.nt->OptionalHeader.DllCharacteristics &= (WORD)~IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE;
+    zc_pe_update_checksum(&inner_pe);
+
+    zc_pe_free(pe);
+    *pe = inner_pe;
+
+    if (logger) {
+        char log_buf[192];
+        snprintf(log_buf, sizeof(log_buf),
+                 "  [PE] Located embedded engine PE32 inside Steam container (%zu bytes, OEP 0x%08X); outer DRM wrapper preserved",
+                 pe->size, (unsigned)(pe->image_base + pe->nt->OptionalHeader.AddressOfEntryPoint));
+        logger(log_buf);
+    }
+    return true;
+}
+
+static bool find_container_layout(
+    const uint8_t *raw_data,
+    size_t raw_size,
+    size_t *out_inner_off,
+    size_t *out_inner_raw_end
+) {
+    if (out_inner_off) *out_inner_off = 0;
+    if (out_inner_raw_end) *out_inner_raw_end = 0;
+    if (!raw_data || raw_size < 0x1000) return false;
+
+    zc_pe_t probe;
+    if (!zc_pe_load_memory(raw_data, raw_size, &probe)) return false;
+
+    size_t marker_off = find_popcap_container_marker(&probe);
+    zc_pe_free(&probe);
+    if (marker_off == (size_t)-1) return false;
+
+    size_t scan_lo = marker_off + 18;
+    size_t scan_hi = marker_off + 0x600;
+    if (scan_hi > raw_size - 0x200) scan_hi = raw_size - 0x200;
+
+    for (size_t cand = scan_lo; cand <= scan_hi; ++cand) {
+        if (raw_data[cand] != 'M' || raw_data[cand + 1] != 'Z') continue;
+        uint32_t lfanew = u32_le(raw_data + cand + 0x3C);
+        if (lfanew < 0x40 || lfanew > 0x400) continue;
+        if (cand + lfanew + sizeof(IMAGE_NT_HEADERS32) > raw_size) continue;
+        const uint8_t *nt = raw_data + cand + lfanew;
+        if (memcmp(nt, "PE\0\0", 4) != 0) continue;
+        if (u16_le(nt + 4) != 0x014C || u16_le(nt + 24) != 0x010B) continue;
+
+        WORD nsec = u16_le(nt + 6);
+        WORD opt_sz = u16_le(nt + 20);
+        size_t sec_hdr_off = cand + lfanew + 24u + (size_t)opt_sz;
+        if (nsec < 1 || nsec > 32 || sec_hdr_off + (size_t)nsec * 40u > raw_size) continue;
+
+        size_t max_end = 0;
+        for (WORD i = 0; i < nsec; ++i) {
+            const uint8_t *sh = raw_data + sec_hdr_off + (size_t)i * 40u;
+            uint32_t rsz = u32_le(sh + 16);
+            uint32_t roff = u32_le(sh + 20);
+            if (roff > 0 && rsz > 0) {
+                size_t end = (size_t)roff + (size_t)rsz;
+                if (end > max_end) max_end = end;
+            }
+        }
+        if (max_end < 0x10000 || cand + max_end > raw_size) continue;
+
+        static const char k_end_magic[18] = "!popcapdrmprotend!";
+        bool has_end = false;
+        size_t tail_start = cand + max_end;
+        if (tail_start + sizeof(k_end_magic) <= raw_size) {
+            size_t tail_lim = raw_size - sizeof(k_end_magic);
+            for (size_t t = tail_start; t <= tail_lim; ++t) {
+                if (raw_data[t] == '!' && memcmp(raw_data + t, k_end_magic, sizeof(k_end_magic)) == 0) {
+                    has_end = true;
+                    break;
+                }
+            }
+        }
+        if (!has_end) continue;
+
+        if (out_inner_off) *out_inner_off = cand;
+        if (out_inner_raw_end) *out_inner_raw_end = max_end;
+        return true;
+    }
+    return false;
+}
+
+bool zc_pe_extract_container_envelope(
+    const uint8_t *raw_data,
+    size_t raw_size,
+    uint8_t **out_prefix,
+    size_t *out_prefix_len
+) {
+    if (out_prefix) *out_prefix = NULL;
+    if (out_prefix_len) *out_prefix_len = 0;
+    if (!raw_data || raw_size < 0x1000 || !out_prefix || !out_prefix_len) return false;
+
+    size_t inner_off = 0, inner_raw_end = 0;
+    if (!find_container_layout(raw_data, raw_size, &inner_off, &inner_raw_end) || inner_off == 0) {
+        return false;
+    }
+
+    uint8_t *prefix = (uint8_t *)malloc(inner_off);
+    if (!prefix) return false;
+    memcpy(prefix, raw_data, inner_off);
+
+    uint32_t lfanew = u32_le(prefix + 0x3C);
+    if ((size_t)lfanew + sizeof(IMAGE_NT_HEADERS32) <= inner_off) {
+        IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(prefix + lfanew);
+        if (nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_SECURITY) {
+            nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress = 0;
+            nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY].Size = 0;
+        }
+    }
+
+    *out_prefix = prefix;
+    *out_prefix_len = inner_off;
+    return true;
+}
+
+bool zc_pe_rewrap_container(
+    const uint8_t *prefix,
+    size_t prefix_len,
+    const zc_pe_t *inner_pe,
+    uint8_t **out_buf,
+    size_t *out_len
+) {
+    if (out_buf) *out_buf = NULL;
+    if (out_len) *out_len = 0;
+    if (!prefix || prefix_len < sizeof(IMAGE_DOS_HEADER) ||
+        !inner_pe || !inner_pe->data || inner_pe->size == 0 ||
+        !out_buf || !out_len) {
+        return false;
+    }
+
+    static const uint8_t k_end_trailer[22] = {
+        '!','p','o','p','c','a','p','d','r','m','p','r','o','t','e','n','d','!',0,0,0,0
+    };
+    size_t total = prefix_len + inner_pe->size + sizeof(k_end_trailer);
+    uint8_t *buf = (uint8_t *)malloc(total);
+    if (!buf) return false;
+
+    memcpy(buf, prefix, prefix_len);
+    memcpy(buf + prefix_len, inner_pe->data, inner_pe->size);
+    memcpy(buf + prefix_len + inner_pe->size, k_end_trailer, sizeof(k_end_trailer));
+
+    uint32_t lfanew = u32_le(buf + 0x3C);
+    if ((size_t)lfanew + sizeof(IMAGE_NT_HEADERS32) <= prefix_len) {
+        IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(buf + lfanew);
+        nt->OptionalHeader.CheckSum = 0;
+        nt->OptionalHeader.CheckSum = zc_pe_compute_checksum(buf, total, lfanew);
+    }
+
+    *out_buf = buf;
+    *out_len = total;
+    return true;
+}
+
+static bool strip_authenticode_overlay(zc_pe_t *pe, zc_upx_log_fn logger) {
+    if (!pe || !pe->nt) return false;
+    if (pe->nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_SECURITY) return false;
+    DWORD sec_off = pe->nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress;
+    DWORD sec_sz = pe->nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY].Size;
+    if (sec_off == 0 && sec_sz == 0) return false;
+
+    size_t raw_end = pe_max_raw_section_end(pe);
+    if (raw_end > 0 && sec_off >= raw_end && raw_end <= pe->size) {
+        pe->size = raw_end;
+    }
+    zc_pe_set_data_directory(pe, IMAGE_DIRECTORY_ENTRY_SECURITY, 0, 0);
+    zc_pe_update_checksum(pe);
+    if (logger) logger("  [PE] Stripped trailing Authenticode signature directory prior to patching");
+    return true;
 }
 
 /* ========================================================================= */
@@ -500,7 +764,19 @@ bool zc_pe_ensure_unpacked(zc_pe_t *pe, zc_upx_log_fn logger, bool *out_was_upx)
     if (out_was_upx) *out_was_upx = false;
     if (!pe || !pe->data || !pe->nt) return false;
 
+    bool unpacked_any = false;
+    if (zc_pe_is_popcap_container(pe)) {
+        if (!unwrap_popcap_container(pe, logger)) {
+            return false;
+        }
+        unpacked_any = true;
+    }
+
     if (!zc_pe_is_upx(pe)) {
+        if (strip_authenticode_overlay(pe, logger)) {
+            unpacked_any = true;
+        }
+        if (out_was_upx) *out_was_upx = unpacked_any;
         return true;
     }
 
@@ -825,7 +1101,10 @@ bool zc_pe_ensure_unpacked(zc_pe_t *pe, zc_upx_log_fn logger, bool *out_was_upx)
         free(items);
     }
 
-    /* Strip base relocs unless already stripped safely */
+    /* Strip base relocs and Authenticode certificate directory unless already stripped safely */
+    if (new_pe.nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_SECURITY) {
+        zc_pe_set_data_directory(&new_pe, IMAGE_DIRECTORY_ENTRY_SECURITY, 0, 0);
+    }
     new_pe.nt->OptionalHeader.DllCharacteristics &= (WORD)~IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE;
     zc_pe_update_checksum(&new_pe);
 

@@ -1,6 +1,7 @@
 #include "zuma_linux_checker_ui.h"
 #include "../android/patcher/jni/zc_clay_gles.h"
 #include "../common/zc_platform.h"
+#include "../../src/zuma_abi.h"
 #include "zc_font_atlas_ft.h"
 
 #include <SDL2/SDL.h>
@@ -20,9 +21,9 @@
 #define MIN_TARGET_W          480
 #define MIN_TARGET_H          320
 #define ZDC_CLIENT_W          656
-#define MODULE_COUNT          18
-#define GAMEPLAY_MODULE_COUNT 16
-#define RES_MODULE_START      16
+#define MODULE_COUNT          21
+#define GAMEPLAY_MODULE_COUNT 19
+#define RES_MODULE_START      19
 #define RES_MODULE_COUNT      2
 
 typedef struct {
@@ -46,7 +47,7 @@ static ZcChkModule g_chk_mods[MODULE_COUNT] = {
     { "zumawebpplayer.dll",  "zumawebpplayer.dll",  "Universal Animated WebP Engine",        false, false, true,  true, false },
     { "zumaoverlay.dll",     "zumaoverlay.dll",     "Stacked Overlay Engine (_overlay..N)",  false, false, true,  true, false },
     { "zumatransition.dll",  "zumatransition.dll",  "Hybrid WebP Screen Transition Engine",  false, false, true,  true, false },
-    { "zumaextrapath.dll",   "zumaextrapath.dll",   "Multi-Path Curve Engine (4-10)",        false, false, false, true, false },
+    { "zumaextracurve.dll",  "zumaextracurve.dll",  "Multi-Curve Track Engine (4-10)",       false, false, false, true, false },
     { "zumaextracolor.dll",  "zumaextracolor.dll",  "12-Ball Color Pipeline Engine",         false, false, false, true, false },
     { "zumapriority.dll",    "zumapriority.dll",    "Priority 0..20 Layer & Bake Engine",    false, false, false, true, false },
     { "zumablends.dll",      "zumablends.dll",      "33 Affinity Blend Modes Engine",        false, false, false, true, false },
@@ -54,7 +55,10 @@ static ZcChkModule g_chk_mods[MODULE_COUNT] = {
     { "zumaextraoption.dll", "zumaextraoption.dll", "Adaptive 3-D Visual & Extended Options",false, false, false, true, false },
     { "zumacolorblind.dll",  "zumacolorblind.dll",  "Colorblind Symbol Overlay Engine",      false, false, false, true, false },
     { "zumaerrorreport.dll", "zumaerrorreport.dll", "Modern Clay Error & Crash Reporter",      false, false, false, true, false },
-    /* Category 3: Resolution & Display Driver Modules (16..17) */
+    { "zumaextraskin.dll",   "zumaextraskin.dll",   "Parameterized Level Variants & Skins",    false, false, false, true, false },
+    { "zumacustompath.dll",  "zumacustompath.dll",  "Relative Level Asset Path Engine",        false, false, false, true, false },
+    { "zumacolorramp.dll",   "zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine",  false, false, false, true, false },
+    /* Category 3: Resolution & Display Driver Modules (19..20) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true, false },
 };
@@ -69,7 +73,7 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
      11, /* 5:  zumawebpplayer.dll */
     130, /* 6:  zumaoverlay.dll    */
     133, /* 7:  zumatransition.dll */
-      2, /* 8:  zumaextrapath.dll  */
+      2, /* 8:  zumaextracurve.dll */
       1, /* 9:  zumaextracolor.dll */
       3, /* 10: zumapriority.dll   */
     131, /* 11: zumablends.dll     */
@@ -77,8 +81,11 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     135, /* 13: zumaextraoption.dll*/
     136, /* 14: zumacolorblind.dll */
     140, /* 15: zumaerrorreport.dll*/
-      7, /* 16: zumadisplay.dll    */
-      8  /* 17: zumareshandler.dll */
+    141, /* 16: zumaextraskin.dll  */
+    142, /* 17: zumacustompath.dll */
+    143, /* 18: zumacolorramp.dll  */
+      7, /* 19: zumadisplay.dll    */
+      8  /* 20: zumareshandler.dll */
 };
 
 typedef struct {
@@ -298,21 +305,24 @@ static void detect_resolution_info(const char *exe_path, ZdcRes *res) {
         if (fsz >= 0x100 && fsz <= 32L * 1024L * 1024L) {
             uint8_t *buf = (uint8_t *)malloc((size_t)fsz);
             if (buf && fread(buf, 1, (size_t)fsz, fp) == (size_t)fsz) {
-                if (buf[0] == 'M' && buf[1] == 'Z') {
-                    uint32_t pe_off = rd32le(buf + 0x3Cu);
-                    if (pe_off + 24u < (uint32_t)fsz && memcmp(buf + pe_off, "PE\0\0", 4) == 0) {
-                        uint32_t num_sec = rd16le(buf + pe_off + 6u);
-                        uint32_t opt_sz  = rd16le(buf + pe_off + 20u);
+                size_t cont_off = 0, cont_len = (size_t)fsz;
+                zuma_slice_popcap_container_pe(buf, (size_t)fsz, &cont_off, &cont_len);
+                const uint8_t *hdr = buf + cont_off;
+                if (cont_len >= 0x40u && hdr[0] == 'M' && hdr[1] == 'Z') {
+                    uint32_t pe_off = rd32le(hdr + 0x3Cu);
+                    if (pe_off + 24u < (uint32_t)cont_len && memcmp(hdr + pe_off, "PE\0\0", 4) == 0) {
+                        uint32_t num_sec = rd16le(hdr + pe_off + 6u);
+                        uint32_t opt_sz  = rd16le(hdr + pe_off + 20u);
                         uint32_t sec_off = pe_off + 24u + opt_sz;
-                        for (uint32_t i = 0; i < num_sec && sec_off + (i + 1u) * 40u <= (uint32_t)fsz; ++i) {
-                            const uint8_t *sh = buf + sec_off + i * 40u;
+                        for (uint32_t i = 0; i < num_sec && sec_off + (i + 1u) * 40u <= (uint32_t)cont_len; ++i) {
+                            const uint8_t *sh = hdr + sec_off + i * 40u;
                             uint32_t raw_ptr = rd32le(sh + 20u);
                             uint32_t raw_sz  = rd32le(sh + 16u);
                             if (memcmp(sh, ".zdata\0\0", 8) == 0 &&
-                                raw_ptr + 0x1850u <= (uint32_t)fsz && raw_sz >= 0x1850u &&
-                                rd32le(buf + raw_ptr + 0x1800u) == 0x53455A52u) {
-                                int zw = (int)rd32le(buf + raw_ptr + 0x1848u);
-                                int zh = (int)rd32le(buf + raw_ptr + 0x184Cu);
+                                raw_ptr + 0x1850u <= (uint32_t)cont_len && raw_sz >= 0x1850u &&
+                                rd32le(hdr + raw_ptr + 0x1800u) == 0x53455A52u) {
+                                int zw = (int)rd32le(hdr + raw_ptr + 0x1848u);
+                                int zh = (int)rd32le(hdr + raw_ptr + 0x184Cu);
                                 if (zw >= MIN_TARGET_W && zh >= MIN_TARGET_H && zw <= 16384 && zh <= 16384) {
                                     w = zw;
                                     h = zh;
@@ -321,21 +331,21 @@ static void detect_resolution_info(const char *exe_path, ZdcRes *res) {
                                 }
                             }
                             if (memcmp(sh, "GARR", 4) == 0 &&
-                                raw_ptr + 0x120u <= (uint32_t)fsz && raw_sz >= 0x120u &&
-                                rd32le(buf + raw_ptr + 0xD0u) == 0x53455A52u) {
+                                raw_ptr + 0x120u <= (uint32_t)cont_len && raw_sz >= 0x120u &&
+                                rd32le(hdr + raw_ptr + 0xD0u) == 0x53455A52u) {
                                 has_zres = true;
-                                int zw = (int)rd32le(buf + raw_ptr + 0xD0u + 0x48u);
-                                int zh = (int)rd32le(buf + raw_ptr + 0xD0u + 0x4Cu);
+                                int zw = (int)rd32le(hdr + raw_ptr + 0xD0u + 0x48u);
+                                int zh = (int)rd32le(hdr + raw_ptr + 0xD0u + 0x4Cu);
                                 if (zw >= MIN_TARGET_W && zh >= MIN_TARGET_H && zw <= 16384 && zh <= 16384) {
                                     w = zw;
                                     h = zh;
                                 }
                             } else if (memcmp(sh, ".zres", 5) == 0 &&
-                                       raw_ptr + 0x50u <= (uint32_t)fsz && raw_sz >= 0x50u) {
+                                       raw_ptr + 0x50u <= (uint32_t)cont_len && raw_sz >= 0x50u) {
                                 has_zres = true;
-                                if (rd32le(buf + raw_ptr) == 0x53455A52u) {
-                                    int zw = (int)rd32le(buf + raw_ptr + 0x48u);
-                                    int zh = (int)rd32le(buf + raw_ptr + 0x4Cu);
+                                if (rd32le(hdr + raw_ptr) == 0x53455A52u) {
+                                    int zw = (int)rd32le(hdr + raw_ptr + 0x48u);
+                                    int zh = (int)rd32le(hdr + raw_ptr + 0x4Cu);
                                     if (zw >= MIN_TARGET_W && zh >= MIN_TARGET_H && zw <= 16384 && zh <= 16384) {
                                         w = zw;
                                         h = zh;
@@ -403,6 +413,7 @@ static void check_and_load_modules(const char *game_dir, int is_lite) {
     int  sidecar_vals[MODULE_COUNT];
     for (int i = 0; i < MODULE_COUNT; ++i) sidecar_vals[i] = -1;
     int  legacy_blindcolor = -1;
+    int  legacy_extrapath  = -1;
     char comp_mask[160] = {0};
 
     char line[512], sec[64] = {0};
@@ -438,6 +449,9 @@ static void check_and_load_modules(const char *game_dir, int is_lite) {
             if (strcasecmp(k, "zumablindcolor.dll") == 0) {
                 legacy_blindcolor = (atoi(v) != 0) ? 1 : 0;
             }
+            if (strcasecmp(k, "zumaextrapath.dll") == 0) {
+                legacy_extrapath = (atoi(v) != 0) ? 1 : 0;
+            }
         } else if (strcasecmp(sec, "Zuma") == 0 && strcasecmp(k, "CompMask") == 0) {
             snprintf(comp_mask, sizeof(comp_mask), "%s", v);
         }
@@ -451,6 +465,8 @@ static void check_and_load_modules(const char *game_dir, int is_lite) {
         int val = sidecar_vals[i];
         if (val == -1 && strcmp(g_chk_mods[i].filename, "zumacolorblind.dll") == 0) {
             val = legacy_blindcolor;
+        } else if (val == -1 && strcmp(g_chk_mods[i].filename, "zumaextracurve.dll") == 0) {
+            val = legacy_extrapath;
         }
         if (val == 0 || val == 1) {
             g_chk_mods[i].enabled = (val != 0);
@@ -467,7 +483,7 @@ static void check_and_load_modules(const char *game_dir, int is_lite) {
 static void update_compmask_str(char *buf, size_t cap) {
     size_t len = strlen(buf);
     if (len < 124) return;
-    while (len < 141 && len + 1 < cap) {
+    while (len < 144 && len + 1 < cap) {
         buf[len++] = '1';
     }
     buf[len] = '\0';
@@ -977,8 +993,8 @@ static Clay_RenderCommandArray build_checker_layout(
 ) {
     static char s_patch_buf[64];
     static char s_res_str[48];
-    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.4 Lite");
-    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.0.4");
+    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.1 Lite");
+    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.8.1");
     snprintf(s_res_str, sizeof(s_res_str), "%d x %d", res->w, res->h);
 
     bool is_custom_assets = (res->has_zres && (res->w != 640 || res->h != 480));
@@ -1350,8 +1366,8 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     const char *title = is_lite
-        ? "ZuCompleluxe v0.8.0.4 Lite - Module & Dependency Checker"
-        : "ZuCompleluxe v0.8.0.4 - Module & Dependency Checker";
+        ? "ZuCompleluxe v0.8.1 Lite - Module & Dependency Checker"
+        : "ZuCompleluxe v0.8.1 - Module & Dependency Checker";
 
     Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
@@ -1418,6 +1434,7 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
     bool drag_v = false;
     float drag_start_m = 0.0f, drag_start_s = 0.0f;
     int  frame_no = 0;
+    int  followup_frames = 2;
 
     while (decision < 0) {
         if (stop_flag && *stop_flag) {
@@ -1429,6 +1446,7 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
             SDL_RestoreWindow(win);
             SDL_ShowWindow(win);
             SDL_RaiseWindow(win);
+            if (followup_frames < 1) followup_frames = 1;
         }
 
         int ww = ZDC_CLIENT_W, wh = win_h, dw = ZDC_CLIENT_W, dh = win_h;
@@ -1450,7 +1468,15 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
         if (v_track_h > 0.0f && v_thumb_h > v_track_h) v_thumb_h = v_track_h;
 
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
+        bool have_ev = (SDL_PollEvent(&ev) != 0);
+        if (!have_ev && followup_frames <= 0 && !drag_v) {
+            if (!SDL_WaitEventTimeout(&ev, 200)) {
+                continue;
+            }
+            have_ev = true;
+        }
+        while (have_ev) {
+            if (followup_frames < 1) followup_frames = 1;
             switch (ev.type) {
                 case SDL_QUIT:
                     decision = 0;
@@ -1523,6 +1549,7 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
                     break;
                 default: break;
             }
+            have_ev = (SDL_PollEvent(&ev) != 0);
         }
         if (decision >= 0) break;
 
@@ -1606,6 +1633,11 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
         if (frame_no == 0) {
             SDL_ShowWindow(win);
             SDL_RaiseWindow(win);
+        }
+        if (clicked) {
+            followup_frames = 1;
+        } else if (followup_frames > 0) {
+            followup_frames--;
         }
         frame_no++;
     }

@@ -79,7 +79,7 @@ done
 
 BUILD_BASE="$SCRIPT_DIR/build"
 WORK_BASE="${ANDROID_WORK_BASE:-/tmp/zc_android_pc_work}"
-APP_VERSION="${APP_VERSION:-v0.8.0.4}"
+APP_VERSION="${APP_VERSION:-v0.8.1}"
 TOOLS_DIR="$WORK_BASE/tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$CROSS_ROOT/zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"
@@ -307,6 +307,7 @@ build_patcher_so_for_abi() {
         "$COMPAT_DIR/common/zc_curv.c"
         "$COMPAT_DIR/common/zc_ico_extract.c"
         "$COMPAT_DIR/common/zc_android_image_scaler.c"
+        "$REPO_ROOT/src/app/zc_proc_assets.c"
         "$COMPAT_DIR/common/zc_android_pe_patcher.c"
         "$COMPAT_DIR/native_runtime/zc_elf_emit.c"
         "$COMPAT_DIR/native_runtime/zc_arm64_emit.c"
@@ -444,15 +445,15 @@ canonical_full = {
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
-    "zumatransition.dll", "zumaextrapath.dll", "zumaextracolor.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
+    "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll",
 }
 lite_dlls = {
     "zumadllchecker.dll", "zumacustommap.dll", "zumacplxcredit.dll",
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumaextrapath.dll", "zumaextracolor.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaextracurve.dll", "zumaextracolor.dll",
 }
 os.makedirs(dst_dir, exist_ok=True)
 count = 0
@@ -469,7 +470,7 @@ for fn in sorted(os.listdir(src_dir)):
     shutil.copy2(os.path.join(src_dir, fn), os.path.join(dst_dir, fn))
     count += 1
 
-expected = 14 if lite_flag else 18
+expected = 17 if lite_flag else 21
 assert count == expected, f"Expected {expected} modules for lite={lite_flag}, staged {count} from {src_dir}"
 print(f"Staged {count} sidecar DLLs in assets/modules/")
 PYEOF
@@ -488,14 +489,6 @@ po_src = os.path.join(src_root, "patch-only")
 po_dst = os.path.join(dst_root, "patch-only")
 lite_po_files = [
     "properties/layout.xml",
-    "images/advdoor5.jpg",
-    "images/advtemple5.jpg",
-    "images/_advtemple5.gif",
-    "images/helpback_dev.jpg",
-    "images/helpfront_dev.jpg",
-    "images/_helpfront_dev.gif",
-    "images/tut_mouse_m.jpg",
-    "images/outscreen.jpg",
     "images/_baSymbol.jpg",
     "images/_baDotSymbol.jpg",
     "images/zumacompleluxelogo.png",
@@ -516,17 +509,6 @@ for rel in lite_po_files:
         dp = os.path.join(po_dst, rel)
         os.makedirs(os.path.dirname(dp), exist_ok=True)
         shutil.copy2(sp, dp)
-for sub_img in ("images", "media"):
-    img_src = os.path.join(po_src, sub_img)
-    if os.path.isdir(img_src):
-        for fn in os.listdir(img_src):
-            low = fn.lower()
-            if (low.startswith("menubar_") or low.startswith("_menubar_")) and low.endswith(".png"):
-                sp = os.path.join(img_src, fn)
-                dp = os.path.join(po_dst, "images", fn)
-                if not os.path.isfile(dp):
-                    os.makedirs(os.path.dirname(dp), exist_ok=True)
-                    shutil.copy2(sp, dp)
 
 fg_src = os.path.join(src_root, "full-game")
 fg_dst = os.path.join(dst_root, "full-game")
@@ -687,7 +669,7 @@ def check_apk(apk, is_lite):
             else:
                 assert f"lib/{abi}/libwebpdecoder.so" in names, f"{apk}: Full missing {abi} libwebpdecoder.so"
         dlls = sorted(n for n in names if n.startswith("assets/modules/") and n.lower().endswith(".dll"))
-        expected_dlls = 14 if is_lite else 18
+        expected_dlls = 17 if is_lite else 21
         assert len(dlls) == expected_dlls, f"{apk}: expected {expected_dlls} DLLs, got {len(dlls)}"
         got_sha = hashlib.sha256(z.read("assets/modules/zumareshandler.dll")).hexdigest()
         assert got_sha == ref_sha, f"{apk}: stale zumareshandler.dll ({got_sha} != {ref_sha})"

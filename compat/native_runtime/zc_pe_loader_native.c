@@ -1,5 +1,6 @@
 #include "zc_pe_loader_native.h"
 #include "../common/zc_platform.h"
+#include "../../src/zuma_abi.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -217,25 +218,33 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
         fclose(fp);
         return -3;
     }
-    uint8_t *raw = (uint8_t *)malloc((size_t)fsz);
-    if (!raw) {
+    uint8_t *raw_alloc = (uint8_t *)malloc((size_t)fsz);
+    if (!raw_alloc) {
         fclose(fp);
         return -4;
     }
-    size_t got = fread(raw, 1, (size_t)fsz, fp);
+    size_t got = fread(raw_alloc, 1, (size_t)fsz, fp);
     fclose(fp);
     if (got != (size_t)fsz) {
-        free(raw);
+        free(raw_alloc);
         return -5;
     }
 
+    const uint8_t *raw = raw_alloc;
+    size_t raw_sz = (size_t)fsz;
+    size_t cont_off = 0, cont_len = 0;
+    if (zuma_slice_popcap_container_pe(raw_alloc, (size_t)fsz, &cont_off, &cont_len)) {
+        raw = raw_alloc + cont_off;
+        raw_sz = cont_len;
+    }
+
     if (rd16(raw) != 0x5A4Du) {
-        free(raw);
+        free(raw_alloc);
         return -6;
     }
     uint32_t pe_off = rd32(raw + 0x3C);
-    if ((size_t)pe_off + 24u > (size_t)fsz || memcmp(raw + pe_off, "PE\0\0", 4) != 0) {
-        free(raw);
+    if ((size_t)pe_off + 24u > raw_sz || memcmp(raw + pe_off, "PE\0\0", 4) != 0) {
+        free(raw_alloc);
         return -7;
     }
 
@@ -247,9 +256,9 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
     size_t sec_off = opt_off + (size_t)opt_sz;
 
     if (machine != 0x014Cu || opt_sz < 120 ||
-        sec_off + (size_t)num_sec * 40u > (size_t)fsz || rd16(raw + opt_off) != 0x010Bu) {
+        sec_off + (size_t)num_sec * 40u > raw_sz || rd16(raw + opt_off) != 0x010Bu) {
         ZC_LOGE(TAG, "Unsupported PE32 header (machine=0x%04x)", machine);
-        free(raw);
+        free(raw_alloc);
         return -8;
     }
 
@@ -264,14 +273,14 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
     }
     if (zc_arena_commit(arena, image_base, image_size) != 0) {
         ZC_LOGE(TAG, "Arena commit failed for 0x%08x+0x%x", image_base, image_size);
-        free(raw);
+        free(raw_alloc);
         return -9;
     }
 
     uint8_t *image = arena->base + image_base;
     memset(image, 0, image_size);
 
-    uint32_t hdr_copy = headers_sz < (uint32_t)fsz ? headers_sz : (uint32_t)fsz;
+    uint32_t hdr_copy = headers_sz < (uint32_t)raw_sz ? headers_sz : (uint32_t)raw_sz;
     if (hdr_copy > image_size) hdr_copy = image_size;
     memcpy(image, raw, hdr_copy);
 
@@ -280,7 +289,7 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
         const uint8_t *sh = raw + sec_off + (size_t)i * 40u;
         uint32_t vsize = rd32(sh + 8);
         uint32_t va = rd32(sh + 12);
-        uint32_t raw_sz = rd32(sh + 16);
+        uint32_t raw_sec_sz = rd32(sh + 16);
         uint32_t raw_ptr = rd32(sh + 20);
         uint32_t schars = rd32(sh + 36);
 
@@ -290,13 +299,13 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
             ds->name[8] = '\0';
             ds->va = image_base + va;
             ds->vsize = vsize;
-            ds->raw_size = raw_sz;
+            ds->raw_size = raw_sec_sz;
             ds->chars = schars;
         }
 
-        if (raw_sz == 0 || raw_ptr >= (uint32_t)fsz || va >= image_size) continue;
-        uint32_t avail = (uint32_t)fsz - raw_ptr;
-        uint32_t copy_sz = raw_sz < avail ? raw_sz : avail;
+        if (raw_sec_sz == 0 || raw_ptr >= (uint32_t)raw_sz || va >= image_size) continue;
+        uint32_t avail = (uint32_t)raw_sz - raw_ptr;
+        uint32_t copy_sz = raw_sec_sz < avail ? raw_sec_sz : avail;
         if (copy_sz > image_size - va) copy_sz = image_size - va;
         memcpy(image + va, raw + raw_ptr, copy_sz);
     }
@@ -309,7 +318,7 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
     uint32_t reloc_rva = (num_rva > 5) ? rd32(raw + opt_off + 96 + 5 * 8) : 0;
     uint32_t reloc_sz = (num_rva > 5) ? rd32(raw + opt_off + 96 + 5 * 8 + 4) : 0;
     uint32_t tls_rva = (num_rva > 9) ? rd32(raw + opt_off + 96 + 9 * 8) : 0;
-    free(raw);
+    free(raw_alloc);
 
     snprintf(out_img->path, sizeof(out_img->path), "%s", pe_path);
     extract_basename_lower(pe_path, out_img->module_name, sizeof(out_img->module_name));

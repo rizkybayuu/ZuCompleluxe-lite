@@ -2,6 +2,8 @@
 #include "zc_clay_ui.h"
 #include "zc_config.h"
 #include "zc_menu.h"
+#include "zc_tls12_http.h"
+static void zc_tls12_dl_progress_cb(unsigned long downloaded, unsigned long total, bool has_total, void *ctx);
 #include "../../compat/common/zc_brand_icons.h"
 #include <objbase.h>
 #include <oleauto.h>
@@ -851,38 +853,54 @@ static bool zc_http_exchange(
         return false;
     }
 
+    bool no_redir = ((extra_flags & ZC_HTTP_FLAG_NO_AUTO_REDIRECT) != 0);
+    if (is_https && zc_is_winxp_or_older()) {
+        return zc_tls12_http_request(
+            method ? method : "GET", url, headers, post_body, !no_redir,
+            out_status, out_location, loc_sz, out_resp, out_resp_len,
+            4u * 1024u * 1024u
+        );
+    }
+
     IDispatch *pDisp = NULL;
     bool did_coinit = false;
-    if (!zc_com_http_create(&pDisp, &did_coinit)) {
-        return false;
-    }
-
     bool ok = false;
-    bool no_redir = ((extra_flags & ZC_HTTP_FLAG_NO_AUTO_REDIRECT) != 0);
-    if (SUCCEEDED(zc_com_http_open(pDisp, method ? method : "GET", url, false))) {
-        zc_com_http_configure(pDisp, is_https, no_redir, false, 10000, 15000);
-        zc_com_http_apply_headers(pDisp, headers);
-        if (SUCCEEDED(zc_com_http_send(pDisp, post_body))) {
-            DWORD status_code = 0;
-            if (zc_com_http_get_status(pDisp, &status_code)) {
-                if (out_status) *out_status = status_code;
-            }
-            if (out_location && loc_sz > 0) {
-                zc_com_http_get_header(pDisp, L"Location", out_location, loc_sz);
-            }
-            if (out_resp) {
-                char *buf = NULL;
-                size_t len = 0;
-                if (zc_com_http_read_bytes_to_mem(pDisp, &buf, &len, 4u * 1024u * 1024u)) {
-                    *out_resp = buf;
-                    if (out_resp_len) *out_resp_len = len;
+    if (zc_com_http_create(&pDisp, &did_coinit)) {
+        if (SUCCEEDED(zc_com_http_open(pDisp, method ? method : "GET", url, false))) {
+            zc_com_http_configure(pDisp, is_https, no_redir, false, 10000, 15000);
+            zc_com_http_apply_headers(pDisp, headers);
+            if (SUCCEEDED(zc_com_http_send(pDisp, post_body))) {
+                DWORD status_code = 0;
+                if (zc_com_http_get_status(pDisp, &status_code)) {
+                    if (out_status) *out_status = status_code;
                 }
+                if (out_location && loc_sz > 0) {
+                    zc_com_http_get_header(pDisp, L"Location", out_location, loc_sz);
+                }
+                if (out_resp) {
+                    char *buf = NULL;
+                    size_t len = 0;
+                    if (zc_com_http_read_bytes_to_mem(pDisp, &buf, &len, 4u * 1024u * 1024u)) {
+                        *out_resp = buf;
+                        if (out_resp_len) *out_resp_len = len;
+                    }
+                }
+                ok = true;
             }
-            ok = true;
         }
+        zc_com_http_destroy(pDisp, did_coinit);
     }
 
-    zc_com_http_destroy(pDisp, did_coinit);
+    if (!ok && is_https) {
+        if (out_status) *out_status = 0;
+        if (out_location && loc_sz > 0) out_location[0] = '\0';
+        ok = zc_tls12_http_request(
+            method ? method : "GET", url, headers, post_body, !no_redir,
+            out_status, out_location, loc_sz, out_resp, out_resp_len,
+            4u * 1024u * 1024u
+        );
+    }
+
     return ok;
 }
 
@@ -2081,113 +2099,129 @@ static void download_and_apply_update(HWND parent_hwnd, zc_update_provider_t pro
             continue;
         }
 
-        bool no_proxy = (attempt != 2);
-        IDispatch *pDisp = NULL;
-        bool did_coinit = false;
-        if (!zc_com_http_create(&pDisp, &did_coinit)) {
-            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
-            continue;
-        }
+        char tls_dl_hdrs[640];
+        snprintf(tls_dl_hdrs, sizeof(tls_dl_hdrs), "%s", dl_hdrs);
 
-        bool open_sent = false;
-        if (SUCCEEDED(zc_com_http_open(pDisp, "GET", resolved_url, false))) {
-            zc_com_http_configure(pDisp, true, false, no_proxy, 15000, 120000);
-            zc_com_http_apply_headers(pDisp, dl_hdrs);
-            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
-            if (SUCCEEDED(zc_com_http_send(pDisp, NULL))) {
-                open_sent = true;
-            }
-        } else {
-            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
-        }
-
-        if (!open_sent) {
-            zc_com_http_destroy(pDisp, did_coinit);
-            continue;
-        }
-
-        DWORD status_code = 0;
-        if (zc_com_http_get_status(pDisp, &status_code) && status_code != 200) {
-            zc_com_http_destroy(pDisp, did_coinit);
-            continue;
-        }
-
-        char cl_buf[64] = {0};
-        DWORD content_len = 0;
-        if (zc_com_http_get_header(pDisp, L"Content-Length", cl_buf, sizeof(cl_buf))) {
-            unsigned long parsed_cl = strtoul(cl_buf, NULL, 10);
-            if (parsed_cl > 0 && parsed_cl <= 512UL * 1024UL * 1024UL) {
-                content_len = (DWORD)parsed_cl;
-            }
-        }
-        bool has_content_len = (content_len > 0);
-
-        FILE *fp = fopen(target_dl_path, "wb");
-        if (!fp) {
-            zc_com_http_destroy(pDisp, did_coinit);
-            break;
-        }
-
-        DWORD total_downloaded = 0;
-        bool chunk_ok = true;
-        IStream *pStream = zc_com_http_get_stream(pDisp);
-        if (pStream) {
-            char chunk[16384];
-            ULONG bytes_read = 0;
-            while (SUCCEEDED(pStream->lpVtbl->Read(pStream, chunk, (ULONG)sizeof(chunk), &bytes_read)) && bytes_read > 0) {
-                if ((uint64_t)total_downloaded + (uint64_t)bytes_read > 512ULL * 1024ULL * 1024ULL) {
-                    chunk_ok = false;
-                    break;
-                }
-                if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
-                    chunk_ok = false;
-                    break;
-                }
-                total_downloaded += bytes_read;
-
-                char prog_msg[128];
-                if (has_content_len) {
-                    int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
-                    snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
-                             total_downloaded / 1024, content_len / 1024);
-                    update_status_modal_set_progress(pct);
+        if (!zc_is_winxp_or_older()) {
+            bool no_proxy = (attempt != 2);
+            IDispatch *pDisp = NULL;
+            bool did_coinit = false;
+            if (zc_com_http_create(&pDisp, &did_coinit)) {
+                bool open_sent = false;
+                if (SUCCEEDED(zc_com_http_open(pDisp, "GET", resolved_url, false))) {
+                    zc_com_http_configure(pDisp, true, false, no_proxy, 15000, 120000);
+                    zc_com_http_apply_headers(pDisp, dl_hdrs);
+                    SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
+                    if (SUCCEEDED(zc_com_http_send(pDisp, NULL))) {
+                        open_sent = true;
+                    }
                 } else {
-                    snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);
-                    update_status_modal_set_progress(-1);
+                    SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
                 }
-                update_status_modal_set_text(prog_msg);
 
-                MSG msg;
-                while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
-                    TranslateMessage(&msg);
-                    DispatchMessageA(&msg);
+                if (open_sent) {
+                    DWORD status_code = 0;
+                    if (!zc_com_http_get_status(pDisp, &status_code) || status_code == 200) {
+                        char cl_buf[64] = {0};
+                        DWORD content_len = 0;
+                        if (zc_com_http_get_header(pDisp, L"Content-Length", cl_buf, sizeof(cl_buf))) {
+                            unsigned long parsed_cl = strtoul(cl_buf, NULL, 10);
+                            if (parsed_cl > 0 && parsed_cl <= 512UL * 1024UL * 1024UL) {
+                                content_len = (DWORD)parsed_cl;
+                            }
+                        }
+                        bool has_content_len = (content_len > 0);
+
+                        FILE *fp = fopen(target_dl_path, "wb");
+                        if (fp) {
+                            DWORD total_downloaded = 0;
+                            bool chunk_ok = true;
+                            IStream *pStream = zc_com_http_get_stream(pDisp);
+                            if (pStream) {
+                                char chunk[16384];
+                                ULONG bytes_read = 0;
+                                while (SUCCEEDED(pStream->lpVtbl->Read(pStream, chunk, (ULONG)sizeof(chunk), &bytes_read)) && bytes_read > 0) {
+                                    if ((uint64_t)total_downloaded + (uint64_t)bytes_read > 512ULL * 1024ULL * 1024ULL) {
+                                        chunk_ok = false;
+                                        break;
+                                    }
+                                    if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
+                                        chunk_ok = false;
+                                        break;
+                                    }
+                                    total_downloaded += bytes_read;
+
+                                    char prog_msg[128];
+                                    if (has_content_len) {
+                                        int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
+                                        snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
+                                                 total_downloaded / 1024, content_len / 1024);
+                                        update_status_modal_set_progress(pct);
+                                    } else {
+                                        snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);
+                                        update_status_modal_set_progress(-1);
+                                    }
+                                    update_status_modal_set_text(prog_msg);
+
+                                    MSG msg;
+                                    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+                                        TranslateMessage(&msg);
+                                        DispatchMessageA(&msg);
+                                    }
+                                }
+                                pStream->lpVtbl->Release(pStream);
+                            } else {
+                                char *mem_body = NULL;
+                                size_t mem_len = 0;
+                                if (zc_com_http_read_bytes_to_mem(pDisp, &mem_body, &mem_len, 512u * 1024u * 1024u) && mem_body) {
+                                    if (fwrite(mem_body, 1, mem_len, fp) == mem_len) {
+                                        total_downloaded = (DWORD)mem_len;
+                                    } else {
+                                        chunk_ok = false;
+                                    }
+                                    free(mem_body);
+                                } else {
+                                    chunk_ok = false;
+                                }
+                            }
+
+                            fclose(fp);
+                            zc_com_http_destroy(pDisp, did_coinit);
+
+                            if (chunk_ok && total_downloaded > 200000) {
+                                SecureZeroMemory(tls_dl_hdrs, sizeof(tls_dl_hdrs));
+                                download_ok = true;
+                                break;
+                            }
+                            DeleteFileA(target_dl_path);
+                            pDisp = NULL;
+                        }
+                    }
                 }
-            }
-            pStream->lpVtbl->Release(pStream);
-        } else {
-            char *mem_body = NULL;
-            size_t mem_len = 0;
-            if (zc_com_http_read_bytes_to_mem(pDisp, &mem_body, &mem_len, 512u * 1024u * 1024u) && mem_body) {
-                if (fwrite(mem_body, 1, mem_len, fp) == mem_len) {
-                    total_downloaded = (DWORD)mem_len;
-                } else {
-                    chunk_ok = false;
-                }
-                free(mem_body);
+                if (pDisp) zc_com_http_destroy(pDisp, did_coinit);
             } else {
-                chunk_ok = false;
+                SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
             }
+        } else {
+            SecureZeroMemory(dl_hdrs, sizeof(dl_hdrs));
         }
 
-        fclose(fp);
-        zc_com_http_destroy(pDisp, did_coinit);
-
-        if (chunk_ok && total_downloaded > 200000) {
-            download_ok = true;
-            break;
+        {
+            DWORD tls_status = 0;
+            unsigned long dl_bytes = 0, exp_bytes = 0;
+            bool has_exp = false;
+            bool ok_tls = zc_tls12_http_download_file(
+                resolved_url, tls_dl_hdrs, target_dl_path,
+                zc_tls12_dl_progress_cb, NULL,
+                &tls_status, &dl_bytes, &exp_bytes, &has_exp, 512UL * 1024UL * 1024UL
+            );
+            SecureZeroMemory(tls_dl_hdrs, sizeof(tls_dl_hdrs));
+            if (ok_tls && tls_status == 200 && dl_bytes > 200000 && (!has_exp || dl_bytes == exp_bytes)) {
+                download_ok = true;
+                break;
+            }
+            DeleteFileA(target_dl_path);
         }
-
-        DeleteFileA(target_dl_path);
     }
 
     SetCursor(hPrevCursor);
@@ -2572,8 +2606,30 @@ static void show_update_available_dialog(HWND parent_hwnd, const ZCUpdateCheckRe
     }
 }
 
+static void zc_tls12_dl_progress_cb(unsigned long downloaded, unsigned long total, bool has_total, void *ctx) {
+    (void)ctx;
+    char prog_msg[128];
+    if (has_total && total > 0) {
+        int pct = (int)((double)downloaded * 100.0 / (double)total);
+        if (pct > 100) pct = 100;
+        snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
+                 downloaded / 1024UL, total / 1024UL);
+        update_status_modal_set_progress(pct);
+    } else {
+        snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", downloaded / 1024UL);
+        update_status_modal_set_progress(-1);
+    }
+    update_status_modal_set_text(prog_msg);
+
+    MSG msg;
+    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+}
+
 /* ========================================================================= */
-/* COM HTTPS TLS 1.2 Helper (WinXP SP3+ / Vista+ / Win7..11 Safe)            */
+/* COM HTTPS TLS 1.2 Helper (WinXP SP3+ BearSSL / Vista+ / Win7..11 Safe)    */
 /* ========================================================================= */
 static bool zc_com_http_get_tls12(
     const char *url,
@@ -2591,44 +2647,81 @@ static bool zc_com_http_get_tls12(
     if (!url || !url[0] || !out_buf || buf_cap < 2) return false;
     if (_strnicmp(url, "https://", 8) != 0) return false;
 
-    IDispatch *pDisp = NULL;
-    bool did_coinit = false;
-    if (!zc_com_http_create(&pDisp, &did_coinit)) {
-        if (out_last_err) *out_last_err = GetLastError();
+    if (zc_is_winxp_or_older()) {
+        char *tls_buf = NULL;
+        size_t tls_len = 0;
+        bool tls_ok = zc_tls12_http_request(
+            "GET", url, headers, NULL, true,
+            out_status, NULL, 0, &tls_buf, &tls_len, buf_cap - 1
+        );
+        if (tls_ok && tls_buf) {
+            size_t cpy = (tls_len < buf_cap - 1) ? tls_len : (buf_cap - 1);
+            if (cpy > 0) memcpy(out_buf, tls_buf, cpy);
+            out_buf[cpy] = '\0';
+            if (out_len) *out_len = (DWORD)cpy;
+            free(tls_buf);
+            return true;
+        }
+        if (tls_buf) free(tls_buf);
         return false;
     }
 
+    IDispatch *pDisp = NULL;
+    bool did_coinit = false;
     bool ok = false;
     DWORD last_err = 0;
-    HRESULT hr = zc_com_http_open(pDisp, "GET", url, false);
-    if (SUCCEEDED(hr)) {
-        zc_com_http_configure(pDisp, true, false, no_proxy, 5000, 7000);
-        zc_com_http_apply_headers(pDisp, headers);
-        hr = zc_com_http_send(pDisp, NULL);
+
+    if (zc_com_http_create(&pDisp, &did_coinit)) {
+        HRESULT hr = zc_com_http_open(pDisp, "GET", url, false);
         if (SUCCEEDED(hr)) {
-            DWORD status = 0;
-            if (zc_com_http_get_status(pDisp, &status) && out_status) {
-                *out_status = status;
-            }
-            char *tmp_buf = NULL;
-            size_t tmp_len = 0;
-            if (zc_com_http_read_bytes_to_mem(pDisp, &tmp_buf, &tmp_len, buf_cap - 1) && tmp_buf) {
-                memcpy(out_buf, tmp_buf, tmp_len);
-                out_buf[tmp_len] = '\0';
-                if (out_len) *out_len = (DWORD)tmp_len;
-                free(tmp_buf);
-                ok = true;
+            zc_com_http_configure(pDisp, true, false, no_proxy, 5000, 7000);
+            zc_com_http_apply_headers(pDisp, headers);
+            hr = zc_com_http_send(pDisp, NULL);
+            if (SUCCEEDED(hr)) {
+                DWORD status = 0;
+                if (zc_com_http_get_status(pDisp, &status) && out_status) {
+                    *out_status = status;
+                }
+                char *tmp_buf = NULL;
+                size_t tmp_len = 0;
+                if (zc_com_http_read_bytes_to_mem(pDisp, &tmp_buf, &tmp_len, buf_cap - 1) && tmp_buf) {
+                    memcpy(out_buf, tmp_buf, tmp_len);
+                    out_buf[tmp_len] = '\0';
+                    if (out_len) *out_len = (DWORD)tmp_len;
+                    free(tmp_buf);
+                    ok = true;
+                } else {
+                    last_err = (DWORD)(hr & 0xFFFFu);
+                }
             } else {
                 last_err = (DWORD)(hr & 0xFFFFu);
             }
         } else {
             last_err = (DWORD)(hr & 0xFFFFu);
         }
+        zc_com_http_destroy(pDisp, did_coinit);
     } else {
-        last_err = (DWORD)(hr & 0xFFFFu);
+        last_err = GetLastError();
     }
 
-    zc_com_http_destroy(pDisp, did_coinit);
+    if (!ok) {
+        char *tls_buf = NULL;
+        size_t tls_len = 0;
+        if (out_status) *out_status = 0;
+        if (zc_tls12_http_request(
+                "GET", url, headers, NULL, true,
+                out_status, NULL, 0, &tls_buf, &tls_len, buf_cap - 1) && tls_buf) {
+            size_t cpy = (tls_len < buf_cap - 1) ? tls_len : (buf_cap - 1);
+            if (cpy > 0) memcpy(out_buf, tls_buf, cpy);
+            out_buf[cpy] = '\0';
+            if (out_len) *out_len = (DWORD)cpy;
+            free(tls_buf);
+            if (out_last_err) *out_last_err = 0;
+            return true;
+        }
+        if (tls_buf) free(tls_buf);
+    }
+
     if (out_last_err) *out_last_err = last_err;
     return ok;
 }
@@ -3604,8 +3697,8 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "UI Layout Engine:",  "Clay UI by Nic Barker (zlib License)" },
                 { "Display & Media:",   (data && data->is_lite) ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA" : "Any W x H Resolution, Universal WebP Loader & Player, Stacked Overlays, 32-bit RGBA" },
                 { "Engine Expansion:",  (data && data->is_lite)
-                    ? "14 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextrapath (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
-                    : "18 Active DLLs: zumadllchecker, zumaextracolor, zumaextrapath, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport" },
+                    ? "17 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextracurve (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
+                    : "21 Active DLLs: zumadllchecker, zumaextracolor, zumaextracurve, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp" },
                 { "Software License:",  "GPLv3 License (Copyleft Open Source)" },
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };

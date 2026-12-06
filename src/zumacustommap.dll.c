@@ -3,6 +3,9 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
+#include "zuma_abi.h"
+#include "zuma_conf_path.h"
+#include "zuma_hook_util.h"
 
 /*
  * zumacustommap.dll - Gauntlet Custom Map Sidecar for Zuma Deluxe v1.0.0.1
@@ -16,11 +19,20 @@
 
 #define MAX_CUSTOM_MAPS 256
 
-/* Logging: writes to zumatest.log if present in current directory */
+/* Logging: writes to zumatest.log if present in game directory */
 static void logf_(const char *fmt, ...)
 {
-    if (GetFileAttributesA("zumatest.log") == INVALID_FILE_ATTRIBUTES) return;
-    FILE *f = fopen("zumatest.log", "a");
+    char gdir[MAX_PATH] = {0};
+    char logpath[MAX_PATH] = {0};
+    zuma_get_game_dir(gdir, MAX_PATH);
+    FILE *f = NULL;
+    if (gdir[0] && strlen(gdir) + 16 < MAX_PATH) {
+        snprintf(logpath, sizeof(logpath), "%s\\zumatest.log", gdir);
+        if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) f = fopen(logpath, "a");
+    }
+    if (!f && GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
+        f = fopen("zumatest.log", "a");
+    }
     if (!f) return;
     fprintf(f, "[%8lu][CustomMap] ", (unsigned long)GetTickCount());
     va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
@@ -46,7 +58,11 @@ static LONG CALLBACK veh_(PEXCEPTION_POINTERS ep)
     if (code == 0xC0000005) {
         uintptr_t uaddr = (uintptr_t)addr;
         uintptr_t uexe  = (uintptr_t)exe;
-        if (uaddr >= uexe + 0x41B70 && uaddr <= uexe + 0x47750) {
+        const ZumaAbiHeader *abi = zuma_get_abi();
+        uintptr_t rva_lo = 0x41B70u, rva_hi = 0x47750u;
+        if (abi && abi->edition == ZUMA_ED_VC80_STEAM)       { rva_lo = 0x0C000u; rva_hi = 0x1A000u; }
+        else if (abi && abi->edition == ZUMA_ED_VC80_POPCAP) { rva_lo = 0x4FC00u; rva_hi = 0x64500u; }
+        if (uaddr >= uexe + rva_lo && uaddr <= uexe + rva_hi) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
     }
@@ -66,13 +82,20 @@ typedef struct {
 } CustomMapEntry;
 
 static int g_V = 0x7FFFFFFF; /* Initialized to 0x7FFFFFFF per architect specification */
-static void** g_ppApp = (void**)0x0057EF00; /* Default pointer to ZumaApp* global */
+static void** g_ppApp_override = NULL;
+
+static void** zcm_get_app_global(void) {
+    if (g_ppApp_override) return g_ppApp_override;
+    void** p = zhu_get_app_ptr(logf_);
+    if (p) return p;
+    return zuma_abi_is_vc80() ? NULL : (void**)0x0057EF00;
+}
 
 static CustomMapEntry s_customMaps[MAX_CUSTOM_MAPS];
 static int s_customMapCount = 0;
 static int s_customMapsBuilt = 0;
 
-/* Helper: read C string from MSVC 7.1 std::string (28 bytes / 0x1C) */
+/* Helper: read C string from MSVC std::string (28 bytes / 0x1C) */
 static const char* GetStdStringCStr(const void* pStr) {
     if (!pStr) return "";
     const char* base = (const char*)pStr;
@@ -85,7 +108,7 @@ static const char* GetStdStringCStr(const void* pStr) {
     }
 }
 
-/* Helper: read string length from MSVC 7.1 std::string */
+/* Helper: read string length from MSVC std::string */
 static size_t GetStdStringSize(const void* pStr) {
     if (!pStr) return 0;
     return *(const size_t*)((const char*)pStr + 0x14);
@@ -96,14 +119,15 @@ static void BuildCustomMapsIfNeeded(void* pLevelMgrOpt) {
     if (s_customMapsBuilt) return;
 
     void* pLevelMgr = pLevelMgrOpt;
+    void** ppApp = zcm_get_app_global();
     if (!pLevelMgr) {
-        void* pApp = g_ppApp ? *g_ppApp : NULL;
+        void* pApp = ppApp ? *ppApp : NULL;
         if (pApp) {
-            pLevelMgr = *(void**)((char*)pApp + 0x608);
+            pLevelMgr = zhu_app_level_mgr(pApp);
         }
     }
     if (!pLevelMgr) {
-        logf_("BuildCustomMaps: LevelMgr* is NULL (g_ppApp=%p)", g_ppApp);
+        logf_("BuildCustomMaps: LevelMgr* is NULL (ppApp=%p)", ppApp);
         return;
     }
 
@@ -196,9 +220,10 @@ __declspec(dllexport) const void* __cdecl zcm_GetSrcId(int idx) {
         logf_("zcm_GetSrcId(idx=%d) -> OUT OF BOUNDS (count=%d)", idx, s_customMapCount);
         return NULL;
     }
-    void* pApp = g_ppApp ? *g_ppApp : NULL;
+    void** ppApp = zcm_get_app_global();
+    void* pApp = ppApp ? *ppApp : NULL;
     if (!pApp) return NULL;
-    void* pLevelMgr = *(void**)((char*)pApp + 0x608);
+    void* pLevelMgr = zhu_app_level_mgr(pApp);
     if (!pLevelMgr) return NULL;
     char* pDescStart = *(char**)((char*)pLevelMgr + 0x2C);
     if (!pDescStart) return NULL;
@@ -216,9 +241,10 @@ __declspec(dllexport) const void* __cdecl zcm_GetSrcName(int idx) {
         logf_("zcm_GetSrcName(idx=%d) -> OUT OF BOUNDS (count=%d)", idx, s_customMapCount);
         return NULL;
     }
-    void* pApp = g_ppApp ? *g_ppApp : NULL;
+    void** ppApp = zcm_get_app_global();
+    void* pApp = ppApp ? *ppApp : NULL;
     if (!pApp) return NULL;
-    void* pLevelMgr = *(void**)((char*)pApp + 0x608);
+    void* pLevelMgr = zhu_app_level_mgr(pApp);
     if (!pLevelMgr) return NULL;
     char* pDescStart = *(char**)((char*)pLevelMgr + 0x2C);
     if (!pDescStart) return NULL;
@@ -248,7 +274,7 @@ __declspec(dllexport) int* __cdecl zcm_GetVPtr(void) {
 
 /* Export: Optional dynamic ZumaApp pointer setter */
 __declspec(dllexport) void __cdecl zcm_SetAppPtr(void** ppApp) {
-    if (ppApp) g_ppApp = ppApp;
+    if (ppApp) g_ppApp_override = ppApp;
 }
 
 /* Native GCC thiscall function pointer types for LevelMgr methods */
