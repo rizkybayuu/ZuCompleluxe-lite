@@ -7,6 +7,7 @@
 > **Developer:** [Rizky Bayuu](https://github.com/rizkybayuu)  
 > **Full Edition:** [ZuCompleluxe (Full Edition)](https://github.com/rizkybayuu/ZuCompleluxe)  
 > **Repositories:** [GitHub](https://github.com/rizkybayuu/ZuCompleluxe-lite) | [GitLab](https://gitlab.com/rizkybayuu/ZuCompleluxe-lite)  
+> **Website:** [GitHub Pages](https://rizkybayuu.github.io/projects/ZuCompleluxe) | [GitLab Pages](https://rizkybayuu.gitlab.io/projects/ZuCompleluxe)  
 > **License:** [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md) [GPLv3 License (with Interoperability Exception)](LICENSE.md)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
