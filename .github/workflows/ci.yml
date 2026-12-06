@@ -10,26 +10,120 @@ on:
 jobs:
   build-and-verify:
     name: Build CMake (MinGW32)
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2 (MinGW 32-bit CMake toolchain)
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW32
-          update: false
-          install: >-
-            mingw-w64-i686-gcc
-            mingw-w64-i686-cmake
-            mingw-w64-i686-make
-            mingw-w64-i686-zlib
-
-      - name: Configure and build CMake targets
-        shell: msys2 {0}
+      - name: Build and audit Win32 PE targets in Fedora 41
         run: |
-          cmake -S . -B build -G "MinGW Makefiles"
-          cmake --build build --parallel
+          docker run --rm -i -v "${{ github.workspace }}:/work" -w /work fedora:41 bash -euo pipefail <<'DOCKER_EOF'
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc cmake make zlib-devel python3 \
+            mingw32-gcc mingw32-zlib-static mingw32-winpthreads-static
+          mkdir -p .ci_host bin/modules
+          gcc -O2 -s -Wall -Wextra -Werror builder/zc_zdll_pack.c -lz -o .ci_host/zc_zdll_pack
+          gcc -O2 -s -Wall -Wextra -Werror builder/zc_fullgame_gen.c -lz -o .ci_host/zc_fullgame_gen
+          cmake -S . -B .ci_build_win32 \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw32.cmake \
+            -DZC_HOST_FULLGAME_GEN="$PWD/.ci_host/zc_fullgame_gen" \
+            -DZC_HOST_ZDLL_PACK="$PWD/.ci_host/zc_zdll_pack"
+          cmake --build .ci_build_win32 --parallel
           test -f ZuCompleluxe-lite.exe
+          if [ -d .build/lite_modules ]; then
+            cp -f .build/lite_modules/*.dll bin/modules/
+          fi
+          python3 - ZuCompleluxe-lite.exe bin/modules/*.dll <<'PYEOF'
+          import glob, struct, sys
+
+          ALLOWED = {
+              "kernel32.dll", "user32.dll", "gdi32.dll", "comctl32.dll",
+              "shell32.dll", "ole32.dll", "advapi32.dll", "wininet.dll", "winhttp.dll",
+              "msvcrt.dll", "version.dll", "winmm.dll", "comdlg32.dll",
+              "ws2_32.dll", "imm32.dll", "shlwapi.dll", "oleaut32.dll",
+              "msimg32.dll", "psapi.dll", "dbghelp.dll", "bcrypt.dll",
+              "crypt32.dll", "ddraw.dll", "dsound.dll", "dinput8.dll",
+              "d3d9.dll", "opengl32.dll",
+          }
+
+          def rva_to_off(sections, rva):
+              for vaddr, vsize, rptr, rsize in sections:
+                  span = max(vsize, rsize)
+                  if vaddr <= rva < vaddr + span:
+                      return rva - vaddr + rptr
+              return None
+
+          def read_cstr(data, off):
+              if off is None or off < 0 or off >= len(data):
+                  return ""
+              end = data.find(b"\x00", off)
+              if end < 0:
+                  end = len(data)
+              return data[off:end].decode("ascii", errors="replace")
+
+          files = []
+          for arg in sys.argv[1:]:
+              matched = sorted(glob.glob(arg))
+              files.extend(matched if matched else [arg])
+
+          failed = False
+          for path in files:
+              with open(path, "rb") as f:
+                  data = f.read()
+              if len(data) < 0x40 or data[:2] != b"MZ":
+                  print(f"FAIL {path}: invalid DOS header")
+                  failed = True
+                  continue
+              e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+              if e_lfanew + 0x18 > len(data) or data[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
+                  print(f"FAIL {path}: invalid PE header")
+                  failed = True
+                  continue
+              num_sec = struct.unpack_from("<H", data, e_lfanew + 6)[0]
+              opt_sz = struct.unpack_from("<H", data, e_lfanew + 20)[0]
+              opt_off = e_lfanew + 24
+              magic = struct.unpack_from("<H", data, opt_off)[0]
+              if magic not in (0x10B, 0x20B):
+                  print(f"FAIL {path}: unsupported PE magic {magic:#x}")
+                  failed = True
+                  continue
+              dd_off = opt_off + (96 if magic == 0x10B else 112)
+              imp_rva, imp_sz = struct.unpack_from("<II", data, dd_off + 8)
+              sec_off = opt_off + opt_sz
+              sections = []
+              for i in range(num_sec):
+                  base = sec_off + i * 40
+                  vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, base + 8)
+                  sections.append((vaddr, vsize, rptr, rsize))
+              imp_off = rva_to_off(sections, imp_rva) if imp_rva else None
+              if imp_off is None:
+                  print(f"FAIL {path}: missing import directory")
+                  failed = True
+                  continue
+              imports = []
+              pos = imp_off
+              while pos + 20 <= len(data):
+                  orig_ft, ts, fwd, name_rva, ft = struct.unpack_from("<IIIII", data, pos)
+                  if orig_ft == 0 and name_rva == 0 and ft == 0:
+                      break
+                  dll_name = read_cstr(data, rva_to_off(sections, name_rva)).lower()
+                  if dll_name:
+                      imports.append(dll_name)
+                  pos += 20
+              if not imports:
+                  print(f"FAIL {path}: zero PE imports")
+                  failed = True
+                  continue
+              bad = [d for d in imports if d not in ALLOWED]
+              if bad:
+                  print(f"FAIL {path}: disallowed non-system DLL imports: {bad} (all={imports})")
+                  failed = True
+              else:
+                  print(f"PASS {path}: {len(imports)} system imports ({', '.join(imports)})")
+
+          if failed:
+              sys.exit(1)
+          PYEOF
+          rm -rf .ci_host .ci_build_win32
+          DOCKER_EOF
