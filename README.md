@@ -7,7 +7,7 @@
 > **Developer:** [Rizky Bayuu](https://github.com/rizkybayuu)  
 > **Full Edition:** [ZuCompleluxe (Full Edition)](https://github.com/rizkybayuu/ZuCompleluxe)  
 > **Repositories:** [GitHub](https://github.com/rizkybayuu/ZuCompleluxe-lite) | [GitLab](https://gitlab.com/rizkybayuu/ZuCompleluxe-lite)  
-> **Website:** [GitHub Pages](https://rizkybayuu.github.io/projects/ZuCompleluxe) | [GitLab Pages](https://rizkybayuu.gitlab.io/projects/ZuCompleluxe)  
+> **Website:** [rizkybayuu.github.io/projects/ZuCompleluxe](https://rizkybayuu.github.io/projects/ZuCompleluxe)  
 > **License:** [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE.md) [GPLv3 License (with Interoperability Exception)](LICENSE.md)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
@@ -16,8 +16,8 @@
 This framework represents the foundational engine layer (**v0.8.2**) engineered specifically to power **Zuma Compleluxe**—an upcoming, highly ambitious total conversion mod currently in active development.
 
 > [!NOTE]
-> **Full Edition Status & Availability:**  
-> The complete framework with WebP capabilities—including universal `.webp -> .png -> .jpg -> .gif` resolution, animated WebP playback, stacked companion overlays, hybrid WebP screen transitions, and animated WebP Full-Game assets—is hosted at [ZuCompleluxe](https://github.com/rizkybayuu/ZuCompleluxe). The Full Edition is currently in private development and will be made **public** simultaneously with the official release of the **Zuma Compleluxe** mod.
+> **Full Edition Status & Full vs Lite Difference:**  
+> Starting with **`v0.8.2`**, the **Full Edition** ([ZuCompleluxe](https://github.com/rizkybayuu/ZuCompleluxe)) is **no longer private** and is now publicly open-source on GitHub and GitLab alongside **Lite Edition**. Both editions remain separate because Full Edition ships heavy animated WebP backgrounds, stacked overlays, hybrid WebP screen transitions, and animated WebP Full-Game assets (`~145 MB`), whereas **Lite Edition** omits animated WebP and `libwebp` to stay lightweight and compact (`~32-52 MB`).
 
 ---
 
@@ -83,7 +83,7 @@ ZuCompleluxe replaces static address patching with **Dynamic AOB (Array of Bytes
   - Dual segmented operational modes:
     - **Full-Game Mode**: Turnkey `1200x675` HD (16:9) modded experience featuring 20 reconstructed levels (`spiral`..`overunder` across Stages 1–12, including *Celestial Serpent* in Slots `3-5`, `6-5`, `9-5`, `12-5` and *Sun Monolith* in Slots `6-6`, `9-6`, `12-6`), Stage 1-6 signature level (`tzompantli`), `assets/full-game/imagescustomres/` UI & Main Menu overrides (`loadingscreen.png` & `mmscreen.png` static PNG fallbacks resolved via native `.png -> .jpg -> .gif` order without `zumawebploader.dll`, `mmbutton.png`, `mmbutton_trigger.jpg`, `mmmoregamesbutton.png` (`ABOUT`), `mmquitbutton.png`, `loaderbar.jpg`, `_loaderbar.jpg`), `assets/full-game/properties/layout.xml`, adaptive **Option-A + 2-domain** non-destructive conflict & native-alpha underscore mask backups (`bak/<domain>/`, `bak/images/`, `bak/.fullgame_deployed`), and locked Lite core dependencies.
     - **Patch-Only Mode**: Customizable modding mode defaulting to `640x480` vanilla with selectable resolution presets, custom `W x H` inputs, and granular Lite component toggles.
-  - **Resizable Adaptive Clay UI, Preferences, Presets & Token-Auth Auto-Updater**: Free window resizing down to `640x560` with automatic single-column / two-column card reflow, adaptive inline-below submenu expansion (`View -> Theme`, `Help -> Auto-Update`) when narrow/portrait menus would clip right flyouts, `DIAGNOSTIC CONSOLE` 2D scrolling + `Copy` / `Clear` actions, independent **Preferences** & **Patch Presets** dialogs, dual-provider public GitHub & GitLab Releases failover (`rizkybayuu/ZuCompleluxe-lite` via direct Personal Access Token auth), one-click game folder restoration, and full CLI headless automation (`--cli`, `--patch-only`, `--full-game`, `--dir`, `--exe`, `--comp-mask`, `--log-file`, `-y`, `--restore`, `--screenshot`).
+  - **Resizable Adaptive Clay UI, Preferences, Presets & Public Auto-Updater**: Free window resizing down to `640x560` with automatic single-column / two-column card reflow, adaptive inline-below submenu expansion (`View -> Theme`, `Help -> Auto-Update`) when narrow/portrait menus would clip right flyouts, `DIAGNOSTIC CONSOLE` 2D scrolling + `Copy` / `Clear` actions, independent **Preferences** & **Patch Presets** dialogs, unauthenticated dual-provider public GitHub & GitLab Releases failover (`GitHub -> GitLab`), one-click game folder restoration, and full CLI headless automation (`--cli`, `--patch-only`, `--full-game`, `--dir`, `--exe`, `--comp-mask`, `--log-file`, `-y`, `--restore`, `--screenshot`).
   - **Live Diagnostic Console, Active Game Safeguards & On-Demand UAC Elevation**: Starts normally as standard user (`asInvoker`, zero automatic UAC at startup); inspects folder/executable write permissions on protected paths (such as `C:\Program Files (x86)\...`), logs an `[ADMIN]` prompt in the Diagnostic Console and requests Windows UAC on demand when clicking **Patch**, **Restore**, or **Launch Game** (streaming elevated output live if approved, or reporting `Administrator privileges were not granted` if cancelled), plus real-time running `Zuma.exe` detection with a **`Quit Game`** control.
 - **Arbitrary Custom Resolution Engine (`zumareshandler.dll` & `.zres`)** *(New in v0.5.1)*:
   - Scales all UI coordinates, fonts, and gameplay viewports uniformly to any target resolution `>= 480x320` (e.g. `800x600` SVGA, 1080p, 1440p, 4K, 21:9 Ultrawide).
