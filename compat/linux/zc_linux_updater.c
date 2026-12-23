@@ -84,7 +84,7 @@ static pthread_mutex_t s_up_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_gl_refresh_lock = PTHREAD_MUTEX_INITIALIZER;
 static char s_cfg_dir[1152] = {0};
 static char s_conf_dir[1152] = {0};
-static char s_cur_ver[64] = "v0.8.1";
+static char s_cur_ver[64] = "v0.8.2";
 static bool s_is_lite = false;
 static char s_gh_user[64] = {0};
 static char s_gh_token[512] = {0};
@@ -1181,45 +1181,16 @@ static void *check_updates_thread(void *arg) {
     release_res_t chosen;
     memset(&chosen, 0, sizeof(chosen));
 
-    if (s_is_lite) {
+    /* Both Full and Lite Edition are public repositories: dual-provider GitHub -> GitLab failover. */
+    (void)gh_tok; (void)gl_tok;
+    {
         release_res_t gh_res, gl_res;
-        try_check_provider(0, gh_tok, cur_ver, &gh_res);
+        try_check_provider(0, "", cur_ver, &gh_res);
         if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
-            try_check_provider(1, gl_tok, cur_ver, &gl_res);
+            try_check_provider(1, "", cur_ver, &gl_res);
             pick_better_release(&gh_res, &gl_res, &chosen);
         } else {
             chosen = gh_res;
-        }
-    } else {
-        bool has_gh = (gh_tok[0] != '\0');
-        bool has_gl = (gl_tok[0] != '\0');
-        if (!has_gh && !has_gl) {
-            release_res_t gl_res, gh_res;
-            try_check_provider(1, gl_tok, cur_ver, &gl_res);
-            if (!gl_res.has_release) {
-                try_check_provider(0, gh_tok, cur_ver, &gh_res);
-                pick_better_release(&gl_res, &gh_res, &chosen);
-            } else {
-                chosen = gl_res;
-            }
-        } else if (has_gl && !has_gh) {
-            release_res_t gl_res, gh_res;
-            try_check_provider(1, gl_tok, cur_ver, &gl_res);
-            if (!gl_res.has_release) {
-                try_check_provider(0, gh_tok, cur_ver, &gh_res);
-                chosen = gh_res.has_release ? gh_res : gl_res;
-            } else {
-                chosen = gl_res;
-            }
-        } else {
-            release_res_t gh_res, gl_res;
-            try_check_provider(0, gh_tok, cur_ver, &gh_res);
-            if (!gh_res.network_ok || !gh_res.has_release || !gh_res.update_available) {
-                try_check_provider(1, gl_tok, cur_ver, &gl_res);
-                pick_better_release(&gh_res, &gl_res, &chosen);
-            } else {
-                chosen = gh_res;
-            }
         }
     }
     zc_wipe_mem(gh_tok, sizeof(gh_tok));
@@ -1241,36 +1212,28 @@ static void *check_updates_thread(void *arg) {
     }
 
     if (!chosen.has_release) {
-        if (s_is_lite && (chosen.http_code == 404 || chosen.http_code == 200)) {
+        if (chosen.http_code == 404 || chosen.http_code == 200) {
             char msg[320];
             snprintf(msg, sizeof(msg),
                      "You are running the latest version (%s). No newer public release published online yet.",
                      cur_ver);
             zc_patcher_app_set_update_state(
-                2, 0, false, cur_ver, "ZuCompleluxe Lite Up to Date", msg,
+                2, 0, false, cur_ver, s_is_lite ? "ZuCompleluxe Lite Up to Date" : "ZuCompleluxe Up to Date", msg,
                 default_releases_html(0), "", "", msg, 100, is_manual);
             pthread_mutex_lock(&s_up_lock);
             s_check_busy = false;
             pthread_mutex_unlock(&s_up_lock);
             return NULL;
         }
-        bool auth_req = (chosen.http_code == 401 || chosen.http_code == 403 || chosen.http_code == 429) ||
-                        (!s_is_lite && chosen.http_code == 404);
-        char msg[400];
-        if (!s_is_lite && auth_req) {
-            snprintf(msg, sizeof(msg),
-                     "ZuCompleluxe Full Edition requires an authorized beta-tester GitLab or GitHub session (HTTP %ld). Connect below, or use ZuCompleluxe Lite.",
-                     chosen.http_code);
-        } else if (auth_req) {
-            snprintf(msg, sizeof(msg),
-                     "API rate limit/auth required (HTTP %ld). Connect a read-only token via Help -> Connect.",
-                     chosen.http_code);
+        char msg[320];
+        if (chosen.http_code == 429 || chosen.http_code == 403) {
+            snprintf(msg, sizeof(msg), "Release server rate limit reached (HTTP %ld). Please try again later.", chosen.http_code);
         } else {
             snprintf(msg, sizeof(msg), "No published releases found (HTTP %ld).", chosen.http_code);
         }
         zc_patcher_app_set_update_state(
-            auth_req ? 4 : 6, chosen.provider, auth_req, "",
-            auth_req ? "Private Repository Access Required" : "Update Check Failed",
+            6, chosen.provider, false, "",
+            "Update Check Failed",
             msg, default_releases_html(chosen.provider), "", "", msg, 0, is_manual);
         pthread_mutex_lock(&s_up_lock);
         s_check_busy = false;
@@ -1781,23 +1744,8 @@ static void *download_update_thread(void *arg) {
     char cur_url[1024] = {0};
     char auth_hdr[600] = {0};
     const char *accept_hdr = NULL;
-
     char tok[512] = {0};
-    pthread_mutex_lock(&s_up_lock);
-    snprintf(tok, sizeof(tok), "%s", (task->provider == 1) ? s_gl_token : s_gh_token);
-    pthread_mutex_unlock(&s_up_lock);
-
-    if (task->provider == 0 && !s_is_lite && tok[0] && task->api_asset_url[0]) {
-        /* Private GitHub release asset download: MUST hit API asset URL with octet-stream Accept + Bearer */
-        snprintf(cur_url, sizeof(cur_url), "%s", task->api_asset_url);
-        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
-        accept_hdr = "Accept: application/octet-stream";
-    } else if (tok[0] && (strstr(task->url, "github.com") != NULL || strstr(task->url, "gitlab.com") != NULL)) {
-        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
-        snprintf(auth_hdr, sizeof(auth_hdr), "Authorization: Bearer %s", tok);
-    } else {
-        snprintf(cur_url, sizeof(cur_url), "%s", task->url);
-    }
+    snprintf(cur_url, sizeof(cur_url), "%s", task->url);
 
     if (!is_trusted_release_host(cur_url)) {
         zc_wipe_mem(tok, sizeof(tok));
@@ -2136,46 +2084,8 @@ void zc_linux_updater_init(const char *cfg_dir, bool is_lite, const char *curren
     snprintf(s_cfg_dir, sizeof(s_cfg_dir), "%s", cfg_dir ? cfg_dir : "");
     s_is_lite = is_lite;
     snprintf(s_cur_ver, sizeof(s_cur_ver), "%s",
-             (current_version && current_version[0]) ? current_version : "v0.8.1");
-    load_tokens_locked();
-    char gh_user[64] = {0}, gl_user[64] = {0};
-    bool has_gh = (s_gh_token[0] != '\0');
-    bool has_gl = (s_gl_token[0] != '\0');
-    snprintf(gh_user, sizeof(gh_user), "%s", s_gh_user);
-    snprintf(gl_user, sizeof(gl_user), "%s", s_gl_user);
+             (current_version && current_version[0]) ? current_version : "v0.8.2");
     pthread_mutex_unlock(&s_up_lock);
-
-    if (has_gh) {
-        char sline[128];
-        snprintf(sline, sizeof(sline), "Connected as @%s", gh_user[0] ? gh_user : "github-user");
-        zc_patcher_app_set_repo_session(
-            0, true, false, false, false, gh_user, sline,
-            "Session saved locally. Click 'Verify Access' to confirm private repository permissions.");
-        zc_patcher_app_set_repo_flow_state(0, ZC_REPO_UI_CONNECTED, "", "");
-        launch_auth_worker(0, 0, NULL);
-    } else {
-        zc_patcher_app_set_repo_session(
-            0, false, false, false, false, "",
-            "Enter GitHub Personal Access Token",
-            "Click 'Open Token Page' to generate a token with repo access, paste it below, and click 'Verify & Connect'.");
-        zc_patcher_app_set_repo_flow_state(0, ZC_REPO_UI_TOKEN_INPUT, "", "");
-    }
-
-    if (has_gl) {
-        char sline[128];
-        snprintf(sline, sizeof(sline), "Connected as @%s", gl_user[0] ? gl_user : "gitlab-user");
-        zc_patcher_app_set_repo_session(
-            1, true, false, false, false, gl_user, sline,
-            "Session saved locally. Click 'Verify Access' to confirm private repository permissions.");
-        zc_patcher_app_set_repo_flow_state(1, ZC_REPO_UI_CONNECTED, "", "");
-        launch_auth_worker(1, 0, NULL);
-    } else {
-        zc_patcher_app_set_repo_session(
-            1, false, false, false, false, "",
-            "Enter GitLab Personal Access Token",
-            "Click 'Open Token Page' to generate a token with read_api access, paste it below, and click 'Verify & Connect'.");
-        zc_patcher_app_set_repo_flow_state(1, ZC_REPO_UI_TOKEN_INPUT, "", "");
-    }
 }
 
 void zc_linux_updater_set_token(int provider, const char *token) {

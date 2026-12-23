@@ -24,6 +24,7 @@ extern "C" {
 #define ZC_MAX_NATIVE_FINDS     64
 #define ZC_MAX_NATIVE_MAPPINGS  128
 #define ZC_MAX_LOADED_DLLS      32
+#define ZC_MAX_STATIC_TLS       64
 
 typedef struct ZcNativeAudioCallbacks {
     uint32_t (*on_music_load_file)(const char *abs_path, int loop, void *user_data);
@@ -294,6 +295,13 @@ struct ZcWin32Native {
     ZcNativePeImage loaded_dlls[ZC_MAX_LOADED_DLLS];
     uint32_t        loaded_dll_count;
     uint32_t        next_dll_base;
+
+    struct {
+        uint32_t start_va;
+        uint32_t raw_len;
+        uint32_t total_len;
+    } static_tls[ZC_MAX_STATIC_TLS];
+    uint32_t        static_tls_count;
 
     ZcNativeThreadSlot threads[ZC_MAX_NATIVE_THREADS];
     ZcNativeCsEntry    cs_entries[ZC_MAX_NATIVE_CS];

@@ -1212,8 +1212,8 @@ void zc_patcher_app_init(bool is_lite, const char *config_dir, const char *defau
     sanitize_omitted_components();
 
     log_unlocked(is_lite
-                 ? "ZuCompleluxe Lite v0.8.1 initialized."
-                 : "ZuCompleluxe v0.8.1 initialized.");
+                 ? "ZuCompleluxe Lite v0.8.2 initialized."
+                 : "ZuCompleluxe v0.8.2 initialized.");
     emit_folder_inspection_logs_unlocked(true);
     s_ui.ui_dirty = true;
     s_ui.initialized = true;
@@ -2959,16 +2959,6 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                 snprintf(out_act->url, sizeof(out_act->url), "%s", s_ui.upd_html_url);
                 return;
             }
-            if (!s_ui.is_lite && pt_in_elem(CLAY_ID("ZCUpdConnGLBtn"), x, y)) {
-                s_ui.open_modal = ZC_MODAL_GITLAB;
-                s_ui.modal_scroll_y = 0.0f;
-                return;
-            }
-            if (!s_ui.is_lite && pt_in_elem(CLAY_ID("ZCUpdConnGHBtn"), x, y)) {
-                s_ui.open_modal = ZC_MODAL_GITHUB;
-                s_ui.modal_scroll_y = 0.0f;
-                return;
-            }
         } else if (s_ui.open_modal == ZC_MODAL_ABOUT) {
             if (pt_in_elem(CLAY_ID("ZCAboutUpdBtn"), x, y)) {
                 s_ui.open_modal = ZC_MODAL_UPDATES;
@@ -3192,20 +3182,6 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                 s_ui.show_help_autoupd_sub = false;
                 s_ui.open_menu = ZC_OPEN_MENU_NONE;
                 s_ui.open_modal = ZC_MODAL_SHORTCUTS;
-                s_ui.modal_scroll_y = 0.0f;
-                return;
-            }
-            if (!s_ui.is_lite && pt_in_elem(CLAY_ID("ZCMHelpGitHub"), x, y)) {
-                s_ui.show_help_autoupd_sub = false;
-                s_ui.open_menu = ZC_OPEN_MENU_NONE;
-                s_ui.open_modal = ZC_MODAL_GITHUB;
-                s_ui.modal_scroll_y = 0.0f;
-                return;
-            }
-            if (!s_ui.is_lite && pt_in_elem(CLAY_ID("ZCMHelpGitLab"), x, y)) {
-                s_ui.show_help_autoupd_sub = false;
-                s_ui.open_menu = ZC_OPEN_MENU_NONE;
-                s_ui.open_modal = ZC_MODAL_GITLAB;
                 s_ui.modal_scroll_y = 0.0f;
                 return;
             }
@@ -5039,10 +5015,6 @@ static void build_floating_menus_and_modals(void) {
             } else if (s_ui.open_menu == ZC_OPEN_MENU_HELP) {
                 render_menu_item_ex(CLAY_ID("ZCMHelpKeys"),     "Keyboard Shortcuts...", "Ctrl+H", true, false, false, false);
                 render_menu_sep(CLAY_ID("ZCMHelpSep1"));
-                if (!s_ui.is_lite) {
-                    render_menu_item_ex(CLAY_ID("ZCMHelpGitHub"), s_ui.str_gh_menu, NULL, true, s_ui.repo_ui[0].connected, false, false);
-                    render_menu_item_ex(CLAY_ID("ZCMHelpGitLab"), s_ui.str_gl_menu, NULL, true, s_ui.repo_ui[1].connected, false, false);
-                }
                 render_menu_item_ex(CLAY_ID("ZCMHelpCheckUpd"), "Check for Updates...", NULL, true, false, false, false);
                 render_menu_item_sub(CLAY_ID("ZCMHelpAutoUpd"), "Auto-Update",          NULL, true, false, true, s_ui.show_help_autoupd_sub, help_sub_inline);
                 if (help_sub_inline && s_ui.show_help_autoupd_sub) {
@@ -6082,7 +6054,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                   { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                         CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                   { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                        CLAY_TEXT(CLAY_STRING("Version v0.8.1"),
+                        CLAY_TEXT(CLAY_STRING("Version v0.8.2"),
                                   { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                         CLAY_TEXT(cs(a_desc), { .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_WORDS });
                         CLAY(CLAY_ID("ZCAboutCard"), {
@@ -6185,7 +6157,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                           { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                                 CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                           { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                                CLAY_TEXT(CLAY_STRING("Version v0.8.1"),
+                                CLAY_TEXT(CLAY_STRING("Version v0.8.2"),
                                           { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                             }
                         }
@@ -6484,13 +6456,13 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Update Available: %s",
                                      s_ui.upd_tag[0] ? s_ui.upd_tag : "New Release");
                         } else if (s_ui.upd_state == 2) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.1)");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.2)");
                         } else if (s_ui.upd_state == 1) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Checking for Updates...");
                         } else if (s_ui.upd_state == 5) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Downloading Update (%d%%)...", s_ui.upd_progress_pct);
                         } else if (s_ui.upd_state == 4) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Private Repository Access Required");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Rate Limit / Access Error");
                         } else {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Check Release Servers");
                         }
@@ -6529,14 +6501,6 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                         if (s_ui.upd_state == 3 && s_ui.upd_dl_url[0]) {
                             render_modal_btn(CLAY_ID("ZCUpdDlBtn"), "Download Update APK", 1, false);
                         }
-                        if ((s_ui.upd_state == 4 || s_ui.upd_auth_required) && !s_ui.is_lite) {
-                            CLAY(CLAY_ID("ZCUpdAuthBtns"), {
-                                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ZC_UI_MODAL_BTN_H) }, .childGap = 6 }
-                            }) {
-                                render_modal_btn(CLAY_ID("ZCUpdConnGLBtn"), "Connect GitLab...", 1, false);
-                                render_modal_btn(CLAY_ID("ZCUpdConnGHBtn"), "Connect GitHub...", 0, false);
-                            }
-                        }
                         CLAY(CLAY_ID("ZCUpdActBtns"), {
                             .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ZC_UI_MODAL_BTN_H) }, .childGap = 6 }
                         }) {
@@ -6551,9 +6515,6 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                         }) {
                             if (s_ui.upd_state == 3 && s_ui.upd_dl_url[0]) {
                                 render_modal_btn_w(CLAY_ID("ZCUpdDlBtn"), "Download & Install", 1, false, 142);
-                            } else if ((s_ui.upd_state == 4 || s_ui.upd_auth_required) && !s_ui.is_lite) {
-                                render_modal_btn_w(CLAY_ID("ZCUpdConnGLBtn"), "Connect GitLab...", 1, false, 132);
-                                render_modal_btn_w(CLAY_ID("ZCUpdConnGHBtn"), "Connect GitHub...", 0, false, 132);
                             } else {
                                 render_modal_btn_w(CLAY_ID("ZCUpdCheckBtn"), s_ui.upd_state == 6 ? "Retry" : "Check Again",
                                                    1, (s_ui.upd_state == 1 || s_ui.upd_state == 5), 104);
@@ -7041,7 +7002,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
                 }) {
-                    CLAY_TEXT(CLAY_STRING("v0.8.1"), {
+                    CLAY_TEXT(CLAY_STRING("v0.8.2"), {
                         .textColor = th->text_accent_blue, .fontSize = 12, .fontId = ZC_FONT_MONO_BOLD, .wrapMode = CLAY_TEXT_WRAP_NONE
                     });
                 }

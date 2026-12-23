@@ -757,6 +757,25 @@ static int peek_pe_preferred_range(const char *path, uint32_t *out_base, uint32_
     return 1;
 }
 
+static void init_thread_static_tls_slot(ZcWin32Native *s, uint32_t teb_va, uint32_t slot) {
+    if (!s || !teb_va || slot >= ZC_MAX_STATIC_TLS) return;
+    uint32_t arr_va = teb_va + 0x200u;
+    zc_wr32(s->arena.base, teb_va + 0x2Cu, arr_va);
+    uint32_t raw_len = s->static_tls[slot].raw_len;
+    uint32_t total_len = s->static_tls[slot].total_len;
+    uint32_t alloc_len = (total_len < 64u) ? 64u : total_len;
+    uint32_t blk_va = zc_win32_native_guest_alloc(s, alloc_len);
+    if (!blk_va) return;
+    if (va_ok(s, blk_va, alloc_len)) {
+        memset(s->arena.base + blk_va, 0, alloc_len);
+        uint32_t src_va = s->static_tls[slot].start_va;
+        if (raw_len > 0 && raw_len <= alloc_len && src_va != 0 && va_ok(s, src_va, raw_len)) {
+            memcpy(s->arena.base + blk_va, s->arena.base + src_va, raw_len);
+        }
+    }
+    zc_wr32(s->arena.base, arr_va + slot * 4u, blk_va);
+}
+
 static uint32_t sh_LoadLibraryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)r;
     char name[256];
@@ -832,6 +851,25 @@ static uint32_t sh_LoadLibraryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, u
             if (override_base != 0) {
                 uint32_t end_va = (override_base + img->image_size + 0xFFFFu) & ~0xFFFFu;
                 if (end_va > s->next_dll_base) s->next_dll_base = end_va;
+            }
+            if (img->tls_index_va != 0 && va_ok(s, img->tls_index_va, 4u) &&
+                s->static_tls_count < ZC_MAX_STATIC_TLS) {
+                uint32_t tslot = s->static_tls_count++;
+                uint32_t raw_len = (img->tls_end_va > img->tls_start_va)
+                    ? (img->tls_end_va - img->tls_start_va) : 0u;
+                if (raw_len > 65536u) raw_len = 0u;
+                uint32_t zfill = (img->tls_zero_fill <= 65536u) ? img->tls_zero_fill : 0u;
+                s->static_tls[tslot].start_va = img->tls_start_va;
+                s->static_tls[tslot].raw_len = raw_len;
+                s->static_tls[tslot].total_len = raw_len + zfill;
+                zc_wr32(s->arena.base, img->tls_index_va, tslot);
+                for (uint32_t ti = 0; ti < ZC_MAX_NATIVE_THREADS; ++ti) {
+                    if (s->threads[ti].in_use && s->threads[ti].teb_va != 0) {
+                        init_thread_static_tls_slot(s, s->threads[ti].teb_va, tslot);
+                    }
+                }
+                ZC_LOGI(TAG, "Assigned static TLS slot=%u for %s (raw=%u, zero=%u, idx=0x%08x)",
+                        tslot, img->module_name, raw_len, zfill, img->tls_index_va);
             }
             pthread_mutex_unlock(&s->api_mtx);
 
@@ -1910,7 +1948,14 @@ static void *native_worker_thread_proc(void *arg) {
     zc_wr32(s->arena.base, teb_va + 0x18u, teb_va);
     zc_wr32(s->arena.base, teb_va + 0x20u, 1000u);
     zc_wr32(s->arena.base, teb_va + 0x24u, ts->tid);
+    zc_wr32(s->arena.base, teb_va + 0x2Cu, teb_va + 0x200u);
     zc_wr32(s->arena.base, teb_va + 0x30u, ZC_GUEST_PEB_BASE);
+    pthread_mutex_lock(&s->api_mtx);
+    uint32_t tls_cnt = s->static_tls_count;
+    for (uint32_t ti = 0; ti < tls_cnt && ti < ZC_MAX_STATIC_TLS; ++ti) {
+        init_thread_static_tls_slot(s, teb_va, ti);
+    }
+    pthread_mutex_unlock(&s->api_mtx);
 
     ZC_LOGI(TAG, "Native worker pthread slot=%u tid=%u starting @ 0x%08x",
             ts->slot_idx, ts->tid, ts->start_va);
@@ -7500,6 +7545,7 @@ int zc_win32_native_init(ZcWin32Native *s, const char *game_root, int trace_call
     zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x18u, ZC_GUEST_TEB_BASE);
     zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x20u, 1000u);
     zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x24u, 1001u);
+    zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x2Cu, ZC_GUEST_TEB_BASE + 0x200u);
     zc_wr32(s->arena.base, ZC_GUEST_TEB_BASE + 0x30u, ZC_GUEST_PEB_BASE);
 
     zc_wr32(s->arena.base, ZC_GUEST_PEB_BASE + 0x08u, 0x00400000u);

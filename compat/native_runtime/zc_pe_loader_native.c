@@ -336,8 +336,11 @@ int zc_native_pe_load_file(ZcMemArena *arena, const char *pe_path, uint32_t over
     }
 
     if (tls_rva != 0 && (uint64_t)tls_rva + 24u <= image_size) {
+        out_img->tls_start_va = rd32(image + tls_rva + 0);
+        out_img->tls_end_va = rd32(image + tls_rva + 4);
         out_img->tls_index_va = rd32(image + tls_rva + 8);
         out_img->tls_callbacks_va = rd32(image + tls_rva + 12);
+        out_img->tls_zero_fill = rd32(image + tls_rva + 16);
     }
 
     parse_exports(image, image_size, exp_rva, exp_sz, out_img);

@@ -38,6 +38,9 @@ typedef struct ZcNativePeImage {
     uint32_t preferred_base;
     uint32_t image_size;
     uint32_t entry_va;
+    uint32_t tls_start_va;
+    uint32_t tls_end_va;
+    uint32_t tls_zero_fill;
     uint32_t tls_index_va;
     uint32_t tls_callbacks_va;
     int      is_dll;

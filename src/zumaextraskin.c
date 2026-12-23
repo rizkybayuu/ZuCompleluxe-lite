@@ -229,14 +229,11 @@ static void logf_(const char *fmt, ...)
 {
     if (s_log_count >= 160) return;
     char logpath[MAX_PATH];
-    DWORD len = GetModuleFileNameA(NULL, logpath, MAX_PATH);
     FILE *f = NULL;
-    if (len > 0 && len < MAX_PATH) {
-        char *sl = strrchr(logpath, '\\');
-        if (sl && (size_t)(sl + 1 - logpath) + sizeof("zumatest.log") <= MAX_PATH) {
-            strcpy(sl + 1, "zumatest.log");
-            if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) f = fopen(logpath, "a");
-        }
+    if (zuma_get_game_dir(logpath, MAX_PATH) &&
+        strlen(logpath) + sizeof("\\zumatest.log") <= MAX_PATH) {
+        strcat(logpath, "\\zumatest.log");
+        if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) f = fopen(logpath, "a");
     }
     if (!f && GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
         f = fopen("zumatest.log", "a");
@@ -654,15 +651,10 @@ static void ensure_xml_parsed_locked(void)
 
     char xml_path[MAX_PATH] = {0};
     char exe_dir[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
     FILE *f = NULL;
-    if (n > 0 && n < MAX_PATH) {
-        char *sl = strrchr(exe_dir, '\\');
-        if (sl) {
-            *sl = '\0';
-            snprintf(xml_path, sizeof(xml_path), "%s\\levels\\levels.xml", exe_dir);
-            f = fopen(xml_path, "rb");
-        }
+    if (zuma_get_game_dir(exe_dir, MAX_PATH) && exe_dir[0]) {
+        snprintf(xml_path, sizeof(xml_path), "%s\\levels\\levels.xml", exe_dir);
+        f = fopen(xml_path, "rb");
     }
     if (!f) f = fopen("levels/levels.xml", "rb");
     if (!f) {
@@ -822,18 +814,13 @@ static void get_variants_ini_path(char *out, size_t cap)
 {
     if (!out || cap < 24) return;
     out[0] = '\0';
-    char dir[MAX_PATH];
-    DWORD n = GetModuleFileNameA(NULL, dir, MAX_PATH);
-    if (n > 0 && n < MAX_PATH) {
-        char *sl = strrchr(dir, '\\');
-        if (sl) {
-            *sl = '\0';
-            char udir[MAX_PATH];
-            snprintf(udir, sizeof(udir), "%s\\userdata", dir);
-            CreateDirectoryA(udir, NULL);
-            snprintf(out, cap, "%s\\userdata\\variants.ini", dir);
-            return;
-        }
+    char dir[MAX_PATH] = {0};
+    if (zuma_get_game_dir(dir, MAX_PATH) && dir[0]) {
+        char udir[MAX_PATH];
+        snprintf(udir, sizeof(udir), "%s\\userdata", dir);
+        CreateDirectoryA(udir, NULL);
+        snprintf(out, cap, "%s\\userdata\\variants.ini", dir);
+        return;
     }
     CreateDirectoryA("userdata", NULL);
     safe_copy(out, cap, "userdata\\variants.ini");
@@ -1572,15 +1559,10 @@ static void ensure_skin_layout_parsed(void)
 
     char layout_path[MAX_PATH] = {0};
     char exe_dir[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
     FILE *f = NULL;
-    if (n > 0 && n < MAX_PATH) {
-        char *sl = strrchr(exe_dir, '\\');
-        if (sl) {
-            *sl = '\0';
-            snprintf(layout_path, sizeof(layout_path), "%s\\properties\\layout.xml", exe_dir);
-            f = fopen(layout_path, "rb");
-        }
+    if (zuma_get_game_dir(exe_dir, MAX_PATH) && exe_dir[0]) {
+        snprintf(layout_path, sizeof(layout_path), "%s\\properties\\layout.xml", exe_dir);
+        f = fopen(layout_path, "rb");
     }
     if (!f) f = fopen("properties/layout.xml", "rb");
     if (!f) return;

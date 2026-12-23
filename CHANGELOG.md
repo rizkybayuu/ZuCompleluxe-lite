@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.8.2] - 2026-12-23
+
+### Changed
+- **Public Full Edition Repository & Simplified Auto-Updater (`src/app/zc_menu.{h,c}`, `src/app/zc_main.c`, `src/app/zc_clay_ui.{h,c}`, `src/app/zc_config.{h,c}`, `src/app/zc_update.{h,c}`, `compat/linux/zc_linux_updater.c`, `compat/linux/zuma_linux_gui.c`, `compat/android/patcher/`)**:
+  - Synced shared updater/UI cleanup from ZuCompleluxe Full Edition (`v0.8.2`), unifying public dual-provider failover (`GitHub -> GitLab`) across Windows, Linux, and Android without authentication prompts or credential vault code.
+
+### Fixed
+- **Steam Windows `modules\zumadllchecker.dll` Not Found / `STATUS_DLL_NOT_FOUND` (`src/app/zc_pe_stages.c`, `src/app/zc_pe_stages_ext.c`, `src/zuma_conf_path.h`, `src/zumadllchecker.dll.c`, sidecar DLLs)**:
+  - Fixed launch failure on Windows Vista/7/10/11 Steam builds where `DRMProtectRun2` extracts the inner patched executable to `C:\ProgramData\PopCap Games\Zuma\popcapgame1.exe` and passes `-changedir="<game_dir>"`. Previously `.zldr` called `SetDllDirectoryA("modules")` (removing CWD from the Win32 DLL search order) before passing relative `"modules\\zumadllchecker.dll"` to `LoadLibraryA`, and `.zres` passed relative `"modules\\zumareshandler.dll"` to `LoadLibraryA`.
+  - Updated `.zldr` (pure `[RX]`, stack-allocated scratch buffers, preserving verbatim `"modules\\<dll>"` strings for sidecar neutralization) to resolve `<game_dir>` in 3-tier order (`-changedir=` -> CWD -> executable directory), call `SetCurrentDirectoryA`, call `SetDllDirectoryA("<game_dir>\\modules")`, and pass absolute `<game_dir>\\modules\\<dll>` paths to all `LoadLibraryA` calls; updated `.zres` (`zc_pe_stages_ext.c`) to pass bare `"zumareshandler.dll"` (`name_va + 8`) via `SetDllDirectoryA` while preserving `"modules\\zumareshandler.dll"` for neutralization.
+  - Added `-changedir=` parsing as Step 0 in `zuma_conf_resolve_exe_dir()` (`src/zuma_conf_path.h`), updated `CheckModules()` in `zumadllchecker.dll`, and replaced raw `GetModuleFileNameA(NULL, ...)` game-directory lookups with `zuma_get_game_dir()` across the shared sidecars (`zrh_layout.c`, `zumacolorblind.c`, `zumadisplay.dll.c`, `zumaextraoption.c`, `zumaextraskin.c`, `zumapathattr.dll.c`, `zumapriority.c`, `zumareshandler.dll.c`).
+
+---
+
 ## [0.8.1] - 2026-12-06
 
 ### Added

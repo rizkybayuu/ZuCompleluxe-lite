@@ -77,7 +77,6 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
         String appDirPath = appDir.getAbsolutePath();
         PatcherNative.nativeInitApp(this, appDirPath, appDirPath);
         syncSystemDarkMode();
-        syncRepoSessionsToNative();
         bakeAndUploadFontAtlas();
         syncPermissionsToNative();
 
@@ -920,18 +919,10 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                     return;
                 }
                 if (!res.hasRelease) {
-                    if (res.authRequired && !isLite) {
-                        if (isManual) {
-                            PatcherNative.nativeSetUpdateState(4, res.provider, true,
-                                    "", "", "", res.htmlUrl, "", "",
-                                    "Connect your GitLab or GitHub beta-tester account via Help -> Connect to GitHub/GitLab to check private Full Edition releases.",
-                                    0, true);
-                            PatcherNative.nativeLog("[WARN] Update check requires GitLab/GitHub authentication for Full Edition.");
-                        }
-                    } else if (isManual) {
+                    if (isManual) {
                         PatcherNative.nativeSetUpdateState(6, res.provider, false,
                                 "", "", "", res.htmlUrl, "", "",
-                                "No accessible release found (" + res.message + ").", 0, true);
+                                "No published release found (" + res.message + ").", 0, true);
                     }
                     return;
                 }

@@ -1420,12 +1420,20 @@ bool zc_stage_customres(
     zc_lbl_tbl_t lbl;
     zc_lbl_init(&lbl);
 
-    /* resolve stub */
+    /* resolve stub: keep "modules\\zumareshandler.dll" verbatim at name_va for zumadllchecker.dll
+     * neutralization (name_va[0] = '\0'), but pass bare "zumareshandler.dll" (name_va + 8) to
+     * LoadLibraryA so Win32 resolves it directly via .zldr's SetDllDirectoryA("<game_dir>\\modules")
+     * even under Steam DRMProtectRun2 (popcapgame1.exe). */
     zc_lbl_mark(&lbl, &a, "resolve");
     zc_asm_u16(&a, 0x609C);
     zc_asm_u16(&a, 0x05C6); zc_asm_u32(&a, tried_va); zc_asm_u8(&a, 0x01);
-    zc_asm_u8(&a, 0x68); zc_asm_u32(&a, name_va);
+    { static const uint8_t cmp_z[] = { 0x80, 0x3D }; zc_asm_bytes(&a, cmp_z, sizeof(cmp_z)); }
+    zc_asm_u32(&a, name_va);
+    zc_asm_u8(&a, 0x00);
+    size_t je_skip_zrh = zc_asm_j8_ph(&a, 0x74);
+    zc_asm_u8(&a, 0x68); zc_asm_u32(&a, name_va + 8u);
     zc_asm_u16(&a, 0x15FF); zc_asm_u32(&a, loadlib);
+    zc_asm_patch_j8(&a, je_skip_zrh);
     static const uint8_t res_ret[] = { 0x61, 0x9D, 0xC3 };
     zc_asm_bytes(&a, res_ret, sizeof(res_ret));
 

@@ -62,7 +62,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.1"
+#define ZUCOMPLELUXE_VERSION "v0.8.2"
 #endif
 
 #ifndef TARGET_W
@@ -533,6 +533,8 @@ static void SaveCheckerConfigToInf(void) {
 
 /* Check existence of all sidecar DLLs in modules/ and restore [Sidecars] states */
 static void CheckModules(void) {
+    char gameDir[MAX_PATH] = {0};
+    zuma_get_game_dir(gameDir, MAX_PATH);
     for (int i = 0; i < MODULE_COUNT; i++) {
 #ifdef ZUCOMPLELUXE_LITE
         if (g_modules[i].is_lite_excluded) {
@@ -543,7 +545,11 @@ static void CheckModules(void) {
         }
 #endif
         char path[MAX_PATH];
-        snprintf(path, sizeof(path), "modules\\%s", g_modules[i].filename);
+        if (gameDir[0]) {
+            snprintf(path, sizeof(path), "%s\\modules\\%s", gameDir, g_modules[i].filename);
+        } else {
+            snprintf(path, sizeof(path), "modules\\%s", g_modules[i].filename);
+        }
         DWORD attr = GetFileAttributesA(path);
         g_modules[i].exists = (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
         g_modules[i].enabled = g_modules[i].exists;

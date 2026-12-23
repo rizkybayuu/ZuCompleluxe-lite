@@ -261,13 +261,14 @@ void ZRH_LoadLayoutXml(void) {
     char test_path[MAX_PATH];
     FILE *f = NULL;
 
-    /* Candidate 1: exe_dir\properties\layout.xml */
-    if (GetModuleFileNameA(NULL, test_path, MAX_PATH)) {
-        char *slash = strrchr(test_path, '\\');
-        if (slash) *(slash + 1) = '\0';
-        strcat(test_path, "properties\\layout.xml");
-        f = fopen(test_path, "rb");
-        if (f) strcpy(chosen_path, test_path);
+    /* Candidate 1: game_dir\properties\layout.xml (Steam -changedir= safe) */
+    if (zuma_get_game_dir(test_path, MAX_PATH)) {
+        size_t gl = strlen(test_path);
+        if (gl + sizeof("\\properties\\layout.xml") <= MAX_PATH) {
+            strcat(test_path, "\\properties\\layout.xml");
+            f = fopen(test_path, "rb");
+            if (f) strcpy(chosen_path, test_path);
+        }
     }
 
     /* Candidate 2: dll_dir\..\properties\layout.xml */

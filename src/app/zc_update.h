@@ -24,11 +24,8 @@ extern "C" {
 #define ZC_GITLAB_REPO_LITE_URL "https://gitlab.com/rizkybayuu/ZuCompleluxe-lite"
 #define ZC_GITLAB_API_FULL_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe/releases?per_page=1"
 #define ZC_GITLAB_API_LITE_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe-lite/releases?per_page=1"
-#define ZC_GITLAB_PROJ_FULL_URL "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe"
 
-#define ZC_APP_VERSION_STR "v0.8.1"
-#define ZC_GITHUB_OAUTH_CLIENT_ID ""
-#define ZC_GITLAB_OAUTH_CLIENT_ID ""
+#define ZC_APP_VERSION_STR "v0.8.2"
 
 typedef enum {
     ZC_PROVIDER_GITHUB = 0,
@@ -67,10 +64,6 @@ bool zc_show_safeguard_confirm_dialog(HWND parent_hwnd, int safeguard_id, const 
 bool zc_show_safeguard_action_dialog(HWND parent_hwnd, int safeguard_id, const char *title, const char *header, const char *body,
                                      int dlg_w, const char *ok_label, const char *cancel_label,
                                      int ok_w, int cancel_w);
-#ifndef ZC_BUILD_LITE
-bool zc_show_github_connect_dialog(HWND parent_hwnd);
-bool zc_show_gitlab_connect_dialog(HWND parent_hwnd);
-#endif
 void zc_open_kofi(HWND hwnd);
 void zc_open_github(HWND hwnd, bool is_lite);
 void zc_open_gitlab(HWND hwnd, bool is_lite);

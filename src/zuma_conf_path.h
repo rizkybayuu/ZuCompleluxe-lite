@@ -69,6 +69,51 @@ static inline int zuma_conf_resolve_exe_dir(char *out, size_t cap)
     }
     char mod[MAX_PATH] = {0};
 
+    /* 0. Honor Steam DRMProtectRun2 -changedir="<game_dir>" immediately (handles C:\ProgramData\...\popcapgame1.exe) */
+    const char *cmd = GetCommandLineA();
+    if (cmd && cmd[0]) {
+        const char *needle = "-changedir=";
+        const char *p = cmd;
+        while (*p) {
+            size_t k = 0;
+            while (needle[k] && p[k]) {
+                char c = p[k];
+                if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+                if (c != needle[k]) break;
+                ++k;
+            }
+            if (needle[k] == '\0') {
+                p += k;
+                int quoted = 0;
+                if (*p == '"') {
+                    quoted = 1;
+                    ++p;
+                }
+                char cd_buf[MAX_PATH] = {0};
+                size_t ci = 0;
+                while (*p && ci + 1 < sizeof(cd_buf)) {
+                    if (quoted ? (*p == '"') : (*p == ' ' || *p == '\t')) break;
+                    cd_buf[ci++] = *p++;
+                }
+                cd_buf[ci] = '\0';
+                while (ci > 0 && (cd_buf[ci - 1] == '\\' || cd_buf[ci - 1] == '/')) {
+                    if (ci == 3 && cd_buf[1] == ':') break;
+                    cd_buf[--ci] = '\0';
+                }
+                if (cd_buf[0] != '\0') {
+                    DWORD attr = GetFileAttributesA(cd_buf);
+                    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                        snprintf(out, cap, "%s", cd_buf);
+                        out[cap - 1] = '\0';
+                        return 1;
+                    }
+                }
+                break;
+            }
+            ++p;
+        }
+    }
+
     /* 1. Prefer an already-loaded sidecar inside <game_dir>\modules\ (immune to Steam %TEMP%\popcapgame1.exe) */
     HMODULE hMod = GetModuleHandleA("zumadllchecker.dll");
     if (!hMod) hMod = GetModuleHandleA("zumareshandler.dll");

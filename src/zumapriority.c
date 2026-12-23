@@ -19,6 +19,7 @@
 #include <math.h>
 #include "zumapriority.h"
 #include "zuma_hook_util.h"
+#include "zuma_conf_path.h"
 
 #define THISCALL __attribute__((thiscall))
 
@@ -64,14 +65,11 @@ static int s_draw_bake_log_count = 0;
 static FILE *open_priority_log(void)
 {
     char logpath[MAX_PATH];
-    DWORD len = GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    if (len > 0 && len < MAX_PATH) {
-        char *slash = strrchr(logpath, '\\');
-        if (slash && (size_t)(slash + 1 - logpath) + sizeof("zumatest.log") <= MAX_PATH) {
-            strcpy(slash + 1, "zumatest.log");
-            if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) {
-                return fopen(logpath, "a");
-            }
+    if (zuma_get_game_dir(logpath, MAX_PATH) &&
+        strlen(logpath) + sizeof("\\zumatest.log") <= MAX_PATH) {
+        strcat(logpath, "\\zumatest.log");
+        if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES) {
+            return fopen(logpath, "a");
         }
     }
     if (GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
@@ -827,15 +825,10 @@ static void zpr_parse_levels_xml_opacity_locked(void) {
 
     char xml_path[MAX_PATH] = {0};
     char exe_dir[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
     FILE *f = NULL;
-    if (n > 0 && n < MAX_PATH) {
-        char *sl = strrchr(exe_dir, '\\');
-        if (sl) {
-            *sl = '\0';
-            snprintf(xml_path, sizeof(xml_path), "%s\\levels\\levels.xml", exe_dir);
-            f = fopen(xml_path, "rb");
-        }
+    if (zuma_get_game_dir(exe_dir, MAX_PATH) && exe_dir[0]) {
+        snprintf(xml_path, sizeof(xml_path), "%s\\levels\\levels.xml", exe_dir);
+        f = fopen(xml_path, "rb");
     }
     if (!f) f = fopen("levels/levels.xml", "rb");
     if (!f) {

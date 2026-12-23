@@ -553,16 +553,22 @@ bool zc_stage_imports(
     zc_asm_u8(&zl, 0xE9);
     zc_asm_i32(&zl, 0); /* Patched to code_start_offset - 5 */
 
-    uint32_t str_kernel32 = zc_asm_va(&zl); zc_asm_str(&zl, "kernel32.dll");
-    uint32_t str_setdlldir = zc_asm_va(&zl); zc_asm_str(&zl, "SetDllDirectoryA");
-    uint32_t str_modules = zc_asm_va(&zl); zc_asm_str(&zl, "modules");
-    uint32_t str_checker_dll = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumadllchecker.dll");
-    uint32_t str_checker_fn = zc_asm_va(&zl); zc_asm_str(&zl, "ZDC_RunChecker");
-    uint32_t str_err_title = zc_asm_va(&zl); zc_asm_str(&zl, "ZuCompleluxe Integrity Error");
-    uint32_t str_err_msg = zc_asm_va(&zl); zc_asm_str(&zl,
+    uint32_t str_kernel32      = zc_asm_va(&zl); zc_asm_str(&zl, "kernel32.dll");
+    uint32_t str_setdlldir     = zc_asm_va(&zl); zc_asm_str(&zl, "SetDllDirectoryA");
+    uint32_t str_getcmdline    = zc_asm_va(&zl); zc_asm_str(&zl, "GetCommandLineA");
+    uint32_t str_setcurdir     = zc_asm_va(&zl); zc_asm_str(&zl, "SetCurrentDirectoryA");
+    uint32_t str_getcurdir     = zc_asm_va(&zl); zc_asm_str(&zl, "GetCurrentDirectoryA");
+    uint32_t str_getmodfn      = zc_asm_va(&zl); zc_asm_str(&zl, "GetModuleFileNameA");
+    uint32_t str_getfileattr   = zc_asm_va(&zl); zc_asm_str(&zl, "GetFileAttributesA");
+    uint32_t str_changedir     = zc_asm_va(&zl); zc_asm_str(&zl, "-changedir=");
+    uint32_t str_modules       = zc_asm_va(&zl); zc_asm_str(&zl, "modules");
+    uint32_t str_checker_dll   = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumadllchecker.dll");
+    uint32_t str_checker_fn    = zc_asm_va(&zl); zc_asm_str(&zl, "ZDC_RunChecker");
+    uint32_t str_err_title     = zc_asm_va(&zl); zc_asm_str(&zl, "ZuCompleluxe Integrity Error");
+    uint32_t str_err_msg       = zc_asm_va(&zl); zc_asm_str(&zl,
         "Fatal Error: modules\\zumadllchecker.dll is missing or corrupt!\n"
         "Zuma Deluxe (ZuCompleluxe) cannot run without this required core module.");
-    uint32_t str_teleport_dll = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumapathattr.dll");
+    uint32_t str_teleport_dll  = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumapathattr.dll");
 
     uint32_t loader_dll_va[24];
     uint32_t loader_fn_va[24][20];
@@ -592,28 +598,413 @@ bool zc_stage_imports(
     zc_asm_u32(&zl, 0);
     zc_asm_align4(&zl, 0);
 
+    /* Local helper: strip_trailing_slashes on game_dir at [ebp-0x240]. Preserves ebx/esi/edi/ebp/ecx. */
+    uint32_t fn_strip_va = zc_asm_va(&zl);
+    {
+        static const uint8_t init_b[] = {
+            0x56, 0x57,                                     /* push esi; push edi */
+            0x8D, 0xB5, 0xC0, 0xFD, 0xFF, 0xFF,             /* lea esi, [ebp-0x240] */
+            0x89, 0xF7,                                     /* mov edi, esi */
+        };
+        zc_asm_bytes(&zl, init_b, sizeof(init_b));
+        size_t l_find = zl.len;
+        { static const uint8_t b[] = { 0x80, 0x3F, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        size_t jz_trim = zc_asm_j8_ph(&zl, 0x74);
+        zc_asm_u8(&zl, 0x47); /* inc edi */
+        size_t jmp_find = zc_asm_j8_ph(&zl, 0xEB);
+        zc_asm_patch_j8_to(&zl, jmp_find, l_find);
+
+        zc_asm_patch_j8(&zl, jz_trim);
+        size_t l_trim = zl.len;
+        { static const uint8_t b[] = { 0x8D, 0x46, 0x01, 0x39, 0xC7 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* lea eax, [esi+1]; cmp edi, eax */
+        size_t jbe_done = zc_asm_j8_ph(&zl, 0x76);
+        { static const uint8_t b[] = { 0x8A, 0x47, 0xFF, 0x3C, 0x5C }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov al, [edi-1]; cmp al, '\\' */
+        size_t je_sl1 = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0x3C, 0x2F }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp al, '/' */
+        size_t jne_done = zc_asm_j8_ph(&zl, 0x75);
+        zc_asm_patch_j8(&zl, je_sl1);
+        { static const uint8_t b[] = { 0x89, 0xF8, 0x29, 0xF0, 0x83, 0xF8, 0x03 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov eax, edi; sub eax, esi; cmp eax, 3 */
+        size_t jne_do = zc_asm_j8_ph(&zl, 0x75);
+        { static const uint8_t b[] = { 0x80, 0x7E, 0x01, 0x3A }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp byte [esi+1], ':' */
+        size_t je_done_drv = zc_asm_j8_ph(&zl, 0x74);
+        zc_asm_patch_j8(&zl, jne_do);
+        { static const uint8_t b[] = { 0x4F, 0xC6, 0x07, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* dec edi; mov byte [edi], 0 */
+        size_t jmp_trim = zc_asm_j8_ph(&zl, 0xEB);
+        zc_asm_patch_j8_to(&zl, jmp_trim, l_trim);
+
+        zc_asm_patch_j8(&zl, jbe_done);
+        zc_asm_patch_j8(&zl, jne_done);
+        zc_asm_patch_j8(&zl, je_done_drv);
+        { static const uint8_t b[] = { 0x5F, 0x5E, 0xC3 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    }
+
+    /* Local helper: build_abs_path(eax = rel_str) -> eax = abs path in [ebp-0x4C0],
+     * or rel_str if game_dir[0]==0, or 0 if rel_str==NULL or rel_str[0]==0.
+     * Preserves ebx/esi/edi/ebp/ecx/edx. */
+    uint32_t fn_build_abs_va = zc_asm_va(&zl);
+    {
+        zc_asm_u16(&zl, 0xC085); /* test eax, eax */
+        size_t jz_ret1 = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0x80, 0x38, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp byte [eax], 0 */
+        size_t jz_zero = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0x80, 0xBD, 0xC0, 0xFD, 0xFF, 0xFF, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp byte [ebp-0x240], 0 */
+        size_t jz_ret2 = zc_asm_j8_ph(&zl, 0x74);
+        {
+            static const uint8_t b[] = {
+                0x56, 0x57, 0x51, 0x52,                     /* push esi; push edi; push ecx; push edx */
+                0x89, 0xC2,                                 /* mov edx, eax */
+                0x8D, 0xB5, 0xC0, 0xFD, 0xFF, 0xFF,         /* lea esi, [ebp-0x240] (game_dir) */
+                0x8D, 0xBD, 0x40, 0xFB, 0xFF, 0xFF,         /* lea edi, [ebp-0x4C0] (path_buf) */
+                0xB9, 0x7E, 0x02, 0x00, 0x00,               /* mov ecx, 638 */
+            };
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t l1 = zl.len;
+        {
+            static const uint8_t b[] = { 0x8A, 0x06, 0x84, 0xC0 }; /* mov al, [esi]; test al, al */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t jz_l1 = zc_asm_j8_ph(&zl, 0x74);
+        {
+            static const uint8_t b[] = { 0x85, 0xC9 }; /* test ecx, ecx */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t jz_l1b = zc_asm_j8_ph(&zl, 0x74);
+        {
+            static const uint8_t b[] = { 0x88, 0x07, 0x46, 0x47, 0x49 }; /* mov [edi], al; inc esi; inc edi; dec ecx */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t jmp_l1 = zc_asm_j8_ph(&zl, 0xEB);
+        zc_asm_patch_j8_to(&zl, jmp_l1, l1);
+        zc_asm_patch_j8(&zl, jz_l1);
+        zc_asm_patch_j8(&zl, jz_l1b);
+        {
+            static const uint8_t b[] = { 0x80, 0x7F, 0xFF, 0x5C }; /* cmp byte [edi-1], '\\' */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t je_skip_sep = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0x85, 0xC9 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        size_t jz_done_all = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0xC6, 0x07, 0x5C, 0x47, 0x49 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov byte [edi], '\\'; inc edi; dec ecx */
+        zc_asm_patch_j8(&zl, je_skip_sep);
+        { static const uint8_t b[] = { 0x89, 0xD6 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov esi, edx */
+        size_t l2 = zl.len;
+        {
+            static const uint8_t b[] = { 0x8A, 0x06, 0x84, 0xC0 }; /* mov al, [esi]; test al, al */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t jz_l2 = zc_asm_j8_ph(&zl, 0x74);
+        { static const uint8_t b[] = { 0x85, 0xC9 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        size_t jz_l2b = zc_asm_j8_ph(&zl, 0x74);
+        {
+            static const uint8_t b[] = { 0x88, 0x07, 0x46, 0x47, 0x49 }; /* mov [edi], al; inc esi; inc edi; dec ecx */
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        size_t jmp_l2 = zc_asm_j8_ph(&zl, 0xEB);
+        zc_asm_patch_j8_to(&zl, jmp_l2, l2);
+        zc_asm_patch_j8(&zl, jz_l2);
+        zc_asm_patch_j8(&zl, jz_l2b);
+        zc_asm_patch_j8(&zl, jz_done_all);
+        {
+            static const uint8_t b[] = {
+                0xC6, 0x07, 0x00,                               /* mov byte [edi], 0 */
+                0x8D, 0x85, 0x40, 0xFB, 0xFF, 0xFF,             /* lea eax, [ebp-0x4C0] */
+                0x5A, 0x59, 0x5F, 0x5E, 0xC3                    /* pop edx; pop ecx; pop edi; pop esi; ret */
+            };
+            zc_asm_bytes(&zl, b, sizeof(b));
+        }
+        zc_asm_patch_j8(&zl, jz_zero);
+        zc_asm_u16(&zl, 0xC031); /* xor eax, eax */
+        zc_asm_patch_j8(&zl, jz_ret1);
+        zc_asm_patch_j8(&zl, jz_ret2);
+        zc_asm_u8(&zl, 0xC3); /* ret */
+    }
+
+    /* Local helper: load_rel_dll(eax = rel_str) -> eax = HMODULE (0 if disabled/missing). */
+    uint32_t fn_load_rel_va = zc_asm_va(&zl);
+    {
+        zc_asm_call(&zl, fn_build_abs_va);
+        zc_asm_u16(&zl, 0xC085); /* test eax, eax */
+        size_t jz_ret0 = zc_asm_j8_ph(&zl, 0x74);
+        zc_asm_u8(&zl, 0x50); /* push eax */
+        zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
+        zc_asm_patch_j8(&zl, jz_ret0);
+        zc_asm_u8(&zl, 0xC3); /* ret */
+    }
+
+    zc_asm_align4(&zl, 0);
     size_t code_start_off = zl.len;
     uint32_t code_start_va = zc_asm_va(&zl);
     wr_i32_le(zl.buf + 1, (int32_t)(code_start_off - 5));
 
-    zc_asm_u8(&zl, 0x60); /* pushad */
-    zc_asm_u8(&zl, 0x9C); /* pushfd */
+    /* Prologue: preserve regs/flags and allocate 0x500-byte stack frame (< 1 page, zero RW in .zldr) */
+    {
+        static const uint8_t b[] = {
+            0x60, 0x9C,                                 /* pushad; pushfd */
+            0x55, 0x89, 0xE5,                           /* push ebp; mov ebp, esp */
+            0x81, 0xEC, 0x00, 0x05, 0x00, 0x00,         /* sub esp, 0x500 */
+            0xC6, 0x85, 0xC0, 0xFD, 0xFF, 0xFF, 0x00,   /* mov byte [ebp-0x240], 0 (game_dir[0]=0) */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
 
-    /* 1. Call SetDllDirectoryA("modules") */
+    /* Resolve kernel32.dll handle and 6 helper APIs into [ebp-0x04..-0x1C] */
     zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, str_kernel32);
     zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
-    zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, str_setdlldir);
-    zc_asm_u8(&zl, 0x50);
-    zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_getproc);
+    { static const uint8_t b[] = { 0x89, 0x45, 0xFC }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov [ebp-4], eax */
+
+    const struct { uint32_t str_va; uint8_t slot; } k32_procs[6] = {
+        { str_setdlldir,   0xF8 }, /* [ebp-0x08] SetDllDirectoryA */
+        { str_getcmdline,  0xF4 }, /* [ebp-0x0C] GetCommandLineA */
+        { str_setcurdir,   0xF0 }, /* [ebp-0x10] SetCurrentDirectoryA */
+        { str_getcurdir,   0xEC }, /* [ebp-0x14] GetCurrentDirectoryA */
+        { str_getmodfn,    0xE8 }, /* [ebp-0x18] GetModuleFileNameA */
+        { str_getfileattr, 0xE4 }, /* [ebp-0x1C] GetFileAttributesA */
+    };
+    for (int ki = 0; ki < 6; ++ki) {
+        { static const uint8_t b[] = { 0x31, 0xC0, 0x89, 0x45 }; zc_asm_bytes(&zl, b, sizeof(b)); zc_asm_u8(&zl, k32_procs[ki].slot); }
+        { static const uint8_t b[] = { 0x8B, 0x45, 0xFC, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov eax, [ebp-4]; test eax, eax */
+        size_t jz_sk = zc_asm_j8_ph(&zl, 0x74);
+        zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, k32_procs[ki].str_va);
+        zc_asm_u8(&zl, 0x50);
+        zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_getproc);
+        { static const uint8_t b[] = { 0x89, 0x45 }; zc_asm_bytes(&zl, b, sizeof(b)); zc_asm_u8(&zl, k32_procs[ki].slot); }
+        zc_asm_patch_j8(&zl, jz_sk);
+    }
+
+    /* Tier 1: Parse -changedir= from GetCommandLineA() (case-insensitive, quoted or unquoted) */
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xF4, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    size_t jz_tier2_a = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    zc_asm_u16(&zl, 0xD0FF); /* call eax (GetCommandLineA) */
     zc_asm_u16(&zl, 0xC085); /* test eax, eax */
+    size_t jz_tier2_b = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    { static const uint8_t b[] = { 0x89, 0xC6 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov esi, eax */
+
+    size_t cmd_scan_off = zl.len;
+    { static const uint8_t b[] = { 0x80, 0x3E, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp byte [esi], 0 */
+    size_t jz_tier2_c = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    {
+        static const uint8_t b[] = { 0x31, 0xC9 }; /* xor ecx, ecx */
+        zc_asm_bytes(&zl, b, sizeof(b));
+        zc_asm_u8(&zl, 0xBF); zc_asm_u32(&zl, str_changedir); /* mov edi, str_changedir */
+    }
+    size_t cmp_loop_off = zl.len;
+    {
+        static const uint8_t b[] = {
+            0x8A, 0x04, 0x0E,       /* mov al, [esi+ecx] */
+            0x84, 0xC0,             /* test al, al */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t jz_tier2_d = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    {
+        static const uint8_t b[] = {
+            0x3C, 0x41,             /* cmp al, 'A' */
+            0x72, 0x06,             /* jb .no_lc */
+            0x3C, 0x5A,             /* cmp al, 'Z' */
+            0x77, 0x02,             /* ja .no_lc */
+            0x04, 0x20,             /* add al, 0x20 */
+            /* .no_lc: */
+            0x3A, 0x04, 0x0F,       /* cmp al, [edi+ecx] */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t jne_next_char = zc_asm_j8_ph(&zl, 0x75);
+    {
+        static const uint8_t b[] = {
+            0x41,                   /* inc ecx */
+            0x83, 0xF9, 0x0B,       /* cmp ecx, 11 (strlen("-changedir=")) */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t jb_cmp_loop = zc_asm_j8_ph(&zl, 0x72);
+    zc_asm_patch_j8_to(&zl, jb_cmp_loop, cmp_loop_off);
+
+    /* Matched "-changedir=": copy value into [ebp-0x240] */
+    {
+        static const uint8_t b[] = {
+            0x83, 0xC6, 0x0B,                           /* add esi, 11 */
+            0x30, 0xDB,                                 /* xor bl, bl (quoted=0) */
+            0x80, 0x3E, 0x22,                           /* cmp byte [esi], '"' */
+            0x75, 0x03,                                 /* jne .not_q */
+            0x46, 0xB3, 0x01,                           /* inc esi; mov bl, 1 */
+            /* .not_q: */
+            0x8D, 0xBD, 0xC0, 0xFD, 0xFF, 0xFF,         /* lea edi, [ebp-0x240] */
+            0xB9, 0x00, 0x02, 0x00, 0x00,               /* mov ecx, 512 */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t val_copy_off = zl.len;
+    { static const uint8_t b[] = { 0x8A, 0x06, 0x84, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    size_t jz_val_done1 = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x84, 0xDB }; zc_asm_bytes(&zl, b, sizeof(b)); } /* test bl, bl */
+    size_t jz_unquoted = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x3C, 0x22 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp al, '"' */
+    size_t je_val_done2 = zc_asm_j8_ph(&zl, 0x74);
+    size_t jmp_store = zc_asm_j8_ph(&zl, 0xEB);
+    zc_asm_patch_j8(&zl, jz_unquoted);
+    { static const uint8_t b[] = { 0x3C, 0x20 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp al, ' ' */
+    size_t je_val_done3 = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x3C, 0x09 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp al, '\t' */
+    size_t je_val_done4 = zc_asm_j8_ph(&zl, 0x74);
+    zc_asm_patch_j8(&zl, jmp_store);
+    { static const uint8_t b[] = { 0x88, 0x07, 0x46, 0x47, 0x49 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov [edi], al; inc esi; inc edi; dec ecx */
+    size_t jnz_val_copy = zc_asm_j8_ph(&zl, 0x75);
+    zc_asm_patch_j8_to(&zl, jnz_val_copy, val_copy_off);
+    zc_asm_patch_j8(&zl, jz_val_done1);
+    zc_asm_patch_j8(&zl, je_val_done2);
+    zc_asm_patch_j8(&zl, je_val_done3);
+    zc_asm_patch_j8(&zl, je_val_done4);
+    { static const uint8_t b[] = { 0xC6, 0x07, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov byte [edi], 0 */
+    zc_asm_call(&zl, fn_strip_va);
+    { static const uint8_t b[] = { 0x80, 0xBD, 0xC0, 0xFD, 0xFF, 0xFF, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    size_t jz_tier2_e = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xF0, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* pSetCurrentDirectoryA */
+    size_t jz_have_dir1 = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    { static const uint8_t b[] = { 0x8D, 0x8D, 0xC0, 0xFD, 0xFF, 0xFF, 0x51, 0xFF, 0xD0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* lea ecx, [ebp-0x240]; push ecx; call eax */
+    size_t jmp_have_dir1 = zc_asm_jcc32_ph(&zl, 0x80); /* unused placeholder, emit E9 below */
+    zl.len -= 6;
+    size_t jmp_dir_ready1 = zl.len;
+    zc_asm_u8(&zl, 0xE9); zc_asm_i32(&zl, 0);
+    (void)jmp_have_dir1;
+
+    /* Next char in cmdline scan */
+    zc_asm_patch_j8(&zl, jne_next_char);
+    zc_asm_u8(&zl, 0x46); /* inc esi */
+    zc_asm_jmp(&zl, zl.base_va + (uint32_t)cmd_scan_off);
+
+    /* Tier 2: CWD probe */
+    zc_asm_patch_jcc32(&zl, jz_tier2_a);
+    zc_asm_patch_jcc32(&zl, jz_tier2_b);
+    zc_asm_patch_jcc32(&zl, jz_tier2_c);
+    zc_asm_patch_jcc32(&zl, jz_tier2_d);
+    zc_asm_patch_jcc32(&zl, jz_tier2_e);
+
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xEC, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* pGetCurrentDirectoryA */
+    size_t jz_tier3_a = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    {
+        static const uint8_t b[] = {
+            0x8D, 0x8D, 0xC0, 0xFD, 0xFF, 0xFF, /* lea ecx, [ebp-0x240] */
+            0x51,                               /* push ecx */
+            0x68, 0x00, 0x02, 0x00, 0x00,       /* push 512 */
+            0xFF, 0xD0,                         /* call eax */
+            0x85, 0xC0,                         /* test eax, eax */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t jz_tier3_b = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    { static const uint8_t b[] = { 0x3D, 0x00, 0x02, 0x00, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp eax, 512 */
+    size_t jae_tier3_c = zc_asm_jcc32_ph(&zl, 0x03); /* jae */
+    zc_asm_call(&zl, fn_strip_va);
+    { static const uint8_t b[] = { 0x8B, 0x55, 0xE4, 0x85, 0xD2 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov edx, pGetFileAttributesA; test edx, edx */
+    size_t jz_dir_ready2 = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_checker_dll);
+    zc_asm_call(&zl, fn_build_abs_va);
+    { static const uint8_t b[] = { 0x50, 0xFF, 0x55, 0xE4, 0x83, 0xF8, 0xFF }; zc_asm_bytes(&zl, b, sizeof(b)); } /* push eax; call [ebp-0x1C]; cmp eax, -1 */
+    size_t jne_dir_ready3 = zc_asm_jcc32_ph(&zl, ZC_CC_NE);
+    { static const uint8_t b[] = { 0xC6, 0x85, 0xC0, 0xFD, 0xFF, 0xFF, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* game_dir[0] = 0 */
+
+    /* Tier 3: Exe dir fallback */
+    zc_asm_patch_jcc32(&zl, jz_tier3_a);
+    zc_asm_patch_jcc32(&zl, jz_tier3_b);
+    zc_asm_patch_jcc32(&zl, jae_tier3_c);
+    { static const uint8_t b[] = { 0xC6, 0x85, 0xC0, 0xFD, 0xFF, 0xFF, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xE8, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* pGetModuleFileNameA */
+    size_t jz_dir_done_a = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    {
+        static const uint8_t b[] = {
+            0x68, 0x00, 0x02, 0x00, 0x00,       /* push 512 */
+            0x8D, 0x8D, 0xC0, 0xFD, 0xFF, 0xFF, /* lea ecx, [ebp-0x240] */
+            0x51,                               /* push ecx */
+            0x6A, 0x00,                         /* push 0 */
+            0xFF, 0xD0,                         /* call eax */
+            0x85, 0xC0,                         /* test eax, eax */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t jz_dir_done_b = zc_asm_jcc32_ph(&zl, ZC_CC_E);
+    { static const uint8_t b[] = { 0x3D, 0x00, 0x02, 0x00, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    size_t jae_dir_done_c = zc_asm_jcc32_ph(&zl, 0x03); /* jae */
+    {
+        static const uint8_t b[] = {
+            0x8D, 0xB5, 0xC0, 0xFD, 0xFF, 0xFF, /* lea esi, [ebp-0x240] */
+            0x8D, 0x3C, 0x06,                   /* lea edi, [esi+eax] */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t rfind_loop = zl.len;
+    { static const uint8_t b[] = { 0x39, 0xF7 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp edi, esi */
+    size_t jbe_no_slash = zc_asm_j8_ph(&zl, 0x76);
+    {
+        static const uint8_t b[] = {
+            0x4F,                               /* dec edi */
+            0x8A, 0x07,                         /* mov al, [edi] */
+            0x3C, 0x5C,                         /* cmp al, '\\' */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
+    size_t je_found_slash1 = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x3C, 0x2F }; zc_asm_bytes(&zl, b, sizeof(b)); } /* cmp al, '/' */
+    size_t je_found_slash2 = zc_asm_j8_ph(&zl, 0x74);
+    size_t jmp_rfind = zc_asm_j8_ph(&zl, 0xEB);
+    zc_asm_patch_j8_to(&zl, jmp_rfind, rfind_loop);
+
+    zc_asm_patch_j8(&zl, jbe_no_slash);
+    { static const uint8_t b[] = { 0xC6, 0x06, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* game_dir[0] = 0 */
+    size_t jmp_dir_done_d = zc_asm_j8_ph(&zl, 0xEB);
+
+    zc_asm_patch_j8(&zl, je_found_slash1);
+    zc_asm_patch_j8(&zl, je_found_slash2);
+    {
+        { static const uint8_t b[] = { 0x89, 0xF8, 0x29, 0xF0, 0x83, 0xF8, 0x02 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        size_t jne_norm1 = zc_asm_j8_ph(&zl, 0x75);
+        { static const uint8_t b[] = { 0x80, 0x7E, 0x01, 0x3A }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        size_t jne_norm2 = zc_asm_j8_ph(&zl, 0x75);
+        { static const uint8_t b[] = { 0xC6, 0x47, 0x01, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* preserve C:\ */
+        size_t jmp_cut_ok = zc_asm_j8_ph(&zl, 0xEB);
+        zc_asm_patch_j8(&zl, jne_norm1);
+        zc_asm_patch_j8(&zl, jne_norm2);
+        { static const uint8_t b[] = { 0xC6, 0x07, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+        zc_asm_patch_j8(&zl, jmp_cut_ok);
+    }
+    { static const uint8_t b[] = { 0x8B, 0x55, 0xE4, 0x85, 0xD2 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* pGetFileAttributesA */
+    size_t jz_dir_done_e = zc_asm_j8_ph(&zl, 0x74);
+    zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_checker_dll);
+    zc_asm_call(&zl, fn_build_abs_va);
+    { static const uint8_t b[] = { 0x50, 0xFF, 0x55, 0xE4, 0x83, 0xF8, 0xFF }; zc_asm_bytes(&zl, b, sizeof(b)); }
+    size_t je_dir_done_f = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xF0, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* pSetCurrentDirectoryA */
+    size_t jz_dir_done_g = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x8D, 0x8D, 0xC0, 0xFD, 0xFF, 0xFF, 0x51, 0xFF, 0xD0 }; zc_asm_bytes(&zl, b, sizeof(b)); }
+
+    /* Patch all dir_ready jumps here */
+    {
+        int32_t rel = (int32_t)((ptrdiff_t)zl.len - (ptrdiff_t)(jmp_dir_ready1 + 5));
+        memcpy(zl.buf + jmp_dir_ready1 + 1, &rel, 4);
+    }
+    zc_asm_patch_jcc32(&zl, jz_have_dir1);
+    zc_asm_patch_jcc32(&zl, jz_dir_ready2);
+    zc_asm_patch_jcc32(&zl, jne_dir_ready3);
+    zc_asm_patch_jcc32(&zl, jz_dir_done_a);
+    zc_asm_patch_jcc32(&zl, jz_dir_done_b);
+    zc_asm_patch_jcc32(&zl, jae_dir_done_c);
+    zc_asm_patch_j8(&zl, jmp_dir_done_d);
+    zc_asm_patch_j8(&zl, jz_dir_done_e);
+    zc_asm_patch_j8(&zl, je_dir_done_f);
+    zc_asm_patch_j8(&zl, jz_dir_done_g);
+
+    /* 1. Call SetDllDirectoryA("<game_dir>\\modules") (or "modules" if game_dir empty) */
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xF8, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); }
     size_t jz_skip_set = zc_asm_j8_ph(&zl, 0x74);
-    zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, str_modules);
-    zc_asm_u16(&zl, 0xD0FF); /* call eax */
+    zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_modules);
+    zc_asm_call(&zl, fn_build_abs_va);
+    zc_asm_u8(&zl, 0x50);
+    { static const uint8_t b[] = { 0xFF, 0x55, 0xF8 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* call [ebp-0x08] */
     zc_asm_patch_j8(&zl, jz_skip_set);
 
-    /* 2. Gatekeeper: modules\zumadllchecker.dll -> ZDC_RunChecker() */
-    zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, str_checker_dll);
-    zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
+    /* 2. Gatekeeper: <game_dir>\modules\zumadllchecker.dll -> ZDC_RunChecker() */
+    zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_checker_dll);
+    zc_asm_call(&zl, fn_load_rel_va);
     zc_asm_u16(&zl, 0xC085);
     size_t jz_fatal1 = zc_asm_jcc32_ph(&zl, ZC_CC_E);
 
@@ -628,14 +1019,13 @@ bool zc_stage_imports(
     zc_asm_u16(&zl, 0xC085);
     size_t jz_quit = zc_asm_jcc32_ph(&zl, ZC_CC_E);
 
-    /* 3. Populate optional sidecar IAT slots */
+    /* 3. Populate optional sidecar IAT slots (loading via absolute <game_dir>\modules\<dll>) */
     zc_asm_u8(&zl, 0xBE); zc_asm_u32(&zl, table_va); /* mov esi, table_va */
     size_t dll_loop_off = zl.len;
     zc_asm_u16(&zl, 0x068B); /* mov eax, [esi] */
     zc_asm_u16(&zl, 0xC085);
     size_t jz_done = zc_asm_j8_ph(&zl, 0x74);
-    zc_asm_u8(&zl, 0x50);
-    zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
+    zc_asm_call(&zl, fn_load_rel_va);
     zc_asm_u16(&zl, 0xC389); /* mov ebx, eax */
     { static const uint8_t b[] = { 0x8B, 0x4E, 0x04, 0x83, 0xC6, 0x08 }; zc_asm_bytes(&zl, b, sizeof(b)); }
 
@@ -661,10 +1051,19 @@ bool zc_stage_imports(
     zc_asm_patch_j8_to(&zl, jmp_dll, dll_loop_off);
 
     zc_asm_patch_j8(&zl, jz_done);
-    zc_asm_u8(&zl, 0x68); zc_asm_u32(&zl, str_teleport_dll);
-    zc_asm_u16(&zl, 0x15FF); zc_asm_u32(&zl, iat_loadlib);
-    zc_asm_u8(&zl, 0x9D); /* popfd */
-    zc_asm_u8(&zl, 0x61); /* popad */
+    zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_teleport_dll);
+    zc_asm_call(&zl, fn_load_rel_va);
+
+    /* Epilogue: tear down stack frame and restore flags/regs */
+    {
+        static const uint8_t b[] = {
+            0x89, 0xEC, /* mov esp, ebp */
+            0x5D,       /* pop ebp */
+            0x9D,       /* popfd */
+            0x61,       /* popad */
+        };
+        zc_asm_bytes(&zl, b, sizeof(b));
+    }
     {
         size_t cur = 0;
         while (cur < displaced_len) {

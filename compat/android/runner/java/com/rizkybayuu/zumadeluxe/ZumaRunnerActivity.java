@@ -81,7 +81,7 @@ import java.util.Map;
 public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ZRES_MAGIC = 0x53455A52; /* 'RZES' little-endian */
     private static final int GAMEPLAY_MODULE_COUNT = 19;
-    private static final String ZUCOMPLELUXE_VERSION = "v0.8.1";
+    private static final String ZUCOMPLELUXE_VERSION = "v0.8.2";
     private static final String GITHUB_URL = "https://github.com/rizkybayuu";
     private static final String GITLAB_URL = "https://gitlab.com/rizkybayuu";
 

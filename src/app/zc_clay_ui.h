@@ -356,37 +356,6 @@ bool zc_clay_layout_update_prompt(
     ZCClayUpdatePromptLayout *out_layout
 );
 
-typedef enum {
-    ZC_GH_CLAY_MODE_TEXT = 0,
-    ZC_GH_CLAY_MODE_DEVICE_CODE = 1,
-    ZC_GH_CLAY_MODE_TOKEN_INPUT = 2
-} ZCClayGitHubMode;
-
-typedef struct {
-    RECT rc_title;
-    RECT rc_subtitle;
-    RECT rc_card;
-    RECT rc_status;
-    RECT rc_code_lbl;
-    RECT rc_code_box;
-    RECT rc_token_lbl;
-    RECT rc_token_box;
-    RECT rc_token_paste;
-    RECT rc_detail;
-    RECT rc_btn_primary;
-    RECT rc_btn_secondary;
-    RECT rc_btn_close;
-    int  dialog_width;
-    int  dialog_height;
-} ZCClayGitHubConnectLayout;
-
-bool zc_clay_layout_github_connect(
-    int width,
-    int height,
-    ZCClayGitHubMode mode,
-    ZCClayGitHubConnectLayout *out_layout
-);
-
 typedef struct {
     RECT rc_icon;
     RECT rc_title;

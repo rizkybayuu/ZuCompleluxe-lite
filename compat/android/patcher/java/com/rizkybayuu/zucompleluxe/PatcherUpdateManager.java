@@ -39,8 +39,8 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 public final class PatcherUpdateManager {
-    public static final String APP_VERSION = "v0.8.1";
-    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.1";
+    public static final String APP_VERSION = "v0.8.2";
+    public static final String USER_AGENT = "ZuCompleluxe-Android/v0.8.2";
     public static final String KOFI_URL = "https://ko-fi.com/rizkybayuu_/tip";
 
     public static final String GITHUB_REPO_FULL = "https://github.com/rizkybayuu/ZuCompleluxe";
@@ -703,32 +703,13 @@ public final class PatcherUpdateManager {
         r.provider = provider;
         r.htmlUrl = getRepoUrl(provider, isLite) + "/releases";
 
-        String token = isLite ? "" : getSavedToken(ctx, provider);
+        String token = "";
         String apiUrl = (provider == PROVIDER_GITLAB)
                 ? (isLite ? GITLAB_API_LITE : GITLAB_API_FULL)
                 : (isLite ? GITHUB_API_LITE : GITHUB_API_FULL);
         String accept = (provider == PROVIDER_GITLAB) ? "application/json" : "application/vnd.github.v3+json";
 
-        HttpResponseData resp;
-        if (provider == PROVIDER_GITLAB) {
-            String hName = token.isEmpty() ? null : "Authorization";
-            String hVal = token.isEmpty() ? null : ("Bearer " + token);
-            resp = httpGet(apiUrl, accept, hName, hVal, READ_TIMEOUT_MS);
-            if (resp.ok && resp.status == 401 && !token.isEmpty()) {
-                String refreshed = refreshGitLabTokenIfPossible(ctx, sActiveGameDirHint);
-                if (!refreshed.isEmpty()) {
-                    token = refreshed;
-                    resp = httpGet(apiUrl, accept, "Authorization", "Bearer " + token, READ_TIMEOUT_MS);
-                }
-                if (resp.ok && resp.status == 401) {
-                    resp = httpGet(apiUrl, accept, "PRIVATE-TOKEN", token, READ_TIMEOUT_MS);
-                }
-            }
-        } else {
-            String hName = token.isEmpty() ? null : "Authorization";
-            String hVal = token.isEmpty() ? null : ("Bearer " + token);
-            resp = httpGet(apiUrl, accept, hName, hVal, READ_TIMEOUT_MS);
-        }
+        HttpResponseData resp = httpGet(apiUrl, accept, null, null, READ_TIMEOUT_MS);
 
         r.networkOk = resp.ok;
         r.httpStatus = resp.status;
@@ -736,8 +717,8 @@ public final class PatcherUpdateManager {
             r.message = resp.body;
             return r;
         }
-        if (resp.status == 401 || resp.status == 403 || (resp.status == 404 && !isLite)) {
-            r.authRequired = !isLite;
+        if (resp.status == 401 || resp.status == 403 || resp.status == 404) {
+            r.authRequired = false;
             r.message = "HTTP " + resp.status;
             return r;
         }
@@ -852,54 +833,14 @@ public final class PatcherUpdateManager {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                /* Both Full and Lite Edition are public repositories: dual-provider GitHub -> GitLab failover. */
                 UpdateResult chosen;
-                if (isLite) {
-                    UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, true);
-                    if (!gh.networkOk || !gh.hasRelease || !gh.updateAvailable) {
-                        UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, true);
-                        chosen = pickBetter(gh, gl);
-                    } else {
-                        chosen = gh;
-                    }
+                UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, isLite);
+                if (!gh.networkOk || !gh.hasRelease || !gh.updateAvailable) {
+                    UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, isLite);
+                    chosen = pickBetter(gh, gl);
                 } else {
-                    boolean hasGh = !getSavedToken(ctx, PROVIDER_GITHUB).isEmpty();
-                    boolean hasGl = !getSavedToken(ctx, PROVIDER_GITLAB).isEmpty();
-                    if (hasGh && !hasGl) {
-                        UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, false);
-                        if (!gh.hasRelease) {
-                            UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, false);
-                            chosen = pickBetter(gh, gl);
-                        } else {
-                            chosen = gh;
-                        }
-                    } else if (!hasGh && hasGl) {
-                        UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, false);
-                        if (!gl.hasRelease) {
-                            UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, false);
-                            chosen = pickBetter(gl, gh);
-                        } else {
-                            chosen = gl;
-                        }
-                    } else if (hasGh && hasGl) {
-                        UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, false);
-                        if (!gh.networkOk || !gh.hasRelease || !gh.updateAvailable) {
-                            UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, false);
-                            chosen = pickBetter(gh, gl);
-                        } else {
-                            chosen = gh;
-                        }
-                    } else {
-                        UpdateResult gl = fetchRelease(ctx, PROVIDER_GITLAB, false);
-                        if (!gl.hasRelease) {
-                            UpdateResult gh = fetchRelease(ctx, PROVIDER_GITHUB, false);
-                            chosen = pickBetter(gl, gh);
-                        } else {
-                            chosen = gl;
-                        }
-                        if (!chosen.hasRelease && chosen.networkOk) {
-                            chosen.authRequired = true;
-                        }
-                    }
+                    chosen = gh;
                 }
                 if (cb != null) cb.onResult(chosen);
             }

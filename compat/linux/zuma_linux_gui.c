@@ -1931,28 +1931,6 @@ static void cb_check_updates(bool is_manual) {
     zc_linux_updater_check_async(is_manual);
 }
 
-static void cb_repo_auth_action(int provider, int action) {
-    if (action == ZC_REPO_ACT_OPEN_TOKEN_PAGE) {
-        spawn_url((provider == 1)
-            ? "https://gitlab.com/-/user_settings/personal_access_tokens?name=ZuCompleluxe-Updater&scopes=read_api"
-            : "https://github.com/settings/tokens/new?description=ZuCompleluxe-Updater&scopes=repo");
-        return;
-    }
-    if (action == ZC_REPO_ACT_PASTE_TOKEN) {
-        char *clip = SDL_GetClipboardText();
-        if (clip) {
-            zc_patcher_app_repo_paste_token(provider, clip);
-            SDL_free(clip);
-        }
-        return;
-    }
-    zc_linux_updater_handle_auth_action(provider, action);
-}
-
-static void cb_repo_token_submitted(int provider, const char *token) {
-    zc_linux_updater_set_token(provider, token);
-}
-
 static void cb_download_update(int provider, const char *download_url, const char *asset_name) {
     zc_linux_updater_download_async(provider, download_url, asset_name, cb_exit_app);
 }
@@ -2156,8 +2134,6 @@ int main(int argc, char **argv) {
     cbs.on_open_url             = cb_open_url;
     cbs.on_exit_app             = cb_exit_app;
     cbs.on_copy_text            = cb_copy_text;
-    cbs.on_repo_auth_action     = cb_repo_auth_action;
-    cbs.on_repo_token_submitted = cb_repo_token_submitted;
     cbs.on_check_updates        = cb_check_updates;
     cbs.on_download_update      = cb_download_update;
     /* Leave on_request_text_edit = NULL so built-in Clay ZC_MODAL_TEXT_EDIT works everywhere */
@@ -2174,7 +2150,7 @@ int main(int argc, char **argv) {
     zc_patcher_app_set_permissions(true, true);
     zc_patcher_app_set_system_dark(detect_system_dark_hint() != 0);
     zc_linux_updater_set_conf_dir(cfg_dir);
-    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.1");
+    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.2");
     zc_linux_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
     if (zc_patcher_app_get_auto_update_mode() > 0) {
         zc_linux_updater_check_async(false);

@@ -65,23 +65,6 @@ void zc_config_push_sidecars_to_dir(const char *zuma_dir, const bool *comp_check
 void apply_zc_theme_preference(HWND hwnd, zc_theme_pref_t pref);
 void toggle_zc_theme(HWND hwnd);
 
-#ifndef ZC_BUILD_LITE
-/* GitHub & GitLab Session Storage (Windows Credential Manager) */
-bool zc_config_has_github_session(void);
-bool zc_config_get_github_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
-bool zc_config_set_github_session(const char *username, const char *token);
-void zc_config_clear_github_session(void);
-bool zc_config_get_oauth_client_id(char *out_cid, size_t cid_sz);
-
-bool zc_config_has_gitlab_session(void);
-bool zc_config_get_gitlab_session(char *out_username, size_t user_sz, char *out_token, size_t tok_sz);
-bool zc_config_set_gitlab_session(const char *username, const char *token);
-void zc_config_clear_gitlab_session(void);
-bool zc_config_get_gitlab_oauth_client_id(char *out_cid, size_t cid_sz);
-bool zc_config_get_gitlab_refresh_token(char *out_rtok, size_t rtok_sz);
-bool zc_config_set_gitlab_refresh_token(const char *username, const char *refresh_token);
-#endif
-
 /* Patch Preset Management */
 int  zc_preset_create(const char *name);
 bool zc_preset_apply(int idx);

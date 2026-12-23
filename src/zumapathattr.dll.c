@@ -37,6 +37,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "zuma_hook_util.h"
+#include "zuma_conf_path.h"
 
 #define THISCALL __attribute__((thiscall))
 
@@ -49,10 +50,12 @@ static void LogF(const char *fmt, ...) {
     OutputDebugStringA(buf);
 
     char logpath[MAX_PATH];
-    GetModuleFileNameA(NULL, logpath, MAX_PATH);
-    char *p = strrchr(logpath, '\\');
-    if (p) *(p + 1) = 0;
-    strcat(logpath, "zumatest.log");
+    if (zuma_get_game_dir(logpath, MAX_PATH) &&
+        strlen(logpath) + sizeof("\\zumatest.log") <= MAX_PATH) {
+        strcat(logpath, "\\zumatest.log");
+    } else {
+        strcpy(logpath, "zumatest.log");
+    }
     if (GetFileAttributesA(logpath) != INVALID_FILE_ATTRIBUTES || GetFileAttributesA("zumatest.log") != INVALID_FILE_ATTRIBUTES) {
         FILE *f = fopen(logpath, "a");
         if (!f) f = fopen("zumatest.log", "a");
