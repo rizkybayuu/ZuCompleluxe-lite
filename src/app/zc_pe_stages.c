@@ -1054,6 +1054,18 @@ bool zc_stage_imports(
     zc_asm_u8(&zl, 0xB8); zc_asm_u32(&zl, str_teleport_dll);
     zc_asm_call(&zl, fn_load_rel_va);
 
+    /* 4. Switch SetDllDirectoryA to <game_dir> (or NULL if empty) so Zuma's own
+     *    LoadLibraryA("bass.dll") resolves from <game_dir> under Steam DRMProtectRun2
+     *    (leaving SetDllDirectoryA on <game_dir>\modules removes CWD from search order). */
+    { static const uint8_t b[] = { 0x8B, 0x45, 0xF8, 0x85, 0xC0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* mov eax, [ebp-8]; test eax, eax */
+    size_t jz_skip_restore = zc_asm_j8_ph(&zl, 0x74);
+    { static const uint8_t b[] = { 0x8D, 0x8D, 0xC0, 0xFD, 0xFF, 0xFF, 0x80, 0x39, 0x00 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* lea ecx, [ebp-0x240]; cmp byte [ecx], 0 */
+    size_t jne_use_gdir = zc_asm_j8_ph(&zl, 0x75);
+    { static const uint8_t b[] = { 0x31, 0xC9 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* xor ecx, ecx */
+    zc_asm_patch_j8(&zl, jne_use_gdir);
+    { static const uint8_t b[] = { 0x51, 0xFF, 0xD0 }; zc_asm_bytes(&zl, b, sizeof(b)); } /* push ecx; call eax */
+    zc_asm_patch_j8(&zl, jz_skip_restore);
+
     /* Epilogue: tear down stack frame and restore flags/regs */
     {
         static const uint8_t b[] = {
