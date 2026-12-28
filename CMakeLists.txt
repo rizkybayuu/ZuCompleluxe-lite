@@ -57,7 +57,7 @@ function(zc_add_sidecar_dll TARGET_NAME OUT_DIR)
     )
     target_compile_definitions(${TARGET_NAME} PRIVATE ${ARG_DEFS} _WIN32_WINNT=0x0501 WINVER=0x0501)
     if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -march=i686 -mno-sse -mno-sse2 -mstackrealign -s -Wall -Werror=int-conversion)
+        target_compile_options(${TARGET_NAME} PRIVATE -m32 -O2 -fno-omit-frame-pointer -march=i686 -mno-sse -mno-sse2 -mstackrealign -s -Wall -Werror=int-conversion)
         target_link_options(${TARGET_NAME} PRIVATE
             -m32 -static -s
             -Wl,--kill-at
