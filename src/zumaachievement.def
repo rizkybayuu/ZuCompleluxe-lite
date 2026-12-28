@@ -1,0 +1,17 @@
+LIBRARY zumaachievement
+EXPORTS
+    ZAC_IsActive
+    ZAC_GetUnlockedCount
+    ZAC_GetTotalPoints
+    ZAC_GetMasteryTier
+    ZAC_NotifyEvent
+    ZAC_OpenScreen
+    ZAC_ReloadLayout
+    ZAC_IsModalOpen
+    ZAC_GetActiveBackdrop
+    ZAC_HasActiveToast
+    ZAC_DrawGlobalToast
+    ZAC_DrawStyledWelcomeText
+    ZAC_GetCustomCursor
+    ZAC_IsChaos12Active
+    ZAC_IsGoldenGlyphsActive

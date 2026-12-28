@@ -6,8 +6,16 @@
 #include "../common/zc_platform.h"
 #include "../native_runtime/zc_aot_compiler.h"
 #include "zc_font_atlas_ft.h"
+#if defined(__APPLE__)
+#include "../native_runtime/zc_elf_emit.h"
+#include "../macos/zc_macos_bridge.h"
+#include "../macos/zc_macos_app_builder.h"
+#include "../macos/zc_macos_updater.h"
+#include <libproc.h>
+#else
 #include "zc_linux_updater.h"
 #include "zc_zuma_appimage_builder.h"
+#endif
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
@@ -33,7 +41,22 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#define TAG "ZuMacOSGUI"
+#else
 #define TAG "ZuLinuxGUI"
+#endif
+
+static int zc_pipe_cloexec(int pfd[2]) {
+#if defined(__APPLE__)
+    if (pipe(pfd) != 0) return -1;
+    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    return 0;
+#else
+    return pipe2(pfd, O_CLOEXEC);
+#endif
+}
 
 static volatile int          g_running = 1;
 static volatile sig_atomic_t g_raise_requested = 0;
@@ -165,9 +188,7 @@ static void mkdir_p(const char *path) {
 
 static void resolve_self_dir(void) {
     char buf[1024];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) {
-        buf[n] = '\0';
+    if (zc_get_self_exe_path(buf, sizeof(buf))) {
         char *sl = strrchr(buf, '/');
         if (sl) {
             *sl = '\0';
@@ -179,6 +200,20 @@ static void resolve_self_dir(void) {
 }
 
 static void resolve_assets_dir(void) {
+#if defined(__APPLE__)
+    {
+        char res_dir[1152] = {0};
+        if (zc_macos_get_resources_dir(res_dir, sizeof(res_dir))) {
+            char probe[1200], mod_probe[1280];
+            snprintf(probe, sizeof(probe), "%s/assets", res_dir);
+            snprintf(mod_probe, sizeof(mod_probe), "%s/modules", probe);
+            if (dir_exists_p(mod_probe)) {
+                snprintf(g_assets_dir, sizeof(g_assets_dir), "%s", probe);
+                return;
+            }
+        }
+    }
+#endif
     const char *appdir = getenv("ZC_APPDIR");
     if (!appdir || !appdir[0]) appdir = getenv("APPDIR");
     if (appdir && appdir[0]) {
@@ -241,12 +276,16 @@ static void gui_logger(const char *msg) {
 static void spawn_url(const char *url) {
     if (!url || !url[0]) return;
     if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) return;
+#if defined(__APPLE__)
+    zc_macos_open_url(url);
+#else
     pid_t pid = fork();
     if (pid == 0) {
         const char *argv[] = {"xdg-open", url, NULL};
         execvp("xdg-open", (char *const *)argv);
         _exit(127);
     }
+#endif
 }
 
 static void make_slug(const char *name, char *out, size_t out_sz) {
@@ -508,7 +547,7 @@ static bool run_elevated_patcher(const char *action_name, const char *const *sub
     }
 
     int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) {
+    if (zc_pipe_cloexec(pfd) != 0) {
         zc_patcher_app_log("[ERROR] Failed creating elevated worker pipe.");
         return false;
     }
@@ -734,11 +773,17 @@ static void *patch_worker_main(void *arg) {
 
         bool ok = run_elevated_patcher("patch", sub_argv, ac);
         if (ok) {
+#if defined(__APPLE__)
+            zc_patcher_app_set_folder(dir_path);
+            zc_patcher_app_record_patched_version("v0.9");
+#else
             char icon_path[1152], appimg_exec[1280] = {0};
             snprintf(icon_path, sizeof(icon_path), "%s/zuma_icon.png", dir_path);
             zc_linux_resolve_game_appimage(dir_path, app_name, appimg_exec, sizeof(appimg_exec));
             install_user_desktop_shortcut(dir_path, app_name, appimg_exec, appimg_exec, icon_path);
             zc_patcher_app_set_folder(dir_path);
+            zc_patcher_app_record_patched_version("v0.9");
+#endif
             zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
             play_alert_sound(false);
         } else {
@@ -775,6 +820,65 @@ static void *patch_worker_main(void *arg) {
 
     zc_patcher_app_sync_target_conf();
 
+#if defined(__APPLE__)
+    /* 1. Compile W^X .zcaot bundle into ~/Library/Caches/ZuCompleluxe/aot/ */
+    zc_patcher_app_set_busy(true, "Compiling native AOT cache...");
+    char aot_path[1152] = {0};
+    {
+        char cache_dir[1024] = {0};
+        if (zc_macos_get_cache_dir(cache_dir, sizeof(cache_dir))) {
+            char aot_dir[1152];
+            snprintf(aot_dir, sizeof(aot_dir), "%s/aot", cache_dir);
+            mkdir_p(aot_dir);
+            uint8_t sha[32];
+            if (zc_sha256_file(res.exe_path, sha) == 0) {
+                char hex16[17];
+                for (int k = 0; k < 8; ++k) snprintf(hex16 + k * 2, 3, "%02x", sha[k]);
+                hex16[16] = '\0';
+#if defined(__aarch64__)
+                const uint32_t mac_arch = ZC_AOT_ARCH_ARM64;
+                const char *mac_arch_str = "arm64-v8a";
+#else
+                const uint32_t mac_arch = ZC_AOT_ARCH_X86_64;
+                const char *mac_arch_str = "x86_64";
+#endif
+                snprintf(aot_path, sizeof(aot_path), "%s/zuma_%s_%s.zcaot", aot_dir, mac_arch_str, hex16);
+                ZcAotCompileStats st = {0};
+                char err[256] = {0};
+                if (zc_aot_compile_pe_to_bundle(res.exe_path, mac_arch, aot_path, &st, err, sizeof(err)) == 0) {
+                    char msg[320];
+                    snprintf(msg, sizeof(msg),
+                             "[AOT] Translated Zuma.exe -> %s .zcaot (%u blocks, %u insns in %u ms).",
+                             mac_arch_str, st.block_count, st.insn_count, st.elapsed_ms);
+                    zc_patcher_app_log(msg);
+                } else {
+                    char msg[320];
+                    snprintf(msg, sizeof(msg), "[WARN] AOT compilation skipped (%s); runner will fallback to interpreter.",
+                             err[0] ? err : "unknown error");
+                    zc_patcher_app_log(msg);
+                }
+            }
+        }
+    }
+
+    /* 2. Extract authentic RT_ICON PNG */
+    char icon_path[1152];
+    snprintf(icon_path, sizeof(icon_path), "%s/zuma_icon.png", dir_path);
+    ZcExtractedPngInfo icon_info = {0};
+    if (zc_pe_icon_to_png(res.exe_path, icon_path, 0, &icon_info) == 0) {
+        char msg[256];
+        snprintf(msg, sizeof(msg), "[ICON] Extracted Zuma.exe RT_ICON (%ux%u, %zu bytes).",
+                 icon_info.width, icon_info.height, icon_info.png_bytes);
+        zc_patcher_app_log(msg);
+    }
+
+    /* 3. Build macOS <AppName>.app launcher inside game folder */
+    zc_patcher_app_set_busy(true, "Packaging macOS game launcher...");
+    char app_out[1280] = {0};
+    zc_macos_build_game_app(dir_path, g_self_dir, app_name,
+                            reg_exists(icon_path) ? icon_path : NULL,
+                            gui_logger, app_out, sizeof(app_out));
+#else
     /* 1. Compile W^X ELF64 AOT binary (libzuma_aot.so) inside game folder */
     zc_patcher_app_set_busy(true, "Compiling W^X ELF64 AOT module...");
     char aot_path[1152];
@@ -832,8 +936,10 @@ static void *patch_worker_main(void *arg) {
 
     /* 4. Refresh XDG desktop shortcut in ~/.local/share/applications for chosen App Name */
     install_user_desktop_shortcut(dir_path, app_name, exec_path, appimage_out, icon_path);
+#endif
 
     zc_patcher_app_set_folder(dir_path);
+    zc_patcher_app_record_patched_version("v0.9");
     zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     play_alert_sound(false);
     zc_patcher_app_set_busy(false, NULL);
@@ -867,7 +973,11 @@ static void *restore_worker_main(void *arg) {
 
         bool ok = run_elevated_patcher("restore", sub_argv, ac);
         if (ok) {
+#if defined(__APPLE__)
+            zc_macos_cleanup_game_app(dir_path, app_name);
+#else
             zc_linux_cleanup_game_appimage_mirrors(dir_path, app_name);
+#endif
             zc_patcher_app_set_folder(dir_path);
             zc_patcher_app_set_status(2, "Original Zuma.exe restored cleanly");
             play_alert_sound(false);
@@ -893,7 +1003,11 @@ static void *restore_worker_main(void *arg) {
             snprintf(p, sizeof(p), "%s/%s", dir_path, kClean[i]);
             unlink(p);
         }
+#if defined(__APPLE__)
+        zc_macos_cleanup_game_app(dir_path, app_name);
+#else
         zc_linux_cleanup_game_appimage_mirrors(dir_path, app_name);
+#endif
         zc_patcher_app_set_folder(dir_path);
         zc_patcher_app_set_status(2, "Original Zuma.exe restored cleanly");
         play_alert_sound(false);
@@ -945,7 +1059,7 @@ static bool run_picker_exec(int kind, const BrowseWorkerArgs *wa, const char *bi
     *out_status = -1;
 
     int pfd[2];
-    if (pipe2(pfd, O_CLOEXEC) != 0) {
+    if (zc_pipe_cloexec(pfd) != 0) {
         return false;
     }
 
@@ -1095,6 +1209,16 @@ static void *browse_worker_main(void *arg) {
     bool got_dir = false;
     bool need_inline = false;
 
+#if defined(__APPLE__)
+    int prc = zc_macos_pick_folder(wa->start_dir, "Select Zuma Deluxe Game Folder", picked, sizeof(picked));
+    if (prc == 1 && picked[0] && dir_exists_p(picked)) {
+        got_dir = true;
+    } else if (prc == 0) {
+        user_cancelled = true;
+    } else {
+        need_inline = true;
+    }
+#else
     for (int i = 0; i < n_cands; ++i) {
         int st = -1;
         if (!run_picker_exec(kinds[i], wa, bins[i], picked, sizeof(picked), &st)) {
@@ -1113,6 +1237,7 @@ static void *browse_worker_main(void *arg) {
     if (!got_dir && !user_cancelled) {
         need_inline = true;
     }
+#endif
 
     pthread_mutex_lock(&g_browse_mtx);
     if (got_dir) {
@@ -1295,7 +1420,9 @@ static const char *path_base(const char *p) {
 static bool is_pid_alive_non_zombie(pid_t pid) {
     if (pid <= 1) return false;
     if (kill(pid, 0) != 0 && errno != EPERM) return false;
-
+#if defined(__APPLE__)
+    return true;
+#else
     char stat_path[64], buf[512];
     snprintf(stat_path, sizeof(stat_path), "/proc/%d/stat", (int)pid);
     int fd = open(stat_path, O_RDONLY);
@@ -1309,9 +1436,17 @@ static bool is_pid_alive_non_zombie(pid_t pid) {
     if (!rp || rp[1] != ' ' || !rp[2]) return false;
     char st = rp[2];
     return (st != 'Z' && st != 'X');
+#endif
 }
 
 static bool is_zuma_runner_pid(pid_t pid) {
+#if defined(__APPLE__)
+    char ppath[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (proc_pidpath(pid, ppath, sizeof(ppath)) > 0) {
+        if (strcmp(path_base(ppath), "zucompleluxe-runner") == 0) return true;
+    }
+    return false;
+#else
     char pbuf[128], exe_link[PATH_MAX];
     snprintf(pbuf, sizeof(pbuf), "/proc/%d/exe", (int)pid);
     ssize_t elen = readlink(pbuf, exe_link, sizeof(exe_link) - 1);
@@ -1348,6 +1483,7 @@ static bool is_zuma_runner_pid(pid_t pid) {
         }
     }
     return false;
+#endif
 }
 
 static bool path_equals_or_in_dir(const char *cand_path, const char *real_dir) {
@@ -1361,6 +1497,10 @@ static bool path_equals_or_in_dir(const char *cand_path, const char *real_dir) {
 }
 
 static bool runner_pid_matches_dir(pid_t pid, const char *real_dir) {
+#if defined(__APPLE__)
+    (void)pid; (void)real_dir;
+    return false;
+#else
     char pbuf[128];
 
     /* 1. /proc/<pid>/cmdline */
@@ -1466,6 +1606,7 @@ static bool runner_pid_matches_dir(pid_t pid, const char *real_dir) {
     }
 
     return false;
+#endif
 }
 
 static void add_unique_pid(pid_t pid, pid_t *out_pids, int *cnt, int max_pids) {
@@ -1804,11 +1945,17 @@ static void cb_launch_game(void) {
         return;
     }
 
+#if defined(__APPLE__)
+    char appimg_cand[1280] = {0};
+    const char *launch_appimg = NULL;
+    (void)appimg_cand;
+#else
     char appimg_cand[1280] = {0};
     const char *launch_appimg = NULL;
     if (zc_linux_resolve_game_appimage(dir_path, app_name, appimg_cand, sizeof(appimg_cand))) {
         launch_appimg = appimg_cand;
     }
+#endif
 
     char runner_bin[1152];
     snprintf(runner_bin, sizeof(runner_bin), "%s/zucompleluxe-runner", g_self_dir);
@@ -1928,14 +2075,25 @@ static void cb_copy_text(const char *text, const char *toast_msg) {
 }
 
 static void cb_check_updates(bool is_manual) {
+#if defined(__APPLE__)
+    zc_macos_updater_check_async(is_manual);
+#else
     zc_linux_updater_check_async(is_manual);
+#endif
 }
 
 static void cb_download_update(int provider, const char *download_url, const char *asset_name) {
+#if defined(__APPLE__)
+    zc_macos_updater_download_async(provider, download_url, asset_name, cb_exit_app);
+#else
     zc_linux_updater_download_async(provider, download_url, asset_name, cb_exit_app);
+#endif
 }
 
 static int detect_system_dark_hint(void) {
+#if defined(__APPLE__)
+    return zc_macos_is_dark_mode() ? 1 : 0;
+#else
     const char *gtk = getenv("GTK_THEME");
     if (gtk && (strcasestr(gtk, "dark") != NULL)) return 1;
     FILE *pp = popen("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null", "r");
@@ -1950,6 +2108,7 @@ static int detect_system_dark_hint(void) {
         }
     }
     return 1; /* Dark default matching Windows ZuCompleluxe */
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -1959,7 +2118,7 @@ int main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("ZuCompleluxe Native Linux Patcher GUI (%s)\n", ZC_EDITION_NAME);
+            printf("ZuCompleluxe Native " ZC_PLATFORM_NAME " Patcher GUI (%s)\n", ZC_EDITION_NAME);
             printf("Usage: %s [<initial_game_dir>]\n", argv[0]);
             return 0;
         }
@@ -1973,6 +2132,16 @@ int main(int argc, char **argv) {
     resolve_assets_dir();
 
     char user_state_dir[1152];
+#if defined(__APPLE__)
+    if (!zc_macos_get_config_dir(user_state_dir, sizeof(user_state_dir))) {
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            snprintf(user_state_dir, sizeof(user_state_dir), "%s/Library/Application Support/ZuCompleluxe", home);
+        } else {
+            snprintf(user_state_dir, sizeof(user_state_dir), "/tmp/ZuCompleluxe");
+        }
+    }
+#else
     const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
     if (xdg_cfg && xdg_cfg[0]) {
@@ -1982,6 +2151,7 @@ int main(int argc, char **argv) {
     } else {
         snprintf(user_state_dir, sizeof(user_state_dir), "/tmp/ZuCompleluxe");
     }
+#endif
     mkdir_p(user_state_dir);
 
     if (!acquire_gui_single_instance_lock(user_state_dir)) {
@@ -2021,9 +2191,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+#if defined(__APPLE__)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
@@ -2091,8 +2267,17 @@ int main(int argc, char **argv) {
 
     char def_dir[1024] = {0};
     bool has_cli_dir = false;
-    if (argc > 1 && argv[1][0] != '-' && dir_exists_p(argv[1])) {
-        canonicalize_dir(argv[1], def_dir, sizeof(def_dir));
+    bool cli_auto_repatch = false;
+    const char *cli_dir_arg = NULL;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--auto-repatch") == 0) {
+            cli_auto_repatch = true;
+        } else if (!cli_dir_arg && argv[i][0] != '-' && dir_exists_p(argv[i])) {
+            cli_dir_arg = argv[i];
+        }
+    }
+    if (cli_dir_arg) {
+        canonicalize_dir(cli_dir_arg, def_dir, sizeof(def_dir));
         has_cli_dir = true;
     } else {
         char app_dir[1024] = {0};
@@ -2122,7 +2307,11 @@ int main(int argc, char **argv) {
         }
     }
 
+#if defined(__APPLE__)
+    zc_macos_updater_cleanup_residuals(argv[0]);
+#else
     zc_linux_updater_cleanup_residuals(argv[0]);
+#endif
 
     zc_patcher_host_cbs_t cbs;
     memset(&cbs, 0, sizeof(cbs));
@@ -2149,12 +2338,27 @@ int main(int argc, char **argv) {
     poll_running_game_status(true, true);
     zc_patcher_app_set_permissions(true, true);
     zc_patcher_app_set_system_dark(detect_system_dark_hint() != 0);
+#if defined(__APPLE__)
+    zc_macos_updater_set_conf_dir(cfg_dir);
+    zc_macos_updater_init(user_state_dir, is_lite, "v0.9");
+    zc_macos_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
+    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9")) {
+        cb_start_patch();
+    }
+    if (zc_patcher_app_get_auto_update_mode() > 0) {
+        zc_macos_updater_check_async(false);
+    }
+#else
     zc_linux_updater_set_conf_dir(cfg_dir);
-    zc_linux_updater_init(user_state_dir, is_lite, "v0.8.2");
+    zc_linux_updater_init(user_state_dir, is_lite, "v0.9");
     zc_linux_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
+    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9")) {
+        cb_start_patch();
+    }
     if (zc_patcher_app_get_auto_update_mode() > 0) {
         zc_linux_updater_check_async(false);
     }
+#endif
 
     SDL_StartTextInput();
     Uint64 prev_ticks = SDL_GetPerformanceCounter();

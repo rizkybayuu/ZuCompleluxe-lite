@@ -1,5 +1,6 @@
 #include "zuma_linux_error_ui.h"
 #include "../android/patcher/jni/zc_clay_gles.h"
+#include "../common/zc_edition_caps.h"
 #include "zc_font_atlas_ft.h"
 
 #include <SDL2/SDL.h>
@@ -17,7 +18,7 @@
 #define ZER_LINE_CAP    512
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.2"
+#define ZUCOMPLELUXE_VERSION "v0.9"
 #endif
 
 typedef struct {
@@ -80,6 +81,18 @@ static bool zer_detect_dark(void) {
         if (strcasestr(gtk, "dark") != NULL)  return true;
         if (strcasestr(gtk, "light") != NULL) return false;
     }
+#if defined(__APPLE__)
+    FILE *mp = popen("defaults read -g AppleInterfaceStyle 2>/dev/null", "r");
+    if (mp) {
+        char out[128] = {0};
+        if (fgets(out, sizeof(out), mp) != NULL) {
+            pclose(mp);
+            return (strcasestr(out, "Dark") != NULL);
+        }
+        pclose(mp);
+    }
+    return false;
+#else
     FILE *pp = popen("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null", "r");
     if (pp) {
         char out[128] = {0};
@@ -92,6 +105,7 @@ static bool zer_detect_dark(void) {
         }
     }
     return true;
+#endif
 }
 
 static void zer_init_palette(bool dark, ZerPalette *p) {
@@ -288,7 +302,7 @@ static bool zer_open_issue_url(const char *title, const char *summary,
 
     char md_head[768];
     snprintf(md_head, sizeof(md_head),
-             "### Environment\n- **Edition**: %s\n- **Platform**: Linux x86_64\n\n"
+             "### Environment\n- **Edition**: %s\n- **Platform**: " ZC_PLATFORM_ARCH_NAME "\n\n"
              "### Summary\n%s\n\n### Crash Log (`crash.txt`)\n```\n",
              ed_str, summary ? summary : "");
     const char *md_tail = "\n```\n";
@@ -350,8 +364,13 @@ static bool zer_open_issue_url(const char *title, const char *summary,
 
     pid_t pid = fork();
     if (pid == 0) {
+#if defined(__APPLE__)
+        const char *argv[] = { "open", url, NULL };
+        execvp("open", (char *const *)argv);
+#else
         const char *argv[] = { "xdg-open", url, NULL };
         execvp("xdg-open", (char *const *)argv);
+#endif
         _exit(127);
     }
 
@@ -397,9 +416,15 @@ void zc_linux_show_error_report(const char *title, const char *summary,
         if (SDL_Init(SDL_INIT_VIDEO) != 0) { free(lines); return; }
     }
 
+#if defined(__APPLE__)
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);

@@ -1,0 +1,9 @@
+LIBRARY zumaextraadv
+EXPORTS
+    ZEA_IsActive
+    ZEA_GetExtraCount
+    ZEA_GetActiveIndex
+    ZEA_GetActiveAdventureId
+    ZEA_GetActiveAdventureName
+    ZEA_GetActiveAdventureVar
+    ZEA_SelectAdventure

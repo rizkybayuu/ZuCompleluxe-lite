@@ -17,6 +17,8 @@ bool g_zc_pref_remember_config = true;
 bool g_zc_pref_auto_scroll_console = true;
 bool g_zc_pref_minimize_on_launch = false;
 bool g_zc_pref_auto_apply_preset = false;
+char g_zc_last_patched_version[32] = {0};
+bool g_zc_pending_auto_repatch = false;
 
 zc_patch_preset_t g_zc_presets[ZC_MAX_PRESETS];
 int g_zc_preset_count = 0;
@@ -373,7 +375,8 @@ static const struct {
     { 140, "zumaerrorreport.dll" },
     { 141, "zumaextraskin.dll"   },
     { 142, "zumacustompath.dll"  },
-    { 143, "zumacolorramp.dll"   }
+    { 143, "zumacolorramp.dll"   },
+    { 144, "zumaachievement.dll" }
 };
 
 static void read_sidecars_section(const char *inf_path, bool comp[ZC_COMP_COUNT]) {
@@ -571,6 +574,9 @@ void load_zc_config(bool is_lite) {
 
     g_ui_state.official_spheres = (GetPrivateProfileIntA("Zuma", "OfficialSpheres", 1, read_path) != 0);
 
+    GetPrivateProfileStringA("Zuma", "LastPatchedVersion", "", g_zc_last_patched_version, sizeof(g_zc_last_patched_version), read_path);
+    g_zc_pending_auto_repatch = (GetPrivateProfileIntA("Zuma", "PendingAutoRepatch", 0, read_path) != 0);
+
     char comp_mask[ZC_COMP_COUNT + 8] = {0};
     GetPrivateProfileStringA("Zuma", "CompMask", "", comp_mask, sizeof(comp_mask), read_path);
     decode_comp_mask(comp_mask, g_ui_state.comp_checked);
@@ -680,6 +686,8 @@ void save_zc_config(bool is_lite) {
     snprintf(num_buf, sizeof(num_buf), "%d", g_ui_state.custom_h);
     WritePrivateProfileStringA("Zuma", "Height", num_buf, inf_path);
     WritePrivateProfileStringA("Zuma", "OfficialSpheres", g_ui_state.official_spheres ? "1" : "0", inf_path);
+    WritePrivateProfileStringA("Zuma", "LastPatchedVersion", g_zc_last_patched_version, inf_path);
+    WritePrivateProfileStringA("Zuma", "PendingAutoRepatch", g_zc_pending_auto_repatch ? "1" : "0", inf_path);
 
     if (!g_ui_state.full_game_mode) {
         g_ui_state.patch_only_w = (g_ui_state.custom_w >= 480) ? g_ui_state.custom_w : 640;

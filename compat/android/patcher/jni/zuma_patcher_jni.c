@@ -734,3 +734,29 @@ Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeOnShortcut(
     (void)env; (void)cls;
     return zc_patcher_app_on_shortcut(shortcut_id) ? JNI_TRUE : JNI_FALSE;
 }
+
+JNIEXPORT jboolean JNICALL
+Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeConsumeAutoRepatch(
+    JNIEnv *env, jclass cls, jstring j_cur_ver) {
+    (void)cls;
+    const char *cur_ver = j_cur_ver ? (*env)->GetStringUTFChars(env, j_cur_ver, NULL) : NULL;
+    bool res = zc_patcher_app_consume_auto_repatch(false, cur_ver);
+    if (cur_ver) (*env)->ReleaseStringUTFChars(env, j_cur_ver, cur_ver);
+    return res ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeRecordPatchedVersion(
+    JNIEnv *env, jclass cls, jstring j_cur_ver) {
+    (void)cls;
+    const char *cur_ver = j_cur_ver ? (*env)->GetStringUTFChars(env, j_cur_ver, NULL) : NULL;
+    zc_patcher_app_record_patched_version(cur_ver);
+    if (cur_ver) (*env)->ReleaseStringUTFChars(env, j_cur_ver, cur_ver);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeMarkPendingAutoRepatch(
+    JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    zc_patcher_app_mark_pending_auto_repatch();
+}

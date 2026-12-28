@@ -39,6 +39,10 @@ static struct {
     EGLSurface surface;
     EGLContext context;
     EGLConfig  config;
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    bool   ios_ready;
+    void (*ios_present_cb)(void *);
+    void  *ios_present_ud;
 #else
     SDL_Window   *sdl_window;
     SDL_GLContext sdl_ctx;
@@ -97,7 +101,7 @@ static const char *kVertSrc =
     "}\n";
 
 static const char *kRectFragSrc =
-    "precision mediump float;\n"
+    "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
     "varying vec2 vUv;\n"
     "varying vec2 vLogPos;\n"
     "uniform int uMode;\n"
@@ -144,7 +148,7 @@ static const char *kRectFragSrc =
     "}\n";
 
 static const char *kTextFragSrc =
-    "precision mediump float;\n"
+    "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
     "varying vec2 vUv;\n"
     "uniform vec4 uColor;\n"
     "uniform sampler2D uTex;\n"
@@ -154,14 +158,14 @@ static const char *kTextFragSrc =
     "}\n";
 
 static const char *kSolidFragSrc =
-    "precision mediump float;\n"
+    "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
     "uniform vec4 uColor;\n"
     "void main() {\n"
     "    gl_FragColor = uColor;\n"
     "}\n";
 
 static const char *kTexRgbaFragSrc =
-    "precision mediump float;\n"
+    "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
     "varying vec2 vUv;\n"
     "uniform sampler2D uTex;\n"
     "void main() {\n"
@@ -218,7 +222,7 @@ static void clay_err_handler(Clay_ErrorData errorText) {
 }
 
 static void update_logical_dims(void) {
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IOS)
     if (s_gl.fb_w <= 0) s_gl.fb_w = 1080;
     if (s_gl.fb_h <= 0) s_gl.fb_h = 1920;
     if (s_gl.density <= 0.5f) s_gl.density = 2.5f;
@@ -274,6 +278,8 @@ static void upload_atlas_tex_locked(void) {
     pthread_mutex_lock(&s_gl_lock);
 #ifdef __ANDROID__
     bool has_ctx = (s_gl.context != EGL_NO_CONTEXT);
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    bool has_ctx = s_gl.ios_ready;
 #else
     bool has_ctx = (s_gl.sdl_ctx != NULL);
 #endif
@@ -414,6 +420,67 @@ void zc_clay_gles_shutdown(void) {
         s_gl.display = EGL_NO_DISPLAY;
     }
     s_gl.window = NULL;
+    s_active_prog = 0;
+    s_text_batch_glyphs = 0;
+    pthread_mutex_lock(&s_gl_lock);
+    if (s_gl.atlas_rgba) s_gl.atlas_dirty = true;
+    s_gl.atlas.uploaded = false;
+    pthread_mutex_unlock(&s_gl_lock);
+}
+#elif defined(__APPLE__) && TARGET_OS_IOS
+void zc_clay_gles_set_ios_present_cb(void (*present_cb)(void *), void *ud) {
+    s_gl.ios_present_cb = present_cb;
+    s_gl.ios_present_ud = ud;
+}
+
+bool zc_clay_gles_init_ios(int fb_w, int fb_h, float density) {
+    zc_clay_gles_shutdown();
+
+    s_gl.fb_w = (fb_w > 0) ? fb_w : 1280;
+    s_gl.fb_h = (fb_h > 0) ? fb_h : 720;
+    s_gl.density = (density >= 1.0f) ? density : 2.0f;
+    s_gl.ios_ready = true;
+    update_logical_dims();
+
+    build_program(&s_gl.rect_prog,  kRectFragSrc);
+    build_program(&s_gl.text_prog,  kTextFragSrc);
+    build_program(&s_gl.solid_prog, kSolidFragSrc);
+    build_program(&s_gl.tex_prog,   kTexRgbaFragSrc);
+    upload_brand_icons();
+
+    if (!s_gl.clay_init_done) {
+        uint32_t arena_sz = Clay_MinMemorySize();
+        if (arena_sz < 8u * 1024u * 1024u) arena_sz = 8u * 1024u * 1024u;
+        s_gl.clay_mem = (uint8_t *)malloc(arena_sz);
+        Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(arena_sz, s_gl.clay_mem);
+        Clay_Initialize(arena, (Clay_Dimensions){ s_gl.logical_w, s_gl.logical_h },
+                        (Clay_ErrorHandler){ clay_err_handler, NULL });
+        Clay_SetMeasureTextFunction(zc_clay_gles_measure_text, NULL);
+        s_gl.clay_init_done = true;
+    } else {
+        Clay_SetLayoutDimensions((Clay_Dimensions){ s_gl.logical_w, s_gl.logical_h });
+    }
+
+    pthread_mutex_lock(&s_gl_lock);
+    if (s_gl.atlas_rgba) s_gl.atlas_dirty = true;
+    pthread_mutex_unlock(&s_gl_lock);
+    upload_atlas_tex_locked();
+    return true;
+}
+
+void zc_clay_gles_shutdown(void) {
+    if (s_gl.ios_ready) {
+        if (s_gl.rect_prog.prog)  { glDeleteProgram(s_gl.rect_prog.prog);  s_gl.rect_prog.prog = 0; }
+        if (s_gl.text_prog.prog)  { glDeleteProgram(s_gl.text_prog.prog);  s_gl.text_prog.prog = 0; }
+        if (s_gl.solid_prog.prog) { glDeleteProgram(s_gl.solid_prog.prog); s_gl.solid_prog.prog = 0; }
+        if (s_gl.tex_prog.prog)   { glDeleteProgram(s_gl.tex_prog.prog);   s_gl.tex_prog.prog = 0; }
+        if (s_gl.atlas_tex) { glDeleteTextures(1, &s_gl.atlas_tex); s_gl.atlas_tex = 0; }
+        if (s_gl.brand_gh_light_tex) { glDeleteTextures(1, &s_gl.brand_gh_light_tex); s_gl.brand_gh_light_tex = 0; }
+        if (s_gl.brand_gh_dark_tex)  { glDeleteTextures(1, &s_gl.brand_gh_dark_tex);  s_gl.brand_gh_dark_tex = 0; }
+        if (s_gl.brand_gl_tex)       { glDeleteTextures(1, &s_gl.brand_gl_tex);       s_gl.brand_gl_tex = 0; }
+        if (s_gl.app_icon_tex)       { glDeleteTextures(1, &s_gl.app_icon_tex);       s_gl.app_icon_tex = 0; }
+    }
+    s_gl.ios_ready = false;
     s_active_prog = 0;
     s_text_batch_glyphs = 0;
     pthread_mutex_lock(&s_gl_lock);
@@ -728,6 +795,10 @@ bool zc_clay_gles_begin_frame(float clear_r, float clear_g, float clear_b) {
     if (s_gl.display == EGL_NO_DISPLAY || s_gl.surface == EGL_NO_SURFACE || s_gl.context == EGL_NO_CONTEXT) {
         return false;
     }
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    if (!s_gl.ios_ready) {
+        return false;
+    }
 #else
     if (!s_gl.sdl_window || !s_gl.sdl_ctx) {
         return false;
@@ -748,6 +819,8 @@ bool zc_clay_gles_begin_frame(float clear_r, float clear_g, float clear_b) {
     EGLint sw = 0, sh = 0;
     eglQuerySurface(s_gl.display, s_gl.surface, EGL_WIDTH, &sw);
     eglQuerySurface(s_gl.display, s_gl.surface, EGL_HEIGHT, &sh);
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    int sw = s_gl.fb_w, sh = s_gl.fb_h;
 #else
     int sw = 0, sh = 0;
     SDL_GL_GetDrawableSize(s_gl.sdl_window, &sw, &sh);
@@ -1061,6 +1134,10 @@ void zc_clay_gles_end_frame(void) {
 #ifdef __ANDROID__
     if (s_gl.display != EGL_NO_DISPLAY && s_gl.surface != EGL_NO_SURFACE) {
         eglSwapBuffers(s_gl.display, s_gl.surface);
+    }
+#elif defined(__APPLE__) && TARGET_OS_IOS
+    if (s_gl.ios_present_cb) {
+        s_gl.ios_present_cb(s_gl.ios_present_ud);
     }
 #else
     if (s_gl.sdl_window) {

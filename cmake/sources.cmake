@@ -21,10 +21,13 @@ set(ZC_APP_SOURCES
     src/app/zc_asset_patcher.c
     src/app/zc_image_scaler.c
     src/app/zc_proc_assets.c
+    src/app/zc_ach_assets.c
 )
 
 set(ZC_APP_HEADERS
     src/app/clay.h
+    src/app/zc_ach_assets.h
+    src/app/zc_ach_recipes.h
     src/app/zc_asset_patcher.h
     src/app/zc_clay_ui.h
     src/app/zc_color_tables.h
@@ -52,6 +55,7 @@ set(ZC_SIDECAR_SHARED_HEADERS
     src/zuma_abi.h
     src/zuma_hook_util.h
     src/zuma_rotator.h
+    src/zumaachievement.h
     src/zumablends.h
     src/zumacolorblind.h
     src/zumacolorramp.h

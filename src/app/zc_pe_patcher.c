@@ -455,7 +455,34 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         "baAccuracyCyan.gif",   "baBackwardsCyan.gif",   "baBombCyan.gif",   "baLightCyan.gif",   "baSlowCyan.gif",
         "baAccuracyBlack.gif",  "baBackwardsBlack.gif",  "baBombBlack.gif",  "baLightBlack.gif",  "baSlowBlack.gif",
         "baAccuracyCream.gif",  "baBackwardsCream.gif",  "baBombCream.gif",  "baLightCream.gif",  "baSlowCream.gif",
-        "baAccuracyBrown.gif",  "baBackwardsBrown.gif",  "baBombBrown.gif",  "baLightBrown.gif",  "baSlowBrown.gif"
+        "baAccuracyBrown.gif",  "baBackwardsBrown.gif",  "baBombBrown.gif",  "baLightBrown.gif",  "baSlowBrown.gif",
+        "ach_screen_bg.jpg", "ach_rewards_bg.jpg", "ach_content_mask.png", "ach_border_overlay.png",
+        "ach_toast_bg.png", "ach_btn_back_3state.png", "ach_btn_rewards_3state.png", "ach_btn_card_3state.png",
+        "ach_mm_trophies_6x3_sheet.jpg", "_ach_mm_trophies_6x3_sheet.jpg", "ach_mm_trophies_6x3_sheet.png",
+        "ach_card_trophies_6x1_sheet.jpg", "_ach_card_trophies_6x1_sheet.jpg", "ach_card_trophies_6x1_sheet.png",
+        "ach_icons_atlas_40.png", "ach_icons_atlas_locked_40.png",
+        "ach_tile_frames_44.png", "ach_tier_pips_8.png",
+        "ach_reward_icons_40.jpg", "_ach_reward_icons_40.jpg", "ach_reward_icons_40.png",
+        "ach_reward_icons_locked_40.jpg", "_ach_reward_icons_locked_40.jpg", "ach_reward_icons_locked_40.png",
+        "ach_frog_emerald.jpg", "_ach_frog_emerald.jpg", "ach_frog_emerald_top.jpg", "_ach_frog_emerald_top.jpg",
+        "ach_frog_emerald_tongue.jpg", "_ach_frog_emerald_tongue.jpg", "ach_frog_emerald_eyeblink.jpg", "_ach_frog_emerald_eyeblink.jpg",
+        "ach_frog_obsidian.jpg", "_ach_frog_obsidian.jpg", "ach_frog_obsidian_top.jpg", "_ach_frog_obsidian_top.jpg",
+        "ach_frog_obsidian_tongue.jpg", "_ach_frog_obsidian_tongue.jpg", "ach_frog_obsidian_eyeblink.jpg", "_ach_frog_obsidian_eyeblink.jpg",
+        "ach_frog_sungod.jpg", "_ach_frog_sungod.jpg", "ach_frog_sungod_top.jpg", "_ach_frog_sungod_top.jpg",
+        "ach_frog_sungod_tongue.jpg", "_ach_frog_sungod_tongue.jpg", "ach_frog_sungod_eyeblink.jpg", "_ach_frog_sungod_eyeblink.jpg",
+        "ach_frog_cosmic.jpg", "_ach_frog_cosmic.jpg", "ach_frog_cosmic_top.jpg", "_ach_frog_cosmic_top.jpg",
+        "ach_frog_cosmic_tongue.jpg", "_ach_frog_cosmic_tongue.jpg", "ach_frog_cosmic_eyeblink.jpg", "_ach_frog_cosmic_eyeblink.jpg",
+        "ach_frog_prismatic.jpg", "_ach_frog_prismatic.jpg", "ach_frog_prismatic_top.jpg", "_ach_frog_prismatic_top.jpg",
+        "ach_vfx_bomb.jpg", "_ach_vfx_bomb.jpg", "ach_vfx_combo.jpg", "_ach_vfx_combo.jpg",
+        "ach_vfx_pop.jpg", "_ach_vfx_pop.jpg", "ach_vfx_trail.jpg", "_ach_vfx_trail.jpg",
+        "ach_vfx_laser.jpg", "_ach_vfx_laser.jpg", "ach_vfx_path_start.jpg", "_ach_vfx_path_start.jpg",
+        "ach_vfx_end_trail.jpg", "_ach_vfx_end_trail.jpg",
+        "ach_frog_prismatic_tongue.jpg", "_ach_frog_prismatic_tongue.jpg", "ach_frog_prismatic_eyeblink.jpg", "_ach_frog_prismatic_eyeblink.jpg",
+        "ach_frog_emerald.png", "ach_frog_emerald_top.png", "ach_frog_emerald_tongue.png", "ach_frog_emerald_eyeblink.png",
+        "ach_frog_obsidian.png", "ach_frog_obsidian_top.png", "ach_frog_obsidian_tongue.png", "ach_frog_obsidian_eyeblink.png",
+        "ach_frog_sungod.png", "ach_frog_sungod_top.png", "ach_frog_sungod_tongue.png", "ach_frog_sungod_eyeblink.png",
+        "ach_frog_cosmic.png", "ach_frog_cosmic_top.png", "ach_frog_cosmic_tongue.png", "ach_frog_cosmic_eyeblink.png",
+        "ach_frog_prismatic.png", "ach_frog_prismatic_top.png", "ach_frog_prismatic_tongue.png", "ach_frog_prismatic_eyeblink.png"
     };
     for (size_t i = 0; i < sizeof(cleanup_images) / sizeof(cleanup_images[0]); ++i) {
         char f_path[MAX_PATH];
@@ -472,7 +499,7 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
         "zumaextraoption.dll", "zumacolorblind.dll", "zumablindcolor.dll",
         "zumaerrorreport.dll", "zumaextraskin.dll", "zumacustompath.dll",
-        "zumacolorramp.dll",
+        "zumacolorramp.dll", "zumaachievement.dll", "zumaextraadv.dll",
         "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll",
         "zumaextrapath.dll"
     };
@@ -758,7 +785,8 @@ bool zc_pe_patch_game(const zc_patch_options_t *opts, zc_patch_result_t *out_res
 
     zc_resource_restore_fullgame_domains(opts->target_zuma_dir, logger);
 
-    bool allow_customres = (target_w != 640 || target_h != 480);
+    bool legacy_alg_patch_only = (!opts->full_game_mode && !opts->official_spheres);
+    bool allow_customres = (target_w != 640 || target_h != 480) && !legacy_alg_patch_only;
     if (opts->full_game_mode) {
         bool backup_existing_customres = (!had_bak_exe || had_bak_customres);
         zc_resource_backup_fullgame_conflicts(opts->target_zuma_dir, allow_customres, backup_existing_customres, logger);

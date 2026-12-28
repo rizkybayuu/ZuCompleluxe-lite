@@ -47,7 +47,7 @@ typedef enum {
     ZC_SAFE_ACTIVE_GAME   = 5
 } zc_safeguard_id_t;
 
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
 #define ZC_UI_MENU_BAR_H        34
 #define ZC_UI_MENU_BTN_H        26
 #define ZC_UI_MENU_ITEM_H       34
@@ -176,6 +176,8 @@ typedef struct {
     bool official_spheres;
     bool comp_checked[ZC_COMP_COUNT];
     int  selected_comp_idx;
+    char last_patched_version[32];
+    bool pending_auto_repatch;
 
     /* Patch-Only snapshot across Full-Game toggles */
     bool has_snap;
@@ -460,7 +462,8 @@ static const struct {
     { 140, "zumaerrorreport.dll" },
     { 141, "zumaextraskin.dll"   },
     { 142, "zumacustompath.dll"  },
-    { 143, "zumacolorramp.dll"   }
+    { 143, "zumacolorramp.dll"   },
+    { 144, "zumaachievement.dll" }
 };
 
 static bool dir_exists_unlocked(const char *path) {
@@ -694,6 +697,8 @@ static void write_zucomplex_inf(const char *inf_path, bool write_patcher, bool w
         fprintf(wf, "Height=%d\n", s_ui.custom_h);
         fprintf(wf, "ResPreset=%d\n", (int)s_ui.res_preset);
         fprintf(wf, "OfficialSpheres=%d\n", s_ui.official_spheres ? 1 : 0);
+        fprintf(wf, "LastPatchedVersion=%s\n", s_ui.last_patched_version);
+        fprintf(wf, "PendingAutoRepatch=%d\n", s_ui.pending_auto_repatch ? 1 : 0);
         fprintf(wf, "CompMask=%s\n\n", comp_mask);
 
         fprintf(wf, "[PatchOnly]\n");
@@ -980,6 +985,10 @@ static bool load_config_from_inf_unlocked(const char *inf_path, char *out_root_d
                 if (rp >= 0 && rp <= 2) s_ui.res_preset = (zc_res_preset_t)rp;
             } else if (strcasecmp(k, "OfficialSpheres") == 0) {
                 s_ui.official_spheres = (atoi(v) != 0);
+            } else if (strcasecmp(k, "LastPatchedVersion") == 0) {
+                snprintf(s_ui.last_patched_version, sizeof(s_ui.last_patched_version), "%s", v);
+            } else if (strcasecmp(k, "PendingAutoRepatch") == 0) {
+                s_ui.pending_auto_repatch = (atoi(v) != 0);
             } else if (strcasecmp(k, "CompMask") == 0) {
                 decode_comp_mask_str(v, s_ui.comp_checked);
             }
@@ -1212,8 +1221,8 @@ void zc_patcher_app_init(bool is_lite, const char *config_dir, const char *defau
     sanitize_omitted_components();
 
     log_unlocked(is_lite
-                 ? "ZuCompleluxe Lite v0.8.2 initialized."
-                 : "ZuCompleluxe v0.8.2 initialized.");
+                 ? "ZuCompleluxe Lite v0.9 initialized."
+                 : "ZuCompleluxe v0.9 initialized.");
     emit_folder_inspection_logs_unlocked(true);
     s_ui.ui_dirty = true;
     s_ui.initialized = true;
@@ -1299,6 +1308,53 @@ void zc_patcher_app_sync_target_conf(void) {
     pthread_mutex_lock(&s_lock);
     push_sidecars_to_dir_unlocked(s_ui.dir_path, s_ui.comp_checked);
     pthread_mutex_unlock(&s_lock);
+}
+
+void zc_patcher_app_mark_pending_auto_repatch(void) {
+    pthread_mutex_lock(&s_lock);
+    s_ui.pending_auto_repatch = true;
+    save_config_unlocked();
+    pthread_mutex_unlock(&s_lock);
+}
+
+void zc_patcher_app_record_patched_version(const char *ver) {
+    pthread_mutex_lock(&s_lock);
+    if (ver && ver[0]) {
+        snprintf(s_ui.last_patched_version, sizeof(s_ui.last_patched_version), "%s", ver);
+    }
+    s_ui.pending_auto_repatch = false;
+    save_config_unlocked();
+    pthread_mutex_unlock(&s_lock);
+}
+
+bool zc_patcher_app_consume_auto_repatch(bool force_cli_flag, const char *cur_ver) {
+    bool should = false;
+    pthread_mutex_lock(&s_lock);
+    bool ver_mismatch = (cur_ver && cur_ver[0] && s_ui.last_patched_version[0] &&
+                         strcasecmp(s_ui.last_patched_version, cur_ver) != 0);
+    if (s_ui.dir_status.valid && s_ui.dir_status.is_patched &&
+        (force_cli_flag || s_ui.pending_auto_repatch || ver_mismatch)) {
+        should = true;
+        char msg[256];
+        if (ver_mismatch) {
+            snprintf(msg, sizeof(msg),
+                     "[AUTO-REPATCH] Updated %s -> %s; re-applying patch to keep game binaries synchronized.",
+                     s_ui.last_patched_version, cur_ver);
+        } else {
+            snprintf(msg, sizeof(msg),
+                     "[AUTO-REPATCH] Post-update auto-repatch triggered (%s); re-applying patch.",
+                     (cur_ver && cur_ver[0]) ? cur_ver : "latest");
+        }
+        s_ui.pending_auto_repatch = false;
+        save_config_unlocked();
+        log_unlocked(msg);
+        s_ui.ui_dirty = true;
+    } else if (s_ui.pending_auto_repatch) {
+        s_ui.pending_auto_repatch = false;
+        save_config_unlocked();
+    }
+    pthread_mutex_unlock(&s_lock);
+    return should;
 }
 
 void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
@@ -1393,8 +1449,10 @@ void zc_patcher_app_apply_text_edit(int target_id, const char *text) {
         }
         save_config_unlocked();
         char msg[160];
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
         snprintf(msg, sizeof(msg), "[SHORTCUT] Home shortcut name set to \"%s\".", s_ui.app_name);
+#elif defined(__APPLE__)
+        snprintf(msg, sizeof(msg), "[APP] Output macOS app name set to \"%s.app\".", s_ui.app_name);
 #else
         snprintf(msg, sizeof(msg), "[APPIMAGE] Output AppImage name set to \"%s.AppImage\".", s_ui.app_name);
 #endif
@@ -2048,9 +2106,13 @@ static void commit_inline_wh_unlocked(bool apply_val) {
 
     if (tgt == 3) {
         sanitize_inline_appname_unlocked(s_ui.inline_wh_buf);
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
         char msg[160];
+#if defined(__APPLE__)
+        snprintf(msg, sizeof(msg), "[APP] Output macOS app name set to \"%s.app\".", s_ui.app_name);
+#else
         snprintf(msg, sizeof(msg), "[APPIMAGE] Output AppImage name set to \"%s.AppImage\".", s_ui.app_name);
+#endif
         log_unlocked(msg);
 #endif
         return;
@@ -2113,7 +2175,7 @@ void zc_patcher_app_on_mouse_move(float px_x, float px_y) {
         }
     }
 
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
     int new_hov = -1;
     if (s_ui.open_modal == ZC_MODAL_NONE &&
         s_ui.open_menu == ZC_OPEN_MENU_NONE &&
@@ -2342,7 +2404,7 @@ void zc_patcher_app_on_touch(int action, float px_x, float px_y) {
 
         if (s_ui.scroll_drag_kind == 0 && !s_ui.dragging) {
             if (s_ui.open_modal != ZC_MODAL_NONE) {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 s_ui.drag_target = 4;
 #endif
             } else if (s_ui.open_menu == ZC_OPEN_MENU_NONE &&
@@ -2350,7 +2412,7 @@ void zc_patcher_app_on_touch(int action, float px_x, float px_y) {
                 if (pt_in_elem(CLAY_ID("ZCConsoleBox"), lx, ly)) {
                     s_ui.drag_target = 3;
                 }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 else if (pt_in_elem(CLAY_ID("ZCCompFrame"), lx, ly)) {
                     s_ui.drag_target = 2;
                 } else {
@@ -2559,7 +2621,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                 return;
             }
             if (pt_in_elem(CLAY_ID("ZCModalCard"), x, y)) return;
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             /* Clicking backdrop of safeguard prompt keeps prompt or cancels safely */
             s_ui.open_modal = (s_ui.safe_flow == 6) ? ZC_MODAL_PRESETS : ZC_MODAL_NONE;
 #endif
@@ -2872,7 +2934,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
                 out_act->sub_action = ZC_REPO_ACT_PASTE_TOKEN;
                 return;
             }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             if (m == ZC_REPO_UI_TOKEN_INPUT && pt_in_elem(CLAY_ID("ZCRepoTokenBox"), x, y)) {
                 out_act->kind = ZC_ACT_TEXT_EDIT;
                 out_act->target_id = (prov == 1) ? ZC_TEXT_TARGET_GL_TOKEN : ZC_TEXT_TARGET_GH_TOKEN;
@@ -3095,7 +3157,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
             }
             if (pt_in_elem(CLAY_ID("ZCModalCard"), x, y)) return;
         }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
         if (!pt_in_elem(CLAY_ID("ZCModalCard"), x, y)) {
             s_ui.open_modal = ZC_MODAL_NONE;
         }
@@ -3226,7 +3288,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
             if (pt_in_elem(CLAY_ID("ZCMHelpCoffee"), x, y)) {
                 s_ui.show_help_autoupd_sub = false;
                 s_ui.open_menu = ZC_OPEN_MENU_NONE;
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 s_ui.open_modal = ZC_MODAL_COFFEE;
                 s_ui.modal_scroll_y = 0.0f;
 #else
@@ -3338,7 +3400,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
         return;
     }
     if (pt_in_elem(CLAY_ID("ZCInputAppName"), x, y)) {
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
         s_ui.inline_wh_target = 3;
         snprintf(s_ui.inline_wh_buf, sizeof(s_ui.inline_wh_buf), "%s", s_ui.app_name);
         s_ui.caret_anim_t = 0.0f;
@@ -3353,8 +3415,10 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
         snprintf(s_ui.app_name, sizeof(s_ui.app_name), "Zuma Deluxe");
         s_ui.inline_wh_target = 0;
         save_config_unlocked();
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
         log_unlocked("[SHORTCUT] Home shortcut name reset to default \"Zuma Deluxe\".");
+#elif defined(__APPLE__)
+        log_unlocked("[APP] Output macOS app name reset to default \"Zuma Deluxe.app\".");
 #else
         log_unlocked("[APPIMAGE] Output AppImage name reset to default \"Zuma Deluxe.AppImage\".");
 #endif
@@ -3366,7 +3430,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
             return;
         }
         if (pt_in_elem(CLAY_ID("ZCInputW"), x, y)) {
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
             s_ui.inline_wh_target = 1;
             snprintf(s_ui.inline_wh_buf, sizeof(s_ui.inline_wh_buf), "%d", s_ui.custom_w);
             s_ui.caret_anim_t = 0.0f;
@@ -3378,7 +3442,7 @@ static void dispatch_click_unlocked(float x, float y, zc_pending_action_t *out_a
             return;
         }
         if (pt_in_elem(CLAY_ID("ZCInputH"), x, y)) {
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
             s_ui.inline_wh_target = 2;
             snprintf(s_ui.inline_wh_buf, sizeof(s_ui.inline_wh_buf), "%d", s_ui.custom_h);
             s_ui.caret_anim_t = 0.0f;
@@ -3783,7 +3847,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
     Clay_Color badge_col = !s_ui.dir_status.valid ? th->text_accent_red
                            : (s_ui.dir_status.is_patched ? th->text_accent_blue : th->text_accent_green);
 
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
     const float row_h = portrait ? 34.0f : 28.0f;
 #else
     const float row_h = 24.0f;
@@ -3793,7 +3857,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .sizing = portrait
                 ? (Clay_Sizing){ CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(548) }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 : (Clay_Sizing){ CLAY_SIZING_PERCENT(0.55f), CLAY_SIZING_GROW(0) },
 #else
                 : (is_wide_layout
@@ -3817,7 +3881,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             CLAY_TEXT(CLAY_STRING("PATCH CONFIGURATION"), {
                 .textColor = th->text_accent_blue, .fontSize = 13, .fontId = ZC_FONT_BOLD
             });
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             CLAY(CLAY_ID("ZCCfgHdrSp"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } }
             }) {}
@@ -3857,7 +3921,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                 .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
             }
         }) {
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
             CLAY(CLAY_ID("ZCLblFolder"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_FIXED(100), CLAY_SIZING_GROW(0) },
@@ -3898,7 +3962,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                     .textColor = brw_fg, .fontSize = 13, .fontId = ZC_FONT_REGULAR
                 });
             }
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
             CLAY(CLAY_ID("ZCBadgeDir"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_FIXED(68), CLAY_SIZING_GROW(0) },
@@ -3937,7 +4001,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             CLAY(CLAY_ID("ZCRowAppName"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .childGap = 6,
 #else
                     .childGap = 8,
@@ -3947,7 +4011,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             }) {
                 CLAY(CLAY_ID("ZCLblAppName"), {
                     .layout = {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .sizing = { CLAY_SIZING_FIXED(82), CLAY_SIZING_GROW(0) },
 #else
                         .sizing = { CLAY_SIZING_FIXED(100), CLAY_SIZING_GROW(0) },
@@ -3956,7 +4020,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                     }
                 }) {
                     CLAY_TEXT(CLAY_STRING(
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         "Shortcut Name:"
 #else
                         "App Name:"
@@ -3997,6 +4061,10 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                     CLAY_TEXT(CLAY_STRING(
 #ifdef __ANDROID__
                         ".apk"
+#elif defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS
+                        ".ipa"
+#elif defined(__APPLE__)
+                        ".app"
 #else
                         ".AppImage"
 #endif
@@ -4052,7 +4120,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             CLAY(CLAY_ID("ZCRowRes"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .childGap = 6,
 #else
                     .childGap = 8,
@@ -4062,7 +4130,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             }) {
                 CLAY(CLAY_ID("ZCLblRes"), {
                     .layout = {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .sizing = { CLAY_SIZING_FIXED(82), CLAY_SIZING_GROW(0) },
 #else
                         .sizing = { CLAY_SIZING_FIXED(100), CLAY_SIZING_GROW(0) },
@@ -4108,7 +4176,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                 }
                 CLAY(CLAY_ID("ZCInputW"), {
                     .layout = {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .sizing = { CLAY_SIZING_FIXED(54), CLAY_SIZING_GROW(0) },
 #else
                         .sizing = { CLAY_SIZING_FIXED(66), CLAY_SIZING_GROW(0) },
@@ -4139,7 +4207,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
                 CLAY_TEXT(CLAY_STRING("x"), { .textColor = locked ? th->text_dim : th->text_secondary, .fontSize = 13, .fontId = ZC_FONT_REGULAR });
                 CLAY(CLAY_ID("ZCInputH"), {
                     .layout = {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .sizing = { CLAY_SIZING_FIXED(54), CLAY_SIZING_GROW(0) },
 #else
                         .sizing = { CLAY_SIZING_FIXED(66), CLAY_SIZING_GROW(0) },
@@ -4185,7 +4253,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             CLAY(CLAY_ID("ZCRowSpheres"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(row_h) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .childGap = 6,
 #else
                     .childGap = 8,
@@ -4195,7 +4263,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             }) {
                 CLAY(CLAY_ID("ZCLblSpheres"), {
                     .layout = {
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .sizing = { CLAY_SIZING_FIXED(82), CLAY_SIZING_GROW(0) },
 #else
                         .sizing = { CLAY_SIZING_FIXED(100), CLAY_SIZING_GROW(0) },
@@ -4258,7 +4326,7 @@ static void build_config_card(bool portrait, bool is_wide_layout, float stacked_
             compute_btn_colors(CLAY_ID("ZCBtnCompCheckAll"), false, locked, false, th, dark, &ca_bg, &ca_bd, &ca_fg);
             compute_btn_colors(CLAY_ID("ZCBtnCompDeselAll"), false, locked, false, th, dark, &da_bg, &da_bd, &da_fg);
 
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
             Clay_ElementData hdr_ed = Clay_GetElementData(CLAY_ID("ZCRowCompHeader"));
             float hdr_w = (hdr_ed.found && hdr_ed.boundingBox.width > 200.0f) ? hdr_ed.boundingBox.width : 540.0f;
             float avail_leg_w = hdr_w - 134.0f - 78.0f - 88.0f - 16.0f;
@@ -5194,7 +5262,7 @@ static void build_floating_menus_and_modals(void) {
     }
 
     /* Modals (Android single-surface overlay; Linux renders each modal in its own native OS window) */
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
     if (s_ui.open_modal != ZC_MODAL_NONE) {
         float mw = lw - 24.0f;
         float max_mw = (s_ui.open_modal == ZC_MODAL_PRESETS) ? 500.0f
@@ -5238,7 +5306,7 @@ static void build_floating_menus_and_modals(void) {
 }
 
 static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float mw, float body_max_h) {
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
                 bool is_repo_fill = (s_ui.open_modal == ZC_MODAL_GITHUB || s_ui.open_modal == ZC_MODAL_GITLAB);
 #else
                 bool is_repo_fill = false;
@@ -5247,7 +5315,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                     .layout = {
                         .layoutDirection = CLAY_TOP_TO_BOTTOM,
                         .sizing = { CLAY_SIZING_GROW(0), is_repo_fill ? CLAY_SIZING_GROW(0) : CLAY_SIZING_FIT(0, body_max_h) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         .childGap = 10
 #else
                         .childGap = 12
@@ -5910,7 +5978,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             }) {
                                 CLAY_TEXT(cs(s_pres_foot), { .textColor = th->text_dim, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_NONE });
                             }
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
                             render_modal_btn_wh(CLAY_ID("ZCModalClose"), "Close", 0, false, 96.0f, 28.0f);
 #endif
                         }
@@ -6008,7 +6076,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             }
                         }
 
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         CLAY_TEXT(CLAY_STRING("Press Ctrl+H or Esc to close this dialog"), {
                             .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_NONE
                         });
@@ -6044,17 +6112,17 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                 ? "Any W x H Resolution, Dynamic Widescreen UI Layout, 32-bit RGBA"
                                 : "Any W x H Resolution, Universal WebP Loader & Player, Stacked Overlays, 32-bit RGBA",
                             s_ui.is_lite
-                                ? "17 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextracurve (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
-                                : "21 Active DLLs: zumadllchecker, zumaextracolor, zumaextracurve, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp",
+                                ? "18 Active DLLs: zumadllchecker, zumaextracolor (12-Ball Colors), zumaextracurve (4-10 Curves), zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp, zumaachievement.\n(Omitted in Lite: zumawebploader, zumawebpplayer, zumaoverlay, zumatransition)"
+                                : "22 Active DLLs: zumadllchecker, zumaextracolor, zumaextracurve, zumapriority, zumablends (33 Affinity Blends), zumacustommap, zumacplxcredit, zumatestingkit, zumadisplay, zumareshandler, zumapathattr, zumawebploader, zumawebpplayer, zumaoverlay, zumatransition, zumaextraoption, zumacolorblind, zumaerrorreport, zumaextraskin, zumacustompath, zumacolorramp, zumaachievement",
                             "GPLv3 License (Copyleft Open Source)",
                             "Copyright (c) 2026 Rizky Bayuu. All rights reserved."
                         };
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         CLAY_TEXT(cs(s_ui.is_lite ? "ZuCompleluxe Lite" : "ZuCompleluxe"),
                                   { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                         CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                   { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                        CLAY_TEXT(CLAY_STRING("Version v0.8.2"),
+                        CLAY_TEXT(CLAY_STRING("Version v0.9"),
                                   { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                         CLAY_TEXT(cs(a_desc), { .textColor = th->text_secondary, .fontSize = 11, .fontId = ZC_FONT_REGULAR, .wrapMode = CLAY_TEXT_WRAP_WORDS });
                         CLAY(CLAY_ID("ZCAboutCard"), {
@@ -6157,7 +6225,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                           { .textColor = th->text_accent_blue, .fontSize = 17, .fontId = ZC_FONT_BOLD });
                                 CLAY_TEXT(CLAY_STRING("Zuma Deluxe Modding & Expansion Patcher"),
                                           { .textColor = th->text_primary, .fontSize = 12, .fontId = ZC_FONT_BOLD });
-                                CLAY_TEXT(CLAY_STRING("Version v0.8.2"),
+                                CLAY_TEXT(CLAY_STRING("Version v0.9"),
                                           { .textColor = th->text_accent_green, .fontSize = 11, .fontId = ZC_FONT_MONO_BOLD });
                             }
                         }
@@ -6254,7 +6322,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                         /* 1:1 Windows Connect to GitHub / GitLab layout (src/app/zc_clay_ui.c:L5194-5301 & zc_update.c:L4690-4775) */
                         bool r_dark = (s_ui.theme == ZC_THEME_DARK);
                         int r_mode = s_ui.repo_ui[prov].mode;
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         bool r_android = true;
                         bool r_narrow = (mw < 460.0f);
                         s_ui.caret_anim_t += 0.016f;
@@ -6456,7 +6524,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Update Available: %s",
                                      s_ui.upd_tag[0] ? s_ui.upd_tag : "New Release");
                         } else if (s_ui.upd_state == 2) {
-                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.8.2)");
+                            snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "You are up to date (v0.9)");
                         } else if (s_ui.upd_state == 1) {
                             snprintf(s_ui.str_upd_hdr, sizeof(s_ui.str_upd_hdr), "Checking for Updates...");
                         } else if (s_ui.upd_state == 5) {
@@ -6497,9 +6565,13 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                                 });
                             }
                         }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                         if (s_ui.upd_state == 3 && s_ui.upd_dl_url[0]) {
+#ifdef __ANDROID__
                             render_modal_btn(CLAY_ID("ZCUpdDlBtn"), "Download Update APK", 1, false);
+#else
+                            render_modal_btn(CLAY_ID("ZCUpdDlBtn"), "Download Update IPA", 1, false);
+#endif
                         }
                         CLAY(CLAY_ID("ZCUpdActBtns"), {
                             .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ZC_UI_MODAL_BTN_H) }, .childGap = 6 }
@@ -6569,7 +6641,7 @@ static void declare_modal_card_contents_unlocked(const zc_palette_t *th, float m
                     }
                 }
 
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 if (s_ui.open_modal != ZC_MODAL_GITHUB &&
                     s_ui.open_modal != ZC_MODAL_GITLAB &&
                     s_ui.open_modal != ZC_MODAL_PREFERENCES &&
@@ -6764,7 +6836,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
 
     float lw = zc_clay_gles_logical_w();
     float lh = zc_clay_gles_logical_h();
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
     bool portrait = (lw < lh * 0.92f) || (lw < 760.0f);
     bool is_wide_layout = !portrait;
     float stacked_cfg_h = 548.0f;
@@ -6802,7 +6874,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                 .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
             },
             .backgroundColor = th->bar_bg
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             , .border = { .width = { .bottom = 1 }, .color = th->bar_border }
 #endif
         }) {
@@ -6845,7 +6917,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
         CLAY(CLAY_ID("ZCToolbar"), {
             .layout = {
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(ZC_UI_TOOLBAR_H) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 .padding = { 12, 12, 0, 0 },
                 .childGap = 10,
 #else
@@ -6860,13 +6932,13 @@ void zc_patcher_app_draw_frame(float dt_sec) {
             CLAY(CLAY_ID("ZCSegWrap"), {
                 .layout = {
                     .sizing = { CLAY_SIZING_FIT(ZC_UI_SEG_WRAP_W), CLAY_SIZING_FIXED(ZC_UI_TB_BTN_H) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .childGap = 2
 #else
                     .childGap = 0
 #endif
                 },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 .backgroundColor = th->workspace_bg,
                 .cornerRadius = CLAY_CORNER_RADIUS(5),
                 .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
@@ -6874,7 +6946,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
             }) {
                 bool p_on = !s_ui.full_game_mode;
                 bool f_on = s_ui.full_game_mode;
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
                 Clay_Color active_fg = dark_win ? (Clay_Color){ 18, 20, 24, 255 } : (Clay_Color){ 255, 255, 255, 255 };
                 bool hov_p = !p_on && is_hov_main(CLAY_ID("ZCSegPatchOnly"));
                 bool hov_f = !f_on && is_hov_main(CLAY_ID("ZCSegFullGame"));
@@ -6887,7 +6959,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                         .sizing = { CLAY_SIZING_FIXED(ZC_UI_SEG_BTN_W), CLAY_SIZING_GROW(0) },
                         .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
                     },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .backgroundColor = p_on ? th->card_bg : (Clay_Color){0,0,0,0},
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = p_on ? (Clay_BorderElementConfig){ .width = CLAY_BORDER_OUTSIDE(1), .color = th->text_accent_blue }
@@ -6914,7 +6986,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                         .sizing = { CLAY_SIZING_FIXED(ZC_UI_SEG_BTN_W), CLAY_SIZING_GROW(0) },
                         .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
                     },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                     .backgroundColor = f_on ? th->card_bg : (Clay_Color){0,0,0,0},
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = f_on ? (Clay_BorderElementConfig){ .width = CLAY_BORDER_OUTSIDE(1), .color = th->text_accent_blue }
@@ -6937,7 +7009,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
 #endif
                 }
             }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             CLAY(CLAY_ID("ZCTbSp"), { .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } } }) {}
             CLAY(CLAY_ID("ZCBtnTheme"), {
                 .layout = {
@@ -6974,7 +7046,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(40) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 .padding = { 12, 12, 6, 4 },
 #else
                 .padding = { 18, 18, 12, 6 },
@@ -7002,7 +7074,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                     .cornerRadius = CLAY_CORNER_RADIUS(4),
                     .border = { .width = CLAY_BORDER_OUTSIDE(1), .color = th->card_border }
                 }) {
-                    CLAY_TEXT(CLAY_STRING("v0.8.2"), {
+                    CLAY_TEXT(CLAY_STRING("v0.9"), {
                         .textColor = th->text_accent_blue, .fontSize = 12, .fontId = ZC_FONT_MONO_BOLD, .wrapMode = CLAY_TEXT_WRAP_NONE
                     });
                 }
@@ -7056,7 +7128,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
             .layout = {
                 .layoutDirection = (portrait || !is_wide_layout) ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT,
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 .padding = { 12, 12, 6, 8 },
                 .childGap = 10
 #else
@@ -7108,7 +7180,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
         CLAY(CLAY_ID("ZCFooter"), {
             .layout = {
                 .layoutDirection = portrait ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT,
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(50) },
                 .padding = { 12, 12, 8, 10 },
 #else
@@ -7118,7 +7190,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
                 .childGap = 8,
                 .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
             },
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
             .backgroundColor = th->bar_bg,
             .border = { .width = { .top = 1 }, .color = th->bar_border }
 #else
@@ -7227,7 +7299,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
         s_ui.root_content_h = 0.0f;
         s_ui.root_scroll_y  = 0.0f;
     }
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
     if (s_ui.open_modal != ZC_MODAL_NONE) {
         Clay_ScrollContainerData msd = Clay_GetScrollContainerData(CLAY_ID("ZCModalBody"));
         if (msd.found) {
@@ -7250,7 +7322,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
 
     zc_pending_action_t act;
     memset(&act, 0, sizeof(act));
-#ifdef __ANDROID__
+#ifdef ZC_MOBILE_UI
     bool handle_click_here = s_ui.has_pending_click;
 #else
     bool handle_click_here = (s_ui.has_pending_click && s_ui.open_modal == ZC_MODAL_NONE);
@@ -7283,7 +7355,7 @@ void zc_patcher_app_draw_frame(float dt_sec) {
     invoke_host_action(&act, &cbs_copy, copy_text_snap);
 }
 
-#ifndef __ANDROID__
+#ifndef ZC_MOBILE_UI
 bool zc_patcher_app_get_modal_spec(int *out_modal_kind, char *out_title, size_t title_sz,
                                    int *out_w, int *out_h) {
     pthread_mutex_lock(&s_lock);

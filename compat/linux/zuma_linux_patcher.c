@@ -2,8 +2,15 @@
 #include "../common/zc_android_pe_patcher.h"
 #include "../common/zc_edition_caps.h"
 #include "../common/zc_ico_extract.h"
+#include "../common/zc_platform.h"
 #include "../native_runtime/zc_aot_compiler.h"
+#if defined(__APPLE__)
+#include "../native_runtime/zc_elf_emit.h"
+#include "../macos/zc_macos_app_builder.h"
+#include <libproc.h>
+#else
 #include "zc_zuma_appimage_builder.h"
+#endif
 
 #include <ctype.h>
 #include <dirent.h>
@@ -77,9 +84,7 @@ static int copy_file_bin(const char *src, const char *dst) {
 
 static void get_self_dir(char *out, size_t out_sz) {
     char linkbuf[1024];
-    ssize_t n = readlink("/proc/self/exe", linkbuf, sizeof(linkbuf) - 1);
-    if (n > 0) {
-        linkbuf[n] = '\0';
+    if (zc_get_self_exe_path(linkbuf, sizeof(linkbuf))) {
         char *sl = strrchr(linkbuf, '/');
         if (sl) {
             *sl = '\0';
@@ -103,6 +108,9 @@ static void resolve_abs_dir(const char *in, char *out, size_t out_sz) {
 static bool is_pid_alive_non_zombie(pid_t pid) {
     if (pid <= 1) return false;
     if (kill(pid, 0) != 0 && errno != EPERM) return false;
+#if defined(__APPLE__)
+    return true;
+#else
     char stat_path[64], buf[512];
     snprintf(stat_path, sizeof(stat_path), "/proc/%d/stat", (int)pid);
     int fd = open(stat_path, O_RDONLY);
@@ -114,9 +122,19 @@ static bool is_pid_alive_non_zombie(pid_t pid) {
     char *rp = strrchr(buf, ')');
     if (!rp || rp[1] != ' ' || rp[2] == '\0') return true;
     return (rp[2] != 'Z' && rp[2] != 'X');
+#endif
 }
 
 static bool is_zuma_runner_pid(pid_t pid) {
+#if defined(__APPLE__)
+    char ppath[PROC_PIDPATHINFO_MAXSIZE] = {0};
+    if (proc_pidpath(pid, ppath, sizeof(ppath)) > 0) {
+        const char *sl = strrchr(ppath, '/');
+        const char *base = sl ? (sl + 1) : ppath;
+        if (strncmp(base, "zucompleluxe-runner", 19) == 0) return true;
+    }
+    return false;
+#else
     char pbuf[64], comm[128] = {0};
     snprintf(pbuf, sizeof(pbuf), "/proc/%d/comm", (int)pid);
     int fd = open(pbuf, O_RDONLY);
@@ -143,9 +161,14 @@ static bool is_zuma_runner_pid(pid_t pid) {
         if (strncmp(base, "zucompleluxe-runner", 19) == 0) return true;
     }
     return false;
+#endif
 }
 
 static bool runner_pid_matches_dir(pid_t pid, const char *real_dir) {
+#if defined(__APPLE__)
+    (void)pid; (void)real_dir;
+    return false;
+#else
     char pbuf[96];
 
     snprintf(pbuf, sizeof(pbuf), "/proc/%d/cmdline", (int)pid);
@@ -232,9 +255,14 @@ static bool runner_pid_matches_dir(pid_t pid, const char *real_dir) {
         fclose(mfp);
     }
     return false;
+#endif
 }
 
 static int kill_running_zuma_for_dir(const char *game_dir) {
+#if defined(__APPLE__)
+    (void)game_dir;
+    return 0;
+#else
     char real_dir[PATH_MAX];
     resolve_abs_dir(game_dir, real_dir, sizeof(real_dir));
     DIR *proc = opendir("/proc");
@@ -299,6 +327,7 @@ static int kill_running_zuma_for_dir(const char *game_dir) {
         }
     }
     return any_alive ? 1 : 0;
+#endif
 }
 
 static void sync_target_zucomplexconf(const char *game_dir, const bool comp[ZC_ANDROID_COMP_COUNT]) {
@@ -325,7 +354,8 @@ static void sync_target_zucomplexconf(const char *game_dir, const bool comp[ZC_A
         { 140, "zumaerrorreport.dll" },
         { 141, "zumaextraskin.dll"   },
         { 142, "zumacustompath.dll"  },
-        { 143, "zumacolorramp.dll"   }
+        { 143, "zumacolorramp.dll"   },
+        { 144, "zumaachievement.dll" }
     };
     if (!game_dir || !game_dir[0] || !comp) return;
     char prop_dir[1152], inf_path[1200], legacy_inf[1200];
@@ -446,6 +476,7 @@ static const char *find_default_assets_dir(const char *self_dir, char *buf, size
     }
 
     const char *rel_candidates[] = {
+        "%s/../Resources/assets",
         "%s/../share/zucompleluxe/assets",
         "%s/assets",
         "%s/../assets",
@@ -469,7 +500,7 @@ static const char *find_default_assets_dir(const char *self_dir, char *buf, size
 }
 
 static void print_usage(const char *prog) {
-    printf("ZuCompleluxe Native Linux Patcher (%s)\n\n", ZC_EDITION_NAME);
+    printf("ZuCompleluxe Native " ZC_PLATFORM_NAME " Patcher (%s)\n\n", ZC_EDITION_NAME);
     printf("Usage:\n");
     printf("  %s info <game_dir>\n", prog);
     printf("  %s patch <game_dir> [options]\n", prog);
@@ -486,10 +517,18 @@ static void print_usage(const char *prog) {
     printf("  --comp-mask-bits <BITS>  0/1 string overriding all %d component toggles\n", ZC_ANDROID_COMP_COUNT);
     printf("  --assets-dir <dir>       Path to staged assets/ (modules/, patch-only/, full-game/)\n");
     printf("  --runner <path>          Explicit path to zucompleluxe-runner\n");
+#if defined(__APPLE__)
+    printf("  --name \"<App Name>\"      Display name for .app bundle launcher (default: Zuma Deluxe)\n");
+#else
     printf("  --name \"<App Name>\"      Display name for .AppImage / .desktop launcher (default: Zuma Deluxe)\n");
     printf("  --install-desktop        Install XDG .desktop entry & hicolor icon in ~/.local/share\n");
+#endif
     printf("  --kill-first             Terminate active Zuma runner for <game_dir> before operation\n");
+#if defined(__APPLE__)
+    printf("  --skip-aot               Skip compiling .zcaot bundle during patch\n");
+#else
     printf("  --skip-aot               Skip compiling libzuma_aot.so during patch\n");
+#endif
 }
 
 static int cmd_info(const char *dir_arg) {
@@ -502,9 +541,26 @@ static int cmd_info(const char *dir_arg) {
     }
 
     char aot_path[1152];
+    aot_path[0] = '\0';
+#if defined(__APPLE__)
+    char exe_path[1152];
+    snprintf(exe_path, sizeof(exe_path), "%s/%s", game_dir, st.exe_name[0] ? st.exe_name : "Zuma.exe");
+    uint8_t digest[32];
+    if (zc_sha256_file(exe_path, digest) == 0) {
+        char h16[17];
+        for (int i = 0; i < 8; ++i) snprintf(h16 + i * 2, 3, "%02x", digest[i]);
+        h16[16] = '\0';
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            snprintf(aot_path, sizeof(aot_path), "%s/Library/Caches/ZuCompleluxe/aot/zuma_%s_%s.zcaot",
+                     home, ZC_ARCH_NAME, h16);
+        }
+    }
+#else
     snprintf(aot_path, sizeof(aot_path), "%s/libzuma_aot.so", game_dir);
+#endif
     struct stat ast;
-    int has_aot = (stat(aot_path, &ast) == 0 && S_ISREG(ast.st_mode));
+    int has_aot = (aot_path[0] && stat(aot_path, &ast) == 0 && S_ISREG(ast.st_mode));
 
     printf("Directory    : %s\n", game_dir);
     printf("Executable   : %s\n", st.exe_name[0] ? st.exe_name : "missing");
@@ -517,11 +573,19 @@ static int cmd_info(const char *dir_arg) {
     }
     printf("Backup (bak) : %s\n", st.has_backup ? "present" : "none");
     printf("Sidecars     : %d DLL(s) in modules/\n", st.module_count);
+#if defined(__APPLE__)
+    if (has_aot) {
+        printf("AOT Bundle   : %s (%lld KB)\n", aot_path, (long long)((ast.st_size + 1023) / 1024));
+    } else {
+        printf("AOT Bundle   : not compiled yet (will be built on patch or first run)\n");
+    }
+#else
     if (has_aot) {
         printf("AOT ELF64    : %s (%lld KB)\n", aot_path, (long long)((ast.st_size + 1023) / 1024));
     } else {
         printf("AOT ELF64    : not compiled yet (will be built on patch or first run)\n");
     }
+#endif
     return 0;
 }
 
@@ -561,6 +625,21 @@ static int cmd_aot(int argc, char **argv) {
 
     ZcAotCompileStats st = {0};
     char err[256] = {0};
+#if defined(__APPLE__)
+#if defined(__aarch64__)
+    const uint32_t mac_arch = ZC_AOT_ARCH_ARM64;
+    const char *mac_arch_str = "arm64-v8a";
+#else
+    const uint32_t mac_arch = ZC_AOT_ARCH_X86_64;
+    const char *mac_arch_str = "x86_64";
+#endif
+    printf("[AOT] Compiling %s -> %s (%s .zcaot)...\n", exe_path, out_elf, mac_arch_str);
+    if (zc_aot_compile_pe_to_bundle(exe_path, mac_arch, out_elf, &st, err, sizeof(err)) != 0) {
+        fprintf(stderr, "[ERROR] AOT bundle compile failed: %s\n", err[0] ? err : "unknown error");
+        return 2;
+    }
+    printf("[AOT] Success: %u blocks, %u insns in %u ms\n", st.block_count, st.insn_count, st.elapsed_ms);
+#else
     printf("[AOT] Compiling %s -> %s (x86_64 ELF64)...\n", exe_path, out_elf);
     if (zc_aot_compile_pe_to_elf(exe_path, ZC_AOT_ARCH_X86_64, out_elf, &st, err, sizeof(err)) != 0) {
         fprintf(stderr, "[ERROR] AOT compile failed: %s\n", err[0] ? err : "unknown error");
@@ -568,6 +647,7 @@ static int cmd_aot(int argc, char **argv) {
     }
     printf("[AOT] Success: %u blocks, %u insns, %u KB ELF in %u ms (0 runtime JIT / 0 RWX)\n",
            st.block_count, st.insn_count, (st.elf_bytes + 1023u) / 1024u, st.elapsed_ms);
+#endif
     return 0;
 }
 
@@ -615,11 +695,20 @@ static int cmd_restore(int argc, char **argv) {
         char p[1152];
         snprintf(p, sizeof(p), "%s/%s", game_dir, kLinuxArtifacts[i]);
         if (unlink(p) == 0) {
+#if defined(__APPLE__)
+            printf("[RESTORE] Removed legacy artifact %s\n", kLinuxArtifacts[i]);
+#else
             printf("[RESTORE] Removed Linux artifact %s\n", kLinuxArtifacts[i]);
+#endif
         }
     }
+#if defined(__APPLE__)
+    zc_macos_cleanup_game_app(game_dir, app_name);
+    printf("[RESTORE] Original Zuma.exe restored cleanly.\n");
+#else
     zc_linux_cleanup_game_appimage_mirrors(game_dir, app_name);
     printf("[RESTORE] Original Zuma.exe restored cleanly.\n");
+#endif
     return 0;
 }
 
@@ -840,6 +929,47 @@ static int cmd_patch(int argc, char **argv) {
     }
     sync_target_zucomplexconf(game_dir, comp_checked);
 
+#if defined(__APPLE__)
+    /* 1. Ahead-of-Time Binary Translation -> .zcaot raw bundle inside ~/Library/Caches/ZuCompleluxe/aot/ */
+    char aot_path[1152] = {0};
+    if (!skip_aot) {
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            char d0[1152], d1[1152], d2[1152];
+            snprintf(d0, sizeof(d0), "%s/Library/Caches", home);
+            mkdir_p(d0);
+            snprintf(d1, sizeof(d1), "%s/Library/Caches/ZuCompleluxe", home);
+            mkdir_p(d1);
+            snprintf(d2, sizeof(d2), "%s/Library/Caches/ZuCompleluxe/aot", home);
+            mkdir_p(d2);
+            uint8_t sha[32];
+            if (zc_sha256_file(res.exe_path, sha) == 0) {
+                char hex16[17];
+                for (int k = 0; k < 8; ++k) snprintf(hex16 + k * 2, 3, "%02x", sha[k]);
+                hex16[16] = '\0';
+#if defined(__aarch64__)
+                const uint32_t mac_arch = ZC_AOT_ARCH_ARM64;
+                const char *mac_arch_str = "arm64-v8a";
+#else
+                const uint32_t mac_arch = ZC_AOT_ARCH_X86_64;
+                const char *mac_arch_str = "x86_64";
+#endif
+                snprintf(aot_path, sizeof(aot_path), "%s/zuma_%s_%s.zcaot", d2, mac_arch_str, hex16);
+                ZcAotCompileStats st = {0};
+                char err[256] = {0};
+                printf("[AOT] Compiling %s -> %s (%s .zcaot)...\n", res.exe_path, aot_path, mac_arch_str);
+                if (zc_aot_compile_pe_to_bundle(res.exe_path, mac_arch, aot_path, &st, err, sizeof(err)) != 0) {
+                    fprintf(stderr, "[WARN] AOT bundle skipped/failed (%s); runner will fallback to interpreter.\n",
+                            err[0] ? err : "unknown error");
+                    aot_path[0] = '\0';
+                } else {
+                    printf("[AOT] Translated Zuma.exe -> .zcaot (%u blocks, %u insns in %u ms).\n",
+                           st.block_count, st.insn_count, st.elapsed_ms);
+                }
+            }
+        }
+    }
+#else
     /* 1. Ahead-of-Time Binary Translation -> libzuma_aot.so (x86_64 W^X ELF64) */
     char aot_path[1152] = {0};
     if (!skip_aot) {
@@ -855,6 +985,7 @@ static int cmd_patch(int argc, char **argv) {
         printf("[AOT] Translated Zuma.exe -> libzuma_aot.so (%u blocks, %u insns, %u KB ELF in %u ms, 0 runtime JIT / 0 RWX).\n",
                st.block_count, st.insn_count, (st.elf_bytes + 1023u) / 1024u, st.elapsed_ms);
     }
+#endif
 
     /* 2. Extract authentic RT_ICON PNG -> <game_dir>/zuma_icon.png */
     char icon_path[1152];
@@ -867,6 +998,15 @@ static int cmd_patch(int argc, char **argv) {
         printf("[WARN] Could not extract RT_ICON from %s\n", res.exe_path);
     }
 
+#if defined(__APPLE__)
+    (void)arg_runner; (void)install_desktop;
+    char app_out[1280] = {0};
+    if (zc_macos_build_game_app(game_dir, self_dir, app_name,
+                                file_exists_reg(icon_path) ? icon_path : NULL,
+                                console_logger, app_out, sizeof(app_out)) != 0) {
+        fprintf(stderr, "[WARN] Failed building %s.app launcher in %s\n", app_name, game_dir);
+    }
+#else
     /* 3. Build standalone native Zuma.AppImage inside <game_dir>/Zuma.AppImage */
     (void)arg_runner;
     char appimage_out[1280] = {0};
@@ -938,6 +1078,7 @@ static int cmd_patch(int argc, char **argv) {
             }
         }
     }
+#endif
 
     printf("[DONE] %s (%dx%d, checksum=0x%08X)\n",
            res.message, res.patched_w, res.patched_h, res.patched_checksum);

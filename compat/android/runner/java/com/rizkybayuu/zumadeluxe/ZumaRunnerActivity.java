@@ -81,7 +81,7 @@ import java.util.Map;
 public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ZRES_MAGIC = 0x53455A52; /* 'RZES' little-endian */
     private static final int GAMEPLAY_MODULE_COUNT = 19;
-    private static final String ZUCOMPLELUXE_VERSION = "v0.8.2";
+    private static final String ZUCOMPLELUXE_VERSION = "v0.9";
     private static final String GITHUB_URL = "https://github.com/rizkybayuu";
     private static final String GITLAB_URL = "https://gitlab.com/rizkybayuu";
 
@@ -218,6 +218,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             new ModuleDep("zumaextraskin.dll",   "Parameterized Level Variants & Skins",   false, false),
             new ModuleDep("zumacustompath.dll",  "Relative Level Asset Path Engine",       false, false),
             new ModuleDep("zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine", false, false),
+            new ModuleDep("zumaachievement.dll", "Achievements, Trophies & Rewards Engine", false, false),
             new ModuleDep("zumadisplay.dll",     "Display & Window Driver (F11/DD)",       false, false),
             new ModuleDep("zumareshandler.dll",  "Resolution & UI Layout Patcher",         false, false)
         };
@@ -1604,13 +1605,14 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         if ("zumaextraskin.dll".equalsIgnoreCase(filename)) return 141;
         if ("zumacustompath.dll".equalsIgnoreCase(filename)) return 142;
         if ("zumacolorramp.dll".equalsIgnoreCase(filename)) return 143;
+        if ("zumaachievement.dll".equalsIgnoreCase(filename)) return 144;
         return -1;
     }
 
     private String updateCompMaskValue(String oldMask, ModuleDep[] modules) {
         if (oldMask == null || oldMask.length() < 124) return oldMask;
         StringBuilder sb = new StringBuilder(oldMask.trim());
-        while (sb.length() < 144) sb.append('1');
+        while (sb.length() < 145) sb.append('1');
         for (ModuleDep m : modules) {
             int idx = compMaskIdxForDll(m.filename);
             if (idx >= 0 && idx < sb.length()) {

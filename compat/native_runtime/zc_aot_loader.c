@@ -12,6 +12,26 @@
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <libkern/OSCacheControl.h>
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+#ifndef MAP_JIT
+#define MAP_JIT 0x0800
+#endif
+#if TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+static int zc_apple_ios_has_jit(void) {
+    uint32_t flags = 0u;
+    if (csops(getpid(), 0u /* CS_OPS_STATUS */, &flags, sizeof(flags)) == 0) {
+        return (flags & 0x10000000u /* CS_DEBUGGED */) != 0u;
+    }
+    return 0;
+}
+#endif
+#endif
 
 #define TAG "ZC_AOT"
 
@@ -382,7 +402,63 @@ static int load_raw_aot_bundle_file(const char *bundle_path, const char *pe_path
     long sys_pg = sysconf(_SC_PAGESIZE);
     size_t page_sz = (sys_pg > 0) ? (size_t)sys_pg : 4096u;
     size_t map_sz = ((size_t)hdr.code_size + page_sz - 1u) & ~(page_sz - 1u);
-    void *code_mem = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+#if defined(__APPLE__) && TARGET_OS_IOS && !TARGET_OS_SIMULATOR
+    if (!zc_apple_ios_has_jit()) {
+        ZC_LOGI(TAG, "iOS stock W^X mode: using x86 interpreter + native blitter acceleration");
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -13;
+    }
+#endif
+    void *code_mem = MAP_FAILED;
+#if defined(__APPLE__)
+    int used_map_jit = 0;
+#if TARGET_OS_OSX
+    code_mem = mmap(NULL, map_sz, PROT_READ | PROT_WRITE | PROT_EXEC,
+                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT, -1, 0);
+    if (code_mem != MAP_FAILED) {
+        used_map_jit = 1;
+    } else
+#endif
+    {
+        code_mem = mmap(NULL, map_sz, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    }
+    if (code_mem == MAP_FAILED) {
+        free(mods);
+        free(blks);
+        fclose(fp);
+        return -12;
+    }
+#if defined(__aarch64__) && TARGET_OS_OSX
+    if (used_map_jit) {
+        pthread_jit_write_protect_np(0);
+    }
+#endif
+    size_t got = fread(code_mem, 1u, hdr.code_size, fp);
+#if defined(__aarch64__) && TARGET_OS_OSX
+    if (used_map_jit) {
+        pthread_jit_write_protect_np(1);
+    }
+#endif
+    fclose(fp);
+    if (got != hdr.code_size) {
+        munmap(code_mem, map_sz);
+        free(mods);
+        free(blks);
+        return -5;
+    }
+    sys_icache_invalidate(code_mem, hdr.code_size);
+    if (!used_map_jit && mprotect(code_mem, map_sz, PROT_READ | PROT_EXEC) != 0) {
+        ZC_LOGE(TAG, "mprotect(PROT_READ|PROT_EXEC) failed for AOT bundle");
+        munmap(code_mem, map_sz);
+        free(mods);
+        free(blks);
+        return -13;
+    }
+#else
+    code_mem = mmap(NULL, map_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (code_mem == MAP_FAILED) {
         free(mods);
         free(blks);
@@ -406,6 +482,7 @@ static int load_raw_aot_bundle_file(const char *bundle_path, const char *pe_path
         free(blks);
         return -13;
     }
+#endif
 
     int rc = register_aot_tables(&hdr, mods, blks, (const uint8_t *)code_mem,
                                  NULL, code_mem, map_sz, host_arch, set_primary);

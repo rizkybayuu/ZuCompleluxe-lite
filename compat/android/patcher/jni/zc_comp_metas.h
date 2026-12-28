@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define ZC_COMP_COUNT 144
+#define ZC_COMP_COUNT 145
 #define ZC_COMP_CAT_COUNT 4
 
 typedef enum {
@@ -51,8 +51,8 @@ static const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Universal WebP Player - Drives all detected animated .webp images across levels, cutouts, sprites, UI & overlays." },
     { "layout.xml", "properties/", 1, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 8,
       "Child of zumareshandler.dll - Core UI Layout coordinates for custom resolution & stage select." },
-    { "resources_extra.xml", "properties/", 1, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
-      "Child of zumaextracolor.dll & zumatestingkit.dll - Defines XML resources for extra balls, powerups, locked buttons, and stages." },
+    { "resources_extra.xml", "properties/", 1, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Optional Delta & Override Manifest - Merges extra/override resources (12-ball colors, Temple 5, Dev help, composite UI) atop vanilla resources.xml at runtime." },
     { "baBallBlack.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
       "Child of zumaextracolor.dll - Black expansion ball sphere 30-frame animation." },
     { "baBallCream.gif", "images/", 2, ZC_COMP_TYPE_DEPENDENT_CRITICAL, false, 1,
@@ -255,11 +255,11 @@ static const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Child of zumareshandler.dll - Main Menu Gauntlet Mode Button & Mask." },
     { "mmhat.jpg & _mmhat.gif", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Main Menu Hat Overlay & Alpha Mask." },
-    { "mmmoregamesbutton.jpg & _mmmoregamesbutton.gif", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
+    { "mmmoregamesbutton.jpg & _mmmoregamesbutton.jpg", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Main Menu More Games Button & Mask." },
     { "mmoptionsbutton.jpg & _mmoptionsbutton.gif", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Main Menu Options Button & Mask." },
-    { "mmquitbutton.jpg & _mmquitbutton.gif", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
+    { "mmquitbutton.jpg & _mmquitbutton.jpg", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Main Menu Quit Game Button & Mask." },
     { "mmscreen.jpg & _mmscreen.gif", "imagescustomres/", 3, ZC_COMP_TYPE_DEPENDENT_VISUAL, false, 8,
       "Child of zumareshandler.dll - Main Menu Background Plate & Alpha Mask." },
@@ -312,7 +312,9 @@ static const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
     { "zumacustompath.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Relative Level Asset Path Engine - Enables forward/backward relative paths (./, ../, /, @/) for id, dir, image, curve, sprite, cutout, bgalpha, and skin assets clamped to the game root." },
     { "zumacolorramp.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
-      "Dynamic Color Ramp-Up & Balance Engine - Gradually ramps active ball colors from 4..12 with Zuma Bar progress, scales repeat/single pairs, and balances high-stage pacing in RAM across Full & Patch-Only modes." }
+      "Dynamic Color Ramp-Up & Balance Engine - Gradually ramps active ball colors from 4..12 with Zuma Bar progress, scales repeat/single pairs, and balances high-stage pacing in RAM across Full & Patch-Only modes." },
+    { "zumaachievement.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Achievements, Trophies & Rewards Engine - Adds Main Menu Trophies pedestal, 85-achievement modal, toggleable rewards, pure-retail procedural assets, and compact cursor-adaptive ghost toast notifications." }
 };
 
 static const struct {

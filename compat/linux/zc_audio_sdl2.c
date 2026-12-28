@@ -9,7 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#define TAG "ZuAudioMacOS"
+#else
 #define TAG "ZuAudioLinux"
+#endif
 
 #define ZC_AUDIO_SAMPLE_RATE 44100
 #define ZC_MAX_MUSIC_SLOTS   8
@@ -105,21 +109,45 @@ static int ensure_openmpt_loaded(const char *native_lib_dir) {
     g_openmpt_attempted = 1;
 
     if (native_lib_dir && native_lib_dir[0]) {
+#if defined(__APPLE__)
+        static const char *const kRelNames[] = {"libopenmpt.0.dylib", "libopenmpt.dylib"};
+#else
         static const char *const kRelNames[] = {"libopenmpt.so.0", "libopenmpt.so"};
+#endif
         for (size_t i = 0; i < sizeof(kRelNames) / sizeof(kRelNames[0]) && !g_lib_openmpt; ++i) {
             char path[1152];
             snprintf(path, sizeof(path), "%s/%s", native_lib_dir, kRelNames[i]);
             g_lib_openmpt = dlopen(path, RTLD_NOW | RTLD_LOCAL);
         }
     }
+#if defined(__APPLE__)
+    if (!g_lib_openmpt) {
+        void *self_h = dlopen(NULL, RTLD_NOW);
+        if (self_h && dlsym(self_h, "openmpt_module_create_from_memory2")) {
+            g_lib_openmpt = self_h;
+        }
+    }
+    static const char *const kMacCands[] = {
+        "@executable_path/../Frameworks/libopenmpt.0.dylib",
+        "@executable_path/../Frameworks/libopenmpt.dylib",
+        "libopenmpt.0.dylib",
+        "libopenmpt.dylib",
+        "/opt/homebrew/lib/libopenmpt.0.dylib",
+        "/usr/local/lib/libopenmpt.0.dylib"
+    };
+    for (size_t i = 0; i < sizeof(kMacCands) / sizeof(kMacCands[0]) && !g_lib_openmpt; ++i) {
+        g_lib_openmpt = dlopen(kMacCands[i], RTLD_NOW | RTLD_LOCAL);
+    }
+#else
     if (!g_lib_openmpt) {
         g_lib_openmpt = dlopen("libopenmpt.so.0", RTLD_NOW | RTLD_LOCAL);
     }
     if (!g_lib_openmpt) {
         g_lib_openmpt = dlopen("libopenmpt.so", RTLD_NOW | RTLD_LOCAL);
     }
+#endif
     if (!g_lib_openmpt) {
-        ZC_LOGW(TAG, "libopenmpt.so.0 / libopenmpt.so unavailable (%s) — .mo3 BGM muted", dlerror());
+        ZC_LOGW(TAG, "libopenmpt unavailable (%s) — .mo3 BGM muted", dlerror());
         return 0;
     }
 

@@ -293,6 +293,17 @@ static unsigned char        s_orig_state2_call[5];
 static unsigned char        s_orig_state5_call[5];
 static unsigned char        s_orig_state6_call[5];
 
+typedef void (__cdecl *ZPR_SparkleUpdateCb)(void);
+typedef void (__cdecl *ZPR_SparkleDrawCb)(void *graphics, int prio);
+static volatile ZPR_SparkleUpdateCb s_sparkle_update_cb = NULL;
+static volatile ZPR_SparkleDrawCb   s_sparkle_draw_cb   = NULL;
+static volatile int                 s_suppress_vanilla_sparkle_add = 0;
+
+static void __cdecl CallSparkleDrawCb(void *graphics, int prio) {
+    ZPR_SparkleDrawCb cb = s_sparkle_draw_cb;
+    if (cb && graphics) cb(graphics, prio);
+}
+
 static void ClearExtSparkles(void) {
     memset(g_ext_sparkle_counts, 0, sizeof(g_ext_sparkle_counts));
     memset(g_ext_sparkles, 0, sizeof(g_ext_sparkles));
@@ -354,10 +365,14 @@ static void __cdecl UpdateExtSparkles(void) {
         }
         g_ext_sparkle_counts[pri] = write_idx;
     }
+
+    ZPR_SparkleUpdateCb ucb = s_sparkle_update_cb;
+    if (ucb) ucb();
 }
 
 static void __cdecl DrawExtSparkles(void *graphics, int prio) {
     if (!graphics || prio < ZPR_PRI_MIN || prio > ZPR_PRI_MAX) return;
+    CallSparkleDrawCb(graphics, prio);
     uint32_t count = g_ext_sparkle_counts[prio];
     if (count == 0) return;
 
@@ -490,6 +505,7 @@ static void *s_fn_draw_ext          = (void *)DrawExtDrawer;
 static void *s_fn_add_sparkle       = (void *)AddExtSparkle;
 static void *s_fn_update_sparkles   = (void *)UpdateExtSparkles;
 static void *s_fn_draw_ext_sparkles = (void *)DrawExtSparkles;
+static void *s_fn_call_sparkle_draw_cb = (void *)CallSparkleDrawCb;
 
 __attribute__((naked)) static void Hook_BallDrawerReset(void) {
     __asm__ __volatile__(
@@ -599,6 +615,11 @@ __attribute__((naked)) static void Hook_BallDrawerDraw(void) {
 
 __attribute__((naked)) static void Hook_SparkleAdd(void) {
     __asm__ __volatile__(
+        "cmpl $0, %[suppress]\n\t"
+        "je 0f\n\t"
+        "xorl %%eax, %%eax\n\t"
+        "ret $0x20\n\t"
+        "0:\n\t"
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "movl 0x18(%%ebp), %%eax\n\t"
@@ -624,7 +645,8 @@ __attribute__((naked)) static void Hook_SparkleAdd(void) {
         "pushl %%esi\n\t"
         "jmp *%[ret_addr]\n\t"
         :
-        : [add_ext_sparkle] "m" (s_fn_add_sparkle),
+        : [suppress] "m" (s_suppress_vanilla_sparkle_add),
+          [add_ext_sparkle] "m" (s_fn_add_sparkle),
           [ret_addr] "m" (s_sparkle_add_ret)
         : "memory"
     );
@@ -632,6 +654,11 @@ __attribute__((naked)) static void Hook_SparkleAdd(void) {
 
 __attribute__((naked)) static void Hook_SparkleAdd_VC80(void) {
     __asm__ __volatile__(
+        "cmpl $0, %[suppress]\n\t"
+        "je 0f\n\t"
+        "xorl %%eax, %%eax\n\t"
+        "ret $0x20\n\t"
+        "0:\n\t"
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "movl 0x18(%%ebp), %%eax\n\t"
@@ -657,7 +684,8 @@ __attribute__((naked)) static void Hook_SparkleAdd_VC80(void) {
         "pushl %%ebx\n\t"
         "jmp *%[ret_addr]\n\t"
         :
-        : [add_ext_sparkle] "m" (s_fn_add_sparkle),
+        : [suppress] "m" (s_suppress_vanilla_sparkle_add),
+          [add_ext_sparkle] "m" (s_fn_add_sparkle),
           [ret_addr] "m" (s_sparkle_add_ret)
         : "memory"
     );
@@ -685,6 +713,13 @@ __attribute__((naked)) static void Hook_CurveMgrDrawHolesReal(void) {
         "jl 1f\n\t"
         "cmpl $5, %%eax\n\t"
         "jge 2f\n\t"
+        "pushl %%ecx\n\t"
+        "pushl %%eax\n\t"
+        "movl 0x0C(%%esp), %%edx\n\t"
+        "pushl %%edx\n\t"
+        "call *%[fn_call_cb]\n\t"
+        "addl $8, %%esp\n\t"
+        "popl %%ecx\n\t"
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "subl $0x10, %%esp\n\t"
@@ -704,6 +739,7 @@ __attribute__((naked)) static void Hook_CurveMgrDrawHolesReal(void) {
         "ret $8\n\t"
         :
         : [ret_addr] "m" (s_pCurveHolesRealRet),
+          [fn_call_cb] "m" (s_fn_call_sparkle_draw_cb),
           [fn_draw_ext_sparkles] "m" (s_fn_draw_ext_sparkles)
         : "memory"
     );
@@ -1690,6 +1726,21 @@ void *ZPR_API ZPR_GetList(void *holemgr, int pri)
     Set *s = find_set(holemgr, 0);
     if (!s || pri < ZPR_PRI_MIN || pri > ZPR_PRI_MAX) return NULL;
     return &s->slot[pri - ZPR_PRI_MIN].proxy;
+}
+
+void ZPR_API ZPR_SetSparkleUpdateCb(void (__cdecl *cb)(void))
+{
+    s_sparkle_update_cb = cb;
+}
+
+void ZPR_API ZPR_SetSparkleDrawCb(void (__cdecl *cb)(void *graphics, int prio))
+{
+    s_sparkle_draw_cb = cb;
+}
+
+void ZPR_API ZPR_SetSuppressVanillaSparkleAdd(int suppress)
+{
+    s_suppress_vanilla_sparkle_add = suppress ? 1 : 0;
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID r)

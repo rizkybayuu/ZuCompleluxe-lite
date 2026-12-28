@@ -38,6 +38,9 @@
 #include "zumacolorblind.h"
 #include "zuma_hook_util.h"
 #include "zuma_conf_path.h"
+#include "zuma_alg_synth.h"
+#include "zc_tiny_inflate.h"
+#include "zcb_embedded_symbols.h"
 
 /* ------------------------------ Typedefs ------------------------------ */
 
@@ -185,6 +188,34 @@ static int query_is_3d_accelerated(void)
     return zhu_ddiface_is_3d(dd_iface);
 }
 
+static int   s_cached_golden_val  = 0;
+static DWORD s_last_golden_check  = 0;
+static int   s_cached_golden_init = 0;
+
+static int query_golden_glyphs_active(void)
+{
+    typedef int (__cdecl *ZacIsGoldenGlyphsFn)(void);
+    static HMODULE s_zac = NULL;
+    static ZacIsGoldenGlyphsFn s_fn = NULL;
+    HMODULE h = GetModuleHandleA("zumaachievement.dll");
+    if (h != s_zac) {
+        s_zac = h;
+        s_fn = h ? (ZacIsGoldenGlyphsFn)(uintptr_t)GetProcAddress(h, "ZAC_IsGoldenGlyphsActive") : NULL;
+    }
+    return (s_fn && s_fn() != 0) ? 1 : 0;
+}
+
+static inline int get_golden_cached(void)
+{
+    DWORD now = GetTickCount();
+    if (!s_cached_golden_init || (now - s_last_golden_check) >= 120u) {
+        s_cached_golden_val  = query_golden_glyphs_active();
+        s_cached_golden_init = 1;
+        s_last_golden_check  = now;
+    }
+    return s_cached_golden_val;
+}
+
 /* ------------------------------ High-Contrast + Glowing Emblem Synthesis ------------------------------ */
 
 static void *s_img_symbol_core         = NULL; /* 384x32, 32x32 cells, Normal blend */
@@ -194,6 +225,14 @@ static void *s_img_symbol_powerup_glow = NULL; /* 384x32, 32x32 cells, Additive 
 static void *s_img_dot_core            = NULL; /* 180x15, 15x15 cells, Normal blend */
 static void *s_img_dot_glow            = NULL; /* 180x15, 15x15 cells, Additive neon bloom */
 static int   s_symbols_probed          = 0;
+
+static void *s_img_gold_symbol_core         = NULL; /* Golden Aztec Glyphs (MUT_GLYPHS mutator) */
+static void *s_img_gold_symbol_powerup      = NULL;
+static void *s_img_gold_symbol_glow         = NULL;
+static void *s_img_gold_symbol_powerup_glow = NULL;
+static void *s_img_gold_dot_core            = NULL;
+static void *s_img_gold_dot_glow            = NULL;
+static int   s_gold_probed                  = 0;
 
 typedef struct ZcbEmblemStyle {
     float   outline_a;  /* pure black (0,0,0) outline opacity */
@@ -369,7 +408,8 @@ static float compute_center_fade(float r, int powerup_center_fade)
 }
 
 static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
-                            float rim_scale, float core_scale, int powerup_center_fade)
+                            float rim_scale, float core_scale, int powerup_center_fade,
+                            int golden_mode)
 {
     if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return 0;
     int w = zhu_img_width(img);
@@ -394,6 +434,16 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
 
     for (int c = 0; c < num_cells; c++) {
         const ZcbEmblemStyle *st = &k_emblem_palette[c];
+        int is_bright_ball = (c == 1 || c == 5 || c == 10);
+        float outl_a = golden_mode ? 0.98f : st->outline_a;
+        float outl_r = golden_mode ? 14.0f : 0.0f;
+        float outl_g = golden_mode ?  6.0f : 0.0f;
+        float outl_b = 0.0f;
+        float sh_a_base = golden_mode ? (is_bright_ball ? 0.72f : 0.50f) : st->sh_a;
+        float sh_r = golden_mode ? 118.0f : (float)st->sh_r;
+        float sh_g = golden_mode ?  58.0f : (float)st->sh_g;
+        float sh_b = golden_mode ?   4.0f : (float)st->sh_b;
+
         extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
         compute_cell_rim(mask_m, cw, ch, rim_m);
         if (!small_cell) {
@@ -404,19 +454,21 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
 
         int x0 = c * cw;
         for (int ly = 0; ly < ch; ly++) {
+            float v = (ch > 1) ? ((float)ly / (float)(ch - 1)) : 0.0f;
             uint32_t *drow = bits + (size_t)ly * (size_t)w + x0;
             for (int lx = 0; lx < cw; lx++) {
+                float u = (cw > 1) ? ((float)lx / (float)(cw - 1)) : 0.0f;
                 int idx = ly * cw + lx;
                 float dx = (float)lx - cx;
                 float dy = (float)ly - cy;
                 float r  = sqrtf(dx * dx + dy * dy);
                 float cfade  = compute_center_fade(r, powerup_center_fade);
                 float edge   = (r <= r_in) ? 1.0f : (r >= r_out ? 0.0f : (r_out - r) / (r_out - r_in));
-                float a_sh   = clamp_01(sh_blur[idx] * st->sh_a * 1.45f * rim_scale * cfade * edge);
-                float a_outl = clamp_01(rim_m[idx] * st->outline_a * rim_scale * cfade);
+                float a_sh   = clamp_01(sh_blur[idx] * sh_a_base * 1.45f * rim_scale * cfade * edge);
+                float a_outl = clamp_01(rim_m[idx] * outl_a * rim_scale * cfade);
                 float a_core = clamp_01(mask_m[idx] * core_scale * cfade);
 
-                /* Bottom-to-top Porter-Duff composite: core over pure-black outline over colored shadow */
+                /* Bottom-to-top Porter-Duff composite: core over outline over outer shadow */
                 float om_outl = 1.0f - a_outl;
                 float a1      = a_outl + a_sh * om_outl;
                 float k_sh    = a_sh * om_outl;
@@ -426,10 +478,28 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
                 if (a_final < 0.004f) {
                     drow[lx] = 0x00000000u;
                 } else {
+                    float core_r = (float)st->core_r;
+                    float core_g = (float)st->core_g;
+                    float core_b = (float)st->core_b;
+                    if (golden_mode) {
+                        /* Sculpted vertical+diagonal metallic Aztec gold gradient */
+                        float grad = clamp_01(0.72f * v + 0.28f * u);
+                        if (grad <= 0.45f) {
+                            float t = grad / 0.45f;
+                            core_r = 255.0f;
+                            core_g = 246.0f + (206.0f - 246.0f) * t;
+                            core_b = 174.0f + ( 52.0f - 174.0f) * t;
+                        } else {
+                            float t = (grad - 0.45f) / 0.55f;
+                            core_r = 255.0f + (198.0f - 255.0f) * t;
+                            core_g = 206.0f + (128.0f - 206.0f) * t;
+                            core_b =  52.0f + ( 18.0f -  52.0f) * t;
+                        }
+                    }
                     float inv = 1.0f / a_final;
-                    float rf = ((float)st->core_r * a_core + (float)st->sh_r * k_sh * om_core) * inv;
-                    float gf = ((float)st->core_g * a_core + (float)st->sh_g * k_sh * om_core) * inv;
-                    float bf = ((float)st->core_b * a_core + (float)st->sh_b * k_sh * om_core) * inv;
+                    float rf = (core_r * a_core + (outl_r * a_outl + sh_r * k_sh) * om_core) * inv;
+                    float gf = (core_g * a_core + (outl_g * a_outl + sh_g * k_sh) * om_core) * inv;
+                    float bf = (core_b * a_core + (outl_b * a_outl + sh_b * k_sh) * om_core) * inv;
                     drow[lx] = ((uint32_t)clamp_u8(a_final * 255.0f) << 24) |
                                ((uint32_t)clamp_u8(rf) << 16) |
                                ((uint32_t)clamp_u8(gf) <<  8) |
@@ -448,7 +518,8 @@ static int build_core_sheet(void *img, int cw, int ch, uint32_t thresh,
 }
 
 static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
-                            float glow_scale, int powerup_center_fade)
+                            float glow_scale, int powerup_center_fade,
+                            int golden_mode)
 {
     if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return 0;
     int w = zhu_img_width(img);
@@ -475,6 +546,13 @@ static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
 
     for (int c = 0; c < num_cells; c++) {
         const ZcbEmblemStyle *st = &k_emblem_palette[c];
+        int is_bright_ball = (c == 1 || c == 5 || c == 10);
+        uint8_t gr = golden_mode ? 255u : st->glow_r;
+        uint8_t gg = golden_mode ? 204u : st->glow_g;
+        uint8_t gb = golden_mode ?  48u : st->glow_b;
+        float glow_gain  = golden_mode ? (is_bright_ball ? 0.68f : 1.08f) : st->glow_gain;
+        float rim_trough = golden_mode ? 0.16f : st->rim_trough;
+
         extract_cell_mask(bits, w, c, cw, ch, use_alpha, mask_m, thresh);
         compute_cell_rim(mask_m, cw, ch, rim_m);
 
@@ -499,15 +577,15 @@ static int build_glow_sheet(void *img, int cw, int ch, uint32_t thresh,
                 float cfade    = compute_center_fade(r, powerup_center_fade);
                 float edge     = (r <= r_in) ? 1.0f : (r >= r_out ? 0.0f : (r_out - r) / (r_out - r_in));
                 float rim_only = rim_m[idx] * (1.0f - mask_m[idx]);
-                float trough   = 1.0f - (1.0f - st->rim_trough) * rim_only;
-                float ga = clamp_01(g_raw * st->glow_gain * glow_scale * cfade * edge * trough);
+                float trough   = 1.0f - (1.0f - rim_trough) * rim_only;
+                float ga = clamp_01(g_raw * glow_gain * glow_scale * cfade * edge * trough);
                 if (ga < 0.004f) {
                     drow[lx] = 0x00000000u;
                 } else {
                     drow[lx] = ((uint32_t)clamp_u8(ga * 255.0f) << 24) |
-                               ((uint32_t)st->glow_r << 16) |
-                               ((uint32_t)st->glow_g <<  8) |
-                               ((uint32_t)st->glow_b);
+                               ((uint32_t)gr << 16) |
+                               ((uint32_t)gg <<  8) |
+                               ((uint32_t)gb);
                 }
             }
         }
@@ -575,7 +653,7 @@ static void ensure_symbols_loaded(void)
 
     if (!s_img_symbol_core) {
         void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
-        if (img && build_core_sheet(img, 32, 32, 18u, 1.0f, 1.0f, 0)) {
+        if (img && build_core_sheet(img, 32, 32, 18u, 1.0f, 1.0f, 0, 0)) {
             s_img_symbol_core = img;
             logf_("Baked symbol core sheet -> %p (%dx%d)", img,
                   zhu_img_width(img), zhu_img_height(img));
@@ -583,7 +661,7 @@ static void ensure_symbols_loaded(void)
     }
     if (!s_img_symbol_powerup) {
         void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
-        if (img && build_core_sheet(img, 32, 32, 18u, 0.70f, 0.85f, 1)) {
+        if (img && build_core_sheet(img, 32, 32, 18u, 0.70f, 0.85f, 1, 0)) {
             s_img_symbol_powerup = img;
             logf_("Baked symbol powerup sheet -> %p (%dx%d)", img,
                   zhu_img_width(img), zhu_img_height(img));
@@ -591,7 +669,7 @@ static void ensure_symbols_loaded(void)
     }
     if (!s_img_symbol_glow) {
         void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
-        if (img && build_glow_sheet(img, 32, 32, 18u, 1.0f, 0)) {
+        if (img && build_glow_sheet(img, 32, 32, 18u, 1.0f, 0, 0)) {
             s_img_symbol_glow = img;
             logf_("Baked symbol glow sheet -> %p (%dx%d)", img,
                   zhu_img_width(img), zhu_img_height(img));
@@ -599,7 +677,7 @@ static void ensure_symbols_loaded(void)
     }
     if (!s_img_symbol_powerup_glow) {
         void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
-        if (img && build_glow_sheet(img, 32, 32, 18u, 0.62f, 1)) {
+        if (img && build_glow_sheet(img, 32, 32, 18u, 0.62f, 1, 0)) {
             s_img_symbol_powerup_glow = img;
             logf_("Baked symbol powerup glow sheet -> %p (%dx%d)", img,
                   zhu_img_width(img), zhu_img_height(img));
@@ -607,7 +685,7 @@ static void ensure_symbols_loaded(void)
     }
     if (!s_img_dot_core) {
         void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
-        if (dimg && build_core_sheet(dimg, 15, 15, 36u, 0.85f, 1.0f, 0)) {
+        if (dimg && build_core_sheet(dimg, 15, 15, 36u, 0.85f, 1.0f, 0, 0)) {
             s_img_dot_core = dimg;
             logf_("Baked dot core sheet -> %p (%dx%d)", dimg,
                   zhu_img_width(dimg), zhu_img_height(dimg));
@@ -615,12 +693,103 @@ static void ensure_symbols_loaded(void)
     }
     if (!s_img_dot_glow) {
         void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
-        if (dimg && build_glow_sheet(dimg, 15, 15, 36u, 0.55f, 0)) {
+        if (dimg && build_glow_sheet(dimg, 15, 15, 36u, 0.55f, 0, 0)) {
             s_img_dot_glow = dimg;
             logf_("Baked dot glow sheet -> %p (%dx%d)", dimg,
                   zhu_img_width(dimg), zhu_img_height(dimg));
         }
     }
+}
+
+static void ensure_golden_symbols_loaded(void)
+{
+    static DWORD s_last_validate = 0;
+    static DWORD s_last_probe    = 0;
+
+    if (s_img_gold_symbol_core && s_img_gold_symbol_powerup && s_img_gold_symbol_glow &&
+        s_img_gold_symbol_powerup_glow && s_img_gold_dot_core && s_img_gold_dot_glow) {
+        DWORD now = GetTickCount();
+        if ((now - s_last_validate) < 2000u) return;
+        s_last_validate = now;
+
+        size_t min_b = zhu_img_min_bytes();
+        if (IsBadReadPtr(s_img_gold_symbol_core, min_b))         s_img_gold_symbol_core = NULL;
+        if (IsBadReadPtr(s_img_gold_symbol_powerup, min_b))      s_img_gold_symbol_powerup = NULL;
+        if (IsBadReadPtr(s_img_gold_symbol_glow, min_b))         s_img_gold_symbol_glow = NULL;
+        if (IsBadReadPtr(s_img_gold_symbol_powerup_glow, min_b)) s_img_gold_symbol_powerup_glow = NULL;
+        if (IsBadReadPtr(s_img_gold_dot_core, min_b))            s_img_gold_dot_core = NULL;
+        if (IsBadReadPtr(s_img_gold_dot_glow, min_b))            s_img_gold_dot_glow = NULL;
+
+        if (s_img_gold_symbol_core && s_img_gold_symbol_powerup && s_img_gold_symbol_glow &&
+            s_img_gold_symbol_powerup_glow && s_img_gold_dot_core && s_img_gold_dot_glow) {
+            return;
+        }
+    }
+
+    DWORD now = GetTickCount();
+    if (s_gold_probed && (now - s_last_probe) < 1000u) return;
+    s_gold_probed = 1;
+    s_last_probe = now;
+    s_last_validate = now;
+
+    if (!s_img_gold_symbol_core) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_core_sheet(img, 32, 32, 18u, 1.0f, 1.0f, 0, 1)) {
+            s_img_gold_symbol_core = img;
+            logf_("Baked GOLDEN symbol core sheet -> %p (%dx%d)", img,
+                  zhu_img_width(img), zhu_img_height(img));
+        }
+    }
+    if (!s_img_gold_symbol_powerup) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_core_sheet(img, 32, 32, 18u, 0.72f, 0.88f, 1, 1)) {
+            s_img_gold_symbol_powerup = img;
+            logf_("Baked GOLDEN symbol powerup sheet -> %p (%dx%d)", img,
+                  zhu_img_width(img), zhu_img_height(img));
+        }
+    }
+    if (!s_img_gold_symbol_glow) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_glow_sheet(img, 32, 32, 18u, 1.0f, 0, 1)) {
+            s_img_gold_symbol_glow = img;
+            logf_("Baked GOLDEN symbol glow sheet -> %p (%dx%d)", img,
+                  zhu_img_width(img), zhu_img_height(img));
+        }
+    }
+    if (!s_img_gold_symbol_powerup_glow) {
+        void *img = load_symbol_sheet_copy("images/baSymbol", "images/_baSymbol", 32, 32);
+        if (img && build_glow_sheet(img, 32, 32, 18u, 0.62f, 1, 1)) {
+            s_img_gold_symbol_powerup_glow = img;
+            logf_("Baked GOLDEN symbol powerup glow sheet -> %p (%dx%d)", img,
+                  zhu_img_width(img), zhu_img_height(img));
+        }
+    }
+    if (!s_img_gold_dot_core) {
+        void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
+        if (dimg && build_core_sheet(dimg, 15, 15, 36u, 0.88f, 1.0f, 0, 1)) {
+            s_img_gold_dot_core = dimg;
+            logf_("Baked GOLDEN dot core sheet -> %p (%dx%d)", dimg,
+                  zhu_img_width(dimg), zhu_img_height(dimg));
+        }
+    }
+    if (!s_img_gold_dot_glow) {
+        void *dimg = load_symbol_sheet_copy("images/baDotSymbol", "images/_baDotSymbol", 15, 15);
+        if (dimg && build_glow_sheet(dimg, 15, 15, 36u, 0.58f, 0, 1)) {
+            s_img_gold_dot_glow = dimg;
+            logf_("Baked GOLDEN dot glow sheet -> %p (%dx%d)", dimg,
+                  zhu_img_width(dimg), zhu_img_height(dimg));
+        }
+    }
+}
+
+void ZCB_API __cdecl ZCB_PreloadAssets(void)
+{
+    load_initial_conf();
+    s_symbols_probed = 0;
+    s_gold_probed = 0;
+    ensure_symbols_loaded();
+    ensure_golden_symbols_loaded();
+    logf_("ZCB_PreloadAssets complete (core=%p gold=%p)", s_img_symbol_core, s_img_gold_symbol_core);
 }
 
 /* ------------------------------ Graphics Mode Helpers ------------------------------ */
@@ -653,10 +822,14 @@ static int clamp_color_idx(int c)
     return c;
 }
 
-static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle_rad, int is_powerup, int is_3d)
+static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle_rad, int is_powerup, int is_3d, int golden)
 {
-    void *core_img = is_powerup ? s_img_symbol_powerup : s_img_symbol_core;
-    void *glow_img = is_powerup ? s_img_symbol_powerup_glow : s_img_symbol_glow;
+    void *core_img = (golden && s_img_gold_symbol_core)
+        ? (is_powerup ? (s_img_gold_symbol_powerup ? s_img_gold_symbol_powerup : s_img_gold_symbol_core) : s_img_gold_symbol_core)
+        : (is_powerup ? s_img_symbol_powerup : s_img_symbol_core);
+    void *glow_img = (golden && s_img_gold_symbol_core)
+        ? (is_powerup ? (s_img_gold_symbol_powerup_glow ? s_img_gold_symbol_powerup_glow : s_img_gold_symbol_glow) : s_img_gold_symbol_glow)
+        : (is_powerup ? s_img_symbol_powerup_glow : s_img_symbol_glow);
     if (!g || !core_img) return;
 
     int img_w = zhu_img_width(core_img);
@@ -699,10 +872,10 @@ static void draw_ball_symbol(void *g, int color, float cx, float cy, float angle
     set_gfx_colorize(g, saved_colorize);
 }
 
-static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, int is_3d)
+static void draw_dot_symbol(void *g, int color, int gx, int gy, float g_angle, int is_3d, int golden)
 {
-    void *core_img = s_img_dot_core;
-    void *glow_img = s_img_dot_glow;
+    void *core_img = (golden && s_img_gold_dot_core) ? s_img_gold_dot_core : s_img_dot_core;
+    void *glow_img = (golden && s_img_gold_dot_core) ? s_img_gold_dot_glow : s_img_dot_glow;
     if (!g || !core_img) return;
 
     int img_w = zhu_img_width(core_img);
@@ -793,6 +966,10 @@ static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
         ensure_symbols_loaded();
         if (!s_img_symbol_core) return;
     }
+    int golden = get_golden_cached();
+    if (golden && !s_img_gold_symbol_core) {
+        ensure_golden_symbols_loaded();
+    }
     uint32_t ball_bias = zuma_abi_is_vc80() ? 4u : 0u;
     if (*(const int *)((const uint8_t *)ball + 0x34u + ball_bias) != 0) return; /* exploding */
 
@@ -801,13 +978,16 @@ static void __attribute__((thiscall)) hk_Ball_Draw(void *ball, void *g)
     float bx       = *(const float *)((const uint8_t *)ball + 0x1C);
     float by       = *(const float *)((const uint8_t *)ball + 0x20);
     int is_powerup = (*(const int *)((const uint8_t *)ball + 0x60u + ball_bias) != 4) ? 1 : 0;
-    draw_ball_symbol(g, color, bx, by, rot, is_powerup, get_is_3d_cached());
+    draw_ball_symbol(g, color, bx, by, rot, is_powerup, get_is_3d_cached(), golden);
 }
 
 static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
 {
+    int golden = 0;
     if (s_zcb_enabled) {
         ensure_symbols_loaded();
+        golden = get_golden_cached();
+        if (golden) ensure_golden_symbols_loaded();
         DWORD now = GetTickCount();
         if (!s_cached_is_3d_init || (now - s_last_3d_check) >= 250u) {
             s_cached_is_3d_val = query_is_3d_accelerated();
@@ -838,7 +1018,7 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
         int gx = *(const int *)((const uint8_t *)gun + 0x08);
         int gy = *(const int *)((const uint8_t *)gun + 0x0C);
         int ncolor = *(const int *)((const uint8_t *)next_ball + 0x08);
-        draw_dot_symbol(g, ncolor, gx, gy, g_angle, is_3d);
+        draw_dot_symbol(g, ncolor, gx, gy, g_angle, is_3d, golden);
     }
 
     /* 2. Ball inside the frog's mouth (drawn after FrogBodyTop so snout never clips the symbol) */
@@ -851,15 +1031,107 @@ static void __attribute__((thiscall)) hk_Gun_Draw(void *gun, void *g)
         float bx       = *(const float *)((const uint8_t *)cur_ball + 0x1C);
         float by       = *(const float *)((const uint8_t *)cur_ball + 0x20);
         int is_powerup = (*(const int *)((const uint8_t *)cur_ball + 0x60u + ball_bias) != 4) ? 1 : 0;
-        draw_ball_symbol(g, color, bx, by, g_angle, is_powerup, is_3d);
+        draw_ball_symbol(g, color, bx, by, g_angle, is_powerup, is_3d, golden);
     }
 }
 
 /* ------------------------------ Initialization ------------------------------ */
 
+static ZHU_Hook s_zcb_hk_getimg;
+static volatile LONG s_zcb_in_synth = 0;
+
+static ZasImageLibImg *zcb_synth_symbol_sheet(int cw, int ch)
+{
+    const unsigned char *zdata = NULL;
+    size_t zlen = 0, raw_len = 0;
+    int ew = 12 * cw, eh = ch;
+    if (cw == 32 && ch == 32) {
+        zdata = k_zcb_sym_384x32_z; zlen = ZCB_SYM_Z_LEN; raw_len = ZCB_SYM_RAW_LEN;
+    } else if (cw == 15 && ch == 15) {
+        zdata = k_zcb_dotsym_180x15_z; zlen = ZCB_DOTSYM_Z_LEN; raw_len = ZCB_DOTSYM_RAW_LEN;
+    }
+
+    ZasImageLibImg *img = zas_alloc_image(ew, eh, logf_);
+    if (!img) return NULL;
+
+    if (zdata && raw_len == (size_t)ew * (size_t)eh) {
+        uint8_t *raw = (uint8_t *)malloc(raw_len);
+        if (raw) {
+            size_t out_n = raw_len;
+            if (zc_zlib_uncompress(raw, &out_n, zdata, zlen) == 0 && out_n == raw_len) {
+                for (size_t i = 0; i < raw_len; ++i) {
+                    uint8_t v = raw[i];
+                    img->mBits[i] = ((uint32_t)v << 24) | ((uint32_t)v << 16) | ((uint32_t)v << 8) | (uint32_t)v;
+                }
+                free(raw);
+                logf_("Loaded embedded official symbol sheet %dx%d (%dpx cells)", ew, eh, cw);
+                return img;
+            }
+            free(raw);
+        }
+    }
+
+    double aa = (cw <= 16) ? 0.16 : 0.08;
+    for (int c = 0; c < 12; ++c) {
+        for (int y = 0; y < ch; ++y) {
+            double ny = (ch > 1) ? (((double)y / (double)(ch - 1)) * 2.0 - 1.0) : 0.0;
+            for (int x = 0; x < cw; ++x) {
+                double nx = (cw > 1) ? (((double)x / (double)(cw - 1)) * 2.0 - 1.0) : 0.0;
+                double cov = zas_colorblind_glyph_cov(c, nx, ny, aa);
+                uint8_t v = zas_clamp_u8_d(cov * 255.0);
+                img->mBits[(size_t)y * (size_t)(12 * cw) + (size_t)(c * cw + x)] =
+                    ((uint32_t)v << 24) | ((uint32_t)v << 16) | ((uint32_t)v << 8) | (uint32_t)v;
+            }
+        }
+    }
+    logf_("Synthesized SDF symbol sheet %dx%d (%dpx cells)", 12 * cw, ch, cw);
+    return img;
+}
+
+static void * __cdecl hk_zcb_ImageLibGetImage(void *msvc_str, int look_for_alpha)
+{
+    ZasGetImageFn orig = (ZasGetImageFn)(uintptr_t)s_zcb_hk_getimg.trampoline;
+    if (!orig) return NULL;
+    if (InterlockedCompareExchange(&s_zcb_in_synth, 1, 0) != 0) {
+        return orig(msvc_str, look_for_alpha);
+    }
+    void *img = orig(msvc_str, look_for_alpha);
+    if (img) {
+        InterlockedExchange(&s_zcb_in_synth, 0);
+        return img;
+    }
+
+    char req[280] = {0}, stem[128] = {0};
+    zhu_read_msvc_string(msvc_str, req, sizeof(req));
+    zas_normalize_stem(req, stem, sizeof(stem));
+
+    ZasImageLibImg *out = NULL;
+    if (strcmp(stem, "basymbol") == 0 || strcmp(stem, "_basymbol") == 0) {
+        out = zas_try_load_cached(orig, "_baSymbol", look_for_alpha);
+        if (!out) {
+            out = zcb_synth_symbol_sheet(32, 32);
+            if (out) zas_save_cached_image_ex("_baSymbol", out, 1, logf_);
+        }
+    } else if (strcmp(stem, "badotsymbol") == 0 || strcmp(stem, "_badotsymbol") == 0) {
+        out = zas_try_load_cached(orig, "_baDotSymbol", look_for_alpha);
+        if (!out) {
+            out = zcb_synth_symbol_sheet(15, 15);
+            if (out) zas_save_cached_image_ex("_baDotSymbol", out, 1, logf_);
+        }
+    }
+
+    InterlockedExchange(&s_zcb_in_synth, 0);
+    return out;
+}
+
 static void init_hooks(void)
 {
     load_initial_conf();
+    void *p_getimg = zhu_get_imagelib_getimage(logf_);
+    if (p_getimg) {
+        zhu_install_trampoline(&s_zcb_hk_getimg, p_getimg, 5,
+                               (void *)(uintptr_t)hk_zcb_ImageLibGetImage, "ImageLib::GetImage(ZCB)", logf_);
+    }
     int vc80 = zuma_abi_is_vc80();
 
     if (vc80) {
@@ -945,6 +1217,7 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(hinst);
         init_hooks();
     } else if (reason == DLL_PROCESS_DETACH && reserved == NULL) {
+        zhu_uninstall_trampoline(&s_zcb_hk_getimg);
         zhu_uninstall_trampoline(&s_hk_gun_draw);
         zhu_uninstall_trampoline(&s_hk_ball_draw);
     }

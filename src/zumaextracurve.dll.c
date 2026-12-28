@@ -950,12 +950,36 @@ EXPORT void __cdecl ZEP_BindExtras(char *board, char *desc)
         int curve_num = lv->curves[k].curve_num;
         int slot = 3 + k;
         const char *cname = lv->curves[k].curve_name;
+        /* Optional dynamic override from zumaextraskin.dll (0 static imports) */
+        char skin_curve[MAX_PATH] = {0};
+        char skin_dir[MAX_PATH]   = {0};
+        int  skin_rot = 0, has_skin_rot = 0;
+        {
+            HMODULE hZev = GetModuleHandleA("zumaextraskin.dll");
+            if (hZev) {
+                typedef int (__cdecl *ZevStrFn)(const void *, int, char *, int);
+                typedef int (__cdecl *ZevDirFn)(const void *, char *, int);
+                typedef int (__cdecl *ZevRotFn)(const void *, int, int *);
+                ZevStrFn fn_c = (ZevStrFn)(uintptr_t)GetProcAddress(hZev, "ZEV_GetCurveOverride");
+                ZevDirFn fn_d = (ZevDirFn)(uintptr_t)GetProcAddress(hZev, "ZEV_GetDirOverride");
+                ZevRotFn fn_r = (ZevRotFn)(uintptr_t)GetProcAddress(hZev, "ZEV_GetSkullRotOverride");
+                if (fn_c && fn_c(desc, curve_num, skin_curve, (int)sizeof(skin_curve)) && skin_curve[0]) {
+                    cname = skin_curve;
+                }
+                if (fn_d) fn_d(desc, skin_dir, (int)sizeof(skin_dir));
+                if (fn_r && fn_r(desc, curve_num, &skin_rot)) has_skin_rot = 1;
+            }
+        }
         if (!cname || !cname[0]) continue;
 
         /* Inherit level baseline settings (speed, cutoff, colors, etc) from CurveDesc[0] */
         memcpy(lv->extra_desc[k] + 0x1C, (desc + 0xAC) + 0x1C, 0x7C - 0x1C);
+        if (has_skin_rot) {
+            *(int *)(lv->extra_desc[k] + 0x54) = skin_rot;
+        }
 
         /* Set curve path string (honoring zumacustompath.dll if loaded) */
+        const char *base_dir = skin_dir[0] ? skin_dir : id;
         char full_path[MAX_PATH];
         int zcp_ok = 0;
         {
@@ -963,14 +987,15 @@ EXPORT void __cdecl ZEP_BindExtras(char *board, char *desc)
             HMODULE hZcp = GetModuleHandleA("zumacustompath.dll");
             if (hZcp) {
                 ZcpResolveAssetFn fn = (ZcpResolveAssetFn)(uintptr_t)GetProcAddress(hZcp, "ZCP_ResolveAsset");
-                if (fn && fn(id, cname, full_path, (int)sizeof(full_path))) zcp_ok = 1;
+                if (fn && (fn(base_dir, cname, full_path, (int)sizeof(full_path)) ||
+                           fn(id, cname, full_path, (int)sizeof(full_path)))) zcp_ok = 1;
             }
         }
         if (!zcp_ok) {
             if (_strnicmp(cname, "levels/", 7) == 0) {
                 strncpy(full_path, cname, sizeof(full_path) - 1);
             } else {
-                _snprintf(full_path, sizeof(full_path), "levels/%s/%s", id, cname);
+                _snprintf(full_path, sizeof(full_path), "levels/%s/%s", base_dir, cname);
             }
             full_path[sizeof(full_path) - 1] = '\0';
         }

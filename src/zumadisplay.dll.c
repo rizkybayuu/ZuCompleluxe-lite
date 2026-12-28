@@ -418,6 +418,18 @@ static HCURSOR CreateHardwareCursorFromPopCapImage(void *img) {
 static void (THISCALL *g_pfnEnforceCursor)(void *self) = NULL;
 static void (THISCALL *g_origEnforceCursor)(void *self) = NULL;
 
+static HCURSOR QueryZacCustomCursor(int cursor_num) {
+    static HMODULE s_zac = NULL;
+    typedef void *(__cdecl *Fn)(int);
+    static Fn s_fn = NULL;
+    HMODULE h = GetModuleHandleA("zumaachievement.dll");
+    if (h != s_zac) {
+        s_zac = h;
+        s_fn = h ? (Fn)(uintptr_t)GetProcAddress(h, "ZAC_GetCustomCursor") : NULL;
+    }
+    return s_fn ? (HCURSOR)s_fn(cursor_num) : NULL;
+}
+
 static void __cdecl OnRehookCustomCursor(void *app, void *img) {
     if (!app) return;
 
@@ -432,6 +444,13 @@ static void __cdecl OnRehookCustomCursor(void *app, void *img) {
     /* 2. Read current cursor index */
     int cursor_num = *(int *)((char *)app + zhu_app_cursor_num_off());
     if (cursor_num < 0 || cursor_num >= 8) cursor_num = 0;
+
+    /* 2b. Optional Golden Aztec hardware cursor reward override */
+    HCURSOR hAztec = QueryZacCustomCursor(cursor_num);
+    if (hAztec) {
+        SetCursor(hAztec);
+        return;
+    }
 
     void *real_img = img ? img : *(void **)((char *)app + zhu_app_custom_cursors_off() + (size_t)cursor_num * 4u);
 
@@ -466,6 +485,14 @@ static void THISCALL hk_EnforceCursor(void *app) {
     void *cimg = (cnum >= 0 && cnum < 8)
         ? *(void **)((char *)app + zhu_app_custom_cursors_off() + (size_t)cnum * 4u)
         : NULL;
+    if (!minimized && mouse_in) {
+        HCURSOR hAztec = QueryZacCustomCursor(cnum);
+        if (hAztec) {
+            OnRehookCustomCursor(app, cimg);
+            *(unsigned char *)((char *)app + 0x4FFu) = 0;
+            return;
+        }
+    }
     if (!minimized && mouse_in && cust_en && cimg) {
         OnRehookCustomCursor(app, cimg);
         *(unsigned char *)((char *)app + 0x4FFu) = 0;
@@ -989,7 +1016,7 @@ static void ReadDimensionsFromPE(void) {
                     s_target_h = (int)h;
                     g_W = (int)w;
                     g_H = (int)h;
-                    return;
+                    goto check_customres;
                 }
             }
         }
@@ -1006,9 +1033,22 @@ static void ReadDimensionsFromPE(void) {
                     s_target_h = (int)h;
                     g_W = (int)w;
                     g_H = (int)h;
-                    return;
+                    break;
                 }
             }
+        }
+    }
+check_customres:
+    if (s_target_w != 640 || s_target_h != 480) {
+        char gdir[MAX_PATH] = {0};
+        zuma_get_game_dir(gdir, MAX_PATH);
+        if (!zhu_has_customres_assets_in_dir(gdir)) {
+            LogF("[ZDISP] imagescustomres/ not present -> auto-fallback to native 640x480 (PE target was %dx%d).",
+                 s_target_w, s_target_h);
+            s_target_w = 640;
+            s_target_h = 480;
+            g_W = 640;
+            g_H = 480;
         }
     }
 }

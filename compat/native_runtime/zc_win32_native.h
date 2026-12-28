@@ -360,6 +360,7 @@ struct ZcWin32Native {
     char crash_summary[256];
     char crash_path[512];
     char crash_text[16384];
+    char last_save_dialog_path[1024];
 };
 
 int  zc_win32_native_init(ZcWin32Native *shim, const char *game_root, int trace_calls);
@@ -411,6 +412,9 @@ int      zc_win32_native_read_and_close_file_handle(ZcWin32Native *shim, uint32_
 void     zc_win32_native_dump_summary(const ZcWin32Native *shim);
 void     zc_win32_native_record_crash(ZcWin32Native *shim, ZcCpu *cpu,
                                       const char *title, const char *summary, const char *details);
+#if defined(__linux__) && !defined(__ANDROID__)
+int      zc_win32_native_try_worker_fault(int sig, uintptr_t addr, int si_code);
+#endif
 
 #ifdef __cplusplus
 }

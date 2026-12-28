@@ -27,7 +27,12 @@ static float clamp_f(float v, float lo, float hi) {
 }
 
 static float soft_clip_f(float x, float lim) {
-    return lim * tanhf(x / lim);
+    float u = x / lim;
+    if (u >= 10.0f) return lim;
+    if (u <= -10.0f) return -lim;
+    if (u > -1e-3f && u < 1e-3f) return x * (1.0f - u * u * 0.33333334f);
+    float e2u = expf(2.0f * u);
+    return lim * ((e2u - 1.0f) / (e2u + 1.0f));
 }
 
 static void hanning_interior(int n, float *w) {
@@ -219,21 +224,32 @@ bool zc_proc_synthesize_menubar_tiles(
     }
 
     /* Slots [0..3]: bridges a (30), b (77), c (57), d (45) */
-    uint8_t s15d_rgb[15 * 42 * 3], s15d_mask[15 * 42];
-    uint8_t tmp_flip_r[15 * 42 * 3], tmp_flip_m[15 * 42];
+    uint8_t *s15d_rgb   = (uint8_t *)malloc(15u * 42u * 3u);
+    uint8_t *s15d_mask  = (uint8_t *)malloc(15u * 42u);
+    uint8_t *tmp_flip_r = (uint8_t *)malloc(15u * 42u * 3u);
+    uint8_t *tmp_flip_m = (uint8_t *)malloc(15u * 42u);
+    if (!s15d_rgb || !s15d_mask || !tmp_flip_r || !tmp_flip_m) {
+        free(s15d_rgb); free(s15d_mask); free(tmp_flip_r); free(tmp_flip_m);
+        goto fail;
+    }
     hflip_copy(tmp_flip_r, out_rgb[4].data, 15, 42, 3);
     hflip_copy(tmp_flip_m, out_mask[4].data, 15, 42, 1);
     hroll_copy(s15d_rgb, tmp_flip_r, 15, 42, 5, 3);
     hroll_copy(s15d_mask, tmp_flip_m, 15, 42, 5, 1);
+    free(tmp_flip_r);
+    free(tmp_flip_m);
 
-    if (!build_repeated_tile_h(out_rgb[4].data,  15, 42, 30, 3, &out_rgb[0]) ||
-        !build_repeated_tile_h(out_mask[4].data, 15, 42, 30, 1, &out_mask[0]) ||
-        !build_repeated_tile_h(out_rgb[5].data,  26, 42, 77, 3, &out_rgb[1]) ||
-        !build_repeated_tile_h(out_mask[5].data, 26, 42, 77, 1, &out_mask[1]) ||
-        !build_repeated_tile_h(out_rgb[6].data,  26, 42, 57, 3, &out_rgb[2]) ||
-        !build_repeated_tile_h(out_mask[6].data, 26, 42, 57, 1, &out_mask[2]) ||
-        !build_repeated_tile_h(s15d_rgb,         15, 42, 45, 3, &out_rgb[3]) ||
-        !build_repeated_tile_h(s15d_mask,        15, 42, 45, 1, &out_mask[3])) {
+    bool ok_b = build_repeated_tile_h(out_rgb[4].data,  15, 42, 30, 3, &out_rgb[0]) &&
+                build_repeated_tile_h(out_mask[4].data, 15, 42, 30, 1, &out_mask[0]) &&
+                build_repeated_tile_h(out_rgb[5].data,  26, 42, 77, 3, &out_rgb[1]) &&
+                build_repeated_tile_h(out_mask[5].data, 26, 42, 77, 1, &out_mask[1]) &&
+                build_repeated_tile_h(out_rgb[6].data,  26, 42, 57, 3, &out_rgb[2]) &&
+                build_repeated_tile_h(out_mask[6].data, 26, 42, 57, 1, &out_mask[2]) &&
+                build_repeated_tile_h(s15d_rgb,         15, 42, 45, 3, &out_rgb[3]) &&
+                build_repeated_tile_h(s15d_mask,        15, 42, 45, 1, &out_mask[3]);
+    free(s15d_rgb);
+    free(s15d_mask);
+    if (!ok_b) {
         goto fail;
     }
     return true;
@@ -626,7 +642,13 @@ static bool run_quilt_rgb(
     }
 
     const int bs2 = bs * bs;
-    float patch[16 * 16 * 3];
+    float *q_scratch = (float *)malloc((size_t)(16 * 16 * 7) * sizeof(float));
+    if (!q_scratch) { free(acc); free(wgt); return false; }
+    float *patch  = q_scratch;                    /* 16*16*3 */
+    float *mask   = q_scratch + 16 * 16 * 3;      /* 16*16 */
+    float *mask_s = q_scratch + 16 * 16 * 4;      /* 16*16 */
+    float *ev     = q_scratch + 16 * 16 * 5;      /* 16*16 */
+    float *eh     = q_scratch + 16 * 16 * 6;      /* 16*16 */
     int oi = 0;
     for (int ri = 0; ri < ny; ++ri) {
         int y = ys[ri];
@@ -639,7 +661,7 @@ static bool run_quilt_rgb(
             int hfl = (op->donor_fl >> 7) & 1;
             int vfl = (op->donor_fl >> 6) & 1;
             if (di >= n_donors || !donors[di].data) {
-                free(acc); free(wgt);
+                free(q_scratch); free(acc); free(wgt);
                 return false;
             }
             const ZcProcImg *dn = &donors[di];
@@ -686,10 +708,8 @@ static bool run_quilt_rgb(
                     }
                 }
             } else {
-                float mask[16 * 16], mask_s[16 * 16];
                 for (int p = 0; p < bs2; ++p) mask[p] = 1.0f;
                 if (ov_left > 0) {
-                    float ev[16 * 16];
                     for (int ly = 0; ly < bs; ++ly) {
                         for (int lx = 0; lx < ov_left; ++lx) {
                             int ci_px = (y + ly) * W + (x + lx);
@@ -704,7 +724,6 @@ static bool run_quilt_rgb(
                     compute_min_seam_v(ev, bs, ov_left, mask, bs);
                 }
                 if (ov_top > 0) {
-                    float eh[16 * 16];
                     for (int ly = 0; ly < ov_top; ++ly) {
                         for (int lx = 0; lx < bs; ++lx) {
                             int ci_px = (y + ly) * W + (x + lx);
@@ -736,6 +755,7 @@ static bool run_quilt_rgb(
         }
     }
 
+    free(q_scratch);
     if (!use_dp) {
         for (int i = 0; i < W * H; ++i) {
             float w = (wgt[i] > 1e-6f) ? wgt[i] : 1e-6f;
@@ -858,7 +878,11 @@ bool zc_proc_generate_advtemple5(
 
     /* 4. Extract retail botanical high-pass micro-texture from advtemple1[104:168, 0:64] */
     const ZcProcImg *at1 = &rgb_donors[1];
-    float leaf64_src[64 * 64], leaf64_sm[64 * 64], leaf64_hp[64 * 64 * 3];
+    float *leaf64_buf = (float *)malloc((size_t)(64 * 64 * 5) * sizeof(float));
+    if (!leaf64_buf) { free(q_rgb); free(alpha_f32); return false; }
+    float *leaf64_src = leaf64_buf;
+    float *leaf64_sm  = leaf64_buf + 64 * 64;
+    float *leaf64_hp  = leaf64_buf + 64 * 64 * 2;
     for (int c = 0; c < 3; ++c) {
         for (int ly = 0; ly < 64; ++ly) {
             for (int lx = 0; lx < 64; ++lx) {
@@ -879,7 +903,7 @@ bool zc_proc_generate_advtemple5(
     float *w_fol  = (float *)malloc((size_t)N_PX * sizeof(float));
     if (!Y || !Y_fine || !Y_med || !Y_hor || !w_fol) {
         free(Y); free(Y_fine); free(Y_med); free(Y_hor); free(w_fol);
-        free(q_rgb); free(alpha_f32);
+        free(leaf64_buf); free(q_rgb); free(alpha_f32);
         return false;
     }
 
@@ -966,7 +990,7 @@ bool zc_proc_generate_advtemple5(
     }
 
     free(Y); free(Y_fine); free(Y_med); free(Y_hor); free(w_fol);
-    free(q_rgb); free(alpha_f32);
+    free(leaf64_buf); free(q_rgb); free(alpha_f32);
     return true;
 }
 
@@ -1390,7 +1414,11 @@ static float os_sample_mirror_luma(const float *panel, int pw, int ph, int x, in
 }
 
 static void os_extract_ball_symbol_bold(const ZcProcImg *ba_sym, int idx, float *out_33x33) {
-    float tile[32 * 32];
+    float *buf = (float *)malloc((size_t)(32 * 32 + 33 * 33 * 2) * sizeof(float));
+    if (!buf) { memset(out_33x33, 0, (size_t)(33 * 33) * sizeof(float)); return; }
+    float *tile = buf;
+    float *s = buf + 32 * 32;
+    float *soft_halo = s + 33 * 33;
     int x0 = idx * 32;
     for (int y = 0; y < 32; ++y) {
         int sy = os_clamp_i(y, 0, ba_sym->h - 1);
@@ -1400,7 +1428,6 @@ static void os_extract_ball_symbol_bold(const ZcProcImg *ba_sym, int idx, float 
             tile[y * 32 + x] = os_rgb_luma((float)px[0], (float)px[1], (float)px[2]) / 255.0f;
         }
     }
-    float s[33 * 33], soft_halo[33 * 33];
     os_resize_luma_bicubic(tile, 32, 32, s, 33, 33);
     gauss_blur_2d_f32(s, soft_halo, 33, 33, 0.84f);
     for (int i = 0; i < 33 * 33; ++i) {
@@ -1409,6 +1436,7 @@ static void os_extract_ball_symbol_bold(const ZcProcImg *ba_sym, int idx, float 
         sil = sil * sil * (3.0f - 2.0f * sil);
         out_33x33[i] = clamp_f(0.72f * sil + 0.28f * sqrtf(sil), 0.0f, 1.0f);
     }
+    free(buf);
 }
 
 static int os_cmp_float(const void *a, const void *b) {
@@ -1585,8 +1613,18 @@ bool zc_proc_generate_outscreen_strip(
     }
     gauss_blur_2d_f32(scratch6, interior_w, OS_W, OS_H, 2.5f);
 
-    /* Extract shared glyphs & tablet moat once */
-    float swirl1[15 * 15], swirl2[15 * 15], meander_sq[14 * 14], tab_moat[36 * 36];
+    /* Extract shared glyphs & tablet moat once (heap allocated to keep stack small) */
+    float *glyph_buf = (float *)malloc((size_t)(15 * 15 * 2 + 14 * 14 + 36 * 36 + 33 * 33) * sizeof(float));
+    if (!glyph_buf) {
+        free(grad_scratch); free(scratch6); free(geom); free(stone_rgb); free(moss_tile);
+        free(panel0); free(panel1); free(panel2); free(panel3); free(work_f);
+        return false;
+    }
+    float *swirl1     = glyph_buf;
+    float *swirl2     = swirl1 + 15 * 15;
+    float *meander_sq = swirl2 + 15 * 15;
+    float *tab_moat   = meander_sq + 14 * 14;
+    float *sym33      = tab_moat + 36 * 36;
     os_extract_glyph_stamp(mb, 244,   3, 274,  33, 15, 15, swirl1);
     os_extract_glyph_stamp(mb, 366,   3, 396,  33, 15, 15, swirl2);
     os_extract_glyph_stamp(hf, 226, 411, 241, 425, 14, 14, meander_sq);
@@ -1717,7 +1755,6 @@ bool zc_proc_generate_outscreen_strip(
         memset(cracks,      0, (size_t)OS_N * sizeof(float));
 
         if (has_sym) {
-            float sym33[33 * 33];
             for (int k = 0; k < 4; ++k) {
                 os_extract_ball_symbol_bold(ba_sym, theme * 4 + k, sym33);
                 os_stamp_toroidal_max(sym_relief, sym33, 33, 33, sym_cx[k], sym_cy[k], 1.0f);
@@ -1832,6 +1869,7 @@ bool zc_proc_generate_outscreen_strip(
         }
     }
 
+    free(glyph_buf);
     free(grad_scratch); free(scratch6); free(geom); free(stone_rgb); free(moss_tile);
     free(panel0); free(panel1); free(panel2); free(panel3); free(work_f);
     return true;

@@ -41,7 +41,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#define TAG "ZuMacOSRunner"
+#else
 #define TAG "ZuLinuxRunner"
+#endif
 
 static ZcNativeRunner   g_runner;
 static pthread_mutex_t  g_runner_mtx = PTHREAD_MUTEX_INITIALIZER;
@@ -549,9 +553,7 @@ static int find_ci_entry(const char *dir, const char *wanted, char *out_path, si
 
 static void get_self_dir(char *out, size_t out_sz) {
     char linkbuf[1024];
-    ssize_t n = readlink("/proc/self/exe", linkbuf, sizeof(linkbuf) - 1);
-    if (n > 0) {
-        linkbuf[n] = '\0';
+    if (zc_get_self_exe_path(linkbuf, sizeof(linkbuf))) {
         char *sl = strrchr(linkbuf, '/');
         if (sl) {
             *sl = '\0';
@@ -591,8 +593,13 @@ static void spawn_xdg_open(const char *url) {
     }
     pid_t pid = fork();
     if (pid == 0) {
+#if defined(__APPLE__)
+        const char *argv[] = {"open", url, NULL};
+        execvp("open", (char *const *)argv);
+#else
         const char *argv[] = {"xdg-open", url, NULL};
         execvp("xdg-open", (char *const *)argv);
+#endif
         _exit(127);
     }
 }
@@ -757,12 +764,20 @@ static _Thread_local volatile int g_emu_fault_si_code = 0;
 
 static void emu_fault_sigaction(int sig, siginfo_t *si, void *ucontext) {
     (void)ucontext;
+    uintptr_t faddr = si ? (uintptr_t)si->si_addr : 0u;
+    int fcode = si ? si->si_code : 0;
     if (g_emu_fault_armed) {
         g_emu_fault_armed = 0;
         g_emu_fault_sig = sig;
-        g_emu_fault_addr = si ? (uintptr_t)si->si_addr : 0u;
-        g_emu_fault_si_code = si ? si->si_code : 0;
+        g_emu_fault_addr = faddr;
+        g_emu_fault_si_code = fcode;
         siglongjmp(g_emu_fault_jmp, 1);
+    }
+    {
+        extern int zc_win32_native_try_worker_fault(int sig, uintptr_t addr, int si_code);
+        if (zc_win32_native_try_worker_fault(sig, faddr, fcode)) {
+            return;
+        }
     }
     struct sigaction dfl;
     memset(&dfl, 0, sizeof(dfl));
@@ -1015,15 +1030,16 @@ static void maybe_auto_elevate_runner(int argc, char **argv, const char *game_di
         }
     }
 
+#if defined(__APPLE__)
+    (void)argc; (void)argv; (void)game_dir; (void)exe_path;
+    return;
+#else
     const char *appimage_env = getenv("APPIMAGE");
     char target_bin[1280] = {0};
     if (appimage_env && appimage_env[0] && access(appimage_env, X_OK) == 0) {
         snprintf(target_bin, sizeof(target_bin), "%s", appimage_env);
     } else {
-        ssize_t n = readlink("/proc/self/exe", target_bin, sizeof(target_bin) - 1);
-        if (n > 0) {
-            target_bin[n] = '\0';
-        } else {
+        if (!zc_get_self_exe_path(target_bin, sizeof(target_bin))) {
             snprintf(target_bin, sizeof(target_bin), "%s", argv[0]);
         }
     }
@@ -1064,6 +1080,7 @@ static void maybe_auto_elevate_runner(int argc, char **argv, const char *game_di
     unsetenv("ZC_APPDIR");
     execv(elev_bin, (char *const *)av);
     fprintf(stderr, "[WARN] Elevation failed (%s); continuing unprivileged.\n", strerror(errno));
+#endif
 }
 
 /* ========================================================================= */
@@ -1071,15 +1088,25 @@ static void maybe_auto_elevate_runner(int argc, char **argv, const char *game_di
 /* ========================================================================= */
 
 static void print_usage(const char *prog) {
-    printf("ZuCompleluxe Native Linux Runner (%s)\n", ZC_EDITION_NAME);
+    printf("ZuCompleluxe Native " ZC_PLATFORM_NAME " Runner (%s)\n", ZC_EDITION_NAME);
+#if defined(__APPLE__)
+    printf("Zero Wine / Zero Rosetta — Static .zcaot Bundle + SDL2 + libopenmpt\n\n");
+#else
     printf("Zero Wine / Zero Box64 — Static ELF64 AOT + SDL2 + libopenmpt\n\n");
+#endif
     printf("Usage:\n");
     printf("  %s [<game_dir>] [options]\n\n", prog);
     printf("Options:\n");
     printf("  --exe <path>             Explicit path to patched Zuma.exe\n");
+#if defined(__APPLE__)
+    printf("  --aot-dir <dir>          Directory storing .zcaot AOT bundle (default: ~/Library/Caches/ZuCompleluxe/aot)\n");
+    printf("  --fullscreen             Start in borderless desktop fullscreen (toggle: F11 / Alt+Enter)\n");
+    printf("  --no-aot                 Disable .zcaot AOT bundle (use x86-32 interpreter fallback)\n");
+#else
     printf("  --aot-dir <dir>          Directory storing libzuma_aot.so (default: <game_dir>)\n");
     printf("  --fullscreen             Start in borderless desktop fullscreen (toggle: F11 / Alt+Enter)\n");
     printf("  --no-aot                 Disable libzuma_aot.so (use x86-32 interpreter fallback)\n");
+#endif
     printf("  --skip-checker           Skip Pre-Launch Module & Dependency Checker dialog\n");
     printf("  --headless-frames <N>    Run without display until N frames render, then exit\n");
     printf("  --timeout <sec>          Headless timeout in seconds (default: 120)\n");
@@ -1171,6 +1198,11 @@ int main(int argc, char **argv) {
                 }
             }
         }
+#if defined(__APPLE__)
+        if (!find_ci_entry(game_dir, "Zuma.exe", probe, sizeof(probe))) {
+            /* Look for ../Resources/assets or parent bundle */
+        }
+#endif
         if (!found_dir) {
             const char *zc_appdir = getenv("ZC_APPDIR");
             if (!zc_appdir || !zc_appdir[0]) zc_appdir = getenv("APPDIR");
@@ -1242,8 +1274,56 @@ int main(int argc, char **argv) {
     snprintf(g_aot_dir, sizeof(g_aot_dir), "%s",
              (arg_aot_dir && arg_aot_dir[0]) ? arg_aot_dir : game_dir);
 
-    /* Ensure up-to-date x86_64 W^X ELF64 AOT module exists & is dlopen-able (NTFS-resilient) */
+    /* Ensure up-to-date native AOT cache exists (ELF64 .so on Linux, W^X .zcaot bundle on macOS) */
     if (!disable_aot) {
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__x86_64__))
+        const char *home = getenv("HOME");
+        if (home && home[0]) {
+            char mac_cache[1152];
+            snprintf(mac_cache, sizeof(mac_cache), "%s/Library/Caches", home);
+            mkdir(mac_cache, 0755);
+            snprintf(mac_cache, sizeof(mac_cache), "%s/Library/Caches/ZuCompleluxe", home);
+            mkdir(mac_cache, 0755);
+            snprintf(mac_cache, sizeof(mac_cache), "%s/Library/Caches/ZuCompleluxe/aot", home);
+            mkdir(mac_cache, 0755);
+            snprintf(g_aot_dir, sizeof(g_aot_dir), "%s", mac_cache);
+        }
+        zc_aot_loader_set_cache_dir(g_aot_dir);
+        int pre_rc = zc_aot_loader_init(g_aot_dir, exe_path, 0u);
+        zc_aot_loader_reset();
+        if (pre_rc != 0 && g_aot_dir[0]) {
+            uint8_t file_sha[32];
+            if (zc_sha256_file(exe_path, file_sha) == 0) {
+                char sha16[17];
+                for (int i = 0; i < 8; ++i) snprintf(sha16 + i * 2, 3, "%02x", (unsigned)file_sha[i]);
+                sha16[16] = '\0';
+#if defined(__aarch64__)
+                const uint32_t mac_arch = ZC_AOT_ARCH_ARM64;
+                const char *mac_arch_str = "arm64-v8a";
+#else
+                const uint32_t mac_arch = ZC_AOT_ARCH_X86_64;
+                const char *mac_arch_str = "x86_64";
+#endif
+                char bundle_path[1280];
+                snprintf(bundle_path, sizeof(bundle_path), "%s/zuma_%s_%s.zcaot", g_aot_dir, mac_arch_str, sha16);
+                ZcAotCompileStats st = {0};
+                char err[256] = {0};
+                ZC_LOGI(TAG, "Compiling macOS AOT bundle %s from %s ...", bundle_path, exe_path);
+                if (zc_aot_compile_pe_to_bundle(exe_path, mac_arch, bundle_path, &st, err, sizeof(err)) == 0) {
+                    if (zc_aot_loader_init(g_aot_dir, exe_path, 0u) == 0) {
+                        zc_aot_loader_reset();
+                        ZC_LOGI(TAG, "macOS AOT bundle ready: %u blocks, %u insns in %u ms",
+                                st.block_count, st.insn_count, st.elapsed_ms);
+                        pre_rc = 0;
+                    } else {
+                        zc_aot_loader_reset();
+                    }
+                } else {
+                    ZC_LOGW(TAG, "macOS AOT compilation skipped/failed (%s) — interpreter fallback active", err);
+                }
+            }
+        }
+#else
         int pre_rc = zc_aot_loader_init(g_aot_dir, exe_path, 0u);
         zc_aot_loader_reset();
         if (pre_rc != 0) {
@@ -1313,6 +1393,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
+#endif
     }
 
     /* Set up SDL2 video + audio before initializing runner so audio hooks can open mixer cleanly */
@@ -1533,7 +1614,7 @@ int main(int argc, char **argv) {
     Uint32 win_flags = SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN;
 
     SDL_Window *win = SDL_CreateWindow(
-        "Zuma Deluxe - ZuCompleluxe (Native Linux x86_64)",
+        "Zuma Deluxe - ZuCompleluxe (Native " ZC_PLATFORM_ARCH_NAME ")",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         fixed_w, fixed_h, win_flags);
     if (!win) {

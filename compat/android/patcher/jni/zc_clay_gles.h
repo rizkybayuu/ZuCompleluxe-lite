@@ -6,6 +6,16 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <android/native_window.h>
+#elif defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS
+#define GLES_SILENCE_DEPRECATION 1
+#include <OpenGLES/ES2/gl.h>
+#else
+#define GL_SILENCE_DEPRECATION 1
+#include <SDL2/SDL.h>
+#include <OpenGL/gl.h>
+#endif
 #else
 #include <SDL2/SDL.h>
 #include <GLES2/gl2.h>
@@ -46,6 +56,9 @@ typedef struct {
 
 #ifdef __ANDROID__
 bool zc_clay_gles_init(ANativeWindow *window);
+#elif defined(__APPLE__) && TARGET_OS_IOS
+bool zc_clay_gles_init_ios(int fb_w, int fb_h, float density);
+void zc_clay_gles_set_ios_present_cb(void (*present_cb)(void *), void *ud);
 #else
 bool zc_clay_gles_init_sdl(SDL_Window *window, SDL_GLContext gl_ctx);
 void zc_clay_gles_set_sdl_window(SDL_Window *window);

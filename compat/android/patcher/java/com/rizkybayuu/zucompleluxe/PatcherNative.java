@@ -55,4 +55,7 @@ public final class PatcherNative {
             String downloadUrl, String assetName, String statusMsg,
             int progressPct, boolean openModal);
     public static native boolean nativeOnShortcut(int shortcutId);
+    public static native boolean nativeConsumeAutoRepatch(String curVer);
+    public static native void nativeRecordPatchedVersion(String curVer);
+    public static native void nativeMarkPendingAutoRepatch();
 }

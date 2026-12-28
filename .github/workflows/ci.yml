@@ -127,3 +127,95 @@ jobs:
           PYEOF
           rm -rf .ci_host .ci_build_win32
           DOCKER_EOF
+
+      - name: Upload built Win32 sidecar modules
+        uses: actions/upload-artifact@v4
+        with:
+          name: win32-sidecar-modules
+          path: bin/modules/*.dll
+
+  build-macos:
+    name: macOS - Cocoa/OpenGL App Bundle (Lite)
+    runs-on: macos-26
+    timeout-minutes: 15
+    needs: build-and-verify
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Win32 sidecar modules
+        uses: actions/download-artifact@v4
+        with:
+          name: win32-sidecar-modules
+          path: bin/modules
+
+      - name: Install Homebrew dependencies
+        run: |
+          brew install cmake pkg-config sdl2 freetype jpeg-turbo libpng giflib libopenmpt
+
+      - name: Build and audit ZuCompleluxe-lite.app (macOS arm64 Lite)
+        run: |
+          bash compat/macos/build_macos.sh --lite --arm64
+          APP="compat/macos/build/ZuCompleluxe-lite.app"
+          for bin in zucompleluxe-gui zucompleluxe-runner zucompleluxe-patcher; do
+            file "$APP/Contents/MacOS/$bin"
+            file "$APP/Contents/MacOS/$bin" | grep -q "arm64"
+          done
+          for bin in "$APP/Contents/MacOS/"zucompleluxe-* "$APP/Contents/Frameworks/"*.dylib; do
+            [ -f "$bin" ] || continue
+            otool -L "$bin"
+            if otool -L "$bin" | awk 'NR>1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local|/opt/local|@rpath)'; then
+              echo "FAIL: unbundled dylib reference in $bin" >&2
+              exit 1
+            fi
+          done
+          DLL_COUNT=$(find "$APP/Contents/Resources/assets/modules" -name '*.dll' | wc -l | tr -d ' ')
+          echo "Bundled sidecar DLL count: $DLL_COUNT"
+          test "$DLL_COUNT" -eq 19
+          codesign --verify --deep --strict "$APP"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZuCompleluxe-lite-macOS-arm64
+          path: compat/macos/build/ZuCompleluxe-lite-*-macos-*.tar.gz
+
+  build-ios:
+    name: iOS - UIKit/GLES2 IPA (arm64 Lite)
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    needs: [build-and-verify]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Win32 sidecar modules
+        uses: actions/download-artifact@v4
+        with:
+          name: win32-sidecar-modules
+          path: bin/modules
+
+      - name: Cache static iOS deps (device + simulator)
+        uses: actions/cache@v4
+        with:
+          path: |
+            compat/ios/deps/device
+            compat/ios/deps/sim
+          key: ios-static-deps-lite-v1-${{ runner.arch }}
+
+      - name: Build and audit ZuCompleluxe-lite.ipa (iOS arm64 Lite)
+        run: |
+          bash compat/ios/build_ios.sh --lite --device
+          IPA="$(ls compat/ios/build/ZuCompleluxe-lite-*-ios-arm64-64bit.ipa | head -n 1)"
+          file compat/ios/build/lite_device/ZuCompleluxe-lite.app/ZuCompleluxe-lite
+          lipo -info compat/ios/build/lite_device/ZuCompleluxe-lite.app/ZuCompleluxe-lite
+          DLL_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/modules/.*\.dll$' || true)
+          echo "Bundled sidecar DLL count in IPA: $DLL_COUNT"
+          test "$DLL_COUNT" -eq 19
+          unzip -l "$IPA" | head -n 30
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZuCompleluxe-lite-iOS-arm64
+          path: compat/ios/build/ZuCompleluxe-lite-*-ios-arm64-64bit.ipa

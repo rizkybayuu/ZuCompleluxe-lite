@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ZuCompleluxeLite
-    VERSION 0.8.2
+    VERSION 0.9
     DESCRIPTION "ZuCompleluxe Lite - Lightweight Core Engine Framework & Standalone Patcher for Zuma Deluxe"
     LANGUAGES C RC
 )
@@ -17,7 +17,7 @@ endif()
 option(ZUCOMPLELUXE_BUILD_SIDECARS "Build 32-bit Lite sidecar DLL modules" ON)
 set(ZUCOMPLELUXE_TARGET_W "1200" CACHE STRING "Default custom viewport width")
 set(ZUCOMPLELUXE_TARGET_H "675" CACHE STRING "Default custom viewport height")
-set(ZUCOMPLELUXE_VERSION_STR "v0.8.2" CACHE STRING "Embedded sidecar version string")
+set(ZUCOMPLELUXE_VERSION_STR "v0.9" CACHE STRING "Embedded sidecar version string")
 
 include(cmake/sources.cmake)
 
@@ -87,18 +87,21 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
         DEFS ZUCOMPLELUXE_LITE=1
     )
     zc_add_sidecar_dll(zumatestingkit "${ZC_LITE_MODULES_OUT}"
-        SOURCES src/zumatestingkit.dll.c
+        SOURCES src/zumatestingkit.dll.c src/app/zc_proc_assets.c
+        LIBS m
     )
+    target_include_directories(zumatestingkit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
     zc_add_sidecar_dll(zumadisplay "${ZC_MODULES_OUT}"
         SOURCES src/zumadisplay.dll.c
         DEFS TARGET_W=${ZUCOMPLELUXE_TARGET_W} TARGET_H=${ZUCOMPLELUXE_TARGET_H}
         LIBS user32 gdi32
     )
     zc_add_sidecar_dll(zumareshandler "${ZC_LITE_MODULES_OUT}"
-        SOURCES src/zumareshandler.dll.c
+        SOURCES src/zumareshandler.dll.c src/app/zc_proc_assets.c
         DEFS TARGET_W=${ZUCOMPLELUXE_TARGET_W} TARGET_H=${ZUCOMPLELUXE_TARGET_H}
-        LIBS user32 gdi32
+        LIBS user32 gdi32 m
     )
+    target_include_directories(zumareshandler PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
     zc_add_sidecar_dll(zumapriority "${ZC_MODULES_OUT}"
         SOURCES src/zumapriority.c src/zumapriority.def
         LIBS m
@@ -149,11 +152,21 @@ if(ZUCOMPLELUXE_BUILD_SIDECARS)
         SOURCES src/zumacolorramp.c src/zumacolorramp.def
     )
     target_include_directories(zumacolorramp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    zc_add_sidecar_dll(zumaachievement "${ZC_MODULES_OUT}"
+        SOURCES src/zumaachievement.c src/app/zc_ach_assets.c src/zumaachievement.def
+        DEFS ZC_ACH_USE_TINY_INFLATE
+        LIBS gdi32 user32 kernel32 advapi32 m
+    )
+    target_include_directories(zumaachievement PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/app")
+    zc_add_sidecar_dll(zumaextraadv "${ZC_MODULES_OUT}"
+        SOURCES src/zumaextraadv.c src/zumaextraadv.def
+    )
+    target_include_directories(zumaextraadv PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
     list(APPEND ZC_CORE_SIDECAR_TARGETS
         zumadllchecker zumaextracurve zumaextracolor zumacustommap zumacplxcredit zumatestingkit
         zumadisplay zumareshandler zumapriority zumablends zumapathattr
-        zumaextraoption zumacolorblind zumaerrorreport zumaextraskin zumacustompath zumacolorramp
+        zumaextraoption zumacolorblind zumaerrorreport zumaextraskin zumacustompath zumacolorramp zumaachievement zumaextraadv
     )
 endif()
 
@@ -212,7 +225,7 @@ set(ZC_LITE_SPECIFIC_MODULES
     zumadllchecker zumacplxcredit zumatestingkit zumareshandler zumaerrorreport
 )
 set(ZC_LITE_SHARED_MODULES
-    zumaextracurve zumaextracolor zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind zumaextraskin zumacustompath zumacolorramp
+    zumaextracurve zumaextracolor zumacustommap zumadisplay zumapriority zumablends zumapathattr zumaextraoption zumacolorblind zumaextraskin zumacustompath zumacolorramp zumaachievement zumaextraadv
 )
 set(ZC_PACKED_ZDLL_OUTPUTS "")
 

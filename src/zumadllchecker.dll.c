@@ -10,7 +10,9 @@
 #include <string.h>
 #include "zuma_abi.h"
 #include "zuma_conf_path.h"
+#include "zuma_hook_util.h"
 #include "zuma_portable_reg.h"
+#include "zuma_res_merger.h"
 #include "../compat/common/zc_brand_icons.h"
 
 static void zdc_log_f(const char *fmt, ...)
@@ -62,7 +64,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.8.2"
+#define ZUCOMPLELUXE_VERSION "v0.9"
 #endif
 
 #ifndef TARGET_W
@@ -111,14 +113,16 @@ static ModuleDep g_modules[] = {
     { "zumaextraskin.dll",   "zumaextraskin.dll",   "Parameterized Level Variants & Skins",    false, false, false, true,  {0}, {0}, false },
     { "zumacustompath.dll",  "zumacustompath.dll",  "Relative Level Asset Path Engine",        false, false, false, true,  {0}, {0}, false },
     { "zumacolorramp.dll",   "zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine",  false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (19..20) */
+    { "zumaachievement.dll", "zumaachievement.dll", "Achievements, Trophies & Rewards Engine", false, false, false, true,  {0}, {0}, false },
+    { "zumaextraadv.dll",    "zumaextraadv.dll",    "Extra Adventure Progression Engine",      false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (21..22) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  19
-#define RES_MODULE_START       19
+#define GAMEPLAY_MODULE_COUNT  21
+#define RES_MODULE_START       21
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -276,6 +280,15 @@ static void DetectResolutionInfo(void) {
     if (has_zres) {
         if (w < MIN_TARGET_W) w = MIN_TARGET_W;
         if (h < MIN_TARGET_H) h = MIN_TARGET_H;
+    }
+
+    if (w != 640 || h != 480) {
+        char gdir[MAX_PATH] = {0};
+        zuma_get_game_dir(gdir, MAX_PATH);
+        if (!zhu_has_customres_assets_in_dir(gdir)) {
+            w = 640;
+            h = 480;
+        }
     }
 
     g_res.w = w;
@@ -454,8 +467,10 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     141, /* 16: zumaextraskin.dll  */
     142, /* 17: zumacustompath.dll */
     143, /* 18: zumacolorramp.dll  */
-      7, /* 19: zumadisplay.dll    */
-      8  /* 20: zumareshandler.dll */
+    144, /* 19: zumaachievement.dll*/
+     -1, /* 20: zumaextraadv.dll   */
+      7, /* 21: zumadisplay.dll    */
+      8  /* 22: zumareshandler.dll */
 };
 
 static void LoadCheckerConfigFromInf(void) {
@@ -2120,6 +2135,11 @@ __declspec(dllexport) int __cdecl ZDC_IsPortableRegInstalled(void) {
     return zuma_portable_reg_is_installed();
 }
 
+/* Query live dual-manifest XML merger IAT hook status from sibling DLLs */
+__declspec(dllexport) int __cdecl ZDC_IsResMergerInstalled(void) {
+    return zuma_res_merger_is_installed();
+}
+
 /* Idempotent runtime fallback for engine bugfixes (no-op if already statically patched). */
 static void ZDC_ApplyEngineHotfixes(void) {
     static const uint8_t p_addscore[]  = { 0x8B,0x47,0x28, 0x8B,0x4A,0x28, 0x3B,0xC1, 0x74,0xFC, 0x3B,0xD3, 0x74,0x18 };
@@ -2175,6 +2195,7 @@ static void ZDC_ApplyEngineHotfixes(void) {
 /* Exported main entry point called by Zuma's module loader (.zldr) */
 __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     zuma_install_portable_registry_hook("ZDC", zdc_log_f);
+    zuma_install_res_merger_hook("ZDC", zdc_log_f);
     ZDC_ApplyEngineHotfixes();
 
     if (getenv("ZUMA_NO_CHECKER") || strstr(GetCommandLineA(), "--no-checker") || strstr(GetCommandLineA(), "-fast")) {

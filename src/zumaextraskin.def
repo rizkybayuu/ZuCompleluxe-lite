@@ -4,3 +4,9 @@ EXPORTS
     ZEV_MatchWhen
     ZEV_GetActiveVarForLevelDesc
     ZEV_MatchWhenForActiveLevel
+    ZEV_GetCurveOverride
+    ZEV_GetSkullRotOverride
+    ZEV_GetDirOverride
+    ZEV_GetDispNameOverride
+    ZEV_IsVariantCustom
+    ZEV_IsPracticeSkinCustom

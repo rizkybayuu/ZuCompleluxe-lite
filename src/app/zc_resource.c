@@ -132,7 +132,8 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_ERRORREPORT, "zumaerrorreport.dll", false, 140 },
         { IDR_DLL_EXTRASKIN,   "zumaextraskin.dll",  false, 141 },
         { IDR_DLL_CUSTOMPATH,  "zumacustompath.dll", false, 142 },
-        { IDR_DLL_COLORRAMP,   "zumacolorramp.dll",  false, 143 },
+        { IDR_DLL_COLORRAMP,   "zumacolorramp.dll",   false, 143 },
+        { IDR_DLL_ACHIEVEMENT, "zumaachievement.dll", false, 144 },
         { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
@@ -235,18 +236,85 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
         { IDR_ASSET_BASYMBOL,        "_baSymbol.jpg",           137 /* Colorblind ball symbol alpha sheet */ },
         { IDR_ASSET_BADOTSYMBOL,     "_baDotSymbol.jpg",        138 /* Colorblind frog dot symbol alpha sheet */ },
         { IDR_ASSET_ZCLOGO,          "zumacompleluxelogo.png",  139 /* Credits logo banner */ },
+        { IDR_ASSET_ACH_CARD_TROPHIES,        "ach_card_trophies_6x1_sheet.jpg",  144 },
+        { IDR_ASSET_ACH_CARD_TROPHIES_A,      "_ach_card_trophies_6x1_sheet.jpg", 144 },
+        { IDR_ASSET_ACH_REW_ICONS40,          "ach_reward_icons_40.jpg",          144 },
+        { IDR_ASSET_ACH_REW_ICONS40_A,        "_ach_reward_icons_40.jpg",         144 },
+        { IDR_ASSET_ACH_REW_ICONS40_LOCK,     "ach_reward_icons_locked_40.jpg",   144 },
+        { IDR_ASSET_ACH_REW_ICONS40_LOCK_A,   "_ach_reward_icons_locked_40.jpg",  144 },
+        { IDR_ASSET_ACH_FROG_EMERALD,         "ach_frog_emerald.jpg",             144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_A,       "_ach_frog_emerald.jpg",            144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_TOP,     "ach_frog_emerald_top.jpg",         144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_TOP_A,   "_ach_frog_emerald_top.jpg",        144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_TNG,     "ach_frog_emerald_tongue.jpg",      144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_TNG_A,   "_ach_frog_emerald_tongue.jpg",     144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_EYE,     "ach_frog_emerald_eyeblink.jpg",    144 },
+        { IDR_ASSET_ACH_FROG_EMERALD_EYE_A,   "_ach_frog_emerald_eyeblink.jpg",   144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN,        "ach_frog_obsidian.jpg",            144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_A,      "_ach_frog_obsidian.jpg",           144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_TOP,    "ach_frog_obsidian_top.jpg",        144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_TOP_A,  "_ach_frog_obsidian_top.jpg",       144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_TNG,    "ach_frog_obsidian_tongue.jpg",     144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_TNG_A,  "_ach_frog_obsidian_tongue.jpg",    144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_EYE,    "ach_frog_obsidian_eyeblink.jpg",   144 },
+        { IDR_ASSET_ACH_FROG_OBSIDIAN_EYE_A,  "_ach_frog_obsidian_eyeblink.jpg",  144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD,          "ach_frog_sungod.jpg",              144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_A,        "_ach_frog_sungod.jpg",             144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_TOP,      "ach_frog_sungod_top.jpg",          144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_TOP_A,    "_ach_frog_sungod_top.jpg",         144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_TNG,      "ach_frog_sungod_tongue.jpg",       144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_TNG_A,    "_ach_frog_sungod_tongue.jpg",      144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_EYE,      "ach_frog_sungod_eyeblink.jpg",     144 },
+        { IDR_ASSET_ACH_FROG_SUNGOD_EYE_A,    "_ach_frog_sungod_eyeblink.jpg",    144 },
+        { IDR_ASSET_ACH_FROG_COSMIC,          "ach_frog_cosmic.jpg",              144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_A,        "_ach_frog_cosmic.jpg",             144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_TOP,      "ach_frog_cosmic_top.jpg",          144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_TOP_A,    "_ach_frog_cosmic_top.jpg",         144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_TNG,      "ach_frog_cosmic_tongue.jpg",       144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_TNG_A,    "_ach_frog_cosmic_tongue.jpg",      144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_EYE,      "ach_frog_cosmic_eyeblink.jpg",     144 },
+        { IDR_ASSET_ACH_FROG_COSMIC_EYE_A,    "_ach_frog_cosmic_eyeblink.jpg",    144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC,       "ach_frog_prismatic.jpg",           144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_A,     "_ach_frog_prismatic.jpg",          144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_TOP,   "ach_frog_prismatic_top.jpg",       144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_TOP_A, "_ach_frog_prismatic_top.jpg",      144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_TNG,   "ach_frog_prismatic_tongue.jpg",    144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_TNG_A, "_ach_frog_prismatic_tongue.jpg",   144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_EYE,   "ach_frog_prismatic_eyeblink.jpg",  144 },
+        { IDR_ASSET_ACH_FROG_PRISMATIC_EYE_A, "_ach_frog_prismatic_eyeblink.jpg", 144 },
     };
 
+    /* 2. Common media assets (Official Handcrafted mode only; Legacy Algorithmic synthesizes in RAM) */
     char log_buf[256];
-    for (size_t i = 0; i < sizeof(common_media) / sizeof(common_media[0]); ++i) {
-        if (comp_checked && !comp_checked[common_media[i].comp_idx]) continue;
-        char dst[MAX_PATH];
-        snprintf(dst, sizeof(dst), "%s\\%s", img_dir, common_media[i].name);
-        if (zc_resource_extract_to_file(common_media[i].id, dst)) {
-            if (logger) {
-                snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed images\\%s", common_media[i].name);
-                logger(log_buf);
+    if (official_spheres) {
+        for (size_t i = 0; i < sizeof(common_media) / sizeof(common_media[0]); ++i) {
+            if (comp_checked && !comp_checked[common_media[i].comp_idx]) continue;
+            char dst[MAX_PATH];
+            snprintf(dst, sizeof(dst), "%s\\%s", img_dir, common_media[i].name);
+            if (zc_resource_extract_to_file(common_media[i].id, dst)) {
+                if (logger) {
+                    snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed images\\%s", common_media[i].name);
+                    logger(log_buf);
+                }
             }
+        }
+    }
+
+    /* Clean up stale legacy .png achievement assets so PopCap ImageLib loads the new .jpg + _*.jpg pairs */
+    if (!comp_checked || comp_checked[144]) {
+        static const char *const k_legacy_ach_pngs[] = {
+            "ach_card_trophies_6x1_sheet.png",
+            "ach_reward_icons_40.png", "ach_reward_icons_locked_40.png",
+            "ach_frog_emerald.png", "ach_frog_emerald_top.png", "ach_frog_emerald_tongue.png", "ach_frog_emerald_eyeblink.png",
+            "ach_frog_obsidian.png", "ach_frog_obsidian_top.png", "ach_frog_obsidian_tongue.png", "ach_frog_obsidian_eyeblink.png",
+            "ach_frog_sungod.png", "ach_frog_sungod_top.png", "ach_frog_sungod_tongue.png", "ach_frog_sungod_eyeblink.png",
+            "ach_frog_cosmic.png", "ach_frog_cosmic_top.png", "ach_frog_cosmic_tongue.png", "ach_frog_cosmic_eyeblink.png",
+            "ach_frog_prismatic.png", "ach_frog_prismatic_top.png", "ach_frog_prismatic_tongue.png", "ach_frog_prismatic_eyeblink.png"
+        };
+        for (size_t i = 0; i < sizeof(k_legacy_ach_pngs) / sizeof(k_legacy_ach_pngs[0]); ++i) {
+            char old_p[MAX_PATH];
+            snprintf(old_p, sizeof(old_p), "%s\\%s", img_dir, k_legacy_ach_pngs[i]);
+            DeleteFileA(old_p);
         }
     }
 
@@ -262,8 +330,8 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
         DeleteFileA(legacy_dot);
     }
 
-    /* Also replicate tut_mouse_r_.jpg -> tut_mouse_m_.jpg if needed */
-    if (!comp_checked || comp_checked[51 /* tut_mouse_m */]) {
+    /* Also replicate tut_mouse_r_.jpg -> tut_mouse_m_.jpg if needed (Official Handcrafted mode only) */
+    if (official_spheres && (!comp_checked || comp_checked[51 /* tut_mouse_m */])) {
         char mr_path[MAX_PATH], mm_mask_path[MAX_PATH];
         snprintf(mr_path, sizeof(mr_path), "%s\\tut_mouse_r_.jpg", img_dir);
         snprintf(mm_mask_path, sizeof(mm_mask_path), "%s\\tut_mouse_m_.jpg", img_dir);
@@ -299,7 +367,9 @@ bool zc_resource_extract_assets(const char *target_zuma_dir, bool is_lite, bool 
             }
         }
     } else {
-        zc_generate_legacy_balls(target_zuma_dir, comp_checked, logger);
+        if (logger) {
+            logger("  [INFO] Legacy Algorithmic Mode: extra balls/powerups/UI assets synthesized dynamically at runtime (no synthetic images written).");
+        }
     }
 
     return true;

@@ -21,9 +21,7 @@ static int reg_exists(const char *p) {
 
 static void resolve_exe_dir(char *out, size_t out_sz) {
     char buf[1024];
-    ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n > 0) {
-        buf[n] = '\0';
+    if (zc_get_self_exe_path(buf, sizeof(buf))) {
         char *sl = strrchr(buf, '/');
         if (sl) {
             *sl = '\0';
@@ -51,6 +49,8 @@ static int find_font_file(const char *explicit_dir, const char *filename, char *
     resolve_exe_dir(self_dir, sizeof(self_dir));
 
     const char *fmts[] = {
+        "%s/../Resources/assets/fonts/%s",
+        "%s/../Resources/fonts/%s",
         "%s/../share/zucompleluxe/fonts/%s",
         "%s/fonts/%s",
         "%s/../../res/fonts/%s",

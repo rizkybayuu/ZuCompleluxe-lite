@@ -140,6 +140,7 @@ typedef struct {
     const void *ball;
     float       wp_pos;
     float       arc_dist;
+    uint32_t    last_portal_ms;
 } BallArcEntry;
 
 static CurveArcSlot s_curve_arcs[MAX_TRACKED_CURVES];
@@ -271,6 +272,7 @@ static void __cdecl RecordBallArcDist(
               ? (size_t)(wp1 - slot->wp_start)
               : i0;
 
+    int just_teleported = 0;
     float arc;
     if (wp_pos < 0.0f) {
         arc = wp_pos;
@@ -278,6 +280,7 @@ static void __cdecl RecordBallArcDist(
         arc = slot->arc_dist[slot->count - 1u] + (wp_pos - (float)(slot->count - 1u));
     } else if (wp0->is_teleport != 0) {
         arc = (frac <= 0.5f) ? slot->arc_dist[i0] : slot->arc_dist[i1];
+        if (frac > 0.5f) just_teleported = 1;
     } else {
         float f = frac;
         if (f < 0.0f) f = 0.0f;
@@ -285,12 +288,14 @@ static void __cdecl RecordBallArcDist(
         arc = slot->arc_dist[i0] + (slot->arc_dist[i1] - slot->arc_dist[i0]) * f;
     }
 
+    uint32_t now_ms = just_teleported ? GetTickCount() : 0u;
     uint32_t set = HashBallPtr(ball);
     int empty_way = -1;
     for (int w = 0; w < BALL_ARC_WAYS; w++) {
         if (s_ball_arc_cache[set][w].ball == ball) {
             s_ball_arc_cache[set][w].wp_pos = wp_pos;
             s_ball_arc_cache[set][w].arc_dist = arc;
+            if (just_teleported) s_ball_arc_cache[set][w].last_portal_ms = now_ms;
             return;
         }
         if (s_ball_arc_cache[set][w].ball == NULL && empty_way < 0) {
@@ -302,6 +307,20 @@ static void __cdecl RecordBallArcDist(
     s_ball_arc_cache[set][way].ball = ball;
     s_ball_arc_cache[set][way].wp_pos = wp_pos;
     s_ball_arc_cache[set][way].arc_dist = arc;
+    s_ball_arc_cache[set][way].last_portal_ms = now_ms;
+}
+
+__declspec(dllexport) int __cdecl ZPA_WasBallRecentlyTeleported(const void *ball, uint32_t window_ms) {
+    if (!ball) return 0;
+    uint32_t now = GetTickCount();
+    uint32_t set = HashBallPtr(ball);
+    for (int w = 0; w < BALL_ARC_WAYS; w++) {
+        const BallArcEntry *e = &s_ball_arc_cache[set][w];
+        if (e->ball == ball && e->last_portal_ms != 0u) {
+            return ((uint32_t)(now - e->last_portal_ms) <= window_ms) ? 1 : 0;
+        }
+    }
+    return 0;
 }
 
 static int __cdecl ComputeBallRollIndex(const void *ball) {

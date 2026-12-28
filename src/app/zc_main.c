@@ -439,7 +439,8 @@ static void parse_cli_args(
     DWORD *out_parent_pid,
     uintptr_t *out_parent_hwnd,
     bool *out_kill_game,
-    bool *out_kill_first
+    bool *out_kill_first,
+    bool *out_auto_repatch
 ) {
     *out_non_interactive = false;
     *out_restore = false;
@@ -464,6 +465,7 @@ static void parse_cli_args(
     *out_parent_hwnd = 0;
     *out_kill_game = false;
     *out_kill_first = false;
+    *out_auto_repatch = false;
 
     for (int i = 1; i < argc; ++i) {
         if (_stricmp(argv[i], "--non-interactive") == 0 ||
@@ -542,6 +544,8 @@ static void parse_cli_args(
             *out_non_interactive = true;
         } else if (_stricmp(argv[i], "--kill-first") == 0) {
             *out_kill_first = true;
+        } else if (_stricmp(argv[i], "--auto-repatch") == 0) {
+            *out_auto_repatch = true;
         } else if (out_dir[0] == '\0' && argv[i][0] != '-') {
             strncpy(out_dir, argv[i], MAX_PATH - 1);
         }
@@ -712,8 +716,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     uintptr_t parent_hwnd_val = 0;
     bool kill_game_only = false;
     bool kill_first = false;
+    bool cli_auto_repatch = false;
 
-    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_w, &screenshot_h, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name, &parent_pid, &parent_hwnd_val, &kill_game_only, &kill_first);
+    parse_cli_args(argc, argv, &non_interactive, target_dir, &custom_w, &custom_h, &official_spheres, &restore_mode, screenshot_path, &screenshot_w, &screenshot_h, &screenshot_light, &open_res_menu, &open_spheres_menu, &full_game_mode, &full_game_set, &scroll_bottom, &scroll_y, log_file, comp_mask_hex, cli_exe_name, &parent_pid, &parent_hwnd_val, &kill_game_only, &kill_first, &cli_auto_repatch);
 
     if (screenshot_path[0]) {
         zc_ui_init(NULL, g_is_lite_edition);
@@ -961,6 +966,31 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     GetClientRect(hwnd, &rc_cli);
     zc_ui_set_dimensions(rc_cli.right - rc_cli.left, rc_cli.bottom - rc_cli.top);
     InvalidateRect(hwnd, NULL, FALSE);
+
+    {
+        bool ver_mismatch = (g_zc_last_patched_version[0] &&
+                             _stricmp(g_zc_last_patched_version, ZC_APP_VERSION_STR) != 0);
+        if (g_ui_state.is_valid_dir && g_ui_state.is_patched &&
+            (cli_auto_repatch || g_zc_pending_auto_repatch || ver_mismatch)) {
+            char msg[256];
+            if (ver_mismatch) {
+                snprintf(msg, sizeof(msg),
+                         "[AUTO-REPATCH] Updated %s -> %s; re-applying patch to keep game binaries synchronized.",
+                         g_zc_last_patched_version, ZC_APP_VERSION_STR);
+            } else {
+                snprintf(msg, sizeof(msg),
+                         "[AUTO-REPATCH] Post-update auto-repatch triggered (%s); re-applying patch.",
+                         ZC_APP_VERSION_STR);
+            }
+            g_zc_pending_auto_repatch = false;
+            save_zc_config(g_is_lite_edition);
+            zc_ui_log(msg);
+            PostMessageA(hwnd, WM_COMMAND, ID_MENU_FILE_PATCH, 0);
+        } else if (g_zc_pending_auto_repatch) {
+            g_zc_pending_auto_repatch = false;
+            save_zc_config(g_is_lite_edition);
+        }
+    }
 
     ACCEL accels[] = {
         { FCONTROL | FVIRTKEY, 'O', ID_MENU_FILE_SELECT_DIR },

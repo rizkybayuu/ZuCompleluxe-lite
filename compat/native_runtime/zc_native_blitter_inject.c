@@ -1,6 +1,7 @@
 #include "zc_native_blitter_inject.h"
 #include "zc_guest_resolver.h"
 #include "zc_x86_patch_exec.h"
+#include "../common/zc_edition_caps.h"
 #include "../common/zc_platform.h"
 #include "../../src/zuma_abi.h"
 
@@ -4645,15 +4646,27 @@ static int ensure_libjpeg_loaded(void) {
         g_jpeg.attempted = 1;
         void *h = NULL;
         const char *src_desc = "unknown";
+#if defined(__APPLE__)
+        g_jpeg.p_std_error         = jpeg_std_error;
+        g_jpeg.p_CreateDecompress  = jpeg_CreateDecompress;
+        g_jpeg.p_mem_src           = jpeg_mem_src;
+        g_jpeg.p_read_header       = jpeg_read_header;
+        g_jpeg.p_start_decompress  = jpeg_start_decompress;
+        g_jpeg.p_read_scanlines    = jpeg_read_scanlines;
+        g_jpeg.p_finish_decompress = jpeg_finish_decompress;
+        g_jpeg.p_destroy_decompress= jpeg_destroy_decompress;
+        g_jpeg.ready = 1;
+        ZC_LOGI(TAG, "libjpeg native acceleration ready=1 (static/linked Apple build)");
+#else
         void *self_h = dlopen(NULL, RTLD_NOW);
         if (self_h && dlsym(self_h, "jpeg_CreateDecompress")) {
             h = self_h;
             src_desc = "process global (RTLD_DEFAULT)";
         }
 #if defined(JPEG_LIB_VERSION) && (JPEG_LIB_VERSION >= 80)
-        static const char *const jpeg_sonames[] = { "libjpeg.so.8", "libjpeg.so" };
+        static const char *const jpeg_sonames[] = { "libjpeg.so.8", "libjpeg.so", "libjpeg.8.dylib", "libjpeg.dylib" };
 #else
-        static const char *const jpeg_sonames[] = { "libjpeg.so.62", "libjpeg.so" };
+        static const char *const jpeg_sonames[] = { "libjpeg.so.62", "libjpeg.so", "libjpeg.8.dylib", "libjpeg.dylib" };
 #endif
         for (size_t i = 0; !h && i < sizeof(jpeg_sonames) / sizeof(jpeg_sonames[0]); ++i) {
             if (g_blitter_native_lib_dir[0]) {
@@ -4684,6 +4697,7 @@ static int ensure_libjpeg_loaded(void) {
         } else {
             ZC_LOGE(TAG, "libjpeg unavailable (%s); falling back to x86 GetJPEGImage", dlerror());
         }
+#endif
     }
     pthread_mutex_unlock(&g_jpeg_init_mtx);
     return g_jpeg.ready;
@@ -5285,12 +5299,36 @@ static int ensure_libpng_loaded(void) {
         g_png.attempted = 1;
         void *h = NULL;
         const char *src_desc = "unknown";
+#if defined(__APPLE__)
+        g_png.p_create_read_struct  = png_create_read_struct;
+        g_png.p_create_info_struct  = png_create_info_struct;
+        g_png.p_destroy_read_struct = png_destroy_read_struct;
+        g_png.p_set_longjmp_fn      = png_set_longjmp_fn;
+        g_png.p_set_read_fn         = png_set_read_fn;
+        g_png.p_get_io_ptr          = png_get_io_ptr;
+        g_png.p_read_info           = png_read_info;
+        g_png.p_get_IHDR            = png_get_IHDR;
+        g_png.p_set_palette_to_rgb  = png_set_palette_to_rgb;
+        g_png.p_set_expand_gray     = png_set_expand_gray_1_2_4_to_8;
+        g_png.p_get_valid           = png_get_valid;
+        g_png.p_set_tRNS_to_alpha   = png_set_tRNS_to_alpha;
+        g_png.p_set_strip_16        = png_set_strip_16;
+        g_png.p_set_gray_to_rgb     = png_set_gray_to_rgb;
+        g_png.p_set_bgr             = png_set_bgr;
+        g_png.p_set_filler          = png_set_filler;
+        g_png.p_set_interlace       = png_set_interlace_handling;
+        g_png.p_read_update_info    = png_read_update_info;
+        g_png.p_read_image          = png_read_image;
+        g_png.p_read_end            = png_read_end;
+        g_png.ready = 1;
+        ZC_LOGI(TAG, "libpng16 native acceleration ready=1 (static/linked Apple build)");
+#else
         void *self_h = dlopen(NULL, RTLD_NOW);
         if (self_h && dlsym(self_h, "png_create_read_struct")) {
             h = self_h;
             src_desc = "process global (RTLD_DEFAULT)";
         }
-        static const char *const png_sonames[] = { "libpng16.so.16", "libpng16.so" };
+        static const char *const png_sonames[] = { "libpng16.so.16", "libpng16.so", "libpng16.16.dylib", "libpng.dylib" };
         for (size_t i = 0; !h && i < sizeof(png_sonames) / sizeof(png_sonames[0]); ++i) {
             if (g_blitter_native_lib_dir[0]) {
                 char path[1200];
@@ -5338,6 +5376,7 @@ static int ensure_libpng_loaded(void) {
         } else {
             ZC_LOGE(TAG, "libpng16 unavailable (%s); using x86 GetPNGImage", dlerror());
         }
+#endif
     }
     pthread_mutex_unlock(&g_png_init_mtx);
     return g_png.ready;
@@ -5762,7 +5801,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
             }
             g_zrh_gaunt_thumb_va = exp_thumb;
             zc_aot_register_native_hook(exp_thumb, hook_zrh_draw_gauntlet_thumbnail);
-            ZC_LOGI(TAG, "Injected native ARM64 GauntletThumbnail bilinear scaler @ 0x%08x (gw=0x%08x, export)",
+            ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " GauntletThumbnail bilinear scaler @ 0x%08x (gw=0x%08x, export)",
                     exp_thumb, g_zrh_gaunt_frame_w_va);
             return;
         }
@@ -5800,7 +5839,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
                     }
                     g_zrh_gaunt_thumb_va = fn_va;
                     zc_aot_register_native_hook(fn_va, hook_zrh_draw_gauntlet_thumbnail);
-                    ZC_LOGI(TAG, "Injected native ARM64 GauntletThumbnail bilinear scaler @ 0x%08x (gw=0x%08x)",
+                    ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " GauntletThumbnail bilinear scaler @ 0x%08x (gw=0x%08x)",
                             fn_va, g_zrh_gaunt_frame_w_va);
                     break;
                 }
@@ -5815,7 +5854,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
             g_zt_surf_ptr_va   = zc_rd32(shim->arena.base, exp_addrs + 4u);
             g_zt_upload_va     = exp_up;
             zc_aot_register_native_hook(exp_up, hook_zt_upload_player_to_surface);
-            ZC_LOGI(TAG, "Injected native ARM64 upload_player_to_surface @ 0x%08x (player=0x%08x surf=0x%08x, export)",
+            ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " upload_player_to_surface @ 0x%08x (player=0x%08x surf=0x%08x, export)",
                     exp_up, g_zt_player_ptr_va, g_zt_surf_ptr_va);
             return;
         }
@@ -5837,7 +5876,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
                     g_zt_surf_ptr_va   = zc_rd32(code, (uint32_t)(i + 15u));
                     g_zt_upload_va = fn_va;
                     zc_aot_register_native_hook(fn_va, hook_zt_upload_player_to_surface);
-                    ZC_LOGI(TAG, "Injected native ARM64 upload_player_to_surface @ 0x%08x (player=0x%08x surf=0x%08x)",
+                    ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " upload_player_to_surface @ 0x%08x (player=0x%08x surf=0x%08x)",
                             fn_va, g_zt_player_ptr_va, g_zt_surf_ptr_va);
                     break;
                 }
@@ -5946,7 +5985,7 @@ void zc_native_blitter_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage 
         if (found_va != 0u) {
             g_zbl_blend_rect_va = found_va;
             zc_aot_register_native_hook(found_va, hook_zumablends_blend_rect);
-            ZC_LOGI(TAG, "Injected native ARM64/NEON Affinity blend engine @ 0x%08x (zumablends.dll)",
+            ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " Affinity blend engine @ 0x%08x (zumablends.dll)",
                     found_va);
         }
     }
@@ -6001,7 +6040,7 @@ void zc_native_blitter_install(ZcWin32Native *shim) {
     if (g_syms.va_dd_set_cursor_img)  zc_aot_register_native_hook(g_syms.va_dd_set_cursor_img,  hook_DDInterface_SetCursorImage);
     g_blitter_hooks_installed = 1;
 
-    ZC_LOGI(TAG, "Dynamic ARM64/NEON blitter hooks ready (CommitBits=0x%08x NormalBlt=0x%08x AddBlt=0x%08x NormalFillRect=0x%08x AddFillRect=0x%08x MemBlt=0x%08x MemFillRect=0x%08x GetJPEG=0x%08x GetPNG=0x%08x OptFs=0x%08x StrDD=0x%08x StrMem=0x%08x RotDD=0x%08x RotMem=0x%08x GunSc=0x%08x Cur=0x%08x/0x%08x)",
+    ZC_LOGI(TAG, "Dynamic " ZC_ARCH_NAME " blitter hooks ready (CommitBits=0x%08x NormalBlt=0x%08x AddBlt=0x%08x NormalFillRect=0x%08x AddFillRect=0x%08x MemBlt=0x%08x MemFillRect=0x%08x GetJPEG=0x%08x GetPNG=0x%08x OptFs=0x%08x StrDD=0x%08x StrMem=0x%08x RotDD=0x%08x RotMem=0x%08x GunSc=0x%08x Cur=0x%08x/0x%08x)",
             g_syms.va_commit_bits, g_syms.va_normal_blt, g_syms.va_additive_blt,
             g_syms.va_normal_fillrect, g_syms.va_additive_fillrect,
             g_syms.va_mem_blt, g_syms.va_mem_fillrect, g_syms.va_get_jpeg_image, g_syms.va_get_png_image,

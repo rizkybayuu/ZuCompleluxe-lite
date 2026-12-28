@@ -11,3 +11,6 @@ EXPORTS
     ZPR_GetList
     ZPR_OnStateDraw
     ZPR_DrawLayerBalls
+    ZPR_SetSparkleUpdateCb
+    ZPR_SetSparkleDrawCb
+    ZPR_SetSuppressVanillaSparkleAdd

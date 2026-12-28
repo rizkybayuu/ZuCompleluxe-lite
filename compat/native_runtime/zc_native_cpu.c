@@ -7,6 +7,13 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 
+#ifndef MAP_ANONYMOUS
+#define MAP_ANONYMOUS MAP_ANON
+#endif
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+
 #define TAG "ZC_ARENA"
 
 ZcAotFn *g_zc_aot_pages[ZC_NUM_PAGES] = {0};

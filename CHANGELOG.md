@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9] - 2026-12-28
+
+### Added
+- **Synced with ZuCompleluxe v0.9 (19 Sidecars, 5 OSes)**:
+  - Added **Achievements, Trophies & Unlockable Rewards System** (`zumaachievement.dll`, sidecar #18) with dual-source VFX strips, frog skins (including fixed full-RGB eyeblink cache), single `ach_screen_bg.jpg` consolidation, and persistent per-mod `cached_images/` JPEG pair caching.
+  - Added **Multi-Mode Extra Adventure Engine** (`zumaextraadv.dll`, sidecar #19) with `<AdventureMode>` wrapper parsing and adaptive mode picker dialog.
+  - Added **Colorblind Official Embedded Symbols** (`zcb_embedded_symbols.h` + `zc_tiny_inflate.h`) so cached `_baSymbol.jpg` and `_baDotSymbol.jpg` match official repo sheets exactly.
+  - Added **macOS & iOS Native Compatibility** (`compat/macos/`, `compat/ios/`) and Apple CI jobs (`build-macos`, `build-ios` with `--lite` and 19 sidecars).
+  - Updated `zuma_linux_checker_ui.c` to clip floating group box titles inside the scroll container (`CLAY_CLIP_TO_ATTACHED_PARENT`).
+  - Excluded Full-only WebP/Overlay/Transition modules (`zumawebploader`, `zumawebpplayer`, `zumaoverlay`, `zumatransition`) and `.webp` media to keep Lite compact.
+
+---
+
 ## [0.8.2] - 2026-12-23
 
 ### Changed

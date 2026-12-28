@@ -52,6 +52,10 @@ void  ZPR_API ZPR_DrawLayerBalls(void *graphics, void *sparklemgr, int pri);
 int   ZPR_API ZPR_GetPriRange(int *lo, int *hi);
 void *ZPR_API ZPR_GetList(void *holemgr, int pri);
 
+void  ZPR_API ZPR_SetSparkleUpdateCb(void (__cdecl *cb)(void));
+void  ZPR_API ZPR_SetSparkleDrawCb(void (__cdecl *cb)(void *graphics, int prio));
+void  ZPR_API ZPR_SetSuppressVanillaSparkleAdd(int suppress);
+
 #ifdef __cplusplus
 }
 #endif

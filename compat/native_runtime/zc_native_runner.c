@@ -8,7 +8,7 @@
 #include "zc_x86_patch_exec.h"
 #include "../common/zc_platform.h"
 
-#if (defined(__ANDROID__) && (defined(__aarch64__) || defined(__x86_64__))) || (!defined(__ANDROID__) && defined(__x86_64__))
+#if ((defined(__ANDROID__) || defined(__APPLE__)) && (defined(__aarch64__) || defined(__x86_64__))) || (!defined(__ANDROID__) && !defined(__APPLE__) && defined(__x86_64__))
 #include "zc_aot_compiler.h"
 #include "zc_elf_emit.h"
 #include <stdlib.h>
@@ -27,7 +27,7 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
 #if ZC_HAS_WEBP
     zc_native_webp_on_dll_loaded(shim, img);
 #endif
-#if !defined(__ANDROID__) && defined(__x86_64__)
+#if !defined(__ANDROID__) && !defined(__APPLE__) && defined(__x86_64__)
     if (!img || !img->is_dll || !img->path[0]) return;
     if (!zc_aot_loader_is_active()) return;
     if (img->image_base == 0u || img->image_base != img->preferred_base) return;
@@ -73,7 +73,7 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
     } else {
         unlink(tmp_so);
     }
-#elif defined(__ANDROID__) && (defined(__aarch64__) || defined(__x86_64__))
+#elif (defined(__ANDROID__) || defined(__APPLE__)) && (defined(__aarch64__) || defined(__x86_64__))
     if (!img || !img->is_dll || !img->path[0]) return;
     if (!zc_aot_loader_is_active()) return;
     if (img->image_base == 0u || img->image_base != img->preferred_base) return;
@@ -112,7 +112,7 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
     if (zc_aot_compile_pe_to_bundle(img->path, arch, tmp_bundle, &st, err, sizeof(err)) == 0) {
         if (rename(tmp_bundle, cache_bundle) == 0) {
             if (zc_aot_loader_add_bundle(cache_bundle, img->path, img->image_base) == 0) {
-                ZC_LOGI(TAG, "Cached Android sidecar AOT %s -> %s (%u blocks, %u ms)",
+                ZC_LOGI(TAG, "Cached sidecar AOT bundle %s -> %s (%u blocks, %u ms)",
                         img->module_name, cache_bundle, st.block_count, st.elapsed_ms);
             }
         } else {

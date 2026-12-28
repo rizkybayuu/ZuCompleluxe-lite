@@ -27,6 +27,7 @@ void ZRH_InitLayoutDefaults(void) {
     g_layout.mm_space_w   = 0; g_layout.mm_space_h   = 0;
     g_layout.mg_space_w   = 0; g_layout.mg_space_h   = 0;
     g_layout.load_space_w = 0; g_layout.load_space_h = 0;
+    g_layout.hud_space_w  = 0; g_layout.hud_space_h  = 0;
 
     /* Universal Dialog Alignment Defaults */
     g_layout.dialog_min_top = 10;
@@ -126,6 +127,21 @@ void ZRH_InitLayoutDefaults(void) {
     g_layout.mm_composite_count = 0;
 
     g_layout.has_frog_shooter = false;
+    g_layout.has_menubar_lives_x = false;
+    g_layout.has_menubar_stage_cx = false;
+    g_layout.has_menubar_score_rx = false;
+    g_layout.has_menubar_zuma_x = false;
+    g_layout.has_menubar_menu_x = false;
+    g_layout.has_lives_banner_center_x = false;
+    g_layout.has_lives_banner_center_y = false;
+    g_layout.has_lives_y = false;
+    g_layout.has_lives_spacing = false;
+    g_layout.has_lives_overflow_y = false;
+    g_layout.has_lives_label_y = false;
+    g_layout.has_stage_y = false;
+    g_layout.has_score_y = false;
+    g_layout.has_zuma_y = false;
+    g_layout.has_menu_y = false;
 }
 
 static int zrh_is_ident_char(char c) {
@@ -985,28 +1001,30 @@ void ZRH_LoadLayoutXml(void) {
         }
         if ((t = find_tag_start(hud_sec, hud_sec_end, "LivesPos", &tend)) != NULL) {
             if (parse_xml_attr(t, tend, "x", &g_layout.hud_menubar_lives_x)) g_layout.has_menubar_lives_x = true;
-            parse_xml_attr(t, tend, "y", &g_layout.hud_lives_y);
-            parse_xml_attr(t, tend, "spacing", &g_layout.hud_lives_spacing);
+            if (parse_xml_attr(t, tend, "y", &g_layout.hud_lives_y)) g_layout.has_lives_y = true;
+            if (parse_xml_attr(t, tend, "spacing", &g_layout.hud_lives_spacing)) g_layout.has_lives_spacing = true;
+            if (parse_xml_attr(t, tend, "overflowY", &g_layout.hud_lives_overflow_y)) g_layout.has_lives_overflow_y = true;
+            if (parse_xml_attr(t, tend, "labelY", &g_layout.hud_lives_label_y)) g_layout.has_lives_label_y = true;
         }
         if ((t = find_tag_start(hud_sec, hud_sec_end, "StageName", &tend)) != NULL) {
             if (parse_xml_attr(t, tend, "centerX", &g_layout.hud_menubar_stage_cx) ||
                 parse_xml_attr(t, tend, "x", &g_layout.hud_menubar_stage_cx)) g_layout.has_menubar_stage_cx = true;
-            parse_xml_attr(t, tend, "y", &g_layout.hud_stage_y);
+            if (parse_xml_attr(t, tend, "y", &g_layout.hud_stage_y)) g_layout.has_stage_y = true;
         }
         if ((t = find_tag_start(hud_sec, hud_sec_end, "ScoreText", &tend)) != NULL) {
             if (parse_xml_attr(t, tend, "rightX", &g_layout.hud_menubar_score_rx) ||
                 parse_xml_attr(t, tend, "x", &g_layout.hud_menubar_score_rx)) g_layout.has_menubar_score_rx = true;
-            parse_xml_attr(t, tend, "y", &g_layout.hud_score_y);
+            if (parse_xml_attr(t, tend, "y", &g_layout.hud_score_y)) g_layout.has_score_y = true;
         }
         if ((t = find_tag_start(hud_sec, hud_sec_end, "ProgressBar", &tend)) != NULL) {
             if (parse_xml_attr(t, tend, "x", &g_layout.hud_menubar_zuma_x)) g_layout.has_menubar_zuma_x = true;
-            parse_xml_attr(t, tend, "y", &g_layout.hud_zuma_y);
+            if (parse_xml_attr(t, tend, "y", &g_layout.hud_zuma_y)) g_layout.has_zuma_y = true;
             parse_xml_attr(t, tend, "w", &g_layout.hud_zuma_w);
             parse_xml_attr(t, tend, "h", &g_layout.hud_zuma_h);
         }
         if ((t = find_tag_start(hud_sec, hud_sec_end, "MenuBtn", &tend)) != NULL) {
             if (parse_xml_attr(t, tend, "x", &g_layout.hud_menubar_menu_x)) g_layout.has_menubar_menu_x = true;
-            parse_xml_attr(t, tend, "y", &g_layout.hud_menu_y);
+            if (parse_xml_attr(t, tend, "y", &g_layout.hud_menu_y)) g_layout.has_menu_y = true;
             parse_xml_attr(t, tend, "w", &g_layout.hud_menu_w);
             parse_xml_attr(t, tend, "h", &g_layout.hud_menu_h);
         }

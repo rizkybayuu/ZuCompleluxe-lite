@@ -134,6 +134,7 @@
         <OptionsBtn x="472" y="91" visible="true" />
         <MoreGamesBtn x="338" y="355" visible="true" />
         <QuitBtn x="721" y="354" visible="true" />
+        <TrophiesBtn x="15" y="405" w="180" h="270" visible="true" />
         <WelcomeText y="3" visible="true" />
         <UserSwitchText y="60" visible="true" />
         <FrogEyes x="269" y="465" visible="false" />
@@ -274,4 +275,33 @@
         <BodyBottom offsetX="-54" offsetY="-54" rotCenterX="54" rotCenterY="54" />
         <BodyTop offsetX="-23" offsetY="-42" rotCenterX="23" rotCenterY="42" />
     </FrogShooter>
+
+    <!-- ===================================================================== -->
+    <!-- 19. Achievements Screen Layout (Canonical 640x480, Dynamic N-Column)  -->
+    <!-- Freely editable: change columns="2" to "3" etc. for Full-Game grids.  -->
+    <!-- ===================================================================== -->
+    <AchievementsScreen space="640x480">
+        <BackButton x="8" y="2" w="93" h="33" visible="true" />
+        <RewardsButton x="539" y="2" w="93" h="33" visible="true" />
+        <ProgressBar x="46" y="64" w="548" h="22" visible="true" />
+        <ContentMask enabled="true" />
+        <Viewport x="15" y="86" w="609" h="376" />
+        <Scrollbar x="604" y="92" w="8" h="346" visible="true" />
+        <Grid x="30" w="562" columns="2" colGap="18" topPad="16" bottomPad="16" rowGap="16" itemH="60" iconSize="40" frameSize="44" pipSize="8" pipGap="2" pipOffsetY="4" textOffsetX="52" titleScale="0.94" descScale="0.92" badgeScale="0.85" titleDy="-1" desc1Dy="16" desc2Dy="29" badgeDy="49" dividerDy="8" />
+        <Toast w="210" h="36" marginX="10" topY="34" bottomY="434" adaptiveMode="quadrant" lockOnSpawn="true" idleAlpha="0.45" hoverAlpha="1.0" closeBtn="true" pauseOnHover="true" durationMs="4000" visible="true" />
+    </AchievementsScreen>
+
+    <!-- ===================================================================== -->
+    <!-- 20. Rewards & Unlockables Screen Layout (Canonical 640x480)           -->
+    <!-- ===================================================================== -->
+    <RewardsScreen space="640x480">
+        <BackButton x="8" y="2" w="93" h="33" visible="true" />
+        <CardButton x="539" y="2" w="93" h="33" visible="true" />
+        <ProgressBar x="46" y="64" w="548" h="22" visible="true" />
+        <ContentMask enabled="true" />
+        <Viewport x="15" y="86" w="609" h="376" />
+        <Scrollbar x="604" y="92" w="8" h="346" visible="true" />
+        <Grid x="30" w="562" columns="2" colGap="18" topPad="16" bottomPad="16" rowGap="14" itemH="62" iconSize="40" frameSize="44" textOffsetX="52" />
+        <Shelf x="28" w="564" maxPerRow="6" tileW="87" tileH="78" tileGap="8" headerH="18" sectionGap="10" topPad="8" bottomPad="10" iconSize="40" frameSize="44" detailBarH="52" />
+    </RewardsScreen>
 </Layout>

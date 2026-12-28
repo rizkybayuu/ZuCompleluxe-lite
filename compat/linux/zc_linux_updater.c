@@ -84,7 +84,7 @@ static pthread_mutex_t s_up_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t s_gl_refresh_lock = PTHREAD_MUTEX_INITIALIZER;
 static char s_cfg_dir[1152] = {0};
 static char s_conf_dir[1152] = {0};
-static char s_cur_ver[64] = "v0.8.2";
+static char s_cur_ver[64] = "v0.8.3";
 static bool s_is_lite = false;
 static char s_gh_user[64] = {0};
 static char s_gh_token[512] = {0};
@@ -2023,6 +2023,8 @@ static void *download_update_thread(void *arg) {
         zc_patcher_app_log("[UPDATE] Update verified and swapped atomically. Relaunching...");
     }
 
+    zc_patcher_app_mark_pending_auto_repatch();
+
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
@@ -2033,7 +2035,7 @@ static void *download_update_thread(void *arg) {
         unsetenv("ARGV0");
         unsetenv("OWD");
         setenv("ZC_RELAUNCH_WAIT", "1", 1);
-        const char *av[] = { target_exe, NULL };
+        const char *av[] = { target_exe, "--auto-repatch", NULL };
         execv(target_exe, (char *const *)av);
         _exit(127);
     }
@@ -2084,7 +2086,7 @@ void zc_linux_updater_init(const char *cfg_dir, bool is_lite, const char *curren
     snprintf(s_cfg_dir, sizeof(s_cfg_dir), "%s", cfg_dir ? cfg_dir : "");
     s_is_lite = is_lite;
     snprintf(s_cur_ver, sizeof(s_cur_ver), "%s",
-             (current_version && current_version[0]) ? current_version : "v0.8.2");
+             (current_version && current_version[0]) ? current_version : "v0.8.3");
     pthread_mutex_unlock(&s_up_lock);
 }
 

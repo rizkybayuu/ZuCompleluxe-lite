@@ -45,6 +45,8 @@ extern bool g_zc_pref_remember_config;
 extern bool g_zc_pref_auto_scroll_console;
 extern bool g_zc_pref_minimize_on_launch;
 extern bool g_zc_pref_auto_apply_preset;
+extern char g_zc_last_patched_version[32];
+extern bool g_zc_pending_auto_repatch;
 extern zc_patch_preset_t g_zc_presets[ZC_MAX_PRESETS];
 extern int g_zc_preset_count;
 extern int g_zc_active_preset;

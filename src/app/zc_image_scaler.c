@@ -1,6 +1,7 @@
 #include "zc_image_scaler.h"
 #include "zc_resource.h"
 #include "zc_proc_assets.h"
+#include "zc_ach_assets.h"
 #include <objbase.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1494,6 +1495,37 @@ bool zc_generate_scaled_ui_assets(const char *zuma_dir, int target_w, int target
         }
     }
 
+    static const struct { const char *stem; int cols; int rows; } ach_ui_assets[] = {
+        { "ach_mm_trophies_6x3_sheet",   6, 3 },
+        { "_ach_mm_trophies_6x3_sheet",  6, 3 },
+        { "ach_screen_bg",               1, 1 },
+        { "ach_content_mask",            1, 1 },
+        { "ach_toast_bg",                1, 1 },
+        { "ach_btn_back_3state",         3, 1 },
+        { "ach_btn_rewards_3state",      3, 1 },
+        { "ach_btn_card_3state",         3, 1 },
+        { "ach_card_trophies_6x1_sheet", 6, 1 },
+        { "_ach_card_trophies_6x1_sheet",6, 1 },
+        { "ach_icons_atlas_40",          8, 6 },
+        { "ach_icons_atlas_locked_40",   8, 6 },
+        { "ach_tile_frames_44",          6, 1 },
+        { "ach_tier_pips_8",             6, 1 },
+        { "ach_reward_icons_40",         6, 4 },
+        { "_ach_reward_icons_40",        6, 4 },
+        { "ach_reward_icons_locked_40",  6, 4 },
+        { "_ach_reward_icons_locked_40", 6, 4 }
+    };
+    for (size_t i = 0; i < sizeof(ach_ui_assets) / sizeof(ach_ui_assets[0]); ++i) {
+        if (full_game_mode && zc_fullgame_is_overridden_customres(ach_ui_assets[i].stem)) continue;
+        char resolved[MAX_PATH];
+        if (resolve_img_file(img_dir, ach_ui_assets[i].stem, resolved, sizeof(resolved))) {
+            char *bname = strrchr(resolved, '\\');
+            if (!bname) bname = strrchr(resolved, '/');
+            bname = bname ? bname + 1 : resolved;
+            add_unique_scaled_asset(items, &item_count, bname, resolved, ach_ui_assets[i].cols, ach_ui_assets[i].rows);
+        }
+    }
+
     int scaled_success = 0;
     for (int i = 0; i < item_count; ++i) {
         if (full_game_mode && zc_fullgame_is_overridden_customres(items[i].rel_name)) continue;
@@ -2010,35 +2042,40 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
         return true;
     }
 
-    UINT total_w = 12 * w_dot;
+    UINT base_w = 6 * w_dot;
+    UINT total_w = 6 * w_dot;
     UINT total_h = orig_h;
 
-    // Allocate 24bpp buffer for all 12 dots
+    // Pure-delta: write ONLY the 6 extra dots (Orange..Brown) into baDotz_extra.gif;
+    // baDotz.gif stays untouched for cols 0..5 and zumaextracolor.dll stitches at runtime.
+    uint8_t *base_rgb = (uint8_t *)calloc(base_w * total_h * 3, 1);
     uint8_t *out_rgb = (uint8_t *)calloc(total_w * total_h * 3, 1);
-    if (!out_rgb) {
+    if (!base_rgb || !out_rgb) {
+        free(base_rgb);
+        free(out_rgb);
         GdipDisposeImage(src_dotz);
         return false;
     }
 
     // Extract 24bpp RGB from src_dotz (first 6 dots)
     GpBitmapData bd_src;
-    GpRect rc_src = { 0, 0, (INT)(6 * w_dot), (INT)total_h };
+    GpRect rc_src = { 0, 0, (INT)base_w, (INT)total_h };
     if (GdipBitmapLockBits((GpBitmap *)src_dotz, &rc_src, 1, 0x0026200A /* 32bppARGB */, &bd_src) == 0) {
         for (UINT y = 0; y < total_h; ++y) {
             const uint32_t *row_src = (const uint32_t *)((const uint8_t *)bd_src.Scan0 + y * bd_src.Stride);
-            for (UINT x = 0; x < 6 * w_dot; ++x) {
+            for (UINT x = 0; x < base_w; ++x) {
                 uint32_t c = row_src[x];
-                size_t idx = (y * total_w + x) * 3;
-                out_rgb[idx + 0] = (uint8_t)((c >> 16) & 0xFF);
-                out_rgb[idx + 1] = (uint8_t)((c >> 8) & 0xFF);
-                out_rgb[idx + 2] = (uint8_t)(c & 0xFF);
+                size_t idx = (y * base_w + x) * 3;
+                base_rgb[idx + 0] = (uint8_t)((c >> 16) & 0xFF);
+                base_rgb[idx + 1] = (uint8_t)((c >> 8) & 0xFF);
+                base_rgb[idx + 2] = (uint8_t)(c & 0xFF);
             }
         }
         GdipBitmapUnlockBits((GpBitmap *)src_dotz, &bd_src);
     }
     GdipDisposeImage(src_dotz);
 
-    // Transform dots 6..11: Orange/Cyan/Cream via JCB HSV, Navy/Black darkened, Brown untouched LUT
+    // Transform extra dots 0..5 (Orange..Brown) from base_rgb
     static const struct {
         UINT src_dot_idx;
         const char *table_name;
@@ -2055,18 +2092,18 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
 
     for (int k = 0; k < 6; ++k) {
         UINT src_start_x = map[k].src_dot_idx * w_dot;
-        UINT dst_start_x = (6 + k) * w_dot;
+        UINT dst_start_x = k * w_dot;
         const char *tbl = map[k].table_name;
         const char *col = map[k].col_name;
         int mode = map[k].mode;
 
         for (UINT y = 0; y < total_h; ++y) {
             for (UINT x = 0; x < w_dot; ++x) {
-                size_t s_idx = (y * total_w + (src_start_x + x)) * 3;
+                size_t s_idx = (y * base_w + (src_start_x + x)) * 3;
                 size_t d_idx = (y * total_w + (dst_start_x + x)) * 3;
-                BYTE r = out_rgb[s_idx + 0];
-                BYTE g = out_rgb[s_idx + 1];
-                BYTE b = out_rgb[s_idx + 2];
+                BYTE r = base_rgb[s_idx + 0];
+                BYTE g = base_rgb[s_idx + 1];
+                BYTE b = base_rgb[s_idx + 2];
                 BYTE ro, go, bo;
                 if (mode == 1) {
                     zc_hsv_jcb_transform(r, g, b, col, false, &ro, &go, &bo);
@@ -2083,6 +2120,7 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
             }
         }
     }
+    free(base_rgb);
 
     // Build palette of unique colors without any loss
     uint8_t pal[768] = {0};
@@ -2138,7 +2176,7 @@ bool zc_generate_badotz_extra(const char *target_zuma_dir, zc_log_fn logger) {
     free(indices);
     free(out_rgb);
 
-    if (logger) logger("  [OK] Generated baDotz_extra.gif via exact mathematical color shifting (12 dots, clean no-dither)");
+    if (logger) logger("  [OK] Generated baDotz_extra.gif via exact mathematical color shifting (6 extra dots, pure delta, clean no-dither)");
     return true;
 }
 
@@ -2452,5 +2490,103 @@ bool zc_generate_procedural_retail_assets(const char *target_zuma_dir, const boo
         free(hb.data); free(hf.data); free(mb.data); free(at1.data); free(basym.data);
     }
 
+    /* Achievements & Trophies 12 pure-retail assets (index 144: zumaachievement.dll) */
+    if (!comp_checked || comp_checked[144]) {
+        /* Inline Windows callback adapters via static helper pointers */
+        extern bool zc_win_ach_synth(const char *target_dir, const char *img_dir, zc_log_fn logger);
+        zc_win_ach_synth(target_zuma_dir, img_dir, logger);
+    }
+
     return true;
+}
+
+static bool win_save_rgba32_png(const char *path, int w, int h, const uint8_t *rgba) {
+    int stride = w * 4;
+    uint8_t *bgra = (uint8_t *)malloc((size_t)stride * (size_t)h);
+    if (!bgra) return false;
+    size_t np = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < np; ++i) {
+        bgra[i * 4u + 0] = rgba[i * 4u + 2];
+        bgra[i * 4u + 1] = rgba[i * 4u + 1];
+        bgra[i * 4u + 2] = rgba[i * 4u + 0];
+        bgra[i * 4u + 3] = rgba[i * 4u + 3];
+    }
+    GpBitmap *bmp = NULL;
+    bool ok = false;
+    if (GdipCreateBitmapFromScan0(w, h, stride, 0x26200A /* PixelFormat32bppARGB */, bgra, &bmp) == 0 && bmp) {
+        ok = save_image_to_file((GpImage *)bmp, path, &CLSID_PNG, 0);
+        GdipDisposeImage((GpImage *)bmp);
+    }
+    free(bgra);
+    return ok;
+}
+
+typedef struct {
+    const char *zuma_dir;
+    const char *img_dir;
+} ZcWinAchCtx;
+
+static bool zc_win_ach_load_any(void *ctx, const char *rel_path, bool is_gray, ZcProcBuf *out) {
+    const ZcWinAchCtx *c = (const ZcWinAchCtx *)ctx;
+    char full_path[MAX_PATH];
+    snprintf(full_path, sizeof(full_path), "%s\\%s", c->zuma_dir, rel_path);
+    for (char *p = full_path; *p; ++p) {
+        if (*p == '/') *p = '\\';
+    }
+    GpImage *img = load_image_from_file(full_path);
+    if (!img) return false;
+    ZcRawBuffer raw = { 0, 0, NULL };
+    bool ok = is_gray ? zc_load_raw_mask((GpBitmap *)img, &raw) : zc_load_raw_24bpp((GpBitmap *)img, &raw);
+    GdipDisposeImage(img);
+    if (ok && !is_gray) zc_swap_rb_24bpp(raw.data, raw.w * raw.h);
+    if (!ok) return false;
+    out->w = raw.w; out->h = raw.h; out->data = raw.data;
+    return true;
+}
+
+static bool zc_win_ach_load_rgb(void *ctx, const char *rel_path, ZcProcBuf *out) {
+    return zc_win_ach_load_any(ctx, rel_path, false, out);
+}
+static bool zc_win_ach_load_gray(void *ctx, const char *rel_path, ZcProcBuf *out) {
+    return zc_win_ach_load_any(ctx, rel_path, true, out);
+}
+static bool zc_win_ach_save_jpg(void *ctx, const char *filename, int w, int h, const uint8_t *rgb, int q) {
+    const ZcWinAchCtx *c = (const ZcWinAchCtx *)ctx;
+    char dst[MAX_PATH];
+    snprintf(dst, sizeof(dst), "%s\\%s", c->img_dir, filename);
+    return win_save_rgb24_jpeg(dst, w, h, rgb, q);
+}
+static bool zc_win_ach_save_png(void *ctx, const char *filename, int w, int h, const uint8_t *rgba) {
+    const ZcWinAchCtx *c = (const ZcWinAchCtx *)ctx;
+    char dst[MAX_PATH];
+    snprintf(dst, sizeof(dst), "%s\\%s", c->img_dir, filename);
+    /* Do not emit a procedural .png over an existing handcrafted .jpg/.webp (avoids mask mismatch) */
+    const char *dot = strrchr(filename, '.');
+    if (dot && _stricmp(dot, ".png") == 0) {
+        size_t slen = (size_t)(dot - filename);
+        if (slen < 120) {
+            char stem[128], alt[MAX_PATH];
+            memcpy(stem, filename, slen);
+            stem[slen] = '\0';
+            snprintf(alt, sizeof(alt), "%s\\%s.jpg", c->img_dir, stem);
+            bool has_alt = (GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES);
+            if (!has_alt) {
+                snprintf(alt, sizeof(alt), "%s\\%s.webp", c->img_dir, stem);
+                has_alt = (GetFileAttributesA(alt) != INVALID_FILE_ATTRIBUTES);
+            }
+            if (has_alt) {
+                DeleteFileA(dst);
+                return true;
+            }
+        }
+    }
+    return win_save_rgba32_png(dst, w, h, rgba);
+}
+
+bool zc_win_ach_synth(const char *target_dir, const char *img_dir, zc_log_fn logger) {
+    ZcWinAchCtx ctx = { target_dir, img_dir };
+    ZcAchIoCallbacks io = {
+        &ctx, zc_win_ach_load_rgb, zc_win_ach_load_gray, zc_win_ach_save_jpg, zc_win_ach_save_png
+    };
+    return zc_ach_synthesize_all_assets(&io, logger);
 }

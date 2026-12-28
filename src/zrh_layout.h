@@ -167,6 +167,7 @@ typedef struct {
     int hud_menubar_margin_right;
     int hud_menubar_margin_left;
     int hud_lives_y, hud_lives_spacing;
+    int hud_lives_overflow_y, hud_lives_label_y;
     int hud_stage_y;
     int hud_score_y;
     int hud_zuma_y, hud_zuma_w, hud_zuma_h;
@@ -175,6 +176,8 @@ typedef struct {
     int  hud_space_w, hud_space_h;
     bool has_menubar_lives_x, has_menubar_stage_cx, has_menubar_score_rx;
     bool has_menubar_zuma_x, has_menubar_menu_x;
+    bool has_lives_y, has_lives_spacing, has_lives_overflow_y, has_lives_label_y;
+    bool has_stage_y, has_score_y, has_zuma_y, has_menu_y;
     bool has_lives_banner_center_x, has_lives_banner_center_y;
 
     /* Stage Complete Cutscene */

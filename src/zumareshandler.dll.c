@@ -17,6 +17,8 @@
 #include <stdbool.h>
 #include "zuma_hook_util.h"
 #include "zuma_conf_path.h"
+#include "zuma_res_merger.h"
+#include "zc_proc_assets.h"
 
 #ifndef TARGET_W
 #define TARGET_W 800
@@ -471,25 +473,70 @@ static void *CreateOutscreenTileFromSlice(void *app, const uint32_t *src_bits, i
     return mem;
 }
 
+static uint8_t *zrh_copy_img_to_rgb(void *img, int *out_w, int *out_h) {
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return NULL;
+    int w = zhu_img_width(img), h = zhu_img_height(img);
+    const uint32_t *bits = zhu_img_get_bits(img);
+    if (w <= 0 || h <= 0 || !bits) return NULL;
+    size_t np = (size_t)w * (size_t)h;
+    uint8_t *rgb = (uint8_t *)malloc(np * 3u);
+    if (!rgb) return NULL;
+    for (size_t i = 0; i < np; ++i) {
+        uint32_t px = bits[i];
+        rgb[i * 3u + 0] = (uint8_t)((px >> 16) & 0xFFu);
+        rgb[i * 3u + 1] = (uint8_t)((px >>  8) & 0xFFu);
+        rgb[i * 3u + 2] = (uint8_t)( px        & 0xFFu);
+    }
+    *out_w = w; *out_h = h;
+    return rgb;
+}
+
+static uint8_t *zrh_copy_img_to_gray(void *img, int *out_w, int *out_h) {
+    if (!img || IsBadReadPtr(img, zhu_img_min_bytes())) return NULL;
+    int w = zhu_img_width(img), h = zhu_img_height(img);
+    const uint32_t *bits = zhu_img_get_bits(img);
+    if (w <= 0 || h <= 0 || !bits) return NULL;
+    size_t np = (size_t)w * (size_t)h;
+    uint8_t *g = (uint8_t *)malloc(np);
+    if (!g) return NULL;
+    for (size_t i = 0; i < np; ++i) {
+        uint32_t px = bits[i];
+        uint8_t a = (uint8_t)((px >> 24) & 0xFFu);
+        uint8_t r = (uint8_t)((px >> 16) & 0xFFu);
+        uint8_t gr = (uint8_t)((px >>  8) & 0xFFu);
+        uint8_t b = (uint8_t)( px        & 0xFFu);
+        g[i] = (a < 255u && r == 255u && gr == 255u && b == 255u) ? a : (uint8_t)((r * 77u + gr * 150u + b * 29u) >> 8);
+    }
+    *out_w = w; *out_h = h;
+    return g;
+}
+
+static void *zrh_load_donor_img(void *fn_get_img, void *app, const char *stem, int look_alpha) {
+    if (!fn_get_img || !app || !stem) return NULL;
+    ZHU_MsvcString ms;
+    zhu_init_temp_msvc_string(&ms, stem);
+    return zhu_call_sexy_get_image(fn_get_img, app, &ms, look_alpha);
+}
+
 static void *s_pOutscreenTiles[3] = { NULL, NULL, NULL };
-static bool InitOutscreenImages(void) {
+static bool InitOutscreenImagesForApp(void *app) {
     if (s_pOutscreenTiles[0] && !IsBadReadPtr(s_pOutscreenTiles[0], 0x20)) {
         return true;
     }
     s_pOutscreenTiles[0] = s_pOutscreenTiles[1] = s_pOutscreenTiles[2] = NULL;
 
-    void **app_ptr = GetAppPtr();
-    if (!app_ptr || !*app_ptr) return false;
-    void *app = *app_ptr;
+    if (!app) {
+        void **app_ptr = GetAppPtr();
+        if (!app_ptr || !*app_ptr) return false;
+        app = *app_ptr;
+    }
 
     void *fn_get_img = zhu_get_sexy_get_image(LogF);
     void *loaded = NULL;
     int lw = 0, lh = 0;
     const uint32_t *src_bits = NULL;
     if (fn_get_img) {
-        ZHU_MsvcString ms;
-        zhu_init_temp_msvc_string(&ms, "images/outscreen");
-        loaded = zhu_call_sexy_get_image(fn_get_img, app, &ms, 0);
+        loaded = zrh_load_donor_img(fn_get_img, app, "images/outscreen", 0);
         if (loaded && !IsBadReadPtr(loaded, zhu_img_min_bytes())) {
             lw = zhu_img_width(loaded);
             lh = zhu_img_height(loaded);
@@ -515,11 +562,57 @@ static bool InitOutscreenImages(void) {
         }
     }
 
+    /* Pure-math retail outscreen strip synthesis when images/outscreen is missing */
+    if (fn_get_img) {
+        int hb_w = 0, hb_h = 0, hf_w = 0, hf_h = 0, mb_w = 0, mb_h = 0, at_w = 0, at_h = 0, sy_w = 0, sy_h = 0;
+        uint8_t *hb_rgb = zrh_copy_img_to_rgb(zrh_load_donor_img(fn_get_img, app, "images/helpback", 0), &hb_w, &hb_h);
+        uint8_t *hf_rgb = zrh_copy_img_to_rgb(zrh_load_donor_img(fn_get_img, app, "images/helpfront", 0), &hf_w, &hf_h);
+        uint8_t *mb_rgb = zrh_copy_img_to_rgb(zrh_load_donor_img(fn_get_img, app, "images/Menubar", 0), &mb_w, &mb_h);
+        uint8_t *at_rgb = zrh_copy_img_to_rgb(zrh_load_donor_img(fn_get_img, app, "images/advtemple1", 0), &at_w, &at_h);
+        uint8_t *sy_g   = zrh_copy_img_to_gray(zrh_load_donor_img(fn_get_img, app, "images/_baSymbol", 0), &sy_w, &sy_h);
+        if (hb_rgb && hf_rgb && mb_rgb && at_rgb) {
+            uint8_t *strip_rgb = (uint8_t *)malloc(480u * 160u * 3u);
+            uint32_t *strip_argb = (uint32_t *)malloc(480u * 160u * sizeof(uint32_t));
+            if (strip_rgb && strip_argb) {
+                ZcProcImg i_hb  = { hb_w, hb_h, hb_rgb };
+                ZcProcImg i_hf  = { hf_w, hf_h, hf_rgb };
+                ZcProcImg i_mb  = { mb_w, mb_h, mb_rgb };
+                ZcProcImg i_at1 = { at_w, at_h, at_rgb };
+                ZcProcImg i_sym = { sy_w, sy_h, sy_g };
+                if (zc_proc_generate_outscreen_strip(&i_hb, &i_hf, &i_mb, &i_at1,
+                                                     (sy_g && sy_w >= 384 && sy_h >= 32) ? &i_sym : NULL,
+                                                     strip_rgb)) {
+                    for (size_t i = 0; i < 480u * 160u; ++i) {
+                        strip_argb[i] = 0xFF000000u |
+                            ((uint32_t)strip_rgb[i * 3u + 0] << 16) |
+                            ((uint32_t)strip_rgb[i * 3u + 1] <<  8) |
+                            (uint32_t)strip_rgb[i * 3u + 2];
+                    }
+                    s_pOutscreenTiles[0] = CreateOutscreenTileFromSlice(app, strip_argb, 480, 0);
+                    s_pOutscreenTiles[1] = CreateOutscreenTileFromSlice(app, strip_argb, 480, 160);
+                    s_pOutscreenTiles[2] = CreateOutscreenTileFromSlice(app, strip_argb, 480, 320);
+                    if (s_pOutscreenTiles[0] && s_pOutscreenTiles[1] && s_pOutscreenTiles[2]) {
+                        free(strip_rgb); free(strip_argb);
+                        free(hb_rgb); free(hf_rgb); free(mb_rgb); free(at_rgb); free(sy_g);
+                        LogF("[ZRES] InitOutscreenImages: synthesized 3-theme 480x160 outscreen strip from retail donors.");
+                        return true;
+                    }
+                }
+            }
+            free(strip_rgb); free(strip_argb);
+        }
+        free(hb_rgb); free(hf_rgb); free(mb_rgb); free(at_rgb); free(sy_g);
+    }
+
     s_pOutscreenTiles[0] = CreateOutscreenTileFromSlice(app, NULL, 0, 0);
     s_pOutscreenTiles[1] = s_pOutscreenTiles[0];
     s_pOutscreenTiles[2] = s_pOutscreenTiles[0];
     LogF("[ZRES] InitOutscreenImages: images/outscreen missing (%dx%d), using dark basalt fallback.", lw, lh);
     return s_pOutscreenTiles[0] != NULL;
+}
+
+static bool InitOutscreenImages(void) {
+    return InitOutscreenImagesForApp(NULL);
 }
 
 #ifndef THISCALL
@@ -738,8 +831,28 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
         void *help    = zrh_app_help(app);
         void *loading = zrh_app_loading(app);
 
-        /* 1. Modal dialogs: HelpScreen (Instruction) -> adaptive backdrop (DevTester or Normal) */
-        if (IsWidgetVisibleInWM(wm, help)) {
+        /* 0. Achievement / Rewards modal overlay: treat identically to HelpScreen (centered 4:3 + outscreen borders) */
+        typedef int (__cdecl *fZACIsModalOpen)(void);
+        typedef void *(__cdecl *fZACGetBackdrop)(void);
+        static fZACIsModalOpen s_fnZacModal = NULL;
+        static fZACGetBackdrop s_fnZacBg = NULL;
+        static int s_zac_checked = 0;
+        if (!s_zac_checked) {
+            HMODULE hZac = GetModuleHandleA("zumaachievement.dll");
+            if (hZac) {
+                s_fnZacModal = (fZACIsModalOpen)GetProcAddress(hZac, "ZAC_IsModalOpen");
+                s_fnZacBg    = (fZACGetBackdrop)GetProcAddress(hZac, "ZAC_GetActiveBackdrop");
+                s_zac_checked = 1;
+            }
+        }
+        int zac_modal_open = (s_fnZacModal && s_fnZacModal() != 0) ? 1 : 0;
+
+        /* 1. Modal dialogs: Achievements/Rewards OR HelpScreen (Instruction) -> centered 4:3 + outscreen borders */
+        if (zac_modal_open) {
+            screen_name = "AchievementsModal";
+            bg_img = s_fnZacBg ? s_fnZacBg() : NULL;
+            /* Keep vis_w = cw, vis_h = ch unless modal backdrop itself is wider than cw */
+        } else if (IsWidgetVisibleInWM(wm, help)) {
             screen_name = "HelpScreen";
             typedef void *(__cdecl *fZTKGetHelpBackdrop)(void);
             static fZTKGetHelpBackdrop s_fnZtkHelpBg = NULL;
@@ -811,15 +924,19 @@ static void GetActiveBackdropClipBox(int W, int H, int cw, int ch, int *out_clip
         if (bg_img && !IsBadReadPtr(bg_img, img_sz)) {
             raw_w = zhu_img_width(bg_img);
             raw_h = zhu_img_height(bg_img);
-            if (raw_w > 0) {
+            if (raw_w > 0 && raw_w <= 8192 && raw_h > 0 && raw_h <= 8192) {
                 vis_w = (raw_w > W) ? W : raw_w;
-            }
-            if (raw_h > 0 && !is_adv) {
-                vis_h = (raw_h > H) ? H : raw_h;
+                if (!is_adv) {
+                    vis_h = (raw_h > H) ? H : raw_h;
+                }
+            } else {
+                bg_img = NULL;
+                raw_w = 0;
+                raw_h = 0;
             }
             if (is_adv && IMG_ADVTEMPLE1 && !IsBadReadPtr(IMG_ADVTEMPLE1, img_sz)) {
                 int t1_w = zhu_img_width(IMG_ADVTEMPLE1);
-                if (t1_w > 0 && t1_w < vis_w) {
+                if (t1_w > 0 && t1_w <= 8192 && t1_w < vis_w) {
                     vis_w = t1_w;
                 }
             }
@@ -1136,6 +1253,28 @@ static void CollectAndPromotePopupDialogs(void *wm)
     }
 }
 
+typedef int  (__cdecl *fZAC_HasActiveToast)(void);
+typedef void (__cdecl *fZAC_DrawGlobalToast)(void *g);
+typedef int  (__cdecl *fZAC_DrawStyledWelcomeText)(void *g, const void *msvc_str, int x, int y);
+
+static HMODULE                   s_zac_mod = NULL;
+static fZAC_HasActiveToast       s_fnZacHasToast = NULL;
+static fZAC_DrawGlobalToast      s_fnZacDrawToast = NULL;
+static fZAC_DrawStyledWelcomeText s_fnZacWelcome = NULL;
+static void *g_zac_toast_anchor = NULL;
+static int   g_zac_toast_drawn_frame = 0;
+
+static void zrh_ensure_zac_exports(void)
+{
+    HMODULE h = GetModuleHandleA("zumaachievement.dll");
+    if (h != s_zac_mod) {
+        s_zac_mod = h;
+        s_fnZacHasToast  = h ? (fZAC_HasActiveToast)(uintptr_t)GetProcAddress(h, "ZAC_HasActiveToast") : NULL;
+        s_fnZacDrawToast = h ? (fZAC_DrawGlobalToast)(uintptr_t)GetProcAddress(h, "ZAC_DrawGlobalToast") : NULL;
+        s_fnZacWelcome   = h ? (fZAC_DrawStyledWelcomeText)(uintptr_t)GetProcAddress(h, "ZAC_DrawStyledWelcomeText") : NULL;
+    }
+}
+
 static void FC hk_draw_widget_proxy(void *w, void *g)
 {
     if (!w) return;
@@ -1144,12 +1283,9 @@ static void FC hk_draw_widget_proxy(void *w, void *g)
     fWidgetDraw fnDraw = vt ? (fWidgetDraw)vt[zrh_vt_draw()] : NULL;
     if (!fnDraw) return;
 
-    if (g && IsActivePopupDialogWidget(w)) {
-        int saved_clip[4];
-        int *clip = zrh_gfx_clip(g);
-        memcpy(saved_clip, clip, sizeof(saved_clip));
-        int full_w = g_W > 0 ? g_W : TARGET_W;
-        int full_h = g_H > 0 ? g_H : TARGET_H;
+    int full_w = g_W > 0 ? g_W : TARGET_W;
+    int full_h = g_H > 0 ? g_H : TARGET_H;
+    if (g) {
         void *img = *(void **)((char *)g + 4);
         if (img && !IsBadReadPtr(img, zhu_img_min_bytes())) {
             int iw = zhu_img_width(img);
@@ -1159,16 +1295,38 @@ static void FC hk_draw_widget_proxy(void *w, void *g)
                 full_h = ih;
             }
         }
+    }
+
+    if (g && IsActivePopupDialogWidget(w)) {
+        int saved_clip[4];
+        int *clip = zrh_gfx_clip(g);
+        memcpy(saved_clip, clip, sizeof(saved_clip));
         clip[0] = 0;
         clip[1] = 0;
         clip[2] = full_w;
         clip[3] = full_h;
         fnDraw(w, g);
         memcpy(clip, saved_clip, sizeof(saved_clip));
-        return;
+    } else {
+        fnDraw(w, g);
     }
 
-    fnDraw(w, g);
+    if (g && w == g_zac_toast_anchor && !g_zac_toast_drawn_frame && s_fnZacDrawToast) {
+        g_zac_toast_drawn_frame = 1;
+        int saved_clip[4];
+        int *clip = zrh_gfx_clip(g);
+        memcpy(saved_clip, clip, sizeof(saved_clip));
+        int saved_tx = zrh_gfx_get_trans_x(g);
+        int saved_ty = zrh_gfx_get_trans_y(g);
+        zrh_gfx_set_trans(g, 0, 0);
+        clip[0] = 0;
+        clip[1] = 0;
+        clip[2] = full_w;
+        clip[3] = full_h;
+        s_fnZacDrawToast(g);
+        zrh_gfx_set_trans(g, saved_tx, saved_ty);
+        memcpy(clip, saved_clip, sizeof(saved_clip));
+    }
 }
 
 static int Unclip(void *wm, Saved *sv, int max)
@@ -1259,6 +1417,23 @@ static unsigned char hk_drawscreen_impl(void *wm)
     unsigned char r = 0;
     CollectAndPromotePopupDialogs(wm);
     n = Unclip(wm, sv, 512);
+    zrh_ensure_zac_exports();
+    g_zac_toast_anchor = NULL;
+    g_zac_toast_drawn_frame = 0;
+    if (s_fnZacHasToast && s_fnZacHasToast() && wm) {
+        unsigned *sent = zrh_wm_list_head(wm), *nd;
+        int guard = 0;
+        int off_dirty = zrh_off_dirty();
+        int off_vis   = zrh_off_visible();
+        if (sent) {
+            for (nd = (unsigned *)sent[0]; nd && nd != sent && guard < MAX_WM_WIDGETS; nd = (unsigned *)nd[0], guard++) {
+                char *w = *(char **)(nd + 2);
+                if (!w || !w[off_vis]) continue;
+                w[off_dirty] = 1;
+                g_zac_toast_anchor = w;
+            }
+        }
+    }
     if (P && P->drawscreen) {
         if (zrh_is_steam()) {
             __asm__ volatile (
@@ -1371,6 +1546,16 @@ static void ResolveTargetFromPE(void) {
     if (P && P->target_w >= 480 && P->target_h >= 320) {
         s_target_w = (int)P->target_w;
         s_target_h = (int)P->target_h;
+    }
+    if (s_target_w != 640 || s_target_h != 480) {
+        char gdir[MAX_PATH] = {0};
+        zuma_get_game_dir(gdir, MAX_PATH);
+        if (!zhu_has_customres_assets_in_dir(gdir)) {
+            LogF("[ZRES] imagescustomres/ not present -> auto-fallback to native 640x480 (mod images/ only; PE target was %dx%d).",
+                 s_target_w, s_target_h);
+            s_target_w = 640;
+            s_target_h = 480;
+        }
     }
 }
 
@@ -1857,150 +2042,172 @@ static inline int LoadingBarY(void)       { return ProjectCoord1to1Y(g_layout.lo
 static inline int LoadingClickPlayY(void) { return ProjectCoord1to1Y(g_layout.load_click_play_y, g_eng.load_click_play_y); }
 /* Generic Fallback Wrappers (Smart 1:1 Routing) */
 static inline int AdvTemplesX(int v) {
-    if (v == g_eng.adv_temple1_x  || v == g_layout.adv_temple1_x)  return AdvTemple1X();
-    if (v == g_eng.adv_temple2_x  || v == g_layout.adv_temple2_x)  return AdvTemple2X();
-    if (v == g_eng.adv_temple2v_x || v == g_layout.adv_temple2v_x) return AdvTemple2VX();
-    if (v == g_eng.adv_temple3_x  || v == g_layout.adv_temple3_x)  return AdvTemple3X();
-    if (v == g_eng.adv_temple3v_x || v == g_layout.adv_temple3v_x) return AdvTemple3VX();
-    if (v == g_eng.adv_temple4_x  || v == g_layout.adv_temple4_x)  return AdvTemple4X();
-    if (v == g_eng.adv_temple5_x  || v == g_layout.adv_temple5_x)  return AdvTemple5X();
-    if (v == g_eng.adv_middle_x   || v == g_layout.adv_middle_x)   return AdvMiddleX();
-    if (v == g_eng.adv_back_x     || v == g_layout.adv_back_x)     return AdvBackX();
+    if (v == g_eng.adv_temple1_x  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple1_x))  return AdvTemple1X();
+    if (v == g_eng.adv_temple2_x  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple2_x))  return AdvTemple2X();
+    if (v == g_eng.adv_temple2v_x || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple2v_x)) return AdvTemple2VX();
+    if (v == g_eng.adv_temple3_x  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple3_x))  return AdvTemple3X();
+    if (v == g_eng.adv_temple3v_x || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple3v_x)) return AdvTemple3VX();
+    if (v == g_eng.adv_temple4_x  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple4_x))  return AdvTemple4X();
+    if (v == g_eng.adv_temple5_x  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple5_x))  return AdvTemple5X();
+    if (v == g_eng.adv_middle_x   || (v != ZRH_COORD_AUTO && v == g_layout.adv_middle_x))   return AdvMiddleX();
+    if (v == g_eng.adv_back_x     || (v != ZRH_COORD_AUTO && v == g_layout.adv_back_x))     return AdvBackX();
     return ProjectCoord1to1X(v, v);
 }
 static inline int AdvTemplesY(int v) {
-    if (v == g_eng.adv_temple1_y  || v == g_layout.adv_temple1_y)  return AdvTemple1Y();
-    if (v == g_eng.adv_temple2_y  || v == g_layout.adv_temple2_y)  return AdvTemple2Y();
-    if (v == g_eng.adv_temple2v_y || v == g_layout.adv_temple2v_y) return AdvTemple2VY();
-    if (v == g_eng.adv_temple3_y  || v == g_layout.adv_temple3_y)  return AdvTemple3Y();
-    if (v == g_eng.adv_temple3v_y || v == g_layout.adv_temple3v_y) return AdvTemple3VY();
-    if (v == g_eng.adv_temple4_y  || v == g_layout.adv_temple4_y)  return AdvTemple4Y();
-    if (v == g_eng.adv_temple5_y  || v == g_layout.adv_temple5_y)  return AdvTemple5Y();
-    if (v == g_eng.adv_middle_y   || v == g_layout.adv_middle_y)   return AdvMiddleY();
-    if (v == g_eng.adv_back_y     || v == g_layout.adv_back_y)     return AdvBackY();
+    if (v == g_eng.adv_temple1_y  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple1_y))  return AdvTemple1Y();
+    if (v == g_eng.adv_temple2_y  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple2_y))  return AdvTemple2Y();
+    if (v == g_eng.adv_temple2v_y || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple2v_y)) return AdvTemple2VY();
+    if (v == g_eng.adv_temple3_y  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple3_y))  return AdvTemple3Y();
+    if (v == g_eng.adv_temple3v_y || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple3v_y)) return AdvTemple3VY();
+    if (v == g_eng.adv_temple4_y  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple4_y))  return AdvTemple4Y();
+    if (v == g_eng.adv_temple5_y  || (v != ZRH_COORD_AUTO && v == g_layout.adv_temple5_y))  return AdvTemple5Y();
+    if (v == g_eng.adv_middle_y   || (v != ZRH_COORD_AUTO && v == g_layout.adv_middle_y))   return AdvMiddleY();
+    if (v == g_eng.adv_back_y     || (v != ZRH_COORD_AUTO && v == g_layout.adv_back_y))     return AdvBackY();
     return ProjectCoord1to1Y(v, v);
 }
 static inline int AdvDoorsX(int v) { return ProjectCoord1to1X(v, v); }
 static inline int AdvDoorsY(int v) { return ProjectCoord1to1Y(v, v); }
 static inline int AdvButtonsX(int v) {
-    if (v == g_eng.adv_btn_mainmenu_x || v == g_layout.adv_btn_mainmenu_x) return AdvBtnMainMenuX();
-    if (v == g_eng.adv_btn_play_x     || v == g_layout.adv_btn_play_x)     return AdvBtnPlayX();
+    if (v == g_eng.adv_btn_mainmenu_x || (v != ZRH_COORD_AUTO && v == g_layout.adv_btn_mainmenu_x)) return AdvBtnMainMenuX();
+    if (v == g_eng.adv_btn_play_x     || (v != ZRH_COORD_AUTO && v == g_layout.adv_btn_play_x))     return AdvBtnPlayX();
     return ProjectCoord1to1X(v, v);
 }
 static inline int AdvButtonsY(int v) {
-    if (v == g_eng.adv_btn_mainmenu_y || v == g_layout.adv_btn_mainmenu_y) return AdvBtnMainMenuY();
-    if (v == g_eng.adv_btn_play_y     || v == g_layout.adv_btn_play_y)     return AdvBtnPlayY();
+    if (v == g_eng.adv_btn_mainmenu_y || (v != ZRH_COORD_AUTO && v == g_layout.adv_btn_mainmenu_y)) return AdvBtnMainMenuY();
+    if (v == g_eng.adv_btn_play_y     || (v != ZRH_COORD_AUTO && v == g_layout.adv_btn_play_y))     return AdvBtnPlayY();
     return ProjectCoord1to1Y(v, v);
 }
 static inline int AdvLabelsX(int v) {
-    if (v == g_layout.adv_hs_title_x) return AdvHsTitleX();
-    if (v == g_layout.adv_bottom_box_x) return AdvBottomBoxX();
-    if (v == g_layout.adv_stage_num_x) return AdvStageNumX();
-    if (v == g_layout.adv_stage_center_x) return AdvStageTextCenterX();
-    if (v == g_layout.adv_subtitle_center_x) return AdvSubtitleCenterX();
-    if (v == g_layout.adv_hs_scores_x) return AdvHsScoresX();
-    if (v == g_layout.adv_hs_date_x) return AdvHsDateX();
-    if (v == g_layout.adv_hs_names_x) return AdvHsNamesX();
-    if (v == g_layout.adv_infobox_x) return AdvInfoBoxX();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.adv_hs_title_x) return AdvHsTitleX();
+        if (v == g_layout.adv_bottom_box_x) return AdvBottomBoxX();
+        if (v == g_layout.adv_stage_num_x) return AdvStageNumX();
+        if (v == g_layout.adv_stage_center_x) return AdvStageTextCenterX();
+        if (v == g_layout.adv_subtitle_center_x) return AdvSubtitleCenterX();
+        if (v == g_layout.adv_hs_scores_x) return AdvHsScoresX();
+        if (v == g_layout.adv_hs_date_x) return AdvHsDateX();
+        if (v == g_layout.adv_hs_names_x) return AdvHsNamesX();
+        if (v == g_layout.adv_infobox_x) return AdvInfoBoxX();
+    }
     return ProjectCoord1to1X(v, v);
 }
 static inline int AdvLabelsY(int v) {
-    if (v == g_layout.adv_hs_title_y) return AdvHsTitleY();
-    if (v == g_layout.adv_bottom_box_y) return AdvBottomBoxY();
-    if (v == g_layout.adv_stage_num_y) return AdvStageNumY();
-    if (v == g_layout.adv_stage_text_y) return AdvStageTextY();
-    if (v == g_layout.adv_subtitle_y) return AdvSubtitleY();
-    if (v == g_layout.adv_hs_base_y) return AdvHsBaseY();
-    if (v == g_layout.adv_infobox_y) return AdvInfoBoxY();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.adv_hs_title_y) return AdvHsTitleY();
+        if (v == g_layout.adv_bottom_box_y) return AdvBottomBoxY();
+        if (v == g_layout.adv_stage_num_y) return AdvStageNumY();
+        if (v == g_layout.adv_stage_text_y) return AdvStageTextY();
+        if (v == g_layout.adv_subtitle_y) return AdvSubtitleY();
+        if (v == g_layout.adv_hs_base_y) return AdvHsBaseY();
+        if (v == g_layout.adv_infobox_y) return AdvInfoBoxY();
+    }
     return ProjectCoord1to1Y(v, v);
 }
 static inline int AdvLabelsDim(int v) {
-    if (v == g_layout.adv_infobox_w) return AdvInfoBoxW();
-    if (v == g_layout.adv_infobox_h) return AdvInfoBoxH();
-    if (v == g_layout.adv_infobox_line_spacing) return AdvInfoBoxLineSpacing();
-    if (v == g_layout.adv_hs_spacing) return AdvHsSpacing();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.adv_infobox_w) return AdvInfoBoxW();
+        if (v == g_layout.adv_infobox_h) return AdvInfoBoxH();
+        if (v == g_layout.adv_infobox_line_spacing) return AdvInfoBoxLineSpacing();
+        if (v == g_layout.adv_hs_spacing) return AdvHsSpacing();
+    }
     return ProjectCoord1to1Dim(v, v);
 }
 static inline int GauntDoorsX(int v) { return ProjectCoord1to1X(v, v); }
 static inline int GauntDoorsY(int v) { return ProjectCoord1to1Y(v, v); }
 static inline int GauntButtonsX(int v) {
-    if (v == g_layout.gaunt_btn_back_x) return GauntBtnBackX();
-    if (v == g_layout.gaunt_btn_play_x) return GauntBtnPlayX();
-    if (v == g_layout.gaunt_btn_next_x) return GauntBtnNextX();
-    if (v == g_layout.gaunt_btn_mainmenu_x) return GauntBtnMainMenuX();
-    if (v == g_layout.gaunt_btn_survival_x) return GauntBtnSurvivalX();
-    if (v == g_layout.gaunt_btn_practice_x) return GauntBtnPracticeX();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.gaunt_btn_back_x) return GauntBtnBackX();
+        if (v == g_layout.gaunt_btn_play_x) return GauntBtnPlayX();
+        if (v == g_layout.gaunt_btn_next_x) return GauntBtnNextX();
+        if (v == g_layout.gaunt_btn_mainmenu_x) return GauntBtnMainMenuX();
+        if (v == g_layout.gaunt_btn_survival_x) return GauntBtnSurvivalX();
+        if (v == g_layout.gaunt_btn_practice_x) return GauntBtnPracticeX();
+    }
     return ProjectCoord1to1X(v, v);
 }
 static inline int GauntButtonsY(int v) {
-    if (v == g_layout.gaunt_btn_back_y) return GauntBtnBackY();
-    if (v == g_layout.gaunt_btn_play_y) return GauntBtnPlayY();
-    if (v == g_layout.gaunt_btn_next_y) return GauntBtnNextY();
-    if (v == g_layout.gaunt_btn_mainmenu_y) return GauntBtnMainMenuY();
-    if (v == g_layout.gaunt_btn_survival_y) return GauntBtnSurvivalY();
-    if (v == g_layout.gaunt_btn_practice_y) return GauntBtnPracticeY();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.gaunt_btn_back_y) return GauntBtnBackY();
+        if (v == g_layout.gaunt_btn_play_y) return GauntBtnPlayY();
+        if (v == g_layout.gaunt_btn_next_y) return GauntBtnNextY();
+        if (v == g_layout.gaunt_btn_mainmenu_y) return GauntBtnMainMenuY();
+        if (v == g_layout.gaunt_btn_survival_y) return GauntBtnSurvivalY();
+        if (v == g_layout.gaunt_btn_practice_y) return GauntBtnPracticeY();
+    }
     return ProjectCoord1to1Y(v, v);
 }
 static inline int GauntLabelsX(int v) {
-    if (v == g_layout.gaunt_title_x) return GauntTitleX();
-    if (v == g_layout.gaunt_door_frame_x) return GauntDoorFrameX();
-    if (v == g_layout.gaunt_hs_title_x) return GauntHsTitleX();
-    if (v == g_layout.gaunt_door_name_x) return GauntDoorNameX();
-    if (v == g_layout.gaunt_practice_text_x) return GauntPracticeTextX();
-    if (v == g_layout.gaunt_custom_map_x) return GauntCustomMapTagX();
-    if (v == g_layout.gaunt_gem_x) return GauntGemX();
-    if (v == g_layout.gaunt_hs_scores_x) return GauntHsScoresX();
-    if (v == g_layout.gaunt_hs_names_x) return GauntHsNamesX();
-    if (v == g_layout.gaunt_infobox_x) return GauntInfoBoxX();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.gaunt_title_x) return GauntTitleX();
+        if (v == g_layout.gaunt_door_frame_x) return GauntDoorFrameX();
+        if (v == g_layout.gaunt_hs_title_x) return GauntHsTitleX();
+        if (v == g_layout.gaunt_door_name_x) return GauntDoorNameX();
+        if (v == g_layout.gaunt_practice_text_x) return GauntPracticeTextX();
+        if (v == g_layout.gaunt_custom_map_x) return GauntCustomMapTagX();
+        if (v == g_layout.gaunt_gem_x) return GauntGemX();
+        if (v == g_layout.gaunt_hs_scores_x) return GauntHsScoresX();
+        if (v == g_layout.gaunt_hs_names_x) return GauntHsNamesX();
+        if (v == g_layout.gaunt_infobox_x) return GauntInfoBoxX();
+    }
     return ProjectCoord1to1X(v, v);
 }
 static inline int GauntLabelsY(int v) {
-    if (v == g_layout.gaunt_title_y) return GauntTitleY();
-    if (v == g_layout.gaunt_door_frame_y) return GauntDoorFrameY();
-    if (v == g_layout.gaunt_hs_title_y) return GauntHsTitleY();
-    if (v == g_layout.gaunt_door_name_y) return GauntDoorNameY();
-    if (v == g_layout.gaunt_practice_text_y) return GauntPracticeTextY();
-    if (v == g_layout.gaunt_custom_map_y) return GauntCustomMapTagY();
-    if (v == g_layout.gaunt_gem_y) return GauntGemY();
-    if (v == g_layout.gaunt_hs_base_y) return GauntHsBaseY();
-    if (v == g_layout.gaunt_infobox_y) return GauntInfoBoxY();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.gaunt_title_y) return GauntTitleY();
+        if (v == g_layout.gaunt_door_frame_y) return GauntDoorFrameY();
+        if (v == g_layout.gaunt_hs_title_y) return GauntHsTitleY();
+        if (v == g_layout.gaunt_door_name_y) return GauntDoorNameY();
+        if (v == g_layout.gaunt_practice_text_y) return GauntPracticeTextY();
+        if (v == g_layout.gaunt_custom_map_y) return GauntCustomMapTagY();
+        if (v == g_layout.gaunt_gem_y) return GauntGemY();
+        if (v == g_layout.gaunt_hs_base_y) return GauntHsBaseY();
+        if (v == g_layout.gaunt_infobox_y) return GauntInfoBoxY();
+    }
     return ProjectCoord1to1Y(v, v);
 }
 static inline int GauntLabelsDim(int v) {
-    if (v == g_layout.gaunt_door_frame_w) return GauntDoorFrameW();
-    if (v == g_layout.gaunt_door_frame_h) return GauntDoorFrameH();
-    if (v == g_layout.gaunt_hs_spacing) return GauntHsSpacing();
-    if (v == g_layout.gaunt_hs_clip_w) return GauntHsClipW();
-    if (v == g_layout.gaunt_infobox_w) return GauntInfoBoxW();
-    if (v == g_layout.gaunt_infobox_h) return GauntInfoBoxH();
-    if (v == g_layout.gaunt_infobox_line_spacing) return GauntInfoBoxLineSpacing();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.gaunt_door_frame_w) return GauntDoorFrameW();
+        if (v == g_layout.gaunt_door_frame_h) return GauntDoorFrameH();
+        if (v == g_layout.gaunt_hs_spacing) return GauntHsSpacing();
+        if (v == g_layout.gaunt_hs_clip_w) return GauntHsClipW();
+        if (v == g_layout.gaunt_infobox_w) return GauntInfoBoxW();
+        if (v == g_layout.gaunt_infobox_h) return GauntInfoBoxH();
+        if (v == g_layout.gaunt_infobox_line_spacing) return GauntInfoBoxLineSpacing();
+    }
     return ProjectCoord1to1Dim(v, v);
 }
 static inline int MoreGamesX(int v) {
-    if (v == g_layout.mg_t0_x) return MoreGamesThumb0X();
-    if (v == g_layout.mg_t1_x) return MoreGamesThumb1X();
-    if (v == g_layout.mg_t2_x) return MoreGamesThumb2X();
-    if (v == g_layout.mg_t3_x) return MoreGamesThumb3X();
-    if (v == g_layout.mg_btn_back_x) return MoreGamesBtnBackX();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.mg_t0_x) return MoreGamesThumb0X();
+        if (v == g_layout.mg_t1_x) return MoreGamesThumb1X();
+        if (v == g_layout.mg_t2_x) return MoreGamesThumb2X();
+        if (v == g_layout.mg_t3_x) return MoreGamesThumb3X();
+        if (v == g_layout.mg_btn_back_x) return MoreGamesBtnBackX();
+    }
     return ProjectCoord1to1X(v, v);
 }
 static inline int MoreGamesY(int v) {
-    if (v == g_layout.mg_t0_y) return MoreGamesThumb0Y();
-    if (v == g_layout.mg_t1_y) return MoreGamesThumb1Y();
-    if (v == g_layout.mg_t2_y) return MoreGamesThumb2Y();
-    if (v == g_layout.mg_t3_y) return MoreGamesThumb3Y();
-    if (v == g_layout.mg_btn_back_y) return MoreGamesBtnBackY();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.mg_t0_y) return MoreGamesThumb0Y();
+        if (v == g_layout.mg_t1_y) return MoreGamesThumb1Y();
+        if (v == g_layout.mg_t2_y) return MoreGamesThumb2Y();
+        if (v == g_layout.mg_t3_y) return MoreGamesThumb3Y();
+        if (v == g_layout.mg_btn_back_y) return MoreGamesBtnBackY();
+    }
     return ProjectCoord1to1Y(v, v);
 }
 static inline int MoreGamesDim(int v) {
-    if (v == g_layout.mg_t0_w) return MoreGamesThumb0W();
-    if (v == g_layout.mg_t0_h) return MoreGamesThumb0H();
-    if (v == g_layout.mg_t1_w) return MoreGamesThumb1W();
-    if (v == g_layout.mg_t1_h) return MoreGamesThumb1H();
-    if (v == g_layout.mg_t2_w) return MoreGamesThumb2W();
-    if (v == g_layout.mg_t2_h) return MoreGamesThumb2H();
-    if (v == g_layout.mg_t3_w) return MoreGamesThumb3W();
-    if (v == g_layout.mg_t3_h) return MoreGamesThumb3H();
+    if (v != ZRH_COORD_AUTO) {
+        if (v == g_layout.mg_t0_w) return MoreGamesThumb0W();
+        if (v == g_layout.mg_t0_h) return MoreGamesThumb0H();
+        if (v == g_layout.mg_t1_w) return MoreGamesThumb1W();
+        if (v == g_layout.mg_t1_h) return MoreGamesThumb1H();
+        if (v == g_layout.mg_t2_w) return MoreGamesThumb2W();
+        if (v == g_layout.mg_t2_h) return MoreGamesThumb2H();
+        if (v == g_layout.mg_t3_w) return MoreGamesThumb3W();
+        if (v == g_layout.mg_t3_h) return MoreGamesThumb3H();
+    }
     return ProjectCoord1to1Dim(v, v);
 }
 
@@ -2331,6 +2538,8 @@ static void THISCALL hk_DrawMMSunFace(void *g, void *img, int x, int y) {
 static void THISCALL hk_DrawMMWelcomeText(void *g, void *str, int x, int y) {
     if (!g_layout.mm_welcome_visible) return;
     EnsureGraphicsFns();
+    zrh_ensure_zac_exports();
+    if (s_fnZacWelcome && s_fnZacWelcome(g, str, x, y)) return;
     if (g_pfnDrawString) g_pfnDrawString(g, str, x, y);
 }
 
@@ -2809,28 +3018,28 @@ static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h)
     void *t3 = *(void **)((char *)this + 0x68 + wb);
     void *btn = *(void **)((char *)this + 0x6C + wb);
 
-    int t0_x = MoreGamesX(g_layout.mg_t0_x);
-    int t0_y = MoreGamesY(g_layout.mg_t0_y);
-    int t0_w = MoreGamesDim(g_layout.mg_t0_w);
-    int t0_h = MoreGamesDim(g_layout.mg_t0_h);
+    int t0_x = MoreGamesThumb0X();
+    int t0_y = MoreGamesThumb0Y();
+    int t0_w = MoreGamesThumb0W();
+    int t0_h = MoreGamesThumb0H();
 
-    int t1_x = MoreGamesX(g_layout.mg_t1_x);
-    int t1_y = MoreGamesY(g_layout.mg_t1_y);
-    int t1_w = MoreGamesDim(g_layout.mg_t1_w);
-    int t1_h = MoreGamesDim(g_layout.mg_t1_h);
+    int t1_x = MoreGamesThumb1X();
+    int t1_y = MoreGamesThumb1Y();
+    int t1_w = MoreGamesThumb1W();
+    int t1_h = MoreGamesThumb1H();
 
-    int t2_x = MoreGamesX(g_layout.mg_t2_x);
-    int t2_y = MoreGamesY(g_layout.mg_t2_y);
-    int t2_w = MoreGamesDim(g_layout.mg_t2_w);
-    int t2_h = MoreGamesDim(g_layout.mg_t2_h);
+    int t2_x = MoreGamesThumb2X();
+    int t2_y = MoreGamesThumb2Y();
+    int t2_w = MoreGamesThumb2W();
+    int t2_h = MoreGamesThumb2H();
 
-    int t3_x = MoreGamesX(g_layout.mg_t3_x);
-    int t3_y = MoreGamesY(g_layout.mg_t3_y);
-    int t3_w = MoreGamesDim(g_layout.mg_t3_w);
-    int t3_h = MoreGamesDim(g_layout.mg_t3_h);
+    int t3_x = MoreGamesThumb3X();
+    int t3_y = MoreGamesThumb3Y();
+    int t3_w = MoreGamesThumb3W();
+    int t3_h = MoreGamesThumb3H();
 
-    int btn_x = MoreGamesX(g_layout.mg_btn_back_x);
-    int btn_y = MoreGamesY(g_layout.mg_btn_back_y);
+    int btn_x = MoreGamesBtnBackX();
+    int btn_y = MoreGamesBtnBackY();
     int bw = btn ? *zrh_w_w_ptr(btn) : 0;
     int bh = btn ? *zrh_w_h_ptr(btn) : 0;
 
@@ -2865,15 +3074,15 @@ static void THISCALL hk_moregames_resize(void *this, int x, int y, int w, int h)
 }
 
 static inline int GetGauntletFrameW(void) {
-    if (g_layout.gaunt_door_frame_w > 0) {
-        return GauntLabelsDim(g_layout.gaunt_door_frame_w);
+    if (g_layout.gaunt_door_frame_w != ZRH_COORD_AUTO && g_layout.gaunt_door_frame_w > 0) {
+        return GauntDoorFrameW();
     }
     return SDIM_VAL(320);
 }
 
 static inline int GetGauntletFrameH(void) {
-    if (g_layout.gaunt_door_frame_h > 0) {
-        return GauntLabelsDim(g_layout.gaunt_door_frame_h);
+    if (g_layout.gaunt_door_frame_h != ZRH_COORD_AUTO && g_layout.gaunt_door_frame_h > 0) {
+        return GauntDoorFrameH();
     }
     return SDIM_VAL(240);
 }
@@ -3257,8 +3466,8 @@ static void PatchCall6(void *site, void *new_target, const char *name) {
 
 /* 1. Gauntlet Title Image Hook */
 static void THISCALL hk_DrawGauntletTitle(void *g, void *img, int x, int y) {
-    int rx = GauntLabelsX(g_layout.gaunt_title_x);
-    int ry = GauntLabelsY(g_layout.gaunt_title_y);
+    int rx = GauntTitleX();
+    int ry = GauntTitleY();
     static int s_logged_gaunt_title = 0;
     if (!s_logged_gaunt_title) {
         s_logged_gaunt_title = 1;
@@ -3270,8 +3479,8 @@ static void THISCALL hk_DrawGauntletTitle(void *g, void *img, int x, int y) {
 
 /* 2. Gauntlet Highscore Title Image Hook */
 static void THISCALL hk_DrawGauntletHsTitle(void *g, void *img, int x, int y) {
-    int rx = GauntLabelsX(g_layout.gaunt_hs_title_x);
-    int ry = GauntLabelsY(g_layout.gaunt_hs_title_y);
+    int rx = GauntHsTitleX();
+    int ry = GauntHsTitleY();
     static int s_logged_gaunt_hstitle = 0;
     if (!s_logged_gaunt_hstitle) {
         s_logged_gaunt_hstitle = 1;
@@ -3283,8 +3492,8 @@ static void THISCALL hk_DrawGauntletHsTitle(void *g, void *img, int x, int y) {
 
 /* 3. Adventure Highscore Title Image Hook */
 static void THISCALL hk_DrawAdventureHsTitle(void *g, void *img, int x, int y) {
-    int rx = AdvLabelsX(g_layout.adv_hs_title_x);
-    int ry = AdvLabelsY(g_layout.adv_hs_title_y);
+    int rx = AdvHsTitleX();
+    int ry = AdvHsTitleY();
     static int s_logged_title = 0;
     if (!s_logged_title) {
         s_logged_title = 1;
@@ -3298,21 +3507,23 @@ static void THISCALL hk_DrawAdventureHsTitle(void *g, void *img, int x, int y) {
 static void THISCALL hk_DrawGauntletScore(void *g, void *str, int x, int y) {
     EnsureGraphicsFns();
     int diff = (y >= 70) ? (y - 70) : 0;
-    int base_y = GauntLabelsY(g_layout.gaunt_hs_base_y);
+    int base_y = GauntHsBaseY();
     int real_y;
-    if (g_layout.gaunt_hs_spacing != 0 && g_layout.gaunt_hs_spacing != 18) {
+    if (g_layout.gaunt_hs_spacing != ZRH_COORD_AUTO && g_layout.gaunt_hs_spacing > 0 && g_layout.gaunt_hs_spacing != 18) {
         int row = (diff + 7) / 14;
-        real_y = base_y + row * GauntLabelsDim(g_layout.gaunt_hs_spacing);
+        real_y = base_y + row * GauntHsSpacing();
     } else {
-        real_y = base_y + GauntLabelsDim(diff);
+        real_y = base_y + SDIM_VAL(diff);
     }
 
     int real_x;
-    if (g_layout.gaunt_hs_scores_x != 575) {
-        real_x = GauntLabelsX(g_layout.gaunt_hs_scores_x);
-    } else {
+    if (g_layout.gaunt_hs_scores_x != ZRH_COORD_AUTO && g_layout.gaunt_hs_scores_x != 575) {
+        real_x = GauntHsScoresX();
+    } else if (g_layout.gaunt_hs_title_x != ZRH_COORD_AUTO) {
         /* Adaptively align to the right edge of 'SCORES' on gaunthighscore.gif */
-        real_x = GauntLabelsX(g_layout.gaunt_hs_title_x + 185) - 44;
+        real_x = GauntHsTitleX() + SDIM_VAL(185) - 44;
+    } else {
+        real_x = GauntHsScoresX();
     }
         static int s_logged_gaunt_score = 0;
     if (!s_logged_gaunt_score) {
@@ -3327,21 +3538,23 @@ static void THISCALL hk_DrawGauntletScore(void *g, void *str, int x, int y) {
 static void THISCALL hk_DrawGauntletName(void *g, void *str, int x, int y) {
     EnsureGraphicsFns();
     int diff = (y >= 70) ? (y - 70) : 0;
-    int base_y = GauntLabelsY(g_layout.gaunt_hs_base_y);
+    int base_y = GauntHsBaseY();
     int real_y;
-    if (g_layout.gaunt_hs_spacing != 0 && g_layout.gaunt_hs_spacing != 18) {
+    if (g_layout.gaunt_hs_spacing != ZRH_COORD_AUTO && g_layout.gaunt_hs_spacing > 0 && g_layout.gaunt_hs_spacing != 18) {
         int row = (diff + 7) / 14;
-        real_y = base_y + row * GauntLabelsDim(g_layout.gaunt_hs_spacing);
+        real_y = base_y + row * GauntHsSpacing();
     } else {
-        real_y = base_y + GauntLabelsDim(diff);
+        real_y = base_y + SDIM_VAL(diff);
     }
 
     int real_x;
-    if (g_layout.gaunt_hs_names_x != 445) {
-        real_x = GauntLabelsX(g_layout.gaunt_hs_names_x);
-    } else {
+    if (g_layout.gaunt_hs_names_x != ZRH_COORD_AUTO && g_layout.gaunt_hs_names_x != 445) {
+        real_x = GauntHsNamesX();
+    } else if (g_layout.gaunt_hs_title_x != ZRH_COORD_AUTO) {
         /* Synchronously track Gauntlet Highscore Title */
-        real_x = GauntLabelsX(g_layout.gaunt_hs_title_x + 11);
+        real_x = GauntHsTitleX() + SDIM_VAL(11);
+    } else {
+        real_x = GauntHsNamesX();
     }
         static int s_logged_gaunt_name = 0;
     if (!s_logged_gaunt_name) {
@@ -3356,24 +3569,26 @@ static void THISCALL hk_DrawGauntletName(void *g, void *str, int x, int y) {
 static void THISCALL hk_DrawAdventureScore(void *g, void *str, int x, int y) {
     EnsureGraphicsFns();
     int diff = (y >= 70) ? (y - 70) : 0;
-    int base_y = AdvLabelsY(g_layout.adv_hs_base_y);
+    int base_y = AdvHsBaseY();
     int real_y;
-    if (g_layout.adv_hs_spacing > 0 && g_layout.adv_hs_spacing != 18) {
+    if (g_layout.adv_hs_spacing != ZRH_COORD_AUTO && g_layout.adv_hs_spacing > 0 && g_layout.adv_hs_spacing != 18) {
         int row = (diff + 7) / 14;
-        real_y = base_y + row * AdvLabelsDim(g_layout.adv_hs_spacing);
+        real_y = base_y + row * AdvHsSpacing();
     } else {
-        real_y = base_y + AdvLabelsDim(diff);
+        real_y = base_y + SDIM_VAL(diff);
     }
 
     int real_x;
-    if (g_layout.adv_hs_scores_x != 575 && g_layout.adv_hs_scores_x != 959) {
-        real_x = AdvLabelsX(g_layout.adv_hs_scores_x);
+    if (g_layout.adv_hs_scores_x != ZRH_COORD_AUTO && g_layout.adv_hs_scores_x != 575 && g_layout.adv_hs_scores_x != 959) {
+        real_x = AdvHsScoresX();
     } else {
         /* Adaptively align to the right edge of 'SCORES' on advhighscore.gif */
         if (g_layout.adv_labels_space_w == 1200) {
-            real_x = AdvLabelsX(g_layout.adv_hs_title_x) + 229 - 44;
+            real_x = AdvHsTitleX() + 229 - 44;
+        } else if (g_layout.adv_hs_title_x != ZRH_COORD_AUTO) {
+            real_x = AdvHsTitleX() + SDIM_VAL(163) - 44;
         } else {
-            real_x = PARENT_LOCAL_X(g_layout.adv_hs_title_x + 163) - 44;
+            real_x = AdvHsScoresX();
         }
     }
     static int s_logged_score = 0;
@@ -3389,23 +3604,25 @@ static void THISCALL hk_DrawAdventureScore(void *g, void *str, int x, int y) {
 static void THISCALL hk_DrawAdventureName(void *g, void *str, int x, int y) {
     EnsureGraphicsFns();
     int diff = (y >= 70) ? (y - 70) : 0;
-    int base_y = AdvLabelsY(g_layout.adv_hs_base_y);
+    int base_y = AdvHsBaseY();
     int real_y;
-    if (g_layout.adv_hs_spacing > 0 && g_layout.adv_hs_spacing != 18) {
+    if (g_layout.adv_hs_spacing != ZRH_COORD_AUTO && g_layout.adv_hs_spacing > 0 && g_layout.adv_hs_spacing != 18) {
         int row = (diff + 7) / 14;
-        real_y = base_y + row * AdvLabelsDim(g_layout.adv_hs_spacing);
+        real_y = base_y + row * AdvHsSpacing();
     } else {
-        real_y = base_y + AdvLabelsDim(diff);
+        real_y = base_y + SDIM_VAL(diff);
     }
 
     int real_x;
-    if (g_layout.adv_hs_names_x != 470 && g_layout.adv_hs_names_x != 811) {
-        real_x = AdvLabelsX(g_layout.adv_hs_names_x);
+    if (g_layout.adv_hs_names_x != ZRH_COORD_AUTO && g_layout.adv_hs_names_x != 470 && g_layout.adv_hs_names_x != 811) {
+        real_x = AdvHsNamesX();
     } else {
         if (g_layout.adv_labels_space_w == 1200) {
-            real_x = AdvLabelsX(g_layout.adv_hs_title_x) + 20;
+            real_x = AdvHsTitleX() + 20;
+        } else if (g_layout.adv_hs_title_x != ZRH_COORD_AUTO) {
+            real_x = AdvHsTitleX() + SDIM_VAL(14);
         } else {
-            real_x = PARENT_LOCAL_X(g_layout.adv_hs_title_x + 14);
+            real_x = AdvHsNamesX();
         }
     }
     static int s_logged_name = 0;
@@ -3420,12 +3637,12 @@ static void THISCALL hk_DrawAdventureName(void *g, void *str, int x, int y) {
 /* 8. Gauntlet InfoBox DrawStringWordWrap Hook */
 static void THISCALL hk_GauntletWordWrap(void *g, void *font, int *rect, void *str, int line_spacing, int max_lines) {
     if (rect) {
-        rect[0] = GauntLabelsX(g_layout.gaunt_infobox_x);
-        rect[1] = GauntLabelsY(g_layout.gaunt_infobox_y);
-        rect[2] = (g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w; /* keep canonical width so unscaled font wraps identically */
-        rect[3] = GauntLabelsDim(g_layout.gaunt_infobox_h);
+        rect[0] = GauntInfoBoxX();
+        rect[1] = GauntInfoBoxY();
+        rect[2] = (g_layout.gaunt_labels_space_w == 1200) ? 150 : GauntInfoBoxW(); /* keep canonical width so unscaled font wraps identically */
+        rect[3] = GauntInfoBoxH();
     }
-    int ls = g_layout.gaunt_infobox_line_spacing ? GauntLabelsDim(g_layout.gaunt_infobox_line_spacing) : line_spacing;
+    int ls = (g_layout.gaunt_infobox_line_spacing != ZRH_COORD_AUTO && g_layout.gaunt_infobox_line_spacing > 0) ? GauntInfoBoxLineSpacing() : line_spacing;
     void **vtable = *(void ***)g;
     fDrawStringWordWrap orig = (fDrawStringWordWrap)(vtable[zrh_vt_word_wrap()]);
     orig(g, font, rect, str, ls, max_lines);
@@ -3434,12 +3651,12 @@ static void THISCALL hk_GauntletWordWrap(void *g, void *font, int *rect, void *s
 /* 9. Adventure InfoBox DrawStringWordWrap Hook */
 static void THISCALL hk_AdventureWordWrap(void *g, void *font, int *rect, void *str, int line_spacing, int max_lines) {
     if (rect) {
-        rect[0] = AdvLabelsX(g_layout.adv_infobox_x);
-        rect[1] = AdvLabelsY(g_layout.adv_infobox_y);
-        rect[2] = (g_layout.adv_labels_space_w == 1200) ? 150 : g_layout.adv_infobox_w; /* keep canonical width so unscaled font wraps identically */
-        rect[3] = AdvLabelsDim(g_layout.adv_infobox_h);
+        rect[0] = AdvInfoBoxX();
+        rect[1] = AdvInfoBoxY();
+        rect[2] = (g_layout.adv_labels_space_w == 1200) ? 150 : AdvInfoBoxW(); /* keep canonical width so unscaled font wraps identically */
+        rect[3] = AdvInfoBoxH();
     }
-    int ls = g_layout.adv_infobox_line_spacing ? AdvLabelsDim(g_layout.adv_infobox_line_spacing) : line_spacing;
+    int ls = (g_layout.adv_infobox_line_spacing != ZRH_COORD_AUTO && g_layout.adv_infobox_line_spacing > 0) ? AdvInfoBoxLineSpacing() : line_spacing;
     static int s_logged_info = 0;
     if (!s_logged_info && rect) {
         s_logged_info = 1;
@@ -3468,43 +3685,43 @@ static void THISCALL hk_gauntlet_resize(void *this, int x, int y, int w, int h) 
     static int s_logged_gaunt_buttons = 0;
     if (!s_logged_gaunt_buttons) {
         s_logged_gaunt_buttons = 1;
-        CheckGauntBounds("BtnBack", GauntButtonsX(g_layout.gaunt_btn_back_x), GauntButtonsY(g_layout.gaunt_btn_back_y));
-        CheckGauntBounds("BtnPlay", GauntButtonsX(g_layout.gaunt_btn_play_x), GauntButtonsY(g_layout.gaunt_btn_play_y));
-        CheckGauntBounds("BtnNext", GauntButtonsX(g_layout.gaunt_btn_next_x), GauntButtonsY(g_layout.gaunt_btn_next_y));
-        CheckGauntBounds("BtnMainMenu", GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), GauntButtonsY(g_layout.gaunt_btn_mainmenu_y));
-        CheckGauntBounds("BtnSurvival", GauntButtonsX(g_layout.gaunt_btn_survival_x), GauntButtonsY(g_layout.gaunt_btn_survival_y));
-        CheckGauntBounds("BtnPractice", GauntButtonsX(g_layout.gaunt_btn_practice_x), GauntButtonsY(g_layout.gaunt_btn_practice_y));
-        LogF("[GAUNT_RUNTIME] BtnBack: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_back_x), GauntButtonsY(g_layout.gaunt_btn_back_y));
-        LogF("[GAUNT_RUNTIME] BtnPlay: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_play_x), GauntButtonsY(g_layout.gaunt_btn_play_y));
-        LogF("[GAUNT_RUNTIME] BtnNext: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_next_x), GauntButtonsY(g_layout.gaunt_btn_next_y));
-        LogF("[GAUNT_RUNTIME] BtnMainMenu: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), GauntButtonsY(g_layout.gaunt_btn_mainmenu_y));
-        LogF("[GAUNT_RUNTIME] BtnSurvival: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_survival_x), GauntButtonsY(g_layout.gaunt_btn_survival_y));
-        LogF("[GAUNT_RUNTIME] BtnPractice: x=%d y=%d", GauntButtonsX(g_layout.gaunt_btn_practice_x), GauntButtonsY(g_layout.gaunt_btn_practice_y));
+        CheckGauntBounds("BtnBack", GauntBtnBackX(), GauntBtnBackY());
+        CheckGauntBounds("BtnPlay", GauntBtnPlayX(), GauntBtnPlayY());
+        CheckGauntBounds("BtnNext", GauntBtnNextX(), GauntBtnNextY());
+        CheckGauntBounds("BtnMainMenu", GauntBtnMainMenuX(), GauntBtnMainMenuY());
+        CheckGauntBounds("BtnSurvival", GauntBtnSurvivalX(), GauntBtnSurvivalY());
+        CheckGauntBounds("BtnPractice", GauntBtnPracticeX(), GauntBtnPracticeY());
+        LogF("[GAUNT_RUNTIME] BtnBack: x=%d y=%d", GauntBtnBackX(), GauntBtnBackY());
+        LogF("[GAUNT_RUNTIME] BtnPlay: x=%d y=%d", GauntBtnPlayX(), GauntBtnPlayY());
+        LogF("[GAUNT_RUNTIME] BtnNext: x=%d y=%d", GauntBtnNextX(), GauntBtnNextY());
+        LogF("[GAUNT_RUNTIME] BtnMainMenu: x=%d y=%d", GauntBtnMainMenuX(), GauntBtnMainMenuY());
+        LogF("[GAUNT_RUNTIME] BtnSurvival: x=%d y=%d", GauntBtnSurvivalX(), GauntBtnSurvivalY());
+        LogF("[GAUNT_RUNTIME] BtnPractice: x=%d y=%d", GauntBtnPracticeX(), GauntBtnPracticeY());
     }
 
     size_t slot_res = zrh_vt_resize();
     if (btn_back) {
-        (*(fWidgetResize *)(*(void ***)btn_back + slot_res))(btn_back, x + GauntButtonsX(g_layout.gaunt_btn_back_x), y + GauntButtonsY(g_layout.gaunt_btn_back_y), *zrh_w_w_ptr(btn_back), *zrh_w_h_ptr(btn_back));
+        (*(fWidgetResize *)(*(void ***)btn_back + slot_res))(btn_back, x + GauntBtnBackX(), y + GauntBtnBackY(), *zrh_w_w_ptr(btn_back), *zrh_w_h_ptr(btn_back));
         ApplyWidgetVisibility(btn_back, g_layout.gaunt_btn_back_visible);
     }
     if (btn_play) {
-        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + GauntButtonsX(g_layout.gaunt_btn_play_x), y + GauntButtonsY(g_layout.gaunt_btn_play_y), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
+        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + GauntBtnPlayX(), y + GauntBtnPlayY(), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
         ApplyWidgetVisibility(btn_play, g_layout.gaunt_btn_play_visible);
     }
     if (btn_next) {
-        (*(fWidgetResize *)(*(void ***)btn_next + slot_res))(btn_next, x + GauntButtonsX(g_layout.gaunt_btn_next_x), y + GauntButtonsY(g_layout.gaunt_btn_next_y), *zrh_w_w_ptr(btn_next), *zrh_w_h_ptr(btn_next));
+        (*(fWidgetResize *)(*(void ***)btn_next + slot_res))(btn_next, x + GauntBtnNextX(), y + GauntBtnNextY(), *zrh_w_w_ptr(btn_next), *zrh_w_h_ptr(btn_next));
         ApplyWidgetVisibility(btn_next, g_layout.gaunt_btn_next_visible);
     }
     if (btn_mainmenu) {
-        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + GauntButtonsX(g_layout.gaunt_btn_mainmenu_x), y + GauntButtonsY(g_layout.gaunt_btn_mainmenu_y), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
+        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + GauntBtnMainMenuX(), y + GauntBtnMainMenuY(), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
         ApplyWidgetVisibility(btn_mainmenu, g_layout.gaunt_btn_mainmenu_visible);
     }
     if (btn_survival) {
-        (*(fWidgetResize *)(*(void ***)btn_survival + slot_res))(btn_survival, x + GauntButtonsX(g_layout.gaunt_btn_survival_x), y + GauntButtonsY(g_layout.gaunt_btn_survival_y), *zrh_w_w_ptr(btn_survival), *zrh_w_h_ptr(btn_survival));
+        (*(fWidgetResize *)(*(void ***)btn_survival + slot_res))(btn_survival, x + GauntBtnSurvivalX(), y + GauntBtnSurvivalY(), *zrh_w_w_ptr(btn_survival), *zrh_w_h_ptr(btn_survival));
         ApplyWidgetVisibility(btn_survival, g_layout.gaunt_btn_survival_visible);
     }
     if (btn_practice) {
-        (*(fWidgetResize *)(*(void ***)btn_practice + slot_res))(btn_practice, x + GauntButtonsX(g_layout.gaunt_btn_practice_x), y + GauntButtonsY(g_layout.gaunt_btn_practice_y), *zrh_w_w_ptr(btn_practice), *zrh_w_h_ptr(btn_practice));
+        (*(fWidgetResize *)(*(void ***)btn_practice + slot_res))(btn_practice, x + GauntBtnPracticeX(), y + GauntBtnPracticeY(), *zrh_w_w_ptr(btn_practice), *zrh_w_h_ptr(btn_practice));
         ApplyWidgetVisibility(btn_practice, g_layout.gaunt_btn_practice_visible);
     }
 }
@@ -3521,8 +3738,8 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
     static int s_logged_buttons = 0;
     if (!s_logged_buttons) {
         s_logged_buttons = 1;
-        LogF("[ADV_RUNTIME] BtnMainMenu: x=%d y=%d", AdvButtonsX(g_layout.adv_btn_mainmenu_x), AdvButtonsY(g_layout.adv_btn_mainmenu_y));
-        LogF("[ADV_RUNTIME] BtnPlay: x=%d y=%d", AdvButtonsX(g_layout.adv_btn_play_x), AdvButtonsY(g_layout.adv_btn_play_y));
+        LogF("[ADV_RUNTIME] BtnMainMenu: x=%d y=%d", AdvBtnMainMenuX(), AdvBtnMainMenuY());
+        LogF("[ADV_RUNTIME] BtnPlay: x=%d y=%d", AdvBtnPlayX(), AdvBtnPlayY());
     }
 
     char vis_mm = (x == 0 && g_layout.adv_btn_mainmenu_visible) ? 1 : 0;
@@ -3531,13 +3748,13 @@ static void THISCALL hk_adventure_resize(void *this, int x, int y, int w, int h)
     int off_dirty = zrh_off_dirty();
     int off_vis   = zrh_off_visible();
     if (btn_mainmenu) {
-        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + AdvButtonsX(g_layout.adv_btn_mainmenu_x), y + AdvButtonsY(g_layout.adv_btn_mainmenu_y), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
+        (*(fWidgetResize *)(*(void ***)btn_mainmenu + slot_res))(btn_mainmenu, x + AdvBtnMainMenuX(), y + AdvBtnMainMenuY(), *zrh_w_w_ptr(btn_mainmenu), *zrh_w_h_ptr(btn_mainmenu));
         *(char *)((char *)btn_mainmenu + off_dirty) = vis_mm;
         *(char *)((char *)btn_mainmenu + off_vis)   = vis_mm;
         if (!g_layout.adv_btn_mainmenu_visible) ApplyWidgetVisibility(btn_mainmenu, 0);
     }
     if (btn_play) {
-        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + AdvButtonsX(g_layout.adv_btn_play_x), y + AdvButtonsY(g_layout.adv_btn_play_y), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
+        (*(fWidgetResize *)(*(void ***)btn_play + slot_res))(btn_play, x + AdvBtnPlayX(), y + AdvBtnPlayY(), *zrh_w_w_ptr(btn_play), *zrh_w_h_ptr(btn_play));
         *(char *)((char *)btn_play + off_dirty) = vis_pl;
         *(char *)((char *)btn_play + off_vis)   = vis_pl;
         if (!g_layout.adv_btn_play_visible) ApplyWidgetVisibility(btn_play, 0);
@@ -4150,71 +4367,8 @@ __attribute__((naked)) static void hk_safe_redraw_asm(void) {
     );
 }
 
-static const char s_zrh_res_extra[] = "properties\\resources_extra.xml";
-
-static void RedirectResourceManifest(void) {
-    if (GetFileAttributesA(s_zrh_res_extra) == INVALID_FILE_ATTRIBUTES) return;
-    HMODULE hExe = GetModuleHandleA(NULL);
-    if (!hExe) return;
-    if (!zrh_is_vc80()) {
-        uint32_t *pMov  = (uint32_t *)((char *)hExe + 0x6E3CC);
-        uint32_t *pPush = (uint32_t *)((char *)hExe + 0x6E3F4);
-        DWORD old_prot;
-        if (VirtualProtect(pMov, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-            *pMov = (uint32_t)s_zrh_res_extra;
-            VirtualProtect(pMov, sizeof(uint32_t), old_prot, &old_prot);
-        }
-        if (VirtualProtect(pPush, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-            *pPush = (uint32_t)s_zrh_res_extra;
-            VirtualProtect(pPush, sizeof(uint32_t), old_prot, &old_prot);
-        }
-        LogF("[ZRH] Redirected properties\\resources.xml -> %s", s_zrh_res_extra);
-        return;
-    }
-
-    char *base = (char *)hExe;
-    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
-    IMAGE_NT_HEADERS *nt  = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
-    IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
-    static const char *const kOrigPaths[2] = { "properties\\resources.xml", "properties/resources.xml" };
-    uint32_t orig_va = 0;
-    for (WORD s = 0; s < nt->FileHeader.NumberOfSections && !orig_va; s++) {
-        if (sec[s].Characteristics & IMAGE_SCN_MEM_EXECUTE) continue;
-        DWORD sz = sec[s].Misc.VirtualSize ? sec[s].Misc.VirtualSize : sec[s].SizeOfRawData;
-        const char *data = base + sec[s].VirtualAddress;
-        for (int k = 0; k < 2 && !orig_va; k++) {
-            size_t len = strlen(kOrigPaths[k]) + 1u;
-            if (sz < len) continue;
-            for (DWORD i = 0; i <= sz - len; i++) {
-                if (memcmp(data + i, kOrigPaths[k], len) == 0) {
-                    orig_va = (uint32_t)(uintptr_t)(data + i);
-                    break;
-                }
-            }
-        }
-    }
-    if (!orig_va) return;
-
-    int patched = 0;
-    for (WORD s = 0; s < nt->FileHeader.NumberOfSections; s++) {
-        if (!(sec[s].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
-        DWORD sz = sec[s].Misc.VirtualSize ? sec[s].Misc.VirtualSize : sec[s].SizeOfRawData;
-        uint8_t *code = (uint8_t *)(base + sec[s].VirtualAddress);
-        for (DWORD i = 0; i + 5 <= sz; i++) {
-            if ((code[i] == 0x68 || code[i] == 0xB8 || code[i] == 0xB9 || code[i] == 0xBA ||
-                 code[i] == 0xBB || code[i] == 0xBE || code[i] == 0xBF) &&
-                *(uint32_t *)(code + i + 1) == orig_va) {
-                DWORD old_prot;
-                if (VirtualProtect(code + i + 1, sizeof(uint32_t), PAGE_EXECUTE_READWRITE, &old_prot)) {
-                    *(uint32_t *)(code + i + 1) = (uint32_t)(uintptr_t)s_zrh_res_extra;
-                    VirtualProtect(code + i + 1, sizeof(uint32_t), old_prot, &old_prot);
-                    patched++;
-                }
-            }
-        }
-    }
-    LogF("[ZRH] Redirected properties\\resources.xml (VC80 orig=0x%08X sites=%d) -> %s", orig_va, patched, s_zrh_res_extra);
-}
+/* Dual-manifest merging (properties\resources.xml + properties\resources_extra.xml)
+ * is handled via KERNEL32 IAT virtual XML merger in zuma_res_merger.h. */
 
 /* Dynamic Engine Extraction via Unique Bytecode Attributes (Zero Hardcoded Addresses) */
 static void InitEngineDefaultsFromMemory(void) {
@@ -4486,7 +4640,7 @@ static void ApplyUIPatches(void) {
     if (s_ui_patched) return;
     s_ui_patched = 1;
 
-    RedirectResourceManifest();
+    zuma_install_res_merger_hook("ZRH", LogF);
     InstallFillRectHook();
 
     const int is_vc80 = zrh_is_vc80();
@@ -4903,8 +5057,8 @@ static void ApplyUIPatches(void) {
 
     void *pAdvBottomBoxY = FindPattern("7E 01 00 00 68 21 01 00 00");
     if (pAdvBottomBoxY) {
-        DWORD val_y = AdvLabelsY(g_layout.adv_bottom_box_y);
-        DWORD val_x = AdvLabelsX(g_layout.adv_bottom_box_x);
+        DWORD val_y = AdvBottomBoxY();
+        DWORD val_x = AdvBottomBoxX();
         VerifyAndPatchDword(pAdvBottomBoxY, 382, val_y, "AdvBottomBoxY");
         VerifyAndPatchDword((char*)pAdvBottomBoxY + 5, 289, val_x, "AdvBottomBoxX");
         LogF("[ADV_RUNTIME] Patch AdvBottomBoxY: %u", val_y);
@@ -4913,8 +5067,8 @@ static void ApplyUIPatches(void) {
 
     void *pAdvStageNum = FindPattern("68 8C 01 00 00 68 58 01 00 00 8D 45");
     if (pAdvStageNum) {
-        DWORD val_y = AdvLabelsY(g_layout.adv_stage_num_y);
-        DWORD val_x = AdvLabelsX(g_layout.adv_stage_num_x);
+        DWORD val_y = AdvStageNumY();
+        DWORD val_x = AdvStageNumX();
         VerifyAndPatchDword((char*)pAdvStageNum + 1, 396, val_y, "AdvStageNumY");
         VerifyAndPatchDword((char*)pAdvStageNum + 6, 344, val_x, "AdvStageNumX");
         LogF("[ADV_RUNTIME] Patch AdvStageNumY: %u", val_y);
@@ -4952,7 +5106,7 @@ static void ApplyUIPatches(void) {
 
     void *pAdvSubtitleY = FindPattern("C8 01 00 00 B9 46 01 00 00");
     if (pAdvSubtitleY) {
-        DWORD val = AdvLabelsY(g_layout.adv_subtitle_y);
+        DWORD val = AdvSubtitleY();
         VerifyAndPatchDword(pAdvSubtitleY, 456, val, "AdvSubtitleY");
         LogF("[ADV_RUNTIME] Patch AdvSubtitleY: %u", val);
     }
@@ -4962,7 +5116,7 @@ static void ApplyUIPatches(void) {
         : "46 01 00 00 2B C8 51 8D 55 A0 52 8B CE E8");
     if (pAdvSubtitleCenterX) {
         char *px = is_vc80 ? ((char *)pAdvSubtitleCenterX + 6) : (char *)pAdvSubtitleCenterX;
-        DWORD val = AdvLabelsX(g_layout.adv_subtitle_center_x);
+        DWORD val = AdvSubtitleCenterX();
         VerifyAndPatchDword(px, 326, val, "AdvSubtitleCenterX");
         LogF("[ADV_RUNTIME] Patch AdvSubtitleCenterX: %u", val);
     }
@@ -5009,10 +5163,10 @@ static void ApplyUIPatches(void) {
 
         void *pAdvInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 4C 53 28 00");
         if (pAdvInfoBox) {
-            DWORD val_x = AdvLabelsX(g_layout.adv_infobox_x);
-            DWORD val_y = AdvLabelsY(g_layout.adv_infobox_y);
-            DWORD val_w = (DWORD)AdvLabelsDim(g_layout.adv_infobox_w);
-            DWORD val_h = AdvLabelsDim(g_layout.adv_infobox_h);
+            DWORD val_x = AdvInfoBoxX();
+            DWORD val_y = AdvInfoBoxY();
+            DWORD val_w = (DWORD)AdvInfoBoxW();
+            DWORD val_h = AdvInfoBoxH();
             VerifyAndPatchDword((char*)pAdvInfoBox + 3,  20,  val_x, "AdvInfoBoxX");
             VerifyAndPatchDword((char*)pAdvInfoBox + 10, 60,  val_y, "AdvInfoBoxY");
             VerifyAndPatchDword((char*)pAdvInfoBox + 17, 150, val_w, "AdvInfoBoxW");
@@ -5058,10 +5212,10 @@ static void ApplyUIPatches(void) {
 
         char *pAdvInfoBox = (char *)FindPattern("C7 85 74 FF FF FF 14 00 00 00 C7 85 78 FF FF FF 3C 00 00 00 C7 85 7C FF FF FF 96 00 00 00 C7 45 80 64 00 00 00 E8 ?? ?? ?? ?? 68 4C 53 28 00");
         if (pAdvInfoBox) {
-            DWORD val_x = AdvLabelsX(g_layout.adv_infobox_x);
-            DWORD val_y = AdvLabelsY(g_layout.adv_infobox_y);
-            DWORD val_w = (DWORD)AdvLabelsDim(g_layout.adv_infobox_w);
-            DWORD val_h = AdvLabelsDim(g_layout.adv_infobox_h);
+            DWORD val_x = AdvInfoBoxX();
+            DWORD val_y = AdvInfoBoxY();
+            DWORD val_w = (DWORD)AdvInfoBoxW();
+            DWORD val_h = AdvInfoBoxH();
             VerifyAndPatchDword(pAdvInfoBox + 6,  20,  val_x, "AdvInfoBoxX");
             VerifyAndPatchDword(pAdvInfoBox + 16, 60,  val_y, "AdvInfoBoxY");
             VerifyAndPatchDword(pAdvInfoBox + 26, 150, val_w, "AdvInfoBoxW");
@@ -5090,8 +5244,8 @@ static void ApplyUIPatches(void) {
 
     void *pGauntDoorFrameY = FindPattern("DC 00 00 00 68 AA 00 00 00");
     if (pGauntDoorFrameY) {
-        DWORD val_df_y = GauntLabelsY(g_layout.gaunt_door_frame_y);
-        DWORD val_df_x = GauntLabelsX(g_layout.gaunt_door_frame_x);
+        DWORD val_df_y = GauntDoorFrameY();
+        DWORD val_df_x = GauntDoorFrameX();
         VerifyAndPatchDword(pGauntDoorFrameY, 220, val_df_y, "GauntDoorFrameY");
         VerifyAndPatchDword((char*)pGauntDoorFrameY + 5, 170, val_df_x, "GauntDoorFrameX");
         LogF("[GAUNT_RUNTIME] Patch GauntDoorFrameY: %u", val_df_y);
@@ -5174,7 +5328,7 @@ static void ApplyUIPatches(void) {
 
         void *pGauntPracticeY = FindPattern("04 01 00 00 8D 45 BC");
         if (pGauntPracticeY) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_practice_text_y);
+            DWORD val = GauntPracticeTextY();
             VerifyAndPatchDword(pGauntPracticeY, 260, val, "GauntPracticeTextY");
             LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextY: %u", val);
         }
@@ -5189,7 +5343,7 @@ static void ApplyUIPatches(void) {
         }
         char *pGPY = (char *)FindPattern("68 04 01 00 00 8D 45 D4 50 8B CB FF D2");
         if (pGPY) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_practice_text_y);
+            DWORD val = GauntPracticeTextY();
             VerifyAndPatchDword(pGPY + 1, 260, val, "GauntPracticeTextY");
             LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextY: %u", val);
         }
@@ -5197,7 +5351,7 @@ static void ApplyUIPatches(void) {
 
     void *pGauntPracticeX = FindPattern("96 00 00 00 52 8D");
     if (pGauntPracticeX) {
-        DWORD val = GauntLabelsX(g_layout.gaunt_practice_text_x);
+        DWORD val = GauntPracticeTextX();
         VerifyAndPatchDword(pGauntPracticeX, 150, val, "GauntPracticeTextX");
         LogF("[GAUNT_RUNTIME] Patch GauntPracticeTextX: %u", val);
     }
@@ -5205,8 +5359,8 @@ static void ApplyUIPatches(void) {
     void *pGauntCustomMap = FindPattern("68 04 01 00 00 68 ?? ?? ?? ?? 8D 45 ?? 50 89 F1");
     if (pGauntCustomMap) {
         DWORD old_x = *(DWORD *)((char *)pGauntCustomMap + 6);
-        DWORD val_y = (DWORD)GauntLabelsY(g_layout.gaunt_custom_map_y);
-        DWORD val_x = (DWORD)GauntLabelsX(g_layout.gaunt_custom_map_x);
+        DWORD val_y = (DWORD)GauntCustomMapTagY();
+        DWORD val_x = (DWORD)GauntCustomMapTagX();
         VerifyAndPatchDword((char *)pGauntCustomMap + 1, 260, val_y, "GauntCustomMapTagY");
         VerifyAndPatchDword((char *)pGauntCustomMap + 6, old_x, val_x, "GauntCustomMapTagX");
         LogF("[GAUNT_RUNTIME] Patch GauntCustomMapTagY: %u", val_y);
@@ -5226,7 +5380,7 @@ static void ApplyUIPatches(void) {
 
         void *pGauntGemY = FindPattern("DC 00 00 00 2B C3");
         if (pGauntGemY) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            DWORD val = GauntGemY();
             VerifyAndPatchDword(pGauntGemY, 220, val, "GauntGemY");
             LogF("[GAUNT_RUNTIME] Patch GauntGemY: %u", val);
         }
@@ -5236,7 +5390,7 @@ static void ApplyUIPatches(void) {
 
         void *pGauntGemY = FindPattern("B8 DC 00 00 00 2B 41 28 50");
         if (pGauntGemY) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            DWORD val = GauntGemY();
             VerifyAndPatchDword((char *)pGauntGemY + 1, 220, val, "GauntGemY");
             LogF("[GAUNT_RUNTIME] Patch GauntGemY: %u", val);
         }
@@ -5244,21 +5398,21 @@ static void ApplyUIPatches(void) {
 
     void *pGauntGemX = FindPattern("30 02 00 00 2B D0");
     if (pGauntGemX) {
-        DWORD val = GauntLabelsX(g_layout.gaunt_gem_x);
+        DWORD val = GauntGemX();
         VerifyAndPatchDword(pGauntGemX, 560, val, "GauntGemX");
         LogF("[GAUNT_RUNTIME] Patch GauntGemX: %u", val);
     }
 
     void *pGauntGem3X = FindPattern("BB 30 02 00 00 2B D8");
     if (pGauntGem3X) {
-        DWORD val = GauntLabelsX(g_layout.gaunt_gem_x);
+        DWORD val = GauntGemX();
         VerifyAndPatchDword((char*)pGauntGem3X + 1, 560, val, "GauntGem3X");
         LogF("[GAUNT_RUNTIME] Patch GauntGem3X: %u", val);
     }
 
     void *pGauntGem3Y = FindPattern("B8 DC 00 00 00 2B C1");
     if (pGauntGem3Y) {
-        DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+        DWORD val = GauntGemY();
         VerifyAndPatchDword((char*)pGauntGem3Y + 1, 220, val, "GauntGem3Y");
         LogF("[GAUNT_RUNTIME] Patch GauntGem3Y: %u", val);
     }
@@ -5266,7 +5420,7 @@ static void ApplyUIPatches(void) {
     if (!is_vc80) {
         void *pGauntGem2Y = FindPattern("BA DC 00 00 00 2B D3");
         if (pGauntGem2Y) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            DWORD val = GauntGemY();
             VerifyAndPatchDword((char*)pGauntGem2Y + 1, 220, val, "GauntGem2Y");
             LogF("[GAUNT_RUNTIME] Patch GauntGem2Y: %u", val);
         }
@@ -5278,7 +5432,7 @@ static void ApplyUIPatches(void) {
     } else {
         void *pGauntGem2Y = FindPattern("BA DC 00 00 00 2B 51 28 52 EB");
         if (pGauntGem2Y) {
-            DWORD val = GauntLabelsY(g_layout.gaunt_gem_y);
+            DWORD val = GauntGemY();
             VerifyAndPatchDword((char*)pGauntGem2Y + 1, 220, val, "GauntGem2Y");
             LogF("[GAUNT_RUNTIME] Patch GauntGem2Y: %u", val);
         }
@@ -5333,10 +5487,10 @@ static void ApplyUIPatches(void) {
 
         void *pGauntInfoBox = FindPattern("C7 45 90 14 00 00 00 C7 45 94 3C 00 00 00 C7 45 98 96 00 00 00 C7 45 9C 64 00 00 00 E8 ?? ?? ?? ?? 68 0A 01 5B 00");
         if (pGauntInfoBox) {
-            DWORD val_ib_x = GauntLabelsX(g_layout.gaunt_infobox_x);
-            DWORD val_ib_y = GauntLabelsY(g_layout.gaunt_infobox_y);
-            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w);
-            DWORD val_ib_h = GauntLabelsDim(g_layout.gaunt_infobox_h);
+            DWORD val_ib_x = GauntInfoBoxX();
+            DWORD val_ib_y = GauntInfoBoxY();
+            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : GauntInfoBoxW());
+            DWORD val_ib_h = GauntInfoBoxH();
             VerifyAndPatchDword((char*)pGauntInfoBox + 3,  20,  val_ib_x, "GauntInfoBoxX");
             VerifyAndPatchDword((char*)pGauntInfoBox + 10, 60,  val_ib_y, "GauntInfoBoxY");
             VerifyAndPatchDword((char*)pGauntInfoBox + 17, 150, val_ib_w, "GauntInfoBoxW");
@@ -5379,10 +5533,10 @@ static void ApplyUIPatches(void) {
         }
         char *pGIB = (char *)FindPattern("C7 45 84 14 00 00 00 C7 45 88 3C 00 00 00 C7 45 8C 96 00 00 00 C7 45 90 64 00 00 00 E8 ?? ?? ?? ?? 68 0A 01 5B 00");
         if (pGIB) {
-            DWORD val_ib_x = GauntLabelsX(g_layout.gaunt_infobox_x);
-            DWORD val_ib_y = GauntLabelsY(g_layout.gaunt_infobox_y);
-            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : g_layout.gaunt_infobox_w);
-            DWORD val_ib_h = GauntLabelsDim(g_layout.gaunt_infobox_h);
+            DWORD val_ib_x = GauntInfoBoxX();
+            DWORD val_ib_y = GauntInfoBoxY();
+            DWORD val_ib_w = (DWORD)((g_layout.gaunt_labels_space_w == 1200) ? 150 : GauntInfoBoxW());
+            DWORD val_ib_h = GauntInfoBoxH();
             VerifyAndPatchDword(pGIB + 3,  20,  val_ib_x, "GauntInfoBoxX");
             VerifyAndPatchDword(pGIB + 10, 60,  val_ib_y, "GauntInfoBoxY");
             VerifyAndPatchDword(pGIB + 17, 150, val_ib_w, "GauntInfoBoxW");
@@ -6703,24 +6857,47 @@ static void ApplyUIPatches(void) {
         menu_x   = s5_x + 8;
     }
 
+    int hud_lives_y = 3, hud_lives_spacing = 26, hud_lives_overflow_y = 22, hud_lives_label_y = 20;
+    int hud_stage_y = 15, hud_score_y = 17, hud_zuma_y = 2, hud_menu_y = 3;
     if (has_hud_space) {
         if (g_layout.has_menubar_lives_x)  lives_x  = ProjectScreenX(g_layout.hud_menubar_lives_x, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
         if (g_layout.has_menubar_stage_cx) stage_cx = ProjectScreenX(g_layout.hud_menubar_stage_cx, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
         if (g_layout.has_menubar_score_rx) score_rx = ProjectScreenX(g_layout.hud_menubar_score_rx, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
         if (g_layout.has_menubar_zuma_x)   zuma_x   = ProjectScreenX(g_layout.hud_menubar_zuma_x, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
         if (g_layout.has_menubar_menu_x)   menu_x   = ProjectScreenX(g_layout.hud_menubar_menu_x, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
-        LogF("[ZRES] InGameHUD space %dx%d projected to %dx%d: menu=%d zuma=%d score=%d stage=%d lives=%d",
-             g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H, menu_x, zuma_x, score_rx, stage_cx, lives_x);
+        if (g_layout.has_lives_y)          hud_lives_y = ProjectLocalY(g_layout.hud_lives_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        if (g_layout.has_lives_spacing)    hud_lives_spacing = ProjectLocalX(g_layout.hud_lives_spacing, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        if (g_layout.has_lives_overflow_y) hud_lives_overflow_y = ProjectLocalY(g_layout.hud_lives_overflow_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        else if (g_layout.has_lives_y)     hud_lives_overflow_y = 22 + (hud_lives_y - 3) * 2;
+        if (g_layout.has_lives_label_y)    hud_lives_label_y = ProjectLocalY(g_layout.hud_lives_label_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        else if (g_layout.has_lives_y)     hud_lives_label_y = 20 + (hud_lives_y - 3);
+        if (g_layout.has_stage_y)          hud_stage_y = ProjectLocalY(g_layout.hud_stage_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        if (g_layout.has_score_y)          hud_score_y = ProjectLocalY(g_layout.hud_score_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        if (g_layout.has_zuma_y)           hud_zuma_y = ProjectLocalY(g_layout.hud_zuma_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        if (g_layout.has_menu_y)           hud_menu_y = ProjectLocalY(g_layout.hud_menu_y, g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H);
+        LogF("[ZRES] InGameHUD space %dx%d projected to %dx%d: menu=(%d,%d) zuma=(%d,%d) score=(%d,%d) stage=(%d,%d) lives=(%d,%d sp=%d ov=%d lbl=%d)",
+             g_layout.hud_space_w, g_layout.hud_space_h, TARGET_W, TARGET_H,
+             menu_x, hud_menu_y, zuma_x, hud_zuma_y, score_rx, hud_score_y,
+             stage_cx, hud_stage_y, lives_x, hud_lives_y, hud_lives_spacing,
+             hud_lives_overflow_y, hud_lives_label_y);
     }
+
+    #define CLAMP_IMM8(v) ((BYTE)((v) < 0 ? 0 : ((v) > 127 ? 127 : (v))))
 
     void *pInGameMenuBtnX = FindPattern("6A 03 68 1C 02 00 00");
     if (pInGameMenuBtnX) {
         VerifyAndPatchDword((char *)pInGameMenuBtnX + 3, 540, (DWORD)menu_x, "InGameMenuBtnX");
+        if (has_hud_space && g_layout.has_menu_y) {
+            VerifyAndPatchByte((char *)pInGameMenuBtnX + 1, 0x03, CLAMP_IMM8(hud_menu_y), "InGameMenuBtnY");
+        }
     }
 
     void *pInGameZumaBarX = FindPattern("6A 02 68 99 01 00 00 33 DB");
     if (pInGameZumaBarX) {
         VerifyAndPatchDword((char *)pInGameZumaBarX + 3, 409, (DWORD)zuma_x, "InGameZumaBarDrawX");
+        if (has_hud_space && g_layout.has_zuma_y) {
+            VerifyAndPatchByte((char *)pInGameZumaBarX + 1, 0x02, CLAMP_IMM8(hud_zuma_y), "InGameZumaBarDrawY");
+        }
     }
 
     if (!is_vc80) {
@@ -6733,17 +6910,79 @@ static void ApplyUIPatches(void) {
     void *pInGameStageTextCX = FindPattern("B9 C8 00 00 00 2B C8 51");
     if (pInGameStageTextCX) {
         VerifyAndPatchDword((char *)pInGameStageTextCX + 1, 200, (DWORD)stage_cx, "InGameStageTextCX");
+        if (has_hud_space && g_layout.has_stage_y) {
+            unsigned char *ps = (unsigned char *)pInGameStageTextCX;
+            for (int back = 4; back <= 24; back++) {
+                if (ps[-back] == 0x6A && ps[-back + 1] == 0x0F) {
+                    VerifyAndPatchByte(ps - back + 1, 0x0F, CLAMP_IMM8(hud_stage_y), "InGameStageTextY");
+                    break;
+                }
+            }
+        }
     }
 
     void *pInGameScoreTextRX = FindPattern("B9 68 01 00 00 2B C8 51");
     if (pInGameScoreTextRX) {
         VerifyAndPatchDword((char *)pInGameScoreTextRX + 1, 360, (DWORD)score_rx, "InGameScoreTextRX");
+        if (has_hud_space && g_layout.has_score_y) {
+            unsigned char *ps = (unsigned char *)pInGameScoreTextRX;
+            for (int back = 4; back <= 24; back++) {
+                if (ps[-back] == 0x6A && ps[-back + 1] == 0x11) {
+                    VerifyAndPatchByte(ps - back + 1, 0x11, CLAMP_IMM8(hud_score_y), "InGameScoreTextY");
+                    break;
+                }
+            }
+        }
     }
 
     if (!is_vc80) {
         void *pInGameLivesStartX = FindPattern("C7 45 EC 1C 00 00 00");
         if (pInGameLivesStartX) {
             VerifyAndPatchDword((char *)pInGameLivesStartX + 3, 28, (DWORD)lives_x, "InGameLivesStartX");
+            if (has_hud_space) {
+                unsigned char *pl = (unsigned char *)pInGameLivesStartX;
+                if (g_layout.has_lives_y) {
+                    for (int fwd = 8; fwd <= 40; fwd++) {
+                        if (pl[fwd] == 0x6A && pl[fwd + 1] == 0x03 && pl[fwd + 2] == 0x50 &&
+                            pl[fwd + 3] == 0x51 && pl[fwd + 4] == 0x8B && pl[fwd + 5] == 0xCE &&
+                            pl[fwd + 6] == 0xE8) {
+                            VerifyAndPatchByte(pl + fwd + 1, 0x03, CLAMP_IMM8(hud_lives_y), "InGameLivesAnkhY");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_spacing) {
+                    for (int fwd = 20; fwd <= 60; fwd++) {
+                        if (pl[fwd] == 0x83 && pl[fwd + 1] == 0xC1 && pl[fwd + 2] == 0x1A) {
+                            VerifyAndPatchByte(pl + fwd + 2, 0x1A, CLAMP_IMM8(hud_lives_spacing), "InGameLivesSpacing");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_overflow_y || g_layout.has_lives_y) {
+                    for (int fwd = 60; fwd <= 160; fwd++) {
+                        if (pl[fwd] == 0x6A && pl[fwd + 1] == 0x16 && pl[fwd + 2] == 0x83 &&
+                            pl[fwd + 3] == 0xC1 && pl[fwd + 4] == 0x04 && pl[fwd + 5] == 0x51) {
+                            VerifyAndPatchByte(pl + fwd + 1, 0x16, CLAMP_IMM8(hud_lives_overflow_y), "InGameLivesOverflowY");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_label_y || g_layout.has_lives_y) {
+                    static const unsigned char k_lbl_pat[13] = {
+                        0x8B, 0x13, 0x6A, 0x14, 0x8D, 0x45, 0xAC, 0x50, 0x8B, 0xCB, 0xFF, 0x52, 0x1C
+                    };
+                    int found_lbl = 0;
+                    for (int back = 30; back <= 200; back++) {
+                        if (memcmp(pl - back, k_lbl_pat, sizeof(k_lbl_pat)) == 0) {
+                            VerifyAndPatchByte(pl - back + 3, 0x14, CLAMP_IMM8(hud_lives_label_y),
+                                               found_lbl == 0 ? "InGameLivesLabelY_LastLife" : "InGameLivesLabelY_Practice");
+                            found_lbl++;
+                            if (found_lbl >= 2) break;
+                        }
+                    }
+                }
+            }
         }
 
         /* Adventure Mode Level Banner Position Clamp (LEVEL %d-%d) @ 0x4177f8 */
@@ -6758,6 +6997,50 @@ static void ApplyUIPatches(void) {
         void *pInGameLivesStartX = FindPattern("C7 45 90 1C 00 00 00");
         if (pInGameLivesStartX) {
             VerifyAndPatchDword((char *)pInGameLivesStartX + 3, 28, (DWORD)lives_x, "InGameLivesStartX");
+            if (has_hud_space) {
+                unsigned char *pl = (unsigned char *)pInGameLivesStartX;
+                if (g_layout.has_lives_y) {
+                    for (int fwd = 8; fwd <= 40; fwd++) {
+                        if (pl[fwd] == 0x6A && pl[fwd + 1] == 0x03 && pl[fwd + 2] == 0x50 &&
+                            pl[fwd + 3] == 0x51 && pl[fwd + 4] == 0x8B && pl[fwd + 5] == 0xCE &&
+                            pl[fwd + 6] == 0xE8) {
+                            VerifyAndPatchByte(pl + fwd + 1, 0x03, CLAMP_IMM8(hud_lives_y), "InGameLivesAnkhY");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_spacing) {
+                    for (int fwd = 20; fwd <= 60; fwd++) {
+                        if (pl[fwd] == 0x83 && pl[fwd + 1] == 0x45 && pl[fwd + 2] == 0x90 && pl[fwd + 3] == 0x1A) {
+                            VerifyAndPatchByte(pl + fwd + 3, 0x1A, CLAMP_IMM8(hud_lives_spacing), "InGameLivesSpacing");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_overflow_y || g_layout.has_lives_y) {
+                    for (int fwd = 60; fwd <= 160; fwd++) {
+                        if (pl[fwd] == 0x6A && pl[fwd + 1] == 0x16 && pl[fwd + 2] == 0x83 &&
+                            pl[fwd + 3] == 0xC1 && pl[fwd + 4] == 0x04 && pl[fwd + 5] == 0x51) {
+                            VerifyAndPatchByte(pl + fwd + 1, 0x16, CLAMP_IMM8(hud_lives_overflow_y), "InGameLivesOverflowY");
+                            break;
+                        }
+                    }
+                }
+                if (g_layout.has_lives_label_y || g_layout.has_lives_y) {
+                    static const unsigned char k_lbl_pat_vc80[15] = {
+                        0x8B, 0x13, 0x8B, 0x52, 0x1C, 0x6A, 0x14, 0x8D, 0x45, 0xD4, 0x50, 0x8B, 0xCB, 0xFF, 0xD2
+                    };
+                    int found_lbl = 0;
+                    for (int back = 30; back <= 200; back++) {
+                        if (memcmp(pl - back, k_lbl_pat_vc80, sizeof(k_lbl_pat_vc80)) == 0) {
+                            VerifyAndPatchByte(pl - back + 6, 0x14, CLAMP_IMM8(hud_lives_label_y),
+                                               found_lbl == 0 ? "InGameLivesLabelY_LastLife" : "InGameLivesLabelY_Practice");
+                            found_lbl++;
+                            if (found_lbl >= 2) break;
+                        }
+                    }
+                }
+            }
         }
 
         void *pAdvLevelBanner = FindPattern("3D 58 02 00 00 7E 0A B8 58 02 00 00 2B C1 89 45 0C 8D 0C 1E 81 F9 B8 01 00 00 7E 07 BB B8 01 00 00");
@@ -6768,6 +7051,7 @@ static void ApplyUIPatches(void) {
             VerifyAndPatchDword((char *)pAdvLevelBanner + 29, 440, (DWORD)(TARGET_H - g_layout.hud_level_banner_offset_y), "AdvLevelBannerMaxY_2");
         }
     }
+    #undef CLAMP_IMM8
 
     /* 9u. In-Game Lives Banner ("%d LIVES LEFT", "LAST LIFE!", "GAME OVER") Centering */
     void *pLivesBanner = FindPattern(is_vc80
@@ -7036,6 +7320,29 @@ __declspec(dllexport) void __cdecl ZRH_GameToScreenCoords(int gx, int gy, int *s
     if (sy) *sy = gy + oy;
 }
 
+__declspec(dllexport) void __cdecl ZRH_DrawOutscreenBorders(void *g, int W, int H, int clip_xo, int clip_yo, int vis_w, int vis_h)
+{
+    if (!g || W <= 0 || H <= 0) return;
+    int saved_clip[4];
+    int *clip = zrh_gfx_clip(g);
+    memcpy(saved_clip, clip, sizeof(saved_clip));
+    int saved_tx = zrh_gfx_get_trans_x(g);
+    int saved_ty = zrh_gfx_get_trans_y(g);
+    zrh_gfx_set_trans(g, 0, 0);
+    clip[0] = 0; clip[1] = 0; clip[2] = W; clip[3] = H;
+    int *col = zrh_gfx_color(g);
+    col[0] = 0; col[1] = 0; col[2] = 0; col[3] = 255;
+    if (clip_xo > 0) FillBlack((unsigned char *)g, 0, 0, clip_xo, H);
+    if (W > clip_xo + vis_w) FillBlack((unsigned char *)g, clip_xo + vis_w, 0, W - (clip_xo + vis_w), H);
+    if (clip_yo > 0) FillBlack((unsigned char *)g, clip_xo, 0, vis_w, clip_yo);
+    if (H > clip_yo + vis_h) FillBlack((unsigned char *)g, clip_xo, clip_yo + vis_h, vis_w, H - (clip_yo + vis_h));
+    if (clip_xo > 0 || clip_yo > 0) {
+        DrawOutscreenBorders(g, W, H, clip_xo, clip_yo, vis_w, vis_h);
+    }
+    zrh_gfx_set_trans(g, saved_tx, saved_ty);
+    memcpy(clip, saved_clip, sizeof(saved_clip));
+}
+
 __declspec(dllexport) int __cdecl ZRH_IsFullscreen(void)
 {
     HMODULE hDisp = GetModuleHandleA("zumadisplay.dll");
@@ -7046,14 +7353,19 @@ __declspec(dllexport) int __cdecl ZRH_IsFullscreen(void)
 
 __declspec(dllexport) void __cdecl ZRH_GetDimensions(int *w, int *h)
 {
-    if (w) *w = TARGET_W;
-    if (h) *h = TARGET_H;
+    if (w) *w = (g_W > 0) ? g_W : TARGET_W;
+    if (h) *h = (g_H > 0) ? g_H : TARGET_H;
 }
 
 __declspec(dllexport) void __cdecl ZRH_ApplyPatches(void)
 {
     InitResolutionState();
     ApplyUIPatches();
+}
+
+__declspec(dllexport) void __cdecl ZRH_PreloadAssets(void *app)
+{
+    InitOutscreenImagesForApp(app);
 }
 
 /* ========================================================

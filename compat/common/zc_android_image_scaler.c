@@ -1,12 +1,14 @@
 #include "zc_android_image_scaler.h"
 #include "zc_color_tables.h"
 #include "../../src/app/zc_proc_assets.h"
+#include "../../src/app/zc_ach_assets.h"
 
 #include <ctype.h>
 #include <dirent.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,12 +133,17 @@ static void extract_stem_lc(const char *name, char *out, size_t out_sz) {
 
 static bool is_fullgame_customres_override(const char *stem_or_name) {
     static const char *const k_overrides[] = {
+        "_ach_mm_trophies_6x3_sheet",
         "_loaderbar",
+        "ach_mm_trophies_6x3_sheet",
         "loaderbar",
         "loadingscreen",
+        "_mmbutton",
         "mmbutton",
         "mmbutton_trigger",
+        "_mmmoregamesbutton",
         "mmmoregamesbutton",
+        "_mmquitbutton",
         "mmquitbutton",
         "mmscreen"
     };
@@ -1199,22 +1206,12 @@ bool zc_android_generate_badotz_extra(const char *target_dir, zc_android_scaler_
         sc_image_free(&src);
         return copy_file_posix(dotz_path, dst_path);
     }
-    int total_w = 12 * w_dot, total_h = src.h;
+    int total_w = 6 * w_dot, total_h = src.h;
     uint8_t *out_rgb = (uint8_t *)calloc((size_t)total_w * (size_t)total_h * 3u, 1);
     if (!out_rgb) { sc_image_free(&src); return false; }
 
-    int limit_w = src.w < 6 * w_dot ? src.w : 6 * w_dot;
-    for (int y = 0; y < total_h; ++y) {
-        for (int x = 0; x < limit_w; ++x) {
-            uint32_t c = src.argb[(size_t)y * (size_t)src.w + (size_t)x];
-            size_t idx = ((size_t)y * (size_t)total_w + (size_t)x) * 3u;
-            out_rgb[idx + 0] = (uint8_t)((c >> 16) & 0xFFu);
-            out_rgb[idx + 1] = (uint8_t)((c >>  8) & 0xFFu);
-            out_rgb[idx + 2] = (uint8_t)( c        & 0xFFu);
-        }
-    }
-    sc_image_free(&src);
-
+    /* Pure-delta: write ONLY the 6 extra dots (Orange..Brown) into baDotz_extra.gif;
+     * active mod's baDotz.gif stays untouched for cols 0..5 and zumaextracolor.dll stitches at load time. */
     static const struct { int src_dot_idx; const char *tbl; const char *col; int mode; } map[6] = {
         { 1, "baDotz_Dot2_to_Dot7_Orange", "Orange", 1 },
         { 0, "baDotz_Dot1_to_Dot8_Navy",   "Navy",   2 },
@@ -1225,27 +1222,31 @@ bool zc_android_generate_badotz_extra(const char *target_dir, zc_android_scaler_
     };
     for (int k = 0; k < 6; ++k) {
         int sx0 = map[k].src_dot_idx * w_dot;
-        int dx0 = (6 + k) * w_dot;
+        int dx0 = k * w_dot;
         int mode = map[k].mode;
         for (int y = 0; y < total_h; ++y) {
             for (int x = 0; x < w_dot; ++x) {
-                size_t si = ((size_t)y * (size_t)total_w + (size_t)(sx0 + x)) * 3u;
+                int sx = sx0 + x;
+                uint32_t c = (sx < src.w) ? src.argb[(size_t)y * (size_t)src.w + (size_t)sx] : 0;
+                uint8_t r = (uint8_t)((c >> 16) & 0xFFu);
+                uint8_t g = (uint8_t)((c >>  8) & 0xFFu);
+                uint8_t b = (uint8_t)( c        & 0xFFu);
                 size_t di = ((size_t)y * (size_t)total_w + (size_t)(dx0 + x)) * 3u;
                 uint8_t ro, go, bo;
                 if (mode == 1) {
-                    sc_hsv_jcb_transform(out_rgb[si], out_rgb[si + 1], out_rgb[si + 2], map[k].col, false, &ro, &go, &bo);
+                    sc_hsv_jcb_transform(r, g, b, map[k].col, false, &ro, &go, &bo);
                 } else if (mode == 2) {
-                    sc_dot_dark_navy_transform(out_rgb[si], out_rgb[si + 1], out_rgb[si + 2], &ro, &go, &bo);
+                    sc_dot_dark_navy_transform(r, g, b, &ro, &go, &bo);
                 } else if (mode == 3) {
-                    sc_dot_dark_black_transform(out_rgb[si], out_rgb[si + 1], out_rgb[si + 2], &ro, &go, &bo);
+                    sc_dot_dark_black_transform(r, g, b, &ro, &go, &bo);
                 } else {
-                    sc_lut_transform_nearest(out_rgb[si], out_rgb[si + 1], out_rgb[si + 2],
-                                             map[k].tbl, map[k].col, &ro, &go, &bo);
+                    sc_lut_transform_nearest(r, g, b, map[k].tbl, map[k].col, &ro, &go, &bo);
                 }
                 out_rgb[di] = ro; out_rgb[di + 1] = go; out_rgb[di + 2] = bo;
             }
         }
     }
+    sc_image_free(&src);
 
     uint8_t pal[768]; memset(pal, 0, sizeof(pal));
     int pal_count = 0;
@@ -1282,7 +1283,7 @@ bool zc_android_generate_badotz_extra(const char *target_dir, zc_android_scaler_
     bool ok = write_gif_indexed(dst_path, total_w, total_h, indices, pal, pal_count > 0 ? pal_count : 256, -1);
     free(indices);
     free(out_rgb);
-    if (ok && logger) logger("  [OK] Generated baDotz_extra.gif (12 dots)");
+    if (ok && logger) logger("  [OK] Generated baDotz_extra.gif (6 extra dots, pure delta)");
     return ok;
 }
 
@@ -1375,31 +1376,20 @@ bool zc_android_generate_powerups(const char *target_dir, const bool *comp_check
 }
 
 /* ========================================================================= */
-/* 2. properties/resources_extra.xml Generator                               */
+/* 2. properties/resources_extra.xml Generator (Delta-Only)                  */
 /* ========================================================================= */
 
-static char *insert_after_tag(const char *xml, const char *key, const char *insert_text) {
-    if (!xml || !key || !insert_text) return NULL;
-    const char *pos = strstr(xml, key);
-    if (!pos) return NULL;
-    const char *end = strchr(pos, '>');
-    if (!end) return NULL;
-    size_t idx = (size_t)(end - xml) + 1u;
-    size_t lx = strlen(xml), li = strlen(insert_text);
-    char *out = (char *)malloc(lx + li + 1u);
-    if (!out) return NULL;
-    memcpy(out, xml, idx);
-    memcpy(out + idx, insert_text, li);
-    memcpy(out + idx + li, xml + idx, lx - idx);
-    out[lx + li] = '\0';
-    return out;
-}
-
-static void insert_if_checked(char **cur_xml, const bool *comp_checked, int idx,
-                              const char *key, const char *text) {
-    if (comp_checked && !comp_checked[idx]) return;
-    char *nx = insert_after_tag(*cur_xml, key, text);
-    if (nx) { free(*cur_xml); *cur_xml = nx; }
+static void sc_append_xml_fmt(char *buf, size_t cap, size_t *pos, const char *fmt, ...) {
+    if (!buf || !pos || *pos >= cap) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *pos, cap - *pos, fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        size_t adv = (size_t)n;
+        if (*pos + adv >= cap) *pos = cap - 1;
+        else *pos += adv;
+    }
 }
 
 static int detect_gif_rows_for_stem(const char *img_dir, const char *stem, int fallback_rows) {
@@ -1421,7 +1411,10 @@ static int detect_gif_rows_for_stem(const char *img_dir, const char *stem, int f
 bool zc_android_generate_resources_extra_xml(const char *target_dir, bool is_lite, bool full_game_mode,
                                              int target_w, int target_h, const bool *comp_checked,
                                              zc_android_scaler_log_fn logger) {
+    (void)target_w; (void)target_h;
     if (!target_dir) return false;
+    if (comp_checked && !comp_checked[13]) return true;
+
     char prop_dir[SC_MAX_PATH], res_path[SC_MAX_PATH], dst_path[SC_MAX_PATH], img_dir[SC_MAX_PATH], cust_dir[SC_MAX_PATH];
     snprintf(prop_dir, sizeof(prop_dir), "%s/properties", target_dir);
     snprintf(img_dir, sizeof(img_dir), "%s/images", target_dir);
@@ -1430,153 +1423,187 @@ bool zc_android_generate_resources_extra_xml(const char *target_dir, bool is_lit
     if (!resolve_ci_file(prop_dir, "resources.xml", res_path, sizeof(res_path))) return false;
     snprintf(dst_path, sizeof(dst_path), "%s/resources_extra.xml", prop_dir);
 
+    /* Inspect vanilla resources.xml read-only solely for WHITE_BALL alphagrid/rows defaults */
+    char w_alpha[96] = "_ballalpha";
+    int w_rows = 50;
     FILE *f = fopen(res_path, "rb");
     if (!f) return false;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 4 * 1024 * 1024) { fclose(f); return false; }
-    char *cur = (char *)malloc((size_t)sz + 1u);
-    if (!cur) { fclose(f); return false; }
-    size_t rd = fread(cur, 1, (size_t)sz, f);
+    if (sz > 0 && sz <= 4 * 1024 * 1024) {
+        char *base = (char *)malloc((size_t)sz + 1u);
+        if (base) {
+            size_t rd = fread(base, 1, (size_t)sz, f);
+            base[rd] = '\0';
+            char *p_white = strstr(base, "<Image id=\"WHITE_BALL\"");
+            if (p_white) {
+                char *p_end = strchr(p_white, '>');
+                if (p_end) {
+                    char w_tag[512];
+                    size_t wtl = (size_t)(p_end - p_white + 1);
+                    if (wtl >= sizeof(w_tag)) wtl = sizeof(w_tag) - 1;
+                    memcpy(w_tag, p_white, wtl);
+                    w_tag[wtl] = '\0';
+                    char *qa = strstr(w_tag, "alphagrid=\"");
+                    if (!qa) qa = strstr(w_tag, "alphaimage=\"");
+                    if (qa) { char *qq = strchr(qa, '"'); if (qq) sscanf(qq + 1, "%95[^\"]", w_alpha); }
+                    char *qr = strstr(w_tag, "rows=");
+                    if (qr) { w_rows = atoi(qr[5] == '"' ? qr + 6 : qr + 5); if (w_rows <= 0) w_rows = 50; }
+                }
+            }
+            free(base);
+        }
+    }
     fclose(f);
-    cur[rd] = '\0';
 
-    insert_if_checked(&cur, comp_checked, 46, "id=\"DIALOG_BUTTON\"",
-        "\r\n<Image id=\"DIALOG_BUTTON_LOCKED\"\t\tpath=\"DialogButtonLocked\" />");
-    insert_if_checked(&cur, comp_checked, 47, "id=\"ADVTEMPLE4\"",
-        "\r\n<Image id=\"ADVTEMPLE5\"\t\t\t\t\tpath=\"advtemple5\" alphaimage=\"_advtemple5\" />");
-    insert_if_checked(&cur, comp_checked, 48, "id=\"ADVDOOR4C\"",
-        "\r\n<Image id=\"ADVDOOR5\"\t\t\t\t\tpath=\"advdoor5\" cols=\"3\" />");
-    insert_if_checked(&cur, comp_checked, 49, "id=\"HELP_FRONT\"",
-        "\r\n<Image id=\"HELP_FRONT_DEV\"\t\t\t\t\tpath=\"helpfront_dev\" />\r\n"
-        "<Image id=\"HELP_BACK_DEV\"\t\t\t\t\tpath=\"helpback_dev\" />\r\n"
-        "<Image id=\"TUT_MOUSE_M\"\t\t\t\t\t\tpath=\"tut_mouse_m\" cols=\"2\" />\r\n"
-        "<Image id=\"TUT_TEMPLE5\"\t\t\t\t\tpath=\"advtemple5_tut\" />");
-
+    bool inc_dlg_locked = (!comp_checked || comp_checked[48]);
+    bool inc_temple5    = (!comp_checked || comp_checked[46]);
+    bool inc_door5      = (!comp_checked || comp_checked[45]);
+    bool inc_tut5       = (!comp_checked || comp_checked[47]);
+    bool inc_help_back  = (!comp_checked || comp_checked[49]);
+    bool inc_help_front = (!comp_checked || comp_checked[50]);
+    bool inc_tut_m      = (!comp_checked || comp_checked[51]);
     char mmbtn_p[SC_MAX_PATH];
-    if (full_game_mode &&
-        resolve_ci_file(cust_dir, "mmbutton.png", mmbtn_p, sizeof(mmbtn_p))) {
-        char *nx = insert_after_tag(cur, "id=\"MM_HAT\"",
-            "\r\n<Image id=\"MM_BUTTON\"\t\t\t\t\t\tpath=\"mmbutton\" cols=\"7\" />\r\n"
-            "<Image id=\"MM_BUTTON_TRIGGER\"\t\t\t\tpath=\"mmbutton_trigger\" cols=\"3\" />");
-        if (nx) { free(cur); cur = nx; }
+    bool inc_mm_comp    = (full_game_mode &&
+                           (resolve_ci_file(cust_dir, "mmbutton.jpg", mmbtn_p, sizeof(mmbtn_p)) ||
+                            resolve_ci_file(cust_dir, "mmbutton.png", mmbtn_p, sizeof(mmbtn_p))));
+    bool inc_extracolor = (!comp_checked || comp_checked[1]);
+    bool inc_powerups   = (inc_extracolor && (!comp_checked || comp_checked[44]));
+
+    char *out = (char *)malloc(16384u);
+    if (!out) return false;
+    out[0] = '\0';
+    size_t pos = 0u;
+
+    sc_append_xml_fmt(out, 16384u, &pos,
+        "<?xml version=\"1.0\"?>\r\n"
+        "<!-- ZuCompleluxe delta-only extra manifest (merged atop vanilla properties/resources.xml at runtime) -->\r\n"
+        "<ResourceManifest>\r\n");
+
+    if (inc_dlg_locked) {
+        sc_append_xml_fmt(out, 16384u, &pos,
+            "\r\n<Resources id=\"Register\">\r\n"
+            "<SetDefaults path=\"images\" idprefix=\"IMAGE_\" />\r\n"
+            "<Image id=\"DIALOG_BUTTON_LOCKED\"\t\tpath=\"DialogButtonLocked\" requires=\"zumatestingkit.dll\" />\r\n"
+            "</Resources>\r\n");
     }
 
-    {
-        char *p_white = strstr(cur, "<Image id=\"WHITE_BALL\"");
-        if (p_white) {
-            char *p_end = strchr(p_white, '>');
-            if (p_end) {
-                char w_tag[512];
-                size_t wtl = (size_t)(p_end - p_white + 1);
-                if (wtl >= sizeof(w_tag)) wtl = sizeof(w_tag) - 1;
-                memcpy(w_tag, p_white, wtl);
-                w_tag[wtl] = '\0';
-
-                char w_path[96] = "baBallWhite";
-                char w_alpha[96] = "_ballalpha";
-                int w_rows = 50;
-                char *qp = strstr(w_tag, "path=\"");
-                if (qp) sscanf(qp + 6, "%95[^\"]", w_path);
-                char *qa = strstr(w_tag, "alphagrid=\"");
-                if (!qa) qa = strstr(w_tag, "alphaimage=\"");
-                if (qa) { char *qq = strchr(qa, '"'); if (qq) sscanf(qq + 1, "%95[^\"]", w_alpha); }
-                char *qr = strstr(w_tag, "rows=");
-                if (qr) { w_rows = atoi(qr[5] == '"' ? qr + 6 : qr + 5); if (w_rows <= 0) w_rows = 50; }
-
-                int r_or = detect_gif_rows_for_stem(img_dir, "baBallOrange", w_rows);
-                int r_nv = detect_gif_rows_for_stem(img_dir, "baBallNavy",   w_rows);
-                int r_cy = detect_gif_rows_for_stem(img_dir, "baBallCyan",   w_rows);
-                int r_bk = detect_gif_rows_for_stem(img_dir, "baBallBlack",  w_rows);
-                int r_cr = detect_gif_rows_for_stem(img_dir, "baBallCream",  w_rows);
-                int r_br = detect_gif_rows_for_stem(img_dir, "baBallBrown",  w_rows);
-
-                char ball_extra[1792];
-                snprintf(ball_extra, sizeof(ball_extra),
-                    "<Image id=\"WHITE_BALL\"\t\t\t\t\t\tpath=\"%s\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"ORANGE_BALL\"\t\t\t\t\t\tpath=\"baBallOrange\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"NAVY_BALL\"\t\t\t\t\t\tpath=\"baBallNavy\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"CYAN_BALL\"\t\t\t\t\t\tpath=\"baBallCyan\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"BLACK_BALL\"\t\t\t\t\t\tpath=\"baBallBlack\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"CREAM_BALL\"\t\t\t\t\t\tpath=\"baBallCream\" alphagrid=\"%s\" rows=%d />\r\n"
-                    "<Image id=\"BROWN_BALL\"\t\t\t\t\t\tpath=\"baBallBrown\" alphagrid=\"%s\" rows=%d alias=\"BALL_END\" />",
-                    w_path, w_alpha, w_rows,
-                    w_alpha, r_or, w_alpha, r_nv, w_alpha, r_cy,
-                    w_alpha, r_bk, w_alpha, r_cr, w_alpha, r_br);
-                size_t pre = (size_t)(p_white - cur), post = strlen(p_end + 1u), lb = strlen(ball_extra);
-                char *nx = (char *)malloc(pre + lb + post + 1u);
-                if (nx) {
-                    memcpy(nx, cur, pre);
-                    memcpy(nx + pre, ball_extra, lb);
-                    memcpy(nx + pre + lb, p_end + 1u, post + 1u);
-                    free(cur); cur = nx;
-                }
-            }
-        }
-        char *p_next = strstr(cur, "<Image id=\"NEXT_BALL\"");
-        if (p_next) {
-            char *p_end = strchr(p_next, '>');
-            if (p_end) {
-                const char *tag = "<Image id=\"NEXT_BALL\"\t\t\t\t\t\tpath=\"baDotz_extra\" cols=12 />";
-                size_t pre = (size_t)(p_next - cur), post = strlen(p_end + 1u), lt = strlen(tag);
-                char *nx = (char *)malloc(pre + lt + post + 1u);
-                if (nx) {
-                    memcpy(nx, cur, pre);
-                    memcpy(nx + pre, tag, lt);
-                    memcpy(nx + pre + lt, p_end + 1u, post + 1u);
-                    free(cur); cur = nx;
-                }
-            }
-        }
-        insert_if_checked(&cur, comp_checked, 44, "id=\"WHITE_ACCURACY\"",
-            "\r\n<Image id=\"ORANGE_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyOrange\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"NAVY_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyNavy\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CYAN_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyCyan\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BLACK_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyBlack\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CREAM_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyCream\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BROWN_ACCURACY\"\t\t\t\t\tpath=\"baAccuracyBrown\" alphaimage=\"_ballalpha\" />");
-        insert_if_checked(&cur, comp_checked, 44, "id=\"WHITE_BACKWARDS\"",
-            "\r\n<Image id=\"ORANGE_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsOrange\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"NAVY_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsNavy\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CYAN_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsCyan\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BLACK_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsBlack\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CREAM_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsCream\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BROWN_BACKWARDS\"\t\t\t\t\tpath=\"baBackwardsBrown\" alphaimage=\"_ballalpha\" />");
-        insert_if_checked(&cur, comp_checked, 44, "id=\"WHITE_SLOW\"",
-            "\r\n<Image id=\"ORANGE_SLOW\"\t\t\t\t\tpath=\"baSlowOrange\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"NAVY_SLOW\"\t\t\t\t\tpath=\"baSlowNavy\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CYAN_SLOW\"\t\t\t\t\tpath=\"baSlowCyan\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BLACK_SLOW\"\t\t\t\t\tpath=\"baSlowBlack\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"CREAM_SLOW\"\t\t\t\t\tpath=\"baSlowCream\" alphaimage=\"_ballalpha\" />\r\n"
-            "<Image id=\"BROWN_SLOW\"\t\t\t\t\tpath=\"baSlowBrown\" alphaimage=\"_ballalpha\" />");
-        insert_if_checked(&cur, comp_checked, 44, "id=\"WHITE_BOMB\"",
-            "\r\n<Image id=\"ORANGE_BOMB\"\t\t\t\t\tpath=\"baBombOrange\" alphaimage=\"_baBomb\" />\r\n"
-            "<Image id=\"NAVY_BOMB\"\t\t\t\t\tpath=\"baBombNavy\" alphaimage=\"_baBomb\" />\r\n"
-            "<Image id=\"CYAN_BOMB\"\t\t\t\t\tpath=\"baBombCyan\" alphaimage=\"_baBomb\" />\r\n"
-            "<Image id=\"BLACK_BOMB\"\t\t\t\t\tpath=\"baBombBlack\" alphaimage=\"_baBomb\" />\r\n"
-            "<Image id=\"CREAM_BOMB\"\t\t\t\t\tpath=\"baBombCream\" alphaimage=\"_baBomb\" />\r\n"
-            "<Image id=\"BROWN_BOMB\"\t\t\t\t\tpath=\"baBombBrown\" alphaimage=\"_baBomb\" />");
-        insert_if_checked(&cur, comp_checked, 44, "id=\"WHITE_LIGHT\"",
-            "\r\n<Image id=\"ORANGE_LIGHT\"\t\t\t\t\tpath=\"baLightOrange\" alphaimage=\"_baLight\" />\r\n"
-            "<Image id=\"NAVY_LIGHT\"\t\t\t\t\tpath=\"baLightNavy\" alphaimage=\"_baLight\" />\r\n"
-            "<Image id=\"CYAN_LIGHT\"\t\t\t\t\tpath=\"baLightCyan\" alphaimage=\"_baLight\" />\r\n"
-            "<Image id=\"BLACK_LIGHT\"\t\t\t\t\tpath=\"baLightBlack\" alphaimage=\"_baLight\" />\r\n"
-            "<Image id=\"CREAM_LIGHT\"\t\t\t\t\tpath=\"baLightCream\" alphaimage=\"_baLight\" />\r\n"
-            "<Image id=\"BROWN_LIGHT\"\t\t\t\t\tpath=\"baLightBrown\" alphaimage=\"_baLight\" />");
+    if (inc_help_front || inc_help_back || inc_tut_m || inc_tut5) {
+        sc_append_xml_fmt(out, 16384u, &pos,
+            "\r\n<Resources id=\"HelpScreen\">\r\n"
+            "<SetDefaults path=\"images\" idprefix=\"IMAGE_\" />\r\n");
+        if (inc_help_front)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"HELP_FRONT_DEV\"\t\t\t\tpath=\"helpfront_dev\" requires=\"zumatestingkit.dll\" />\r\n");
+        if (inc_help_back)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"HELP_BACK_DEV\"\t\t\t\tpath=\"helpback_dev\" requires=\"zumatestingkit.dll\" />\r\n");
+        if (inc_tut_m)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"TUT_MOUSE_M\"\t\t\t\t\tpath=\"tut_mouse_m\" cols=\"2\" requires=\"zumatestingkit.dll\" />\r\n");
+        if (inc_tut5)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"TUT_TEMPLE5\"\t\t\t\t\tpath=\"advtemple5_tut\" requires=\"zumatestingkit.dll\" />\r\n");
+        sc_append_xml_fmt(out, 16384u, &pos, "</Resources>\r\n");
     }
+
+    if (inc_mm_comp) {
+        sc_append_xml_fmt(out, 16384u, &pos,
+            "\r\n<Resources id=\"MainMenu\">\r\n"
+            "<SetDefaults path=\"images\" idprefix=\"IMAGE_\" />\r\n"
+            "<Image id=\"MM_BUTTON\"\t\t\t\t\tpath=\"mmbutton\" cols=\"7\" requires=\"zumareshandler.dll\" />\r\n"
+            "<Image id=\"MM_BUTTON_TRIGGER\"\t\t\tpath=\"mmbutton_trigger\" cols=\"3\" requires=\"zumareshandler.dll\" />\r\n"
+            "</Resources>\r\n");
+    }
+
+    if (inc_temple5 || inc_door5) {
+        sc_append_xml_fmt(out, 16384u, &pos,
+            "\r\n<Resources id=\"AdventureScreen\">\r\n"
+            "<SetDefaults path=\"images\" idprefix=\"IMAGE_\" />\r\n");
+        if (inc_temple5)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"ADVTEMPLE5\"\t\t\t\t\tpath=\"advtemple5\" alphaimage=\"_advtemple5\" requires=\"zumatestingkit.dll\" />\r\n");
+        if (inc_door5)
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "<Image id=\"ADVDOOR5\"\t\t\t\t\tpath=\"advdoor5\" cols=\"3\" requires=\"zumatestingkit.dll\" />\r\n");
+        sc_append_xml_fmt(out, 16384u, &pos, "</Resources>\r\n");
+    }
+
+    if (inc_extracolor) {
+        int r_or = detect_gif_rows_for_stem(img_dir, "baBallOrange", w_rows);
+        int r_nv = detect_gif_rows_for_stem(img_dir, "baBallNavy",   w_rows);
+        int r_cy = detect_gif_rows_for_stem(img_dir, "baBallCyan",   w_rows);
+        int r_bk = detect_gif_rows_for_stem(img_dir, "baBallBlack",  w_rows);
+        int r_cr = detect_gif_rows_for_stem(img_dir, "baBallCream",  w_rows);
+        int r_br = detect_gif_rows_for_stem(img_dir, "baBallBrown",  w_rows);
+
+        sc_append_xml_fmt(out, 16384u, &pos,
+            "\r\n<Resources id=\"LoadingThread\" requires=\"zumaextracolor.dll\">\r\n"
+            "<SetDefaults path=\"images\" idprefix=\"IMAGE_\" />\r\n"
+            "<Image id=\"ORANGE_BALL\"\t\t\t\t\tpath=\"baBallOrange\" alphagrid=\"%s\" rows=\"%d\" />\r\n"
+            "<Image id=\"NAVY_BALL\"\t\t\t\t\tpath=\"baBallNavy\" alphagrid=\"%s\" rows=\"%d\" />\r\n"
+            "<Image id=\"CYAN_BALL\"\t\t\t\t\tpath=\"baBallCyan\" alphagrid=\"%s\" rows=\"%d\" />\r\n"
+            "<Image id=\"BLACK_BALL\"\t\t\t\t\tpath=\"baBallBlack\" alphagrid=\"%s\" rows=\"%d\" />\r\n"
+            "<Image id=\"CREAM_BALL\"\t\t\t\t\tpath=\"baBallCream\" alphagrid=\"%s\" rows=\"%d\" />\r\n"
+            "<Image id=\"BROWN_BALL\"\t\t\t\t\tpath=\"baBallBrown\" alphagrid=\"%s\" rows=\"%d\" alias=\"BALL_END\" />\r\n"
+            "<Image id=\"NEXT_BALL\"\t\t\t\t\tpath=\"baDotz_extra\" cols=\"12\" />\r\n",
+            w_alpha, r_or, w_alpha, r_nv, w_alpha, r_cy,
+            w_alpha, r_bk, w_alpha, r_cr, w_alpha, r_br);
+
+        if (inc_powerups) {
+            sc_append_xml_fmt(out, 16384u, &pos,
+                "\r\n"
+                "<Image id=\"ORANGE_ACCURACY\"\t\t\t\tpath=\"baAccuracyOrange\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"NAVY_ACCURACY\"\t\t\t\tpath=\"baAccuracyNavy\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CYAN_ACCURACY\"\t\t\t\tpath=\"baAccuracyCyan\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BLACK_ACCURACY\"\t\t\t\tpath=\"baAccuracyBlack\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CREAM_ACCURACY\"\t\t\t\tpath=\"baAccuracyCream\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BROWN_ACCURACY\"\t\t\t\tpath=\"baAccuracyBrown\" alphaimage=\"_ballalpha\" />\r\n"
+                "\r\n"
+                "<Image id=\"ORANGE_BACKWARDS\"\t\t\t\tpath=\"baBackwardsOrange\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"NAVY_BACKWARDS\"\t\t\t\tpath=\"baBackwardsNavy\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CYAN_BACKWARDS\"\t\t\t\tpath=\"baBackwardsCyan\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BLACK_BACKWARDS\"\t\t\t\tpath=\"baBackwardsBlack\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CREAM_BACKWARDS\"\t\t\t\tpath=\"baBackwardsCream\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BROWN_BACKWARDS\"\t\t\t\tpath=\"baBackwardsBrown\" alphaimage=\"_ballalpha\" />\r\n"
+                "\r\n"
+                "<Image id=\"ORANGE_SLOW\"\t\t\t\t\tpath=\"baSlowOrange\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"NAVY_SLOW\"\t\t\t\t\tpath=\"baSlowNavy\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CYAN_SLOW\"\t\t\t\t\tpath=\"baSlowCyan\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BLACK_SLOW\"\t\t\t\t\tpath=\"baSlowBlack\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"CREAM_SLOW\"\t\t\t\t\tpath=\"baSlowCream\" alphaimage=\"_ballalpha\" />\r\n"
+                "<Image id=\"BROWN_SLOW\"\t\t\t\t\tpath=\"baSlowBrown\" alphaimage=\"_ballalpha\" />\r\n"
+                "\r\n"
+                "<Image id=\"ORANGE_BOMB\"\t\t\t\t\tpath=\"baBombOrange\" alphaimage=\"_baBomb\" />\r\n"
+                "<Image id=\"NAVY_BOMB\"\t\t\t\t\tpath=\"baBombNavy\" alphaimage=\"_baBomb\" />\r\n"
+                "<Image id=\"CYAN_BOMB\"\t\t\t\t\tpath=\"baBombCyan\" alphaimage=\"_baBomb\" />\r\n"
+                "<Image id=\"BLACK_BOMB\"\t\t\t\t\tpath=\"baBombBlack\" alphaimage=\"_baBomb\" />\r\n"
+                "<Image id=\"CREAM_BOMB\"\t\t\t\t\tpath=\"baBombCream\" alphaimage=\"_baBomb\" />\r\n"
+                "<Image id=\"BROWN_BOMB\"\t\t\t\t\tpath=\"baBombBrown\" alphaimage=\"_baBomb\" />\r\n"
+                "\r\n"
+                "<Image id=\"ORANGE_LIGHT\"\t\t\t\tpath=\"baLightOrange\" alphaimage=\"_baLight\" />\r\n"
+                "<Image id=\"NAVY_LIGHT\"\t\t\t\t\tpath=\"baLightNavy\" alphaimage=\"_baLight\" />\r\n"
+                "<Image id=\"CYAN_LIGHT\"\t\t\t\t\tpath=\"baLightCyan\" alphaimage=\"_baLight\" />\r\n"
+                "<Image id=\"BLACK_LIGHT\"\t\t\t\t\tpath=\"baLightBlack\" alphaimage=\"_baLight\" />\r\n"
+                "<Image id=\"CREAM_LIGHT\"\t\t\t\t\tpath=\"baLightCream\" alphaimage=\"_baLight\" />\r\n"
+                "<Image id=\"BROWN_LIGHT\"\t\t\t\t\tpath=\"baLightBrown\" alphaimage=\"_baLight\" />\r\n");
+        }
+        sc_append_xml_fmt(out, 16384u, &pos, "</Resources>\r\n");
+    }
+
+    sc_append_xml_fmt(out, 16384u, &pos, "\r\n</ResourceManifest>\r\n");
 
     FILE *fo = fopen(dst_path, "wb");
     bool ok = false;
     if (fo) {
-        size_t len = strlen(cur);
-        ok = (fwrite(cur, 1, len, fo) == len);
+        ok = (fwrite(out, 1, pos, fo) == pos);
         fclose(fo);
     }
-    free(cur);
+    free(out);
     if (ok && logger) {
-        char buf[160];
-        snprintf(buf, sizeof(buf), "  [OK] Generated properties/resources_extra.xml (%s: 12-color & 30 powerups)", is_lite ? "Lite" : "Full");
+        char buf[192];
+        snprintf(buf, sizeof(buf), "  [OK] Generated delta-only properties/resources_extra.xml (%s: optional extra/override entries)", is_lite ? "Lite" : "Full");
         logger(buf);
     }
     return ok;
@@ -2035,6 +2062,34 @@ bool zc_android_generate_scaled_ui_assets(const char *target_dir, int target_w, 
         }
     }
 
+    static const struct { const char *stem; int cols; int rows; } ach_ui_assets[] = {
+        { "ach_mm_trophies_6x3_sheet",   6, 3 },
+        { "_ach_mm_trophies_6x3_sheet",  6, 3 },
+        { "ach_screen_bg",               1, 1 },
+        { "ach_content_mask",            1, 1 },
+        { "ach_toast_bg",                1, 1 },
+        { "ach_btn_back_3state",         3, 1 },
+        { "ach_btn_rewards_3state",      3, 1 },
+        { "ach_btn_card_3state",         3, 1 },
+        { "ach_card_trophies_6x1_sheet", 6, 1 },
+        { "_ach_card_trophies_6x1_sheet",6, 1 },
+        { "ach_icons_atlas_40",          8, 6 },
+        { "ach_icons_atlas_locked_40",   8, 6 },
+        { "ach_tile_frames_44",          6, 1 },
+        { "ach_tier_pips_8",             6, 1 },
+        { "ach_reward_icons_40",         6, 4 },
+        { "_ach_reward_icons_40",        6, 4 },
+        { "ach_reward_icons_locked_40",  6, 4 },
+        { "_ach_reward_icons_locked_40", 6, 4 }
+    };
+    for (size_t i = 0; i < sizeof(ach_ui_assets) / sizeof(ach_ui_assets[0]); ++i) {
+        if (full_game_mode && is_fullgame_customres_override(ach_ui_assets[i].stem)) continue;
+        char rp[SC_MAX_PATH], bn[96];
+        if (resolve_img_by_stem(img_dir, ach_ui_assets[i].stem, rp, sizeof(rp), bn, sizeof(bn))) {
+            add_scaled_item(items, &item_count, bn, rp, ach_ui_assets[i].cols, ach_ui_assets[i].rows);
+        }
+    }
+
     int scaled_ok = 0;
     int scaled_fail = 0;
     for (int i = 0; i < item_count; ++i) {
@@ -2413,6 +2468,7 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                 "        <OptionsBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n"
                 "        <MoreGamesBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n"
                 "        <QuitBtn x=\"%d\" y=\"%d\" visible=\"true\" />\r\n"
+                "        <TrophiesBtn x=\"%d\" y=\"%d\" w=\"%d\" h=\"%d\" visible=\"true\" />\r\n"
                 "        <WelcomeText y=\"%d\" visible=\"true\" />\r\n"
                 "        <UserSwitchText y=\"%d\" visible=\"true\" />\r\n"
                 "        <FrogEyes x=\"%d\" y=\"%d\" visible=\"true\" />\r\n"
@@ -2426,7 +2482,7 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                 "    </MainMenu>\r\n\r\n",
             ZC_SC(c.mm_btn1_x), ZC_SC(c.mm_btn1_y), ZC_SC(c.mm_btn2_x), ZC_SC(c.mm_btn2_y),
             ZC_SC(c.mm_btn3_x), ZC_SC(c.mm_btn3_y), ZC_SC(c.mm_btn4_x), ZC_SC(c.mm_btn4_y),
-            ZC_SC(c.mm_btn5_x), ZC_SC(c.mm_btn5_y), ZC_SC(2), ZC_SC(43),
+            ZC_SC(c.mm_btn5_x), ZC_SC(c.mm_btn5_y), ZC_SC(8), ZC_SC(288), ZC_SC(128), ZC_SC(192), ZC_SC(2), ZC_SC(43),
             ZC_SC(c.mm_eyes_x), ZC_SC(c.mm_eyes_y), ZC_SC(c.mm_hat_x), ZC_SC(c.mm_hat_y),
             ZC_SC(-135), ZC_SC(-140), ZC_SC(0), ZC_SC(0),
             ZC_SC(29), ZC_SC(25), ZC_SC(87), ZC_SC(16), ZC_SC(219), ZC_SC(368), ZC_SC(276), ZC_SC(355));
@@ -2548,7 +2604,27 @@ bool zc_android_generate_populated_layout_xml(const char *target_dir, const char
                 "        <MouthBall offsetX=\"%d\" offsetY=\"%d\" />\r\n"
                 "        <BodyBottom offsetX=\"%d\" offsetY=\"%d\" rotCenterX=\"%d\" rotCenterY=\"%d\" />\r\n"
                 "        <BodyTop offsetX=\"%d\" offsetY=\"%d\" rotCenterX=\"%d\" rotCenterY=\"%d\" />\r\n"
-                "    </FrogShooter>\r\n</Layout>\r\n",
+                "    </FrogShooter>\r\n\r\n"
+                "    <AchievementsScreen space=\"640x480\">\r\n"
+                "        <BackButton x=\"8\" y=\"2\" w=\"93\" h=\"33\" visible=\"true\" />\r\n"
+                "        <RewardsButton x=\"539\" y=\"2\" w=\"93\" h=\"33\" visible=\"true\" />\r\n"
+                "        <ProgressBar x=\"46\" y=\"64\" w=\"548\" h=\"22\" visible=\"true\" />\r\n"
+                "        <ContentMask enabled=\"true\" />\r\n"
+                "        <Viewport x=\"15\" y=\"86\" w=\"609\" h=\"376\" />\r\n"
+                "        <Scrollbar x=\"604\" y=\"92\" w=\"8\" h=\"346\" visible=\"true\" />\r\n"
+                "        <Grid x=\"30\" w=\"562\" columns=\"2\" colGap=\"18\" topPad=\"16\" bottomPad=\"16\" rowGap=\"16\" itemH=\"56\" iconSize=\"40\" frameSize=\"44\" pipSize=\"8\" pipGap=\"2\" pipOffsetY=\"4\" textOffsetX=\"52\" titleScale=\"0.94\" descScale=\"0.92\" badgeScale=\"0.85\" titleDy=\"-1\" desc1Dy=\"16\" desc2Dy=\"29\" badgeDy=\"44\" dividerDy=\"8\" />\r\n"
+                "        <Toast w=\"210\" h=\"36\" marginX=\"10\" topY=\"34\" bottomY=\"434\" adaptiveMode=\"quadrant\" lockOnSpawn=\"true\" idleAlpha=\"0.45\" hoverAlpha=\"1.0\" closeBtn=\"true\" pauseOnHover=\"true\" durationMs=\"4000\" visible=\"true\" />\r\n"
+                "    </AchievementsScreen>\r\n\r\n"
+                "    <RewardsScreen space=\"640x480\">\r\n"
+                "        <BackButton x=\"8\" y=\"2\" w=\"93\" h=\"33\" visible=\"true\" />\r\n"
+                "        <CardButton x=\"539\" y=\"2\" w=\"93\" h=\"33\" visible=\"true\" />\r\n"
+                "        <ProgressBar x=\"46\" y=\"64\" w=\"548\" h=\"22\" visible=\"true\" />\r\n"
+                "        <ContentMask enabled=\"true\" />\r\n"
+                "        <Viewport x=\"15\" y=\"86\" w=\"609\" h=\"376\" />\r\n"
+                "        <Scrollbar x=\"604\" y=\"92\" w=\"8\" h=\"346\" visible=\"true\" />\r\n"
+                "        <Grid x=\"30\" w=\"562\" columns=\"2\" colGap=\"18\" topPad=\"16\" bottomPad=\"16\" rowGap=\"14\" itemH=\"62\" iconSize=\"40\" frameSize=\"44\" textOffsetX=\"52\" />\r\n"
+                "    </RewardsScreen>\r\n"
+                "</Layout>\r\n",
             c.frog_eyes_offset_x, c.frog_eyes_offset_y, c.frog_eyes_rot_x, c.frog_eyes_rot_y,
             c.frog_tongue_offset_x, c.frog_tongue_offset_y, c.frog_tongue_rot_x, c.frog_tongue_rot_y, c.frog_tongue_rest_len,
             c.frog_next_ball_offset_x, c.frog_next_ball_offset_y, c.frog_next_ball_rot_x, c.frog_next_ball_rot_y,
@@ -2725,5 +2801,121 @@ bool zc_android_generate_procedural_retail_assets(const char *target_dir, const 
         free(hb.data); free(hf.data); free(mb.data); free(at1.data); free(basym.data);
     }
 
+    /* Achievements & Trophies 13 pure-retail assets (index 144: zumaachievement.dll) */
+    if (!comp_checked || comp_checked[144]) {
+        extern bool zc_posix_ach_synth(const char *target_dir, const char *img_dir, zc_android_scaler_log_fn logger);
+        zc_posix_ach_synth(target_dir, img_dir, logger);
+    }
+
     return true;
+}
+
+typedef struct {
+    const char *zuma_dir;
+    const char *img_dir;
+} ZcPosixAchCtx;
+
+static bool zc_posix_ach_load_any(void *ctx, const char *rel_path, bool is_gray, ZcProcBuf *out) {
+    const ZcPosixAchCtx *c = (const ZcPosixAchCtx *)ctx;
+    const char *slash = strchr(rel_path, '/');
+    char dir_p[SC_MAX_PATH], resolved[SC_MAX_PATH];
+    const char *fname = rel_path;
+    if (slash) {
+        size_t dlen = (size_t)(slash - rel_path);
+        char sub[64];
+        if (dlen >= sizeof(sub)) dlen = sizeof(sub) - 1;
+        memcpy(sub, rel_path, dlen);
+        sub[dlen] = '\0';
+        fname = slash + 1;
+        if (strcasecmp(sub, "images") == 0) {
+            snprintf(dir_p, sizeof(dir_p), "%s", c->img_dir);
+        } else {
+            bool found_dir = false;
+            DIR *dp = opendir(c->zuma_dir);
+            if (dp) {
+                struct dirent *de;
+                while ((de = readdir(dp)) != NULL) {
+                    if (strcasecmp(de->d_name, sub) == 0) {
+                        char cand[SC_MAX_PATH];
+                        struct stat dst;
+                        snprintf(cand, sizeof(cand), "%s/%s", c->zuma_dir, de->d_name);
+                        if (stat(cand, &dst) == 0 && S_ISDIR(dst.st_mode)) {
+                            snprintf(dir_p, sizeof(dir_p), "%s", cand);
+                            found_dir = true;
+                            break;
+                        }
+                    }
+                }
+                closedir(dp);
+            }
+            if (!found_dir) snprintf(dir_p, sizeof(dir_p), "%s/%s", c->zuma_dir, sub);
+        }
+    } else {
+        snprintf(dir_p, sizeof(dir_p), "%s", c->img_dir);
+    }
+    if (!resolve_ci_file(dir_p, fname, resolved, sizeof(resolved))) return false;
+    RawBuf raw = { 0, 0, NULL };
+    bool ok = is_gray ? load_raw_mask8(resolved, &raw) : load_raw_rgb24(resolved, &raw);
+    if (!ok) return false;
+    out->w = raw.w; out->h = raw.h; out->data = raw.data;
+    return true;
+}
+
+static bool zc_posix_ach_load_rgb(void *ctx, const char *rel_path, ZcProcBuf *out) {
+    return zc_posix_ach_load_any(ctx, rel_path, false, out);
+}
+static bool zc_posix_ach_load_gray(void *ctx, const char *rel_path, ZcProcBuf *out) {
+    return zc_posix_ach_load_any(ctx, rel_path, true, out);
+}
+static bool zc_posix_ach_save_jpg(void *ctx, const char *filename, int w, int h, const uint8_t *rgb, int q) {
+    const ZcPosixAchCtx *c = (const ZcPosixAchCtx *)ctx;
+    char dst[SC_MAX_PATH];
+    snprintf(dst, sizeof(dst), "%s/%s", c->img_dir, filename);
+    return save_jpeg_rgb(dst, w, h, rgb, q);
+}
+static bool zc_posix_ach_save_png(void *ctx, const char *filename, int w, int h, const uint8_t *rgba) {
+    const ZcPosixAchCtx *c = (const ZcPosixAchCtx *)ctx;
+    char dst[SC_MAX_PATH];
+    snprintf(dst, sizeof(dst), "%s/%s", c->img_dir, filename);
+    /* Do not emit a procedural .png over an existing handcrafted .jpg/.webp (avoids mask mismatch) */
+    const char *dot = strrchr(filename, '.');
+    if (dot && strcasecmp(dot, ".png") == 0) {
+        size_t slen = (size_t)(dot - filename);
+        if (slen < 120) {
+            char stem[128], alt[SC_MAX_PATH];
+            memcpy(stem, filename, slen);
+            stem[slen] = '\0';
+            struct stat st_alt;
+            snprintf(alt, sizeof(alt), "%s/%s.jpg", c->img_dir, stem);
+            bool has_alt = (stat(alt, &st_alt) == 0);
+            if (!has_alt) {
+                snprintf(alt, sizeof(alt), "%s/%s.webp", c->img_dir, stem);
+                has_alt = (stat(alt, &st_alt) == 0);
+            }
+            if (has_alt) {
+                remove(dst);
+                return true;
+            }
+        }
+    }
+    size_t np = (size_t)w * (size_t)h;
+    uint32_t *argb = (uint32_t *)malloc(np * sizeof(uint32_t));
+    if (!argb) return false;
+    for (size_t i = 0; i < np; ++i) {
+        argb[i] = ((uint32_t)rgba[i * 4u + 3] << 24) |
+                  ((uint32_t)rgba[i * 4u + 0] << 16) |
+                  ((uint32_t)rgba[i * 4u + 1] << 8)  |
+                  ((uint32_t)rgba[i * 4u + 2]);
+    }
+    bool ok = save_png_argb(dst, w, h, argb);
+    free(argb);
+    return ok;
+}
+
+bool zc_posix_ach_synth(const char *target_dir, const char *img_dir, zc_android_scaler_log_fn logger) {
+    ZcPosixAchCtx ctx = { target_dir, img_dir };
+    ZcAchIoCallbacks io = {
+        &ctx, zc_posix_ach_load_rgb, zc_posix_ach_load_gray, zc_posix_ach_save_jpg, zc_posix_ach_save_png
+    };
+    return zc_ach_synthesize_all_assets(&io, logger);
 }

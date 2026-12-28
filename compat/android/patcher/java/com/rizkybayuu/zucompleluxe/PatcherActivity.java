@@ -62,6 +62,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     private volatile String lastUpdateHtmlUrl = "";
     private volatile String lastUpdateTag = "";
     private volatile boolean updateDownloadInFlight = false;
+    private boolean autoRepatchChecked = false;
     private final String[] activeDeviceCode = new String[] { "", "" };
     private final String[] activeDeviceUri = new String[] { "", "" };
 
@@ -144,6 +145,8 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                 }
             }, 1500L);
         }
+
+        maybeTriggerAutoRepatch();
     }
 
     private void syncSystemDarkMode() {
@@ -201,6 +204,21 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     protected void onResume() {
         super.onResume();
         syncPermissionsToNative();
+        maybeTriggerAutoRepatch();
+    }
+
+    private boolean hasStoragePermission() {
+        return (Build.VERSION.SDK_INT >= 30)
+                ? Environment.isExternalStorageManager()
+                : hasLegacyStorageGranted();
+    }
+
+    private void maybeTriggerAutoRepatch() {
+        if (autoRepatchChecked || !hasStoragePermission()) return;
+        autoRepatchChecked = true;
+        if (PatcherNative.nativeConsumeAutoRepatch(PatcherUpdateManager.APP_VERSION)) {
+            onNativeStartPatch();
+        }
     }
 
     @Override
@@ -690,6 +708,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                             }
 
                             tryPinHomeShortcut(appName, activeDir, needFullGame, isLite, iconOut);
+                            PatcherNative.nativeRecordPatchedVersion(PatcherUpdateManager.APP_VERSION);
                             PatcherNative.nativeFinishBusy(1, "Patched & AOT ready - Tap Launch Game");
                         } catch (Exception e) {
                             PatcherNative.nativeLog("[ERROR] Patch/AOT setup error: " + e.toString());
@@ -1023,6 +1042,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                         }
                         String doneMsg = "Verified APK saved to " + savedPath
                                 + "\nTap the APK in Downloads / Files to install the update.";
+                        PatcherNative.nativeMarkPendingAutoRepatch();
                         PatcherNative.nativeLog("[UPDATE] Verified update APK saved to " + savedPath + ". Opening Downloads...");
                         PatcherNative.nativeSetUpdateState(2, provider, false,
                                 (lastUpdateTag != null && !lastUpdateTag.isEmpty()) ? lastUpdateTag : PatcherUpdateManager.APP_VERSION,

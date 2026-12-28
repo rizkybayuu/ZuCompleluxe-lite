@@ -989,14 +989,42 @@ static const char *const k_legacy_rm_xmls[4] = {
     "properties/transitions.xml"
 };
 
-static const char *const k_sidecar_dlls[21] = {
+static const char *const k_sidecar_dlls[22] = {
     "zumadllchecker.dll", "zumacustommap.dll", "zumacplxcredit.dll",
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
     "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll",
+    "zumaachievement.dll",
+    "zumaextraadv.dll",
     "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
     "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll"
+};
+
+static const char *const k_ach_cleanup_images[] = {
+    "ach_screen_bg.jpg", "ach_rewards_bg.jpg", "ach_content_mask.png", "ach_border_overlay.png",
+    "ach_toast_bg.png", "ach_btn_back_3state.png", "ach_btn_rewards_3state.png", "ach_btn_card_3state.png",
+    "ach_mm_trophies_6x3_sheet.jpg", "_ach_mm_trophies_6x3_sheet.jpg", "ach_mm_trophies_6x3_sheet.png",
+    "ach_card_trophies_6x1_sheet.jpg", "_ach_card_trophies_6x1_sheet.jpg", "ach_card_trophies_6x1_sheet.png",
+    "ach_icons_atlas_40.png", "ach_icons_atlas_locked_40.png",
+    "ach_tile_frames_44.png", "ach_tier_pips_8.png",
+    "ach_reward_icons_40.jpg", "_ach_reward_icons_40.jpg", "ach_reward_icons_40.png",
+    "ach_reward_icons_locked_40.jpg", "_ach_reward_icons_locked_40.jpg", "ach_reward_icons_locked_40.png",
+    "ach_frog_emerald.jpg", "_ach_frog_emerald.jpg", "ach_frog_emerald_top.jpg", "_ach_frog_emerald_top.jpg",
+    "ach_frog_emerald_tongue.jpg", "_ach_frog_emerald_tongue.jpg", "ach_frog_emerald_eyeblink.jpg", "_ach_frog_emerald_eyeblink.jpg",
+    "ach_frog_obsidian.jpg", "_ach_frog_obsidian.jpg", "ach_frog_obsidian_top.jpg", "_ach_frog_obsidian_top.jpg",
+    "ach_frog_obsidian_tongue.jpg", "_ach_frog_obsidian_tongue.jpg", "ach_frog_obsidian_eyeblink.jpg", "_ach_frog_obsidian_eyeblink.jpg",
+    "ach_frog_sungod.jpg", "_ach_frog_sungod.jpg", "ach_frog_sungod_top.jpg", "_ach_frog_sungod_top.jpg",
+    "ach_frog_sungod_tongue.jpg", "_ach_frog_sungod_tongue.jpg", "ach_frog_sungod_eyeblink.jpg", "_ach_frog_sungod_eyeblink.jpg",
+    "ach_frog_cosmic.jpg", "_ach_frog_cosmic.jpg", "ach_frog_cosmic_top.jpg", "_ach_frog_cosmic_top.jpg",
+    "ach_frog_cosmic_tongue.jpg", "_ach_frog_cosmic_tongue.jpg", "ach_frog_cosmic_eyeblink.jpg", "_ach_frog_cosmic_eyeblink.jpg",
+    "ach_frog_prismatic.jpg", "_ach_frog_prismatic.jpg", "ach_frog_prismatic_top.jpg", "_ach_frog_prismatic_top.jpg",
+    "ach_frog_prismatic_tongue.jpg", "_ach_frog_prismatic_tongue.jpg", "ach_frog_prismatic_eyeblink.jpg", "_ach_frog_prismatic_eyeblink.jpg",
+    "ach_frog_emerald.png", "ach_frog_emerald_top.png", "ach_frog_emerald_tongue.png", "ach_frog_emerald_eyeblink.png",
+    "ach_frog_obsidian.png", "ach_frog_obsidian_top.png", "ach_frog_obsidian_tongue.png", "ach_frog_obsidian_eyeblink.png",
+    "ach_frog_sungod.png", "ach_frog_sungod_top.png", "ach_frog_sungod_tongue.png", "ach_frog_sungod_eyeblink.png",
+    "ach_frog_cosmic.png", "ach_frog_cosmic_top.png", "ach_frog_cosmic_tongue.png", "ach_frog_cosmic_eyeblink.png",
+    "ach_frog_prismatic.png", "ach_frog_prismatic_top.png", "ach_frog_prismatic_tongue.png", "ach_frog_prismatic_eyeblink.png"
 };
 
 static const char *const k_legacy_dlls[6] = {
@@ -1146,6 +1174,21 @@ static bool restore_assets_from_bak_internal(const char *dir_path, const char *b
         char mod_abs[ZC_PATH_MAX];
         snprintf(mod_abs, sizeof(mod_abs), "%s/%s", dir_path, mod_actual);
         rmdir(mod_abs);
+    }
+
+    /* 5b. Clean up procedurally synthesized Achievement UI textures unless backed up in bak/ */
+    char img_actual[128] = {0};
+    bool img_is_dir = false;
+    if (path_exists_ci_entry(dir_path, "images", img_actual, sizeof(img_actual), &img_is_dir) && img_is_dir) {
+        for (size_t i = 0; i < sizeof(k_ach_cleanup_images) / sizeof(k_ach_cleanup_images[0]); ++i) {
+            char rel_img[256];
+            snprintf(rel_img, sizeof(rel_img), "%s/%s", img_actual, k_ach_cleanup_images[i]);
+            if (!has_bak_entry(bak_dir, rel_img, NULL, 0, NULL)) {
+                char abs_img[ZC_PATH_MAX];
+                snprintf(abs_img, sizeof(abs_img), "%s/%s", dir_path, rel_img);
+                unlink(abs_img);
+            }
+        }
     }
 
     /* 6. Clean up legacy un-manifested imagescustomres/ if no bak/imagescustomres exists */
@@ -1681,7 +1724,8 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
     zc_bak_ctx_init(&bak_ctx, opts->target_dir, bak_dir);
 
     logger("[ASSETS] Backing up original assets and deploying XML definitions & visual configuration...");
-    bool allow_customres = (target_w != 640 || target_h != 480);
+    bool legacy_alg_patch_only = (!opts->full_game_mode && !opts->official_spheres);
+    bool allow_customres = (target_w != 640 || target_h != 480) && !legacy_alg_patch_only;
 
     if (opts->assets_root_dir && opts->assets_root_dir[0]) {
         char src_patch_only[ZC_PATH_MAX];
@@ -1689,7 +1733,8 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         if (stat(src_patch_only, &fst) == 0 && S_ISDIR(fst.st_mode)) {
             int copied = 0;
             bool copy_err = false;
-            if (!copy_dir_recursive_tracked(&bak_ctx, src_patch_only, "", &copied, &copy_err) || copy_err) {
+            const char *dst_sub = legacy_alg_patch_only ? "properties" : "";
+            if (!copy_dir_recursive_tracked(&bak_ctx, src_patch_only, dst_sub, &copied, &copy_err) || copy_err) {
                 zc_bak_ctx_free(&bak_ctx);
                 const char *err = "Failed to back up original assets or deploy patch-only assets.";
                 if (out_result) snprintf(out_result->message, sizeof(out_result->message), "%s", err);
@@ -1697,12 +1742,13 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
                 return false;
             }
             if (copied > 0) {
-                snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed %d patch-only asset file(s).", copied);
+                snprintf(log_buf, sizeof(log_buf), "  [OK] Deployed %d patch-only asset file(s)%s.",
+                         copied, legacy_alg_patch_only ? " (properties only; Legacy Algorithmic mode)" : "");
                 logger(log_buf);
             }
         }
         /* Windows parity (zc_resource.c:233-237): replicate tut_mouse_r_.jpg -> tut_mouse_m_.jpg */
-        if (!opts->comp_checked || opts->comp_checked[51]) {
+        if (!legacy_alg_patch_only && (!opts->comp_checked || opts->comp_checked[51])) {
             char src_mr_rel[ZC_PATH_MAX];
             bool mr_is_dir = false;
             if (resolve_rel_path_ci(opts->target_dir, "images/tut_mouse_r_.jpg", src_mr_rel, sizeof(src_mr_rel), &mr_is_dir) && !mr_is_dir) {
@@ -1751,11 +1797,15 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         return false;
     }
 
-    zc_android_generate_procedural_retail_assets(opts->target_dir, opts->comp_checked, logger);
-    zc_android_generate_dialog_button_locked(opts->target_dir, logger);
-    zc_android_generate_advtemple5_tut(opts->target_dir, logger);
-    zc_android_generate_badotz_extra(opts->target_dir, logger);
-    zc_android_generate_powerups(opts->target_dir, opts->comp_checked, logger);
+    if (!legacy_alg_patch_only) {
+        zc_android_generate_procedural_retail_assets(opts->target_dir, opts->comp_checked, logger);
+        zc_android_generate_dialog_button_locked(opts->target_dir, logger);
+        zc_android_generate_advtemple5_tut(opts->target_dir, logger);
+        zc_android_generate_badotz_extra(opts->target_dir, logger);
+        zc_android_generate_powerups(opts->target_dir, opts->comp_checked, logger);
+    } else {
+        logger("  [INFO] Patch-Only Legacy Algorithmic Mode: skipping synthetic image generation (pure RAM synthesis active).");
+    }
 
     zc_android_generate_resources_extra_xml(
         opts->target_dir, opts->is_lite, opts->full_game_mode,
@@ -1812,7 +1862,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         const char *name;
         bool full_only;
         int comp_idx;
-    } sidecars[21] = {
+    } sidecars[] = {
         { "zumadllchecker.dll",  false, 0   },
         { "zumacustommap.dll",   false, 4   },
         { "zumacplxcredit.dll",  false, 5   },
@@ -1828,6 +1878,8 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         { "zumaextraskin.dll",   false, 141 },
         { "zumacustompath.dll",  false, 142 },
         { "zumacolorramp.dll",   false, 143 },
+        { "zumaachievement.dll", false, 144 },
+        { "zumaextraadv.dll", false, -1 },
         { "zumawebploader.dll",  true,  10  },
         { "zumawebpplayer.dll",  true,  11  },
         { "zumaoverlay.dll",     true,  130 },

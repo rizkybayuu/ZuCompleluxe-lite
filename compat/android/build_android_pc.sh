@@ -79,7 +79,7 @@ done
 
 BUILD_BASE="$SCRIPT_DIR/build"
 WORK_BASE="${ANDROID_WORK_BASE:-/tmp/zc_android_pc_work}"
-APP_VERSION="${APP_VERSION:-v0.8.2}"
+APP_VERSION="${APP_VERSION:-v0.9}"
 TOOLS_DIR="$WORK_BASE/tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$CROSS_ROOT/zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"
@@ -308,6 +308,7 @@ build_patcher_so_for_abi() {
         "$COMPAT_DIR/common/zc_ico_extract.c"
         "$COMPAT_DIR/common/zc_android_image_scaler.c"
         "$REPO_ROOT/src/app/zc_proc_assets.c"
+        "$REPO_ROOT/src/app/zc_ach_assets.c"
         "$COMPAT_DIR/common/zc_android_pe_patcher.c"
         "$COMPAT_DIR/native_runtime/zc_elf_emit.c"
         "$COMPAT_DIR/native_runtime/zc_arm64_emit.c"
@@ -445,7 +446,7 @@ canonical_full = {
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
     "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll",
 }
 lite_dlls = {
@@ -453,7 +454,7 @@ lite_dlls = {
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaextracurve.dll", "zumaextracolor.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumaextracurve.dll", "zumaextracolor.dll",
 }
 os.makedirs(dst_dir, exist_ok=True)
 count = 0
@@ -498,6 +499,32 @@ lite_po_files = [
     "images/baBallCyan.gif",
     "images/baBallNavy.gif",
     "images/baBallOrange.gif",
+    "images/ach_card_trophies_6x1_sheet.jpg",
+    "images/_ach_card_trophies_6x1_sheet.jpg",
+    "images/ach_reward_icons_40.jpg",
+    "images/_ach_reward_icons_40.jpg",
+    "images/ach_reward_icons_locked_40.jpg",
+    "images/_ach_reward_icons_locked_40.jpg",
+    "images/ach_frog_emerald.jpg", "images/_ach_frog_emerald.jpg",
+    "images/ach_frog_emerald_top.jpg", "images/_ach_frog_emerald_top.jpg",
+    "images/ach_frog_emerald_tongue.jpg", "images/_ach_frog_emerald_tongue.jpg",
+    "images/ach_frog_emerald_eyeblink.jpg", "images/_ach_frog_emerald_eyeblink.jpg",
+    "images/ach_frog_obsidian.jpg", "images/_ach_frog_obsidian.jpg",
+    "images/ach_frog_obsidian_top.jpg", "images/_ach_frog_obsidian_top.jpg",
+    "images/ach_frog_obsidian_tongue.jpg", "images/_ach_frog_obsidian_tongue.jpg",
+    "images/ach_frog_obsidian_eyeblink.jpg", "images/_ach_frog_obsidian_eyeblink.jpg",
+    "images/ach_frog_sungod.jpg", "images/_ach_frog_sungod.jpg",
+    "images/ach_frog_sungod_top.jpg", "images/_ach_frog_sungod_top.jpg",
+    "images/ach_frog_sungod_tongue.jpg", "images/_ach_frog_sungod_tongue.jpg",
+    "images/ach_frog_sungod_eyeblink.jpg", "images/_ach_frog_sungod_eyeblink.jpg",
+    "images/ach_frog_cosmic.jpg", "images/_ach_frog_cosmic.jpg",
+    "images/ach_frog_cosmic_top.jpg", "images/_ach_frog_cosmic_top.jpg",
+    "images/ach_frog_cosmic_tongue.jpg", "images/_ach_frog_cosmic_tongue.jpg",
+    "images/ach_frog_cosmic_eyeblink.jpg", "images/_ach_frog_cosmic_eyeblink.jpg",
+    "images/ach_frog_prismatic.jpg", "images/_ach_frog_prismatic.jpg",
+    "images/ach_frog_prismatic_top.jpg", "images/_ach_frog_prismatic_top.jpg",
+    "images/ach_frog_prismatic_tongue.jpg", "images/_ach_frog_prismatic_tongue.jpg",
+    "images/ach_frog_prismatic_eyeblink.jpg", "images/_ach_frog_prismatic_eyeblink.jpg",
 ]
 for rel in lite_po_files:
     sp = os.path.join(po_src, rel)

@@ -1555,12 +1555,26 @@ static void capture_snapshot_locked(ZcrLevelSnapshot *s, uint8_t *level, int cou
     s->last_applied_colors = s->start_colors;
 }
 
+static int zcr_is_chaos12_active(void)
+{
+    static HMODULE s_zac = NULL;
+    typedef int (__cdecl *Fn)(void);
+    static Fn s_fn = NULL;
+    HMODULE h = GetModuleHandleA("zumaachievement.dll");
+    if (h != s_zac) {
+        s_zac = h;
+        s_fn = h ? (Fn)(uintptr_t)GetProcAddress(h, "ZAC_IsChaos12Active") : NULL;
+    }
+    return (s_fn && s_fn() != 0) ? 1 : 0;
+}
+
 static int apply_colors_for_pct(ZcrLevelSnapshot *s, uint8_t *cdesc_cur, int pct)
 {
     int active = s->ramp.valid
         ? zcr_eval_ramp(&s->ramp, pct)
         : zcr_eval_colors(s->start_colors, s->peak_colors, s->peak_pct, pct);
     int max_c  = zcr_get_max_colors();
+    if (zcr_is_chaos12_active()) active = max_c;
     if (active < 1) active = 1;
     if (active > max_c) active = max_c;
 
@@ -1743,6 +1757,17 @@ ZCR_API int __cdecl ZCR_OnApplyLevel(uint8_t *level, int count, int isGauntlet)
     EnterCriticalSection(&g_cs);
     ZcrLevelSnapshot *s = alloc_slot_locked(level);
     capture_snapshot_locked(s, level, count, isGauntlet, count, 1);
+    if (zcr_is_chaos12_active() && zcr_get_max_colors() >= ZCR_MAX_COLORS) {
+        s->start_colors = ZCR_MAX_COLORS;
+        s->peak_colors = ZCR_MAX_COLORS;
+        s->peak_pct = 0;
+        s->last_applied_colors = ZCR_MAX_COLORS;
+        zcr_build_linear_ramp(ZCR_MAX_COLORS, ZCR_MAX_COLORS, 0, ZCR_MAX_COLORS, &s->ramp);
+        for (int i = 0; i < count; ++i) {
+            uint8_t *cd = level + ZCR_LEVEL_CURVES_OFF + (size_t)i * ZCR_CURVEDESC_STRIDE;
+            *(int *)(cd + ZCR_CD_COLORS_OFF) = ZCR_MAX_COLORS;
+        }
+    }
     sync_extracurve_desc(level);
 
     int start_c  = s->start_colors;

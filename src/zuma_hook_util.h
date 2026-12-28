@@ -1192,4 +1192,97 @@ static inline int zhu_zcp_sanitize_thumb_id(const char *level_id, char *out, int
     return 0;
 }
 
+static inline int zhu_dir_has_any_file(const char *pattern)
+{
+    if (!pattern || !pattern[0]) return 0;
+    WIN32_FIND_DATAA fd;
+    memset(&fd, 0, sizeof(fd));
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int found = 0;
+    do {
+        if (fd.cFileName[0] == '.' &&
+            (fd.cFileName[1] == '\0' || (fd.cFileName[1] == '.' && fd.cFileName[2] == '\0'))) {
+            continue;
+        }
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            found = 1;
+            break;
+        }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return found;
+}
+
+/* Returns 1 only if the active mod/game directory contains an imagescustomres/
+ * folder with at least one asset file. Cached per-process. */
+static inline int zhu_has_customres_assets_in_dir(const char *game_dir)
+{
+    static volatile LONG s_cached = -1;
+    LONG cur = s_cached;
+    if (cur >= 0) return (int)cur;
+
+    int has = 0;
+    if (zhu_dir_has_any_file("imagescustomres\\*")) {
+        has = 1;
+    }
+    if (!has && game_dir && game_dir[0]) {
+        char pat[MAX_PATH * 2];
+        size_t gl = strlen(game_dir);
+        while (gl > 0 && (game_dir[gl - 1] == '\\' || game_dir[gl - 1] == '/')) gl--;
+        if (gl > 0 && gl + 24 < sizeof(pat)) {
+            snprintf(pat, sizeof(pat), "%.*s\\imagescustomres\\*", (int)gl, game_dir);
+            if (zhu_dir_has_any_file(pat)) has = 1;
+        }
+    }
+    if (!has) {
+        static const char *const k_sentinels[] = {
+            "imagescustomres\\mmscreen.jpg",
+            "imagescustomres\\mmscreen.webp",
+            "imagescustomres\\mmscreen.png",
+            "imagescustomres\\menubar.jpg",
+            "imagescustomres\\menubar.png",
+            "imagescustomres\\advback.jpg"
+        };
+        for (size_t i = 0; i < sizeof(k_sentinels) / sizeof(k_sentinels[0]); ++i) {
+            DWORD a = GetFileAttributesA(k_sentinels[i]);
+            if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                has = 1;
+                break;
+            }
+            if (game_dir && game_dir[0]) {
+                char cand[MAX_PATH * 2];
+                size_t gl = strlen(game_dir);
+                while (gl > 0 && (game_dir[gl - 1] == '\\' || game_dir[gl - 1] == '/')) gl--;
+                if (gl > 0 && gl + 48 < sizeof(cand)) {
+                    snprintf(cand, sizeof(cand), "%.*s\\%s", (int)gl, game_dir, k_sentinels[i]);
+                    a = GetFileAttributesA(cand);
+                    if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+                        has = 1;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    InterlockedExchange(&s_cached, has ? 1 : 0);
+    return has;
+}
+
+static inline int zhu_has_customres_assets(void)
+{
+    char exe_dir[MAX_PATH] = {0};
+    DWORD n = GetModuleFileNameA(NULL, exe_dir, (DWORD)(sizeof(exe_dir) - 1));
+    if (n > 0 && n < sizeof(exe_dir)) {
+        exe_dir[n] = '\0';
+        for (int i = (int)n - 1; i >= 0; --i) {
+            if (exe_dir[i] == '\\' || exe_dir[i] == '/') {
+                exe_dir[i] = '\0';
+                break;
+            }
+        }
+    }
+    return zhu_has_customres_assets_in_dir(exe_dir);
+}
+
 #endif /* ZUMA_HOOK_UTIL_H */

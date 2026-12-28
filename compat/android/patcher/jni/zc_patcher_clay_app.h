@@ -148,6 +148,9 @@ void zc_patcher_app_clear_log(void);
 bool zc_patcher_app_is_full_game_mode(void);
 void zc_patcher_app_get_app_name(char *out_name, size_t out_sz);
 void zc_patcher_app_sync_target_conf(void);
+void zc_patcher_app_mark_pending_auto_repatch(void);
+void zc_patcher_app_record_patched_version(const char *ver);
+bool zc_patcher_app_consume_auto_repatch(bool force_cli_flag, const char *cur_ver);
 void zc_patcher_app_get_patch_params(
     char *out_dir, size_t dir_sz,
     bool *out_is_lite,
@@ -170,8 +173,15 @@ void zc_patcher_app_draw_frame(float dt_sec);
 bool zc_patcher_app_needs_anim_tick(void);
 bool zc_patcher_app_consume_dirty(void);
 
-#ifndef __ANDROID__
-/* Linux desktop separate native OS modal window query & render API */
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IOS) && TARGET_OS_IOS)
+#define ZC_MOBILE_UI 1
+#endif
+
+#ifndef ZC_MOBILE_UI
+/* Desktop separate native OS modal window query & render API */
 bool zc_patcher_app_get_modal_spec(int *out_modal_kind, char *out_title, size_t title_sz,
                                    int *out_w, int *out_h);
 int  zc_patcher_app_measure_modal_height(int modal_w, int max_win_h);
