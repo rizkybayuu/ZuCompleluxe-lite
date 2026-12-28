@@ -402,6 +402,11 @@ static bool is_comp_omitted(int idx) {
 }
 
 static void sanitize_omitted_components(void) {
+    if (s_ui.full_game_mode) {
+        for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+            s_ui.comp_checked[i] = true;
+        }
+    }
     for (int i = 0; i < ZC_COMP_COUNT; ++i) {
         if (is_comp_omitted(i)) {
             s_ui.comp_checked[i] = false;
@@ -796,10 +801,15 @@ static void pull_sidecars_from_dir_unlocked(const char *zuma_dir) {
     if (!zuma_dir || !zuma_dir[0]) return;
     char target_inf[640] = {0};
     resolve_conf_inf_path(zuma_dir, false, target_inf, sizeof(target_inf));
-    if (pull_sidecars_from_inf(target_inf, s_ui.comp_checked)) {
-        if (!s_ui.full_game_mode) {
-            memcpy(s_ui.snap_comp_checked, s_ui.comp_checked, sizeof(s_ui.comp_checked));
+    if (s_ui.full_game_mode) {
+        pull_sidecars_from_inf(target_inf, s_ui.snap_comp_checked);
+        for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+            s_ui.comp_checked[i] = true;
         }
+        return;
+    }
+    if (pull_sidecars_from_inf(target_inf, s_ui.comp_checked)) {
+        memcpy(s_ui.snap_comp_checked, s_ui.comp_checked, sizeof(s_ui.comp_checked));
     }
 }
 

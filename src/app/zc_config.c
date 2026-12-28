@@ -483,11 +483,18 @@ static void zc_modal_close_and_restore_owner(HWND hwnd_dlg) {
 void zc_config_pull_sidecars_from_dir(const char *zuma_dir) {
     char target_inf[MAX_PATH] = {0};
     zuma_conf_resolve_read_for_dir(zuma_dir, target_inf, sizeof(target_inf));
+    if (g_ui_state.full_game_mode) {
+        if (target_inf[0] && GetFileAttributesA(target_inf) != INVALID_FILE_ATTRIBUTES) {
+            read_sidecars_section(target_inf, g_ui_state.patch_only_comp_checked);
+        }
+        for (int i = 0; i < ZC_COMP_COUNT; ++i) {
+            g_ui_state.comp_checked[i] = true;
+        }
+        return;
+    }
     if (target_inf[0] && GetFileAttributesA(target_inf) != INVALID_FILE_ATTRIBUTES) {
         read_sidecars_section(target_inf, g_ui_state.comp_checked);
-        if (!g_ui_state.full_game_mode) {
-            memcpy(g_ui_state.patch_only_comp_checked, g_ui_state.comp_checked, sizeof(g_ui_state.comp_checked));
-        }
+        memcpy(g_ui_state.patch_only_comp_checked, g_ui_state.comp_checked, sizeof(g_ui_state.comp_checked));
     }
 }
 
