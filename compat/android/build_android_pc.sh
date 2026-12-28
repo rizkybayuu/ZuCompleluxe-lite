@@ -446,7 +446,8 @@ canonical_full = {
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumaextraadv.dll",
+    "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
     "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll",
 }
 lite_dlls = {
@@ -454,7 +455,8 @@ lite_dlls = {
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
     "zumaextraoption.dll", "zumacolorblind.dll", "zumaerrorreport.dll",
-    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumaextracurve.dll", "zumaextracolor.dll",
+    "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll", "zumaachievement.dll", "zumaextraadv.dll",
+    "zumaextracurve.dll", "zumaextracolor.dll",
 }
 os.makedirs(dst_dir, exist_ok=True)
 count = 0
@@ -471,7 +473,7 @@ for fn in sorted(os.listdir(src_dir)):
     shutil.copy2(os.path.join(src_dir, fn), os.path.join(dst_dir, fn))
     count += 1
 
-expected = 17 if lite_flag else 21
+expected = 19 if lite_flag else 23
 assert count == expected, f"Expected {expected} modules for lite={lite_flag}, staged {count} from {src_dir}"
 print(f"Staged {count} sidecar DLLs in assets/modules/")
 PYEOF
@@ -696,7 +698,7 @@ def check_apk(apk, is_lite):
             else:
                 assert f"lib/{abi}/libwebpdecoder.so" in names, f"{apk}: Full missing {abi} libwebpdecoder.so"
         dlls = sorted(n for n in names if n.startswith("assets/modules/") and n.lower().endswith(".dll"))
-        expected_dlls = 17 if is_lite else 21
+        expected_dlls = 19 if is_lite else 23
         assert len(dlls) == expected_dlls, f"{apk}: expected {expected_dlls} DLLs, got {len(dlls)}"
         got_sha = hashlib.sha256(z.read("assets/modules/zumareshandler.dll")).hexdigest()
         assert got_sha == ref_sha, f"{apk}: stale zumareshandler.dll ({got_sha} != {ref_sha})"

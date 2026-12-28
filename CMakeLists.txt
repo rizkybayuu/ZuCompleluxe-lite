@@ -309,9 +309,9 @@ target_compile_definitions(ZuCompleluxeLite PRIVATE
 )
 
 if(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(ZuCompleluxeLite PRIVATE -O3 -g0 -fno-tree-vectorize -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -march=i686 -mno-sse -mno-sse2 -mstackrealign)
+    target_compile_options(ZuCompleluxeLite PRIVATE -O2 -g0 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables -fno-unwind-tables -march=i686 -mno-sse -mno-sse2 -mstackrealign)
     target_link_options(ZuCompleluxeLite PRIVATE
-        -static -mwindows
+        -static -mwindows -s
         -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
         -Wl,--build-id,--nxcompat,--dynamicbase,--gc-sections,--tsaware
     )

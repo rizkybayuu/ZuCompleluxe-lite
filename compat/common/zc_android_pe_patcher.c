@@ -989,7 +989,7 @@ static const char *const k_legacy_rm_xmls[4] = {
     "properties/transitions.xml"
 };
 
-static const char *const k_sidecar_dlls[22] = {
+static const char *const k_sidecar_dlls[23] = {
     "zumadllchecker.dll", "zumacustommap.dll", "zumacplxcredit.dll",
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
