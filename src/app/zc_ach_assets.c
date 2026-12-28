@@ -1290,14 +1290,8 @@ bool zc_ach_synthesize_all_assets(const ZcAchIoCallbacks *io, ZcAchLogFn logger)
     size_t raw_len_sz = (size_t)ZC_ACH_RECIPES_RAW_SIZE;
     uint8_t *raw = (uint8_t *)malloc(raw_len_sz);
     if (!raw) return false;
-#ifdef ZC_ACH_USE_TINY_INFLATE
-    int zrc = zc_zlib_uncompress(raw, &raw_len_sz, k_zc_ach_recipes_zlib, (size_t)ZC_ACH_RECIPES_ZLIB_SIZE);
-    if (zrc != ZCT_OK || raw_len_sz != (size_t)ZC_ACH_RECIPES_RAW_SIZE) {
-#else
-    uLongf raw_len = (uLongf)raw_len_sz;
-    int zrc = uncompress(raw, &raw_len, k_zc_ach_recipes_zlib, (uLong)ZC_ACH_RECIPES_ZLIB_SIZE);
-    if (zrc != Z_OK || raw_len != (uLongf)ZC_ACH_RECIPES_RAW_SIZE) {
-#endif
+    memcpy(raw, k_zc_ach_recipes_raw, raw_len_sz);
+    if (raw_len_sz != (size_t)ZC_ACH_RECIPES_RAW_SIZE) {
         free(raw);
         if (logger) logger("  [ERROR] Failed to decompress Achievement procedural recipes.");
         return false;
@@ -2015,14 +2009,8 @@ ZcAchSession *zc_ach_session_open(const ZcAchIoCallbacks *io, ZcAchLogFn logger)
     size_t raw_len_sz = (size_t)ZC_ACH_RECIPES_RAW_SIZE;
     s->raw = (uint8_t *)malloc(raw_len_sz);
     if (!s->raw) { free(s); return NULL; }
-#ifdef ZC_ACH_USE_TINY_INFLATE
-    int zrc = zc_zlib_uncompress(s->raw, &raw_len_sz, k_zc_ach_recipes_zlib, (size_t)ZC_ACH_RECIPES_ZLIB_SIZE);
-    if (zrc != ZCT_OK || raw_len_sz != (size_t)ZC_ACH_RECIPES_RAW_SIZE) {
-#else
-    uLongf raw_len = (uLongf)raw_len_sz;
-    int zrc = uncompress(s->raw, &raw_len, k_zc_ach_recipes_zlib, (uLong)ZC_ACH_RECIPES_ZLIB_SIZE);
-    if (zrc != Z_OK || raw_len != (uLongf)ZC_ACH_RECIPES_RAW_SIZE) {
-#endif
+    memcpy(s->raw, k_zc_ach_recipes_raw, raw_len_sz);
+    if (raw_len_sz != (size_t)ZC_ACH_RECIPES_RAW_SIZE) {
         if (logger) logger("[ZAC-SYNTH] Failed to decompress recipe stream");
         zc_ach_session_close(s);
         return NULL;
