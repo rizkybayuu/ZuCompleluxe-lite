@@ -220,7 +220,7 @@ else()
     set(_ZC_ZDLL_PACK_DEP zc_zdll_pack)
 endif()
 
-set(ZC_PACKED_LITE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.build/packed_lite_modules")
+set(ZC_PACKED_LITE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.build/staged_lite_modules")
 set(ZC_LITE_SPECIFIC_MODULES
     zumadllchecker zumacplxcredit zumatestingkit zumareshandler zumaerrorreport
 )
@@ -231,7 +231,7 @@ set(ZC_PACKED_ZDLL_OUTPUTS "")
 
 foreach(_mod IN LISTS ZC_LITE_SPECIFIC_MODULES)
     set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/.build/lite_modules/${_mod}.dll")
-    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
+    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.dll")
     set(_cmd_deps ${_ZC_ZDLL_PACK_DEP})
     if(TARGET ${_mod})
         set(_in_dll "$<TARGET_FILE:${_mod}>")
@@ -242,9 +242,9 @@ foreach(_mod IN LISTS ZC_LITE_SPECIFIC_MODULES)
     add_custom_command(
         OUTPUT "${_out_zdll}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
-        COMMAND ${_ZC_ZDLL_PACK_CMD} pack "${_in_dll}" "${_out_zdll}"
+        COMMAND ${_ZC_ZDLL_PACK_CMD} stage "${_in_dll}" "${_out_zdll}"
         DEPENDS ${_cmd_deps}
-        COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
+        COMMENT "Staging ${_mod}.dll -> .build/staged_lite_modules/${_mod}.dll"
         VERBATIM
     )
     list(APPEND ZC_PACKED_ZDLL_OUTPUTS "${_out_zdll}")
@@ -252,7 +252,7 @@ endforeach()
 
 foreach(_mod IN LISTS ZC_LITE_SHARED_MODULES)
     set(_in_dll "${CMAKE_CURRENT_SOURCE_DIR}/bin/modules/${_mod}.dll")
-    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.zdll")
+    set(_out_zdll "${ZC_PACKED_LITE_MODULES_DIR}/${_mod}.dll")
     set(_cmd_deps ${_ZC_ZDLL_PACK_DEP})
     if(TARGET ${_mod})
         set(_in_dll "$<TARGET_FILE:${_mod}>")
@@ -263,9 +263,9 @@ foreach(_mod IN LISTS ZC_LITE_SHARED_MODULES)
     add_custom_command(
         OUTPUT "${_out_zdll}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${ZC_PACKED_LITE_MODULES_DIR}"
-        COMMAND ${_ZC_ZDLL_PACK_CMD} pack "${_in_dll}" "${_out_zdll}"
+        COMMAND ${_ZC_ZDLL_PACK_CMD} stage "${_in_dll}" "${_out_zdll}"
         DEPENDS ${_cmd_deps}
-        COMMENT "Packing ${_mod}.dll -> .build/packed_lite_modules/${_mod}.zdll"
+        COMMENT "Staging ${_mod}.dll -> .build/staged_lite_modules/${_mod}.dll"
         VERBATIM
     )
     list(APPEND ZC_PACKED_ZDLL_OUTPUTS "${_out_zdll}")
@@ -333,8 +333,8 @@ target_link_libraries(ZuCompleluxeLite PRIVATE
 add_dependencies(ZuCompleluxeLite ZcPackZdlls ZcFullGameGen ${ZC_CORE_SIDECAR_TARGETS})
 
 add_custom_command(TARGET ZuCompleluxeLite POST_BUILD
-    COMMAND ${_ZC_ZDLL_PACK_CMD} append-zip $<TARGET_FILE:ZuCompleluxeLite> "${CMAKE_CURRENT_SOURCE_DIR}/assets/full-game" "assets/full-game"
+    COMMAND ${_ZC_ZDLL_PACK_CMD} append-zip $<TARGET_FILE:ZuCompleluxeLite> "${CMAKE_CURRENT_SOURCE_DIR}/assets/full-game" "assets/full-game" "${CMAKE_CURRENT_SOURCE_DIR}/.build/staged_lite_modules" "assets/modules"
     COMMAND ${_ZC_ZDLL_PACK_CMD} stamp $<TARGET_FILE:ZuCompleluxeLite>
-    COMMENT "Appending Lite full-game ZIP overlay and stamping PE header on $<TARGET_FILE_NAME:ZuCompleluxeLite>"
+    COMMENT "Appending Lite full-game + module ZIP overlay and stamping PE header on $<TARGET_FILE_NAME:ZuCompleluxeLite>"
     VERBATIM
 )

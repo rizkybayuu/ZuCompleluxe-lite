@@ -8,25 +8,7 @@
 105 RCDATA "res/fonts/JetBrainsMono-Regular.ttf"
 106 RCDATA "res/fonts/JetBrainsMono-Bold.ttf"
 
-/* 17 Lite Sidecar DLL Modules (zlib packed) */
-2001 RCDATA ".build/packed_lite_modules/zumadllchecker.zdll"
-2004 RCDATA ".build/packed_lite_modules/zumaextracurve.zdll"
-2005 RCDATA ".build/packed_lite_modules/zumaextracolor.zdll"
-2006 RCDATA ".build/packed_lite_modules/zumacustommap.zdll"
-2007 RCDATA ".build/packed_lite_modules/zumacplxcredit.zdll"
-2008 RCDATA ".build/packed_lite_modules/zumatestingkit.zdll"
-2009 RCDATA ".build/packed_lite_modules/zumadisplay.zdll"
-2010 RCDATA ".build/packed_lite_modules/zumareshandler.zdll"
-2011 RCDATA ".build/packed_lite_modules/zumapriority.zdll"
-2012 RCDATA ".build/packed_lite_modules/zumapathattr.zdll"
-2014 RCDATA ".build/packed_lite_modules/zumablends.zdll"
-2016 RCDATA ".build/packed_lite_modules/zumaextraoption.zdll"
-2017 RCDATA ".build/packed_lite_modules/zumacolorblind.zdll"
-2018 RCDATA ".build/packed_lite_modules/zumaerrorreport.zdll"
-2019 RCDATA ".build/packed_lite_modules/zumaextraskin.zdll"
-2020 RCDATA ".build/packed_lite_modules/zumacustompath.zdll"
-2021 RCDATA ".build/packed_lite_modules/zumacolorramp.zdll"
-2022 RCDATA ".build/packed_lite_modules/zumaachievement.zdll"
+/* 19 Lite Sidecar DLL Modules are bundled in the appended ZIP overlay (assets/modules/) */
 
 2100 RCDATA "assets/patch-only/properties/layout.xml"
 
