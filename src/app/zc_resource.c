@@ -134,6 +134,7 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
         { IDR_DLL_CUSTOMPATH,  "zumacustompath.dll", false, 142 },
         { IDR_DLL_COLORRAMP,   "zumacolorramp.dll",   false, 143 },
         { IDR_DLL_ACHIEVEMENT, "zumaachievement.dll", false, 144 },
+        { IDR_DLL_EXTRAADV,    "zumaextraadv.dll",    false, -1 },
         { IDR_DLL_WEBPLOADER,  "zumawebploader.dll",  true,  10  },
         { IDR_DLL_WEBPPLAYER, "zumawebpplayer.dll",  true,  11 },
         { IDR_DLL_OVERLAY,    "zumaoverlay.dll",     true,  130 },
@@ -165,7 +166,7 @@ bool zc_resource_extract_sidecars(const char *target_zuma_dir, bool is_lite, con
             DeleteFileA(out_path);
             continue;
         }
-        if (comp_checked && !comp_checked[sidecars[i].comp_idx]) continue;
+        if (sidecars[i].comp_idx >= 0 && comp_checked && !comp_checked[sidecars[i].comp_idx]) continue;
 
         bool ok = zc_resource_extract_to_file(sidecars[i].id, out_path);
         if (!ok) {

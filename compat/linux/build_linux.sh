@@ -139,6 +139,8 @@ stage_runtime_assets() {
             "images/baBallOrange.gif"
             "images/ach_card_trophies_6x1_sheet.jpg"
             "images/_ach_card_trophies_6x1_sheet.jpg"
+            "images/ach_mm_trophies_6x3_sheet.jpg"
+            "images/_ach_mm_trophies_6x3_sheet.jpg"
             "images/ach_reward_icons_40.jpg"
             "images/_ach_reward_icons_40.jpg"
             "images/ach_reward_icons_locked_40.jpg"

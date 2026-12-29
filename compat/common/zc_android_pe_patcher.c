@@ -1913,7 +1913,7 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
                     unlink(dst_dll);
                     continue;
                 }
-                if (sidecars[i].comp_idx != 0 && opts->comp_checked && !opts->comp_checked[sidecars[i].comp_idx]) {
+                if (sidecars[i].comp_idx > 0 && opts->comp_checked && !opts->comp_checked[sidecars[i].comp_idx]) {
                     unlink(dst_dll);
                     continue;
                 }
