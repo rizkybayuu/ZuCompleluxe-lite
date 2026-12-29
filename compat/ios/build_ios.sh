@@ -173,6 +173,14 @@ if [ -d "$REPO_ROOT/assets/patch-only" ]; then
 fi
 if [ "$EDITION" = "full" ] && [ -d "$REPO_ROOT/assets/full-game" ]; then
     cp -Rf "$REPO_ROOT/assets/full-game" "$APP_BUNDLE/assets/full-game"
+elif [ "$EDITION" = "lite" ]; then
+    if [ -d "$REPO_ROOT/.build/lite_fullgame" ] && [ -f "$REPO_ROOT/.build/lite_fullgame/levels/levels.xml" ]; then
+        cp -Rf "$REPO_ROOT/.build/lite_fullgame" "$APP_BUNDLE/assets/full-game"
+    elif [ -d "$REPO_ROOT/assets/full-game" ]; then
+        cp -Rf "$REPO_ROOT/assets/full-game" "$APP_BUNDLE/assets/full-game"
+        rm -rf "$APP_BUNDLE/assets/full-game/imagescustomres/transitions"
+        find "$APP_BUNDLE/assets/full-game" -type f -iname "*.webp" -delete
+    fi
 fi
 for m in "${MODULES[@]}"; do
     [ -f "$REPO_ROOT/bin/modules/$m" ] && cp -f "$REPO_ROOT/bin/modules/$m" "$APP_BUNDLE/assets/modules/$m"
