@@ -7,6 +7,10 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-verify:
     name: Build CMake (MinGW32)
@@ -136,7 +140,7 @@ jobs:
 
   build-macos:
     name: macOS - Cocoa/OpenGL App Bundle (Lite)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 15
     needs: build-and-verify
     steps:
@@ -148,6 +152,13 @@ jobs:
         with:
           name: win32-sidecar-modules
           path: bin/modules
+
+      - name: Cache Homebrew downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/Homebrew
+          key: brew-${{ runner.os }}-${{ runner.arch }}-v1
+          restore-keys: brew-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Homebrew dependencies
         run: |
@@ -170,8 +181,12 @@ jobs:
             fi
           done
           DLL_COUNT=$(find "$APP/Contents/Resources/assets/modules" -name '*.dll' | wc -l | tr -d ' ')
-          echo "Bundled sidecar DLL count: $DLL_COUNT"
+          FG_COUNT=$(find "$APP/Contents/Resources/assets/full-game" -type f | wc -l | tr -d ' ')
+          PO_COUNT=$(find "$APP/Contents/Resources/assets/patch-only" -type f | wc -l | tr -d ' ')
+          echo "Bundled counts: DLL=$DLL_COUNT FG=$FG_COUNT PO=$PO_COUNT"
           test "$DLL_COUNT" -eq 19
+          test "$FG_COUNT" -eq 176
+          test "$PO_COUNT" -eq 72
           codesign --verify --deep --strict "$APP"
 
       - name: Upload macOS artifact
@@ -182,7 +197,7 @@ jobs:
 
   build-ios:
     name: iOS - UIKit/GLES2 IPA (arm64 Lite)
-    runs-on: macos-26-intel
+    runs-on: macos-15
     timeout-minutes: 25
     needs: [build-and-verify]
     steps:
@@ -210,8 +225,12 @@ jobs:
           file compat/ios/build/lite_device/ZuCompleluxe-lite.app/ZuCompleluxe-lite
           lipo -info compat/ios/build/lite_device/ZuCompleluxe-lite.app/ZuCompleluxe-lite
           DLL_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/modules/.*\.dll$' || true)
-          echo "Bundled sidecar DLL count in IPA: $DLL_COUNT"
+          FG_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/full-game/[^/]' || true)
+          PO_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/patch-only/[^/]' || true)
+          echo "Bundled IPA counts: DLL=$DLL_COUNT FG=$FG_COUNT PO=$PO_COUNT"
           test "$DLL_COUNT" -eq 19
+          test "$FG_COUNT" -ge 176
+          test "$PO_COUNT" -ge 72
           unzip -l "$IPA" | head -n 30
 
       - name: Upload iOS artifact

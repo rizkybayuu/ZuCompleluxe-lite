@@ -1823,9 +1823,9 @@ static int font_height(void *font)
 {
     if (!font || IsBadReadPtr(font, sizeof(void *))) return 12;
     void **vt = *(void ***)font;
-    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x04 / 4])) return 12;
+    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x10 / 4])) return 12;
     typedef int (__attribute__((thiscall)) *HFn)(void *);
-    int h = ((HFn)vt[0x04 / 4])(font);
+    int h = ((HFn)vt[0x10 / 4])(font);
     return (h > 4 && h < 80) ? h : 12;
 }
 

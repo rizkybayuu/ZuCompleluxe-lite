@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v0.9.1] - 2026-12-29
+
+### Fixed
+- **`zumaextraadv.dll` & `zumaachievement.dll` `Sexy::Font` Vtable Fix (`src/zumaextraadv.c`, `src/zumaachievement.c`)**: Fixed `font_ascent()` (`vt[0x00]` -> `vt[0x04]`, `Font::GetAscent()`) and `font_height()` (`vt[0x04]` -> `vt[0x10]`, `Font::GetHeight()`), preventing `FONT_DIALOG` destruction, missing Adventure Mode labels, and `R6025` crashes.
+- **5-OS Structural Asset Parity (`compat/macos/build_macos.sh`, `compat/ios/build_ios.sh`, `compat/android/build_android_pc.sh`)**: Fixed macOS & iOS Lite bundling to include all `176` Lite `assets/full-game` files (`22 MB`), and added the `16` missing Achievement Trophy/VFX files to Android Lite (`72/72` `patch-only` parity across all platforms).
+- **CI/CD Speedup & Parity Gates (`.github/workflows/ci.yml`)**: Switched macOS/iOS runners to `macos-15`, added `concurrency` cancellation, Homebrew caching, and strict `DLL=19`, `FG=176`, `PO=72` assertions.
+
 ## [v0.9.0.1] - 2026-12-29
 
 ### Fixed
