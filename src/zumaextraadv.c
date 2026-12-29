@@ -1044,9 +1044,9 @@ static int font_height(void *font)
 {
     if (!font || IsBadReadPtr(font, sizeof(void *))) return 12;
     void **vt = *(void ***)font;
-    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x04 / 4])) return 12;
+    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x10 / 4])) return 12;
     typedef int (__attribute__((thiscall)) *HFn)(void *);
-    int h = ((HFn)vt[0x04 / 4])(font);
+    int h = ((HFn)vt[0x10 / 4])(font);
     return (h > 4 && h < 80) ? h : 12;
 }
 
@@ -1054,9 +1054,9 @@ static int font_ascent(void *font)
 {
     if (!font || IsBadReadPtr(font, sizeof(void *))) return 12;
     void **vt = *(void ***)font;
-    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x00 / 4])) return font_height(font);
+    if (!vt || IsBadCodePtr((FARPROC)(uintptr_t)vt[0x04 / 4])) return font_height(font);
     typedef int (__attribute__((thiscall)) *AFn)(void *);
-    int a = ((AFn)vt[0x00 / 4])(font);
+    int a = ((AFn)vt[0x04 / 4])(font);
     return (a >= 6 && a <= 60) ? a : 12;
 }
 
