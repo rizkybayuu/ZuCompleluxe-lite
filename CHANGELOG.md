@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [v0.9.0.1] - 2026-12-29
+
+### Fixed
+- **`zumaextraadv.dll` Adventure Mode Dialog Font Destruction & `R6025` Crash (`src/zumaextraadv.c`)**:
+  - Corrected `Sexy::ImageFont` vtable offsets in `font_ascent()` (`vt[0x00]` → `vt[0x04]`, `Font::GetAscent()`) and `font_height()` (`vt[0x04]` → `vt[0x10]`, `Font::GetHeight()`).
+  - Previously, calling `vt[0x00]` invoked `ImageFont::~ImageFont` directly on `FONT_DIALOG` during dialog rendering, hiding mode labels and causing a fatal `R6025 - pure virtual function call` crash on dismiss.
+
 ## [0.9] - 2026-12-28
 
 ### Added
