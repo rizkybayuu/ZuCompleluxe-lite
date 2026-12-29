@@ -5,10 +5,10 @@ Native macOS desktop host reusing `compat/common/`, `compat/native_runtime/`, an
 ## Supported OS Range & Stack
 - **Architectures**: `arm64` (Apple Silicon), `x86_64` (Intel), or Universal (`arm64;x86_64`)
 - **Minimum OS**:
-  - **Intel `x86_64` / Universal**: **macOS 10.14 Mojave** (`LSMinimumSystemVersion=10.14`; live-verified on `10.14.6` without Xcode/CLT/Homebrew)
+  - **Intel `x86_64` / Universal**: **OS X 10.9 Mavericks** (`LSMinimumSystemVersion=10.9`; live-verified on `10.14.6` without Xcode/CLT/Homebrew)
   - **Apple Silicon `arm64`**: **macOS 11.0 Big Sur** (`LSMinimumSystemVersion=11.0`)
 - **Maximum / Latest Tested OS**: **macOS 15 Sequoia / macOS 26 Tahoe** (no hard upper cap as long as OpenGL 2.1 Compatibility remains supported; live-verified on `14.8.9 Sonoma` Intel + `macos-15` Apple Silicon CI)
-- **Cross-Version Intel Bundles**: When distributing an `x86_64` `.app` across macOS 10.14–15+, compile bundled Frameworks dylibs with `MACOSX_DEPLOYMENT_TARGET=10.14` (all 7 runtime dylibs checked via `otool -l` for `minos 10.14`)
+- **Cross-Version Intel Bundles**: When distributing an `x86_64` `.app` across macOS 10.9–15+, compile bundled Frameworks dylibs with `MACOSX_DEPLOYMENT_TARGET=10.9` (all 7 runtime dylibs checked via `otool -l` for `minos 10.9`)
 - **Window & Input**: SDL2 + Cocoa Objective-C bridge (`NSOpenPanel`, `NSWorkspace`, dark mode appearance detection)
 - **Rendering**: Desktop OpenGL 2.1 Compatibility (shared shaders with `#ifdef GL_ES` precision guards)
 - **Runtime / AOT**: W^X `.zcaot` raw bundles loaded via `MAP_JIT` (`pthread_jit_write_protect_np` on `arm64`, `sys_icache_invalidate`) with automatic `zc_x86_patch_exec.c` interpreter fallback

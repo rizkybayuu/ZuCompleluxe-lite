@@ -56,6 +56,60 @@ int zc_macos_pick_folder(const char *start_dir, const char *title, char *out_pat
     }
 }
 
+int zc_macos_save_file(const char *start_dir, const char *suggested_name, const char *title,
+                       const char *def_ext, char *out_path, size_t out_sz) {
+    if (!out_path || out_sz == 0) return -1;
+    out_path[0] = '\0';
+
+    @autoreleasepool {
+        __block int result = -1;
+        __block NSString *selectedPath = nil;
+        NSString *startStr = (start_dir && start_dir[0]) ? [NSString stringWithUTF8String:start_dir] : nil;
+        NSString *nameStr = (suggested_name && suggested_name[0]) ? [NSString stringWithUTF8String:suggested_name] : @"trophy_card.jpg";
+        NSString *titleStr = (title && title[0]) ? [NSString stringWithUTF8String:title] : @"Save File";
+        NSString *extStr = (def_ext && def_ext[0]) ? [NSString stringWithUTF8String:def_ext] : @"";
+
+        void (^runPanel)(void) = ^{
+            @autoreleasepool {
+                NSSavePanel *panel = [NSSavePanel savePanel];
+                [panel setTitle:titleStr];
+                [panel setNameFieldStringValue:nameStr];
+                [panel setCanCreateDirectories:YES];
+                if (extStr.length > 0) {
+                    [panel setAllowedFileTypes:@[extStr]];
+                }
+                if (startStr.length > 0) {
+                    [panel setDirectoryURL:[NSURL fileURLWithPath:startStr isDirectory:YES]];
+                }
+                [NSApp activateIgnoringOtherApps:YES];
+                NSModalResponse resp = [panel runModal];
+                if (resp == NSModalResponseOK && panel.URL != nil) {
+                    selectedPath = [panel.URL.path copy];
+                    result = 1;
+                } else {
+                    result = 0;
+                }
+            }
+        };
+
+        if ([NSThread isMainThread]) {
+            runPanel();
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), runPanel);
+        }
+
+        if (result == 1 && selectedPath.length > 0) {
+            const char *utf8 = [selectedPath UTF8String];
+            if (utf8 && utf8[0]) {
+                snprintf(out_path, out_sz, "%s", utf8);
+                return 1;
+            }
+            return -1;
+        }
+        return result;
+    }
+}
+
 void zc_macos_open_url(const char *url) {
     if (!url || !url[0]) return;
     if (strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) return;

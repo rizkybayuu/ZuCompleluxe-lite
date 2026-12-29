@@ -56,6 +56,15 @@ typedef struct ZcNativeAudioCallbacks {
     void *user_data;
 } ZcNativeAudioCallbacks;
 
+typedef struct ZcNativeSaveDialogCallbacks {
+    /* Present native Save File dialog; write writable POSIX path into out_path and return 1, or 0 if cancelled. */
+    int  (*on_save_file_dialog)(const char *suggested_name, const char *title, const char *def_ext,
+                                char *out_path, size_t out_cap, void *user_data);
+    /* Invoked right after guest closes the file handle written to last_save_dialog_path (e.g. commit Android SAF Uri / iOS export). */
+    void (*on_save_file_committed)(const char *staged_path, void *user_data);
+    void *user_data;
+} ZcNativeSaveDialogCallbacks;
+
 typedef struct ZcNativeDsBuffer {
     int      in_use;
     int      is_primary;
@@ -361,6 +370,7 @@ struct ZcWin32Native {
     char crash_path[512];
     char crash_text[16384];
     char last_save_dialog_path[1024];
+    ZcNativeSaveDialogCallbacks save_dialog_cb;
 };
 
 int  zc_win32_native_init(ZcWin32Native *shim, const char *game_root, int trace_calls);
@@ -368,6 +378,7 @@ void zc_win32_native_signal_stop(ZcWin32Native *shim);
 void zc_win32_native_destroy(ZcWin32Native *shim);
 
 void zc_win32_native_set_audio_callbacks(ZcWin32Native *shim, const ZcNativeAudioCallbacks *cb);
+void zc_win32_native_set_save_dialog_callbacks(ZcWin32Native *shim, const ZcNativeSaveDialogCallbacks *cb);
 void zc_win32_native_set_dll_hook(ZcWin32Native *shim, ZcNativeDllLoadHookFn hook);
 void zc_win32_native_set_dll_post_init_hook(ZcWin32Native *shim, ZcNativeDllLoadHookFn hook);
 

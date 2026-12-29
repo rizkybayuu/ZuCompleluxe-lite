@@ -1669,10 +1669,76 @@ static void *load_ach_ui_stem(void *app, const char *base_stem)
     return img;
 }
 
+static volatile LONG s_ach_cache_migrated = 0;
+
+static void zac_write_cache_stamp(const char *dir)
+{
+    if (!dir || !dir[0]) return;
+    char stamp[MAX_PATH];
+    snprintf(stamp, sizeof(stamp), "%s\\.ach_cache_v2", dir);
+    DWORD sattr = GetFileAttributesA(stamp);
+    if (sattr != INVALID_FILE_ATTRIBUTES && !(sattr & FILE_ATTRIBUTE_DIRECTORY)) return;
+    FILE *sf = fopen(stamp, "wb");
+    if (sf) {
+        fputs("v2\n", sf);
+        fclose(sf);
+    }
+}
+
+static void zac_purge_stale_ach_cache_in_dir(const char *dir)
+{
+    if (!dir || !dir[0]) return;
+    DWORD dattr = GetFileAttributesA(dir);
+    if (dattr == INVALID_FILE_ATTRIBUTES || !(dattr & FILE_ATTRIBUTE_DIRECTORY)) return;
+
+    char stamp[MAX_PATH];
+    snprintf(stamp, sizeof(stamp), "%s\\.ach_cache_v2", dir);
+    DWORD sattr = GetFileAttributesA(stamp);
+    if (sattr != INVALID_FILE_ATTRIBUTES && !(sattr & FILE_ATTRIBUTE_DIRECTORY)) return;
+
+    static const char *const k_globs[2] = { "ach_*.*", "_ach_*.*" };
+    int purged = 0;
+    for (int gi = 0; gi < 2; ++gi) {
+        char pat[MAX_PATH];
+        snprintf(pat, sizeof(pat), "%s\\%s", dir, k_globs[gi]);
+        WIN32_FIND_DATAA fd;
+        HANDLE hf = FindFirstFileA(pat, &fd);
+        if (hf != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                    char fp[MAX_PATH];
+                    snprintf(fp, sizeof(fp), "%s\\%s", dir, fd.cFileName);
+                    if (DeleteFileA(fp)) purged++;
+                }
+            } while (FindNextFileA(hf, &fd));
+            FindClose(hf);
+        }
+    }
+
+    zac_write_cache_stamp(dir);
+    if (purged > 0) {
+        logf_("[CACHE] Purged %d stale cached ach files in '%s' (migrated to .ach_cache_v2)", purged, dir);
+    }
+}
+
+static void zac_migrate_ach_cache_once(void)
+{
+    if (InterlockedCompareExchange(&s_ach_cache_migrated, 1, 0) != 0) return;
+    zac_purge_stale_ach_cache_in_dir("cached_images");
+    char gdir[MAX_PATH] = {0};
+    zuma_get_game_dir(gdir, MAX_PATH);
+    if (gdir[0]) {
+        char d[MAX_PATH];
+        snprintf(d, sizeof(d), "%s\\cached_images", gdir);
+        zac_purge_stale_ach_cache_in_dir(d);
+    }
+}
+
 static void ensure_images_loaded_stepped(void *app, ZacPreloadStepCb step_cb)
 {
     if (!app || !g_fnGetImage) return;
     if (InterlockedCompareExchange(&g_imgs_load_state, 1, 0) != 0) return;
+    zac_migrate_ach_cache_once();
 
     DWORD t0 = GetTickCount();
     InterlockedExchange(&g_synth_used_count, 0);
@@ -1967,6 +2033,7 @@ static int  g_right_state = 0;
 static int  g_export_btn_state = 0;
 static RECT g_export_btn_rc = { 0, 0, 0, 0 };
 static int  g_scroll_y = 0;
+static int  g_wheel_accum = 0;
 static int  g_max_scroll_y = 0;
 static int  g_dragging_sb = 0;
 static int  g_drag_start_y = 0;
@@ -2187,6 +2254,7 @@ static void set_modal_mode(int mode)
     g_modal_mode = mode;
     if (mode == ZAC_MODAL_NONE) g_modal_from_options = 0;
     g_scroll_y = 0;
+    g_wheel_accum = 0;
     g_dragging_sb = 0;
     g_back_state = 0;
     g_right_state = 0;
@@ -4499,6 +4567,7 @@ static void reset_profile_transient_state(void)
     memset(g_ach_card_peek, -1, sizeof(g_ach_card_peek));
     g_selected_reward = 0;
     g_scroll_y = 0;
+    g_wheel_accum = 0;
     g_hover_item = -1;
     g_toast_head = 0;
     g_toast_tail = 0;
@@ -7881,9 +7950,12 @@ static LRESULT CALLBACK hk_WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (msg == WM_MOUSEWHEEL) {
             if (g_modal_mode == ZAC_MODAL_CARD) return 0;
             int delta = GET_WHEEL_DELTA_WPARAM(wp);
-            g_scroll_y -= (delta / 120) * 44;
-            if (g_scroll_y < 0) g_scroll_y = 0;
-            if (g_scroll_y > g_max_scroll_y) g_scroll_y = g_max_scroll_y;
+            g_wheel_accum += delta * 44;
+            int step = g_wheel_accum / 120;
+            g_wheel_accum -= step * 120;
+            g_scroll_y -= step;
+            if (g_scroll_y < 0) { g_scroll_y = 0; g_wheel_accum = 0; }
+            if (g_scroll_y > g_max_scroll_y) { g_scroll_y = g_max_scroll_y; g_wheel_accum = 0; }
             mark_modal_dirty(app);
             return 0;
         } else if (msg == WM_MOUSEMOVE) {
@@ -7946,7 +8018,7 @@ static LRESULT CALLBACK hk_WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             if (right_vis && pt_in_rect(lx, ly, &rr)) { zac_play_button_click(app); g_right_state = 2; mark_modal_dirty(app); return 0; }
             if (sl->scrollbar.visible && g_max_scroll_y > 0) {
-                RECT sbh = { sb.left - 4, sb.top, sb.right + 4, sb.bottom };
+                RECT sbh = { sb.left - 10, sb.top, sb.right + 10, sb.bottom };
                 if (pt_in_rect(lx, ly, &sbh)) {
                     g_dragging_sb = 1;
                     g_drag_start_y = ly;
@@ -8254,7 +8326,7 @@ static bool zac_io_load_rgb(void *ctx, const char *rel_path, ZcProcBuf *out_rgb)
     out_rgb->w = 0; out_rgb->h = 0; out_rgb->data = NULL;
     char stem[160];
     zac_strip_rel_stem(rel_path, stem, sizeof(stem));
-    ZasImageLibImg *im = zas_call_orig_or_webp(orig, stem, 0);
+    ZasImageLibImg *im = zas_call_orig_or_webp_base(orig, stem, 0);
     if (!im) return false;
     size_t np = (size_t)im->mWidth * (size_t)im->mHeight;
     uint8_t *rgb = (uint8_t *)malloc(np * 3u);
@@ -8279,7 +8351,7 @@ static bool zac_io_load_gray(void *ctx, const char *rel_path, ZcProcBuf *out_gra
     out_gray->w = 0; out_gray->h = 0; out_gray->data = NULL;
     char stem[160];
     zac_strip_rel_stem(rel_path, stem, sizeof(stem));
-    ZasImageLibImg *im = zas_call_orig_or_webp(orig, stem, 0);
+    ZasImageLibImg *im = zas_call_orig_or_webp_base(orig, stem, 0);
     if (!im) return false;
     size_t np = (size_t)im->mWidth * (size_t)im->mHeight;
     uint8_t *g = (uint8_t *)malloc(np);
@@ -8428,10 +8500,10 @@ static void zac_apply_unified_frog_alpha(ZasGetImageFn orig, const char *stem, Z
     else return;
 
     int use_luma = 1;
-    ZasImageLibImg *am = zas_call_orig_or_webp(orig, alpha_stem, 0);
+    ZasImageLibImg *am = zas_call_orig_or_webp_base(orig, alpha_stem, 0);
     if (!am) {
         use_luma = 0;
-        am = zas_call_orig_or_webp(orig, fallback_donor, 1);
+        am = zas_call_orig_or_webp_base(orig, fallback_donor, 1);
     }
     if (!am || !am->mBits || am->mWidth <= 0 || am->mHeight <= 0 ||
         (!use_luma && strcmp(suf, "_eyeblink") == 0 && zac_img_is_all_opaque(am))) {
@@ -8499,6 +8571,7 @@ static void * __cdecl hk_zac_ImageLibGetImage(void *msvc_str, int look_for_alpha
 
     ZasImageLibImg *out = NULL;
     if (zac_is_ach_synth_stem(stem)) {
+        zac_migrate_ach_cache_once();
         out = zas_try_load_cached(orig, stem, look_for_alpha);
         if (out) {
             if (look_for_alpha && strncmp(stem, "ach_frog_", 9) == 0) {
@@ -8537,8 +8610,8 @@ static void * __cdecl hk_zac_ImageLibGetImage(void *msvc_str, int look_for_alpha
                 else if (strcmp(suf, "_tongue") == 0) donor = "images/tongue";
                 else if (strcmp(suf, "_eyeblink") == 0) donor = "images/eyeblink";
                 if (donor) {
-                    out = zas_call_orig_or_webp(orig, donor, 1);
-                    if (!out) out = zas_call_orig_or_webp(orig, donor, 0);
+                    out = zas_call_orig_or_webp_base(orig, donor, 1);
+                    if (!out) out = zas_call_orig_or_webp_base(orig, donor, 0);
                     if (out) {
                         zac_tint_frog_inplace_v2(out, s + 1, mask_eyes, x_off, y_off);
                         InterlockedIncrement(&g_synth_used_count);
@@ -8555,7 +8628,16 @@ static void * __cdecl hk_zac_ImageLibGetImage(void *msvc_str, int look_for_alpha
         if (out) {
             int is_frog = (strncmp(stem, "ach_frog_", 9) == 0);
             int is_eyeblink = (is_frog && strstr(stem, "_eyeblink") != NULL);
-            zas_save_cached_image_ex(stem, out, (is_frog && !is_eyeblink), logf_);
+            if (zas_save_cached_image_ex(stem, out, (is_frog && !is_eyeblink), logf_)) {
+                zac_write_cache_stamp("cached_images");
+                char gdir[MAX_PATH] = {0};
+                zuma_get_game_dir(gdir, MAX_PATH);
+                if (gdir[0]) {
+                    char d[MAX_PATH];
+                    snprintf(d, sizeof(d), "%s\\cached_images", gdir);
+                    zac_write_cache_stamp(d);
+                }
+            }
         }
     }
 
@@ -8720,7 +8802,9 @@ static void install_loading_thread_hooks(int vc80)
     }
 
     uint8_t *p_gnr = (uint8_t *)zhu_find_unique_pattern(
-        vc80 ? "53 56 57 8B 7C 24 10 57 8B F1 E8 ?? ?? ?? ?? 57 8B CE 8B D8 E8 ?? ?? ?? ?? 57 8B CE 03 D8 E8 ?? ?? ?? ?? 5F 5E 03 C3 5B"
+        vc80 ? (zuma_abi_is_steam()
+                ? "53 56 57 8B 7C 24 10 8B F1 8B CF 8B C6 E8 ?? ?? ?? ?? 8B D8 8B CF 8B C6 E8 ?? ?? ?? ?? 03 D8 8B CF 8B C6 E8 ?? ?? ?? ?? 5F 5E 03 C3"
+                : "53 56 57 8B 7C 24 10 57 8B F1 E8 ?? ?? ?? ?? 57 8B CE 8B D8 E8 ?? ?? ?? ?? 57 8B CE 03 D8 E8 ?? ?? ?? ?? 5F 5E 03 C3 5B")
              : "55 8B EC 53 56 57 8B 7D 08 57 8B F1 E8 ?? ?? ?? ?? 57 8B CE 8B D8 E8 ?? ?? ?? ?? 57 8B CE 03 D8 E8 ?? ?? ?? ?? 5F 5E 03 C3 5B 5D C2 04 00",
         "ResourceManager::GetNumResources", logf_);
     if (!p_gnr) {
@@ -8880,7 +8964,7 @@ static void init_hooks(void)
     }
 
     void *p_lose = zhu_find_unique_pattern(
-        vc80 ? "56 8B F1 8B 86 E4 00 00 00 57 C6 80 AC 07 00 00 01 8B 8E B0 00 00 00 6A 00"
+        vc80 ? "56 8B F1 8B 86 E4 00 00 00 57 C6 80 ?? ?? 00 00 01 8B 8E B0 00 00 00 6A 00"
              : "56 8B F1 8B 86 B4 00 00 00 57 C6 80 50 06 00 00 01 8B 8E 80 00 00 00 6A 00",
         "Board::DoLoseLife", logf_);
     if (p_lose) {

@@ -475,20 +475,30 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
 
     private static String resolveTreeDocPath(String docId) {
         if (docId == null) return null;
+        String path = null;
         if (docId.startsWith("primary:")) {
-            return "/storage/emulated/0/" + docId.substring("primary:".length());
+            path = "/storage/emulated/0/" + docId.substring("primary:".length());
+        } else if ("primary".equals(docId)) {
+            path = "/storage/emulated/0";
+        } else if (docId.startsWith("home:")) {
+            path = "/storage/emulated/0/Documents/" + docId.substring("home:".length());
+        } else if ("home".equals(docId)) {
+            path = "/storage/emulated/0/Documents";
+        } else if (docId.startsWith("raw:")) {
+            path = docId.substring("raw:".length());
+        } else {
+            int colon = docId.indexOf(':');
+            if (colon > 0) {
+                String vol = docId.substring(0, colon);
+                String rel = docId.substring(colon + 1);
+                File cand = new File("/storage/" + vol + "/" + rel);
+                if (cand.exists()) path = cand.getAbsolutePath();
+            }
         }
-        if ("primary".equals(docId)) {
-            return "/storage/emulated/0";
+        while (path != null && path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
         }
-        int colon = docId.indexOf(':');
-        if (colon > 0) {
-            String vol = docId.substring(0, colon);
-            String rel = docId.substring(colon + 1);
-            File cand = new File("/storage/" + vol + "/" + rel);
-            if (cand.exists()) return cand.getAbsolutePath();
-        }
-        return null;
+        return path;
     }
 
     @SuppressWarnings("unused")

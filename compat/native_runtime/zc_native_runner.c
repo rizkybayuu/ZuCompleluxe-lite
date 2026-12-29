@@ -187,6 +187,11 @@ void zc_native_runner_set_audio_callbacks(ZcNativeRunner *runner, const ZcNative
     zc_win32_native_set_audio_callbacks(&runner->shim, cb);
 }
 
+void zc_native_runner_set_save_dialog_callbacks(ZcNativeRunner *runner, const ZcNativeSaveDialogCallbacks *cb) {
+    if (!runner || !runner->initialized) return;
+    zc_win32_native_set_save_dialog_callbacks(&runner->shim, cb);
+}
+
 int zc_native_runner_step(ZcNativeRunner *runner, uint64_t max_insns) {
     if (!runner || !runner->initialized) return -1;
     if (runner->shim.stats.exit_requested) return 2;

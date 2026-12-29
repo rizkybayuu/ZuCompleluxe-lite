@@ -8,6 +8,7 @@
 #include <time.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <mach/mach_time.h>
 #include <limits.h>
 #else
 #include <unistd.h>
@@ -51,13 +52,20 @@ static inline int zc_get_self_exe_path(char *out, size_t cap) {
 }
 
 static inline double zc_time_now_sec(void) {
+#if defined(__APPLE__)
+    static mach_timebase_info_data_t s_tb = {0, 0};
+    if (s_tb.denom == 0) mach_timebase_info(&s_tb);
+    uint64_t t = mach_absolute_time();
+    return ((double)t * (double)s_tb.numer / (double)s_tb.denom) * 1e-9;
+#elif defined(CLOCK_MONOTONIC)
     struct timespec ts;
-#ifdef CLOCK_MONOTONIC
     clock_gettime(CLOCK_MONOTONIC, &ts);
-#else
-    timespec_get(&ts, TIME_UTC);
-#endif
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#else
+    struct timespec ts;
+    timespec_get(&ts, TIME_UTC);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
 }
 
 #endif /* ZC_PLATFORM_H */

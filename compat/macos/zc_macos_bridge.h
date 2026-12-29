@@ -12,6 +12,7 @@ extern "C" {
 int  zc_macos_pick_folder(const char *start_dir, const char *title, char *out_path, size_t out_sz);
 
 /* Opens an HTTP/HTTPS URL via NSWorkspace. */
+int  zc_macos_save_file(const char *start_dir, const char *suggested_name, const char *title, const char *def_ext, char *out_path, size_t out_sz);
 void zc_macos_open_url(const char *url);
 
 /* Queries macOS system appearance (macOS 10.14+ Dark Mode). */

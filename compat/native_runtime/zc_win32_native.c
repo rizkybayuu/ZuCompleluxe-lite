@@ -23,6 +23,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
+#if defined(__APPLE__)
+#include <sys/time.h>
+#endif
 #include <unistd.h>
 #if defined(__aarch64__)
 #include <arm_neon.h>
@@ -2262,8 +2265,19 @@ static uint32_t sh_ResetEvent(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uin
     return 1u;
 }
 
-static void compute_abs_deadline_ms(struct timespec *out, uint32_t ms) {
+static void zc_realtime_now(struct timespec *out) {
+#if defined(__APPLE__)
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    out->tv_sec = tv.tv_sec;
+    out->tv_nsec = (long)tv.tv_usec * 1000L;
+#else
     clock_gettime(CLOCK_REALTIME, out);
+#endif
+}
+
+static void compute_abs_deadline_ms(struct timespec *out, uint32_t ms) {
+    zc_realtime_now(out);
     out->tv_sec  += ms / 1000u;
     out->tv_nsec += (long)(ms % 1000u) * 1000000L;
     if (out->tv_nsec >= 1000000000L) {
@@ -3068,7 +3082,7 @@ static uint32_t create_file_common(ZcWin32Native *s, ZcCpu *c, const char *win_p
         return 0xFFFFFFFFu;
     }
     set_last_error(s, c, exists && disp == 2u ? 183u : 0u);
-    return alloc_handle(s, ZC_NHK_FILE, fp, abs_path, 0, 0);
+    return alloc_handle(s, ZC_NHK_FILE, fp, abs_path, 0, bypass_vfs ? 1u : 0u);
 }
 static uint32_t sh_CreateFileA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)r;
@@ -3720,10 +3734,18 @@ static uint32_t sh_ReturnInvalidHandle(ZcWin32Native *s, ZcCpu *c, const uint32_
 static uint32_t sh_CloseHandle(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)c; (void)r;
     uint32_t free_map_va = 0u;
+    int is_save_commit = 0;
+    char commit_path[1024] = "";
     pthread_mutex_lock(&s->api_mtx);
     ZcNativeHandleEntry *e = lookup_handle_nolock(a[0]);
     if (e) {
-        if (e->kind == ZC_NHK_FILE && e->fp) fclose(e->fp);
+        if (e->kind == ZC_NHK_FILE && e->fp) {
+            if (e->extra == 1u && s->last_save_dialog_path[0] != '\0') {
+                is_save_commit = 1;
+                snprintf(commit_path, sizeof(commit_path), "%s", s->last_save_dialog_path);
+            }
+            fclose(e->fp);
+        }
         else if (e->kind == ZC_NHK_MAPPING && e->val < ZC_MAX_NATIVE_MAPPINGS &&
                  s->mappings[e->val].in_use) {
             ZcNativeMappingEntry *m = &s->mappings[e->val];
@@ -3749,6 +3771,9 @@ static uint32_t sh_CloseHandle(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, ui
     }
     pthread_mutex_unlock(&s->api_mtx);
     if (free_map_va) zc_win32_native_guest_free(s, free_map_va);
+    if (is_save_commit && commit_path[0] && s->save_dialog_cb.on_save_file_committed) {
+        s->save_dialog_cb.on_save_file_committed(commit_path, s->save_dialog_cb.user_data);
+    }
     return 1u;
 }
 static uint32_t sh_GetCurrentDirectoryA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
@@ -7032,6 +7057,19 @@ static uint32_t sh_BASS_MusicGetAttribute(ZcWin32Native *s, ZcCpu *c, const uint
  * COMDLG32 Save File Dialog (kdialog / zenity)
  * ========================================================================= */
 
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+static int ci_contains_kde_nat(const char *s) {
+    if (!s) return 0;
+    for (; *s; ++s) {
+        if (tolower((unsigned char)s[0]) == 'k' &&
+            tolower((unsigned char)s[1]) == 'd' &&
+            tolower((unsigned char)s[2]) == 'e') {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int find_cmd_in_path_nat(const char *cmd, char *out, size_t cap) {
     const char *path_env = getenv("PATH");
     if (!path_env || !cmd || !cmd[0]) return 0;
@@ -7116,6 +7154,7 @@ static int run_save_picker_exec(int kind, const char *bin, const char *start_pat
     }
     return (WIFEXITED(st) && WEXITSTATUS(st) == 0 && pos > 0) ? 1 : 0;
 }
+#endif
 
 static uint32_t sh_GetSaveFileNameA(ZcWin32Native *s, ZcCpu *c, const uint32_t *a, uint32_t r) {
     (void)c; (void)r;
@@ -7141,46 +7180,63 @@ static uint32_t sh_GetSaveFileNameA(ZcWin32Native *s, ZcCpu *c, const uint32_t *
     if (ext_va) n_rd_cstr(s, ext_va, defext, sizeof(defext));
 
     char picked[1024] = "";
+    int used_host_cb = 0;
     const char *test_override = getenv("ZC_TEST_SAVE_PATH");
     if (test_override && test_override[0]) {
         snprintf(picked, sizeof(picked), "%s", test_override);
     } else {
         const char *base_name = extract_basename_ptr(suggested[0] ? suggested : "trophy_card.jpg");
-        const char *home = getenv("HOME");
-        const char *start_dir = (home && home[0]) ? home : s->game_root;
-        char start_path[1024];
-        snprintf(start_path, sizeof(start_path), "%s/%s", start_dir ? start_dir : ".", base_name);
-
-        char kdialog_bin[1024] = "", zenity_bin[1024] = "";
-        int has_kd = find_cmd_in_path_nat("kdialog", kdialog_bin, sizeof(kdialog_bin));
-        int has_zn = find_cmd_in_path_nat("zenity", zenity_bin, sizeof(zenity_bin));
-        const char *de = getenv("XDG_CURRENT_DESKTOP");
-        int prefer_kde = (de && strcasestr(de, "KDE") != NULL);
-
-        int kinds[2] = { 0, 0 };
-        const char *bins[2] = { NULL, NULL };
-        int nc = 0;
-        if (prefer_kde) {
-            if (has_kd) { kinds[nc] = 1; bins[nc++] = kdialog_bin; }
-            if (has_zn) { kinds[nc] = 2; bins[nc++] = zenity_bin; }
+        if (s->save_dialog_cb.on_save_file_dialog) {
+            int ok = s->save_dialog_cb.on_save_file_dialog(base_name, title, defext,
+                                                           picked, sizeof(picked),
+                                                           s->save_dialog_cb.user_data);
+            if (!ok || !picked[0]) return 0u;
+            used_host_cb = 1;
         } else {
-            if (has_zn) { kinds[nc] = 2; bins[nc++] = zenity_bin; }
-            if (has_kd) { kinds[nc] = 1; bins[nc++] = kdialog_bin; }
-        }
-        int got = 0;
-        for (int i = 0; i < nc; ++i) {
-            if (run_save_picker_exec(kinds[i], bins[i], start_path, title, picked, sizeof(picked))) {
-                got = 1;
-                break;
+#if !defined(__ANDROID__) && !defined(__APPLE__)
+            const char *home = getenv("HOME");
+            const char *start_dir = (home && home[0]) ? home : s->game_root;
+            char start_path[1024];
+            snprintf(start_path, sizeof(start_path), "%s/%s", start_dir ? start_dir : ".", base_name);
+
+            char kdialog_bin[1024] = "", zenity_bin[1024] = "";
+            int has_kd = find_cmd_in_path_nat("kdialog", kdialog_bin, sizeof(kdialog_bin));
+            int has_zn = find_cmd_in_path_nat("zenity", zenity_bin, sizeof(zenity_bin));
+            const char *de = getenv("XDG_CURRENT_DESKTOP");
+            int prefer_kde = ci_contains_kde_nat(de);
+
+            int kinds[2] = { 0, 0 };
+            const char *bins[2] = { NULL, NULL };
+            int nc = 0;
+            if (prefer_kde) {
+                if (has_kd) { kinds[nc] = 1; bins[nc++] = kdialog_bin; }
+                if (has_zn) { kinds[nc] = 2; bins[nc++] = zenity_bin; }
+            } else {
+                if (has_zn) { kinds[nc] = 2; bins[nc++] = zenity_bin; }
+                if (has_kd) { kinds[nc] = 1; bins[nc++] = kdialog_bin; }
             }
-            /* Clean cancel on the preferred picker: stop rather than popping a second dialog */
-            break;
+            if (nc == 0) {
+                snprintf(picked, sizeof(picked), "%s/userdata/%s", s->game_root ? s->game_root : ".", base_name);
+            } else {
+                int got = 0;
+                for (int i = 0; i < nc; ++i) {
+                    if (run_save_picker_exec(kinds[i], bins[i], start_path, title, picked, sizeof(picked))) {
+                        got = 1;
+                        break;
+                    }
+                    /* Clean cancel on the preferred picker: stop rather than popping a second dialog */
+                    break;
+                }
+                if (!got) return 0u;
+            }
+#else
+            snprintf(picked, sizeof(picked), "%s/userdata/%s", s->game_root ? s->game_root : ".", base_name);
+#endif
         }
-        if (!got) return 0u;
     }
 
     size_t plen = strlen(picked);
-    if (strcasecmp(defext, "jpg") == 0 || strcasecmp(defext, "jpeg") == 0) {
+    if (!used_host_cb && (strcasecmp(defext, "jpg") == 0 || strcasecmp(defext, "jpeg") == 0)) {
         int has_jpg = (plen >= 4 && strcasecmp(picked + plen - 4, ".jpg") == 0) ||
                       (plen >= 5 && strcasecmp(picked + plen - 5, ".jpeg") == 0);
         if (!has_jpg && plen + 5 < sizeof(picked)) {
@@ -8091,6 +8147,12 @@ void zc_win32_native_set_audio_callbacks(ZcWin32Native *s, const ZcNativeAudioCa
     else memset(&s->audio_cb, 0, sizeof(s->audio_cb));
 }
 
+void zc_win32_native_set_save_dialog_callbacks(ZcWin32Native *s, const ZcNativeSaveDialogCallbacks *cb) {
+    if (!s) return;
+    if (cb) s->save_dialog_cb = *cb;
+    else memset(&s->save_dialog_cb, 0, sizeof(s->save_dialog_cb));
+}
+
 void zc_win32_native_set_dll_hook(ZcWin32Native *s, ZcNativeDllLoadHookFn hook) {
     if (s) s->dll_load_hook = hook;
 }
@@ -8406,7 +8468,7 @@ int zc_win32_native_wait_copy_framebuffer(ZcWin32Native *s, uint32_t *out_rgba, 
     pthread_mutex_lock(&s->fb_mtx);
     if (s->frames_presented == last_frame_id && !s->shutting_down && timeout_ms > 0u) {
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        zc_realtime_now(&ts);
         ts.tv_sec += (time_t)(timeout_ms / 1000u);
         ts.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
         if (ts.tv_nsec >= 1000000000L) {
@@ -8435,7 +8497,7 @@ int zc_win32_native_wait_frame(ZcWin32Native *s, uint64_t last_frame_id, uint32_
     pthread_mutex_lock(&s->fb_mtx);
     if (s->frames_presented == last_frame_id && !s->shutting_down && timeout_ms > 0u) {
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        zc_realtime_now(&ts);
         ts.tv_sec += (time_t)(timeout_ms / 1000u);
         ts.tv_nsec += (long)(timeout_ms % 1000u) * 1000000L;
         if (ts.tv_nsec >= 1000000000L) {

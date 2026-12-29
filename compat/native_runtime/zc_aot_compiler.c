@@ -9,11 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(__APPLE__)
+#include <mach/mach_time.h>
+#endif
 
 static uint64_t now_ms(void) {
+#if defined(__APPLE__)
+    static mach_timebase_info_data_t s_tb = {0, 0};
+    if (s_tb.denom == 0) mach_timebase_info(&s_tb);
+    uint64_t t = mach_absolute_time();
+    return (uint64_t)(((double)t * (double)s_tb.numer / (double)s_tb.denom) / 1e6);
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+#endif
 }
 
 static inline uint16_t rd16_le(const uint8_t *p) {

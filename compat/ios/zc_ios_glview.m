@@ -18,6 +18,7 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -61,6 +62,48 @@ static void ios_sfx_set_freq(int v, int hz, void *ud) { (void)ud; zc_audio_sfx_s
 static void ios_sfx_release(int v, void *ud) { (void)ud; zc_audio_sfx_release_voice(v); }
 static int  ios_sfx_is_playing(int v, void *ud) { (void)ud; return zc_audio_sfx_is_playing(v); }
 
+static int ios_save_file_dialog(const char *suggested_name, const char *title,
+                                const char *def_ext, char *out_path, size_t out_cap, void *ud) {
+    (void)title; (void)ud;
+    if (!out_path || out_cap == 0) return 0;
+    @autoreleasepool {
+        NSString *raw = (suggested_name && suggested_name[0]) ? [NSString stringWithUTF8String:suggested_name] : @"trophy_card.jpg";
+        NSString *base = [raw lastPathComponent];
+        if (!base || base.length == 0) base = @"trophy_card.jpg";
+        NSString *ext = (def_ext && def_ext[0]) ? [NSString stringWithUTF8String:def_ext] : @"";
+        if (([ext caseInsensitiveCompare:@"jpg"] == NSOrderedSame || [ext caseInsensitiveCompare:@"jpeg"] == NSOrderedSame) &&
+            ![[base lowercaseString] hasSuffix:@".jpg"] && ![[base lowercaseString] hasSuffix:@".jpeg"]) {
+            base = [base stringByAppendingString:@".jpg"];
+        }
+        NSString *expDir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"zc_export"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:expDir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *dst = [expDir stringByAppendingPathComponent:base];
+        const char *u = [dst UTF8String];
+        if (!u || !u[0]) return 0;
+        snprintf(out_path, out_cap, "%s", u);
+        return 1;
+    }
+}
+
+static void ios_save_file_committed(const char *staged_path, void *ud) {
+    (void)ud;
+    if (!staged_path || !staged_path[0]) return;
+    NSString *pathStr = [NSString stringWithUTF8String:staged_path];
+    if (!pathStr.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *vc = g_active_view ? [g_active_view valueForKey:@"hostVC"] : nil;
+        if (!vc) return;
+        NSURL *fileURL = [NSURL fileURLWithPath:pathStr];
+        if (@available(iOS 14.0, *)) {
+            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
+            [vc presentViewController:picker animated:YES completion:nil];
+        } else {
+            UIActivityViewController *avc = [[UIActivityViewController alloc] initWithActivityItems:@[fileURL] applicationActivities:nil];
+            [vc presentViewController:avc animated:YES completion:nil];
+        }
+    });
+}
+
 static void ios_log_cb(const char *msg) {
     if (msg && msg[0]) zc_patcher_app_log(msg);
 }
@@ -98,7 +141,7 @@ static void *ios_patch_worker(void *arg) {
     if (zc_android_patch_game(&opts, &res)) {
         zc_patcher_app_sync_target_conf();
         zc_patcher_app_set_folder(dir_path);
-        zc_patcher_app_record_patched_version("v0.9.1");
+        zc_patcher_app_record_patched_version("v0.9.2");
         zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     } else {
         zc_patcher_app_set_status(3, res.message[0] ? res.message : "Patch failed");
@@ -162,6 +205,8 @@ static void *ios_emu_main(void *arg) {
         acb.on_sfx_release = ios_sfx_release;
         acb.on_sfx_is_playing = ios_sfx_is_playing;
         zc_native_runner_set_audio_callbacks(&g_runner, &acb);
+        ZcNativeSaveDialogCallbacks scb = { ios_save_file_dialog, ios_save_file_committed, NULL };
+        zc_native_runner_set_save_dialog_callbacks(&g_runner, &scb);
     }
     pthread_mutex_unlock(&g_runner_mtx);
 
@@ -246,6 +291,14 @@ static void cb_ios_text_edit(int target_id, const char *title, const char *initi
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, strong) UIButton *exitBtn;
 @property (nonatomic, strong) UIButton *swapBtn;
+@property (nonatomic, assign) BOOL oneFingerDown;
+@property (nonatomic, assign) BOOL twoFingerActive;
+@property (nonatomic, assign) BOOL twoFingerMoved;
+@property (nonatomic, assign) float twoFingerStartY;
+@property (nonatomic, assign) float twoFingerLastY;
+@property (nonatomic, assign) float twoFingerScrollAccum;
+@property (nonatomic, assign) int32_t twoFingerGx;
+@property (nonatomic, assign) int32_t twoFingerGy;
 @end
 
 static const char *kQuadVert =
@@ -509,57 +562,139 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
     *gy = (int32_t)(ny * gh);
 }
 
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (event.allTouches.count >= 2 && g_in_game_mode) {
-        [self onTapSwapBall];
-        return;
+- (void)computeActiveTouchesMidpoint:(UIEvent *)event outPoint:(CGPoint *)outPt outCount:(NSInteger *)outCount {
+    float sx = 0.0f, sy = 0.0f;
+    NSInteger n = 0;
+    for (UITouch *ut in event.allTouches) {
+        if (ut.phase == UITouchPhaseEnded || ut.phase == UITouchPhaseCancelled) continue;
+        CGPoint p = [ut locationInView:self];
+        sx += (float)p.x;
+        sy += (float)p.y;
+        n++;
     }
-    UITouch *t = [touches anyObject];
-    CGPoint pt = [t locationInView:self];
+    if (outCount) *outCount = n;
+    if (outPt) *outPt = (n > 0) ? CGPointMake(sx / (float)n, sy / (float)n) : CGPointZero;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (g_in_game_mode) {
+        CGPoint mid; NSInteger activeCount = 0;
+        [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+        if (activeCount >= 2) {
+            if (_oneFingerDown) {
+                zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0202u /* WM_LBUTTONUP */, 0u);
+                _oneFingerDown = NO;
+            }
+            int32_t gx, gy;
+            [self mapTouchPoint:mid toGuestX:&gx y:&gy];
+            _twoFingerActive = YES;
+            _twoFingerMoved = NO;
+            _twoFingerStartY = (float)mid.y;
+            _twoFingerLastY = (float)mid.y;
+            _twoFingerScrollAccum = 0.0f;
+            _twoFingerGx = gx;
+            _twoFingerGy = gy;
+            return;
+        }
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         int32_t gx, gy;
         [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+        _oneFingerDown = YES;
+        _twoFingerGx = gx;
+        _twoFingerGy = gy;
         zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
         zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0201u /* WM_LBUTTONDOWN */, 1u);
     } else {
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(0, (float)pt.x * sc, (float)pt.y * sc);
     }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    UITouch *t = [touches anyObject];
-    CGPoint pt = [t locationInView:self];
     if (g_in_game_mode) {
+        if (_twoFingerActive) {
+            CGPoint mid; NSInteger activeCount = 0;
+            [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+            if (activeCount >= 2) {
+                float dy = (float)mid.y - _twoFingerLastY;
+                _twoFingerLastY = (float)mid.y;
+                if (fabsf((float)mid.y - _twoFingerStartY) > 16.0f) {
+                    _twoFingerMoved = YES;
+                }
+                if (_twoFingerMoved && dy != 0.0f) {
+                    _twoFingerScrollAccum += dy * (120.0f / 24.0f);
+                    int32_t wheelDelta = (int32_t)_twoFingerScrollAccum;
+                    if (abs(wheelDelta) >= 8) {
+                        _twoFingerScrollAccum -= (float)wheelDelta;
+                        if (wheelDelta > 32767) wheelDelta = 32767;
+                        if (wheelDelta < -32768) wheelDelta = -32768;
+                        uint32_t wp = ((uint32_t)(uint16_t)(int16_t)wheelDelta) << 16;
+                        zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x020Au /* WM_MOUSEWHEEL */, wp);
+                    }
+                }
+            }
+            return;
+        }
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         int32_t gx, gy;
         [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+        _twoFingerGx = gx;
+        _twoFingerGy = gy;
         zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 1u);
     } else {
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(2, (float)pt.x * sc, (float)pt.y * sc);
     }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    UITouch *t = [touches anyObject];
-    CGPoint pt = [t locationInView:self];
     if (g_in_game_mode) {
-        int32_t gx, gy;
-        [self mapTouchPoint:pt toGuestX:&gx y:&gy];
-        zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0202u /* WM_LBUTTONUP */, 0u);
+        CGPoint mid; NSInteger activeCount = 0;
+        [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+        if (_twoFingerActive) {
+            if (activeCount == 0) {
+                if (!_twoFingerMoved) {
+                    zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0204u /* WM_RBUTTONDOWN */, 2u);
+                    zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0205u /* WM_RBUTTONUP */, 0u);
+                }
+                _twoFingerActive = NO;
+                _twoFingerMoved = NO;
+            }
+            return;
+        }
+        if (_oneFingerDown) {
+            UITouch *t = [touches anyObject];
+            CGPoint pt = [t locationInView:self];
+            int32_t gx, gy;
+            [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+            zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0202u /* WM_LBUTTONUP */, 0u);
+            _oneFingerDown = NO;
+        }
     } else {
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(1, (float)pt.x * sc, (float)pt.y * sc);
     }
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    (void)event;
-    UITouch *t = [touches anyObject];
-    CGPoint pt = [t locationInView:self];
-    if (!g_in_game_mode) {
+    if (g_in_game_mode) {
+        if (_oneFingerDown) {
+            zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0202u /* WM_LBUTTONUP */, 0u);
+            _oneFingerDown = NO;
+        }
+        _twoFingerActive = NO;
+        _twoFingerMoved = NO;
+    } else {
+        UITouch *t = [touches anyObject];
+        CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(3, (float)pt.x * sc, (float)pt.y * sc);
     }

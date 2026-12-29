@@ -16,7 +16,7 @@
 
 static char g_conf_dir[1024] = {0};
 static char g_state_dir[1024] = {0};
-static char g_cur_ver[64] = "v0.9.1";
+static char g_cur_ver[64] = "v0.9.2";
 static bool g_is_lite = false;
 static zc_macos_open_url_fn g_open_url = NULL;
 static zc_macos_copy_text_fn g_copy_text = NULL;

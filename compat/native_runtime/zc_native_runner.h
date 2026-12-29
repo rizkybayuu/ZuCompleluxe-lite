@@ -19,6 +19,7 @@ int  zc_native_runner_init(ZcNativeRunner *runner, const char *exe_path,
                            const char *game_root, int trace_calls);
 
 void zc_native_runner_set_audio_callbacks(ZcNativeRunner *runner, const ZcNativeAudioCallbacks *cb);
+void zc_native_runner_set_save_dialog_callbacks(ZcNativeRunner *runner, const ZcNativeSaveDialogCallbacks *cb);
 
 /**
  * Run execution from current EIP (or pass max_insns == 0 to run until exit/stop).

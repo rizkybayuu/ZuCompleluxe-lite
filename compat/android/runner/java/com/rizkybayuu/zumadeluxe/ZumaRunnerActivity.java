@@ -81,7 +81,7 @@ import java.util.Map;
 public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callback {
     private static final int ZRES_MAGIC = 0x53455A52; /* 'RZES' little-endian */
     private static final int GAMEPLAY_MODULE_COUNT = 19;
-    private static final String ZUCOMPLELUXE_VERSION = "v0.9.1";
+    private static final String ZUCOMPLELUXE_VERSION = "v0.9.2";
     private static final String GITHUB_URL = "https://github.com/rizkybayuu";
     private static final String GITLAB_URL = "https://gitlab.com/rizkybayuu";
 
@@ -103,6 +103,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
     private static final int  MAX_TRACKED_PTRS   = 10;
     private static final int  REQ_PICK_GAME_DIR  = 2001;
     private static final int  REQ_STORAGE_PERM   = 2002;
+    private static final int  REQ_SAVE_EXPORT_DOC = 2003;
     private static final String PREFS_NAME         = "zc_runner_prefs";
     private static final String KEY_LAST_DEF_DIR   = "last_default_game_dir";
     private static final String KEY_CUSTOM_DIR     = "custom_game_dir";
@@ -183,6 +184,8 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
     private float lastGy = 240.0f;
     private float multiGx = 320.0f;
     private float multiGy = 240.0f;
+    private float multiLastY = 0.0f;
+    private float multiScrollAccum = 0.0f;
     private Runnable longPressRunnable;
     private Runnable multiLongPressRunnable;
     private int activeMouseButtons = 0;
@@ -196,6 +199,8 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
     private float pendingClickUpGy = 0.0f;
     private long lastBackExitPromptMs = 0L;
     private boolean appFocusPaused = false;
+    private volatile Uri pendingSaveExportUri = null;
+    private volatile String pendingSaveStagePath = null;
 
     private static ModuleDep[] createModuleList() {
         return new ModuleDep[] {
@@ -354,6 +359,7 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ZumaNativeBridge.nativeSetActivityHost(this);
         loadLaunchConfig();
         uiHandler = new Handler(Looper.getMainLooper());
 
@@ -616,6 +622,16 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             @Override
             public boolean onGenericMotion(View v, MotionEvent ev) {
                 if (!checkerCompleted) return true;
+                if (ev.getActionMasked() == MotionEvent.ACTION_SCROLL) {
+                    float[] xy = new float[2];
+                    mapToGame(ev.getX(), ev.getY(), xy);
+                    float vscroll = ev.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                    int delta = Math.round(vscroll * 120.0f);
+                    if (delta != 0) {
+                        ZumaNativeBridge.nativeMouseWheel(xy[0], xy[1], delta);
+                    }
+                    return true;
+                }
                 if (isMouseEvent(ev)) {
                     return handleMouseMotionEvent(ev);
                 }
@@ -724,6 +740,8 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                         lastGy = tmpXY[1];
                         multiGx = lastGx;
                         multiGy = lastGy;
+                        multiLastY = sy / Math.max(1, pcount);
+                        multiScrollAccum = 0.0f;
                         ZumaNativeBridge.nativePointerEvent(ACT_MOVE, lastGx, lastGy);
 
                         if (pcount == 2 && maxPointers == 2 && !multiDragged && !longPressFired) {
@@ -781,6 +799,21 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                         if (pcount >= 2) {
                             multiGx = lastGx;
                             multiGy = lastGy;
+                        }
+                        if (pcount == 2 && maxPointers == 2) {
+                            float curAvgY = sy / 2.0f;
+                            float dyPx = curAvgY - multiLastY;
+                            multiLastY = curAvgY;
+                            if (multiDragged && dyPx != 0.0f) {
+                                float wheelPerPx = 120.0f / Math.max(16.0f, dp(ZumaRunnerActivity.this, 24));
+                                multiScrollAccum += dyPx * wheelPerPx;
+                                int wheelDelta = (int) multiScrollAccum;
+                                if (Math.abs(wheelDelta) >= 8) {
+                                    multiScrollAccum -= wheelDelta;
+                                    ZumaNativeBridge.nativeMouseWheel(multiGx, multiGy, wheelDelta);
+                                }
+                                return true;
+                            }
                         }
                         ZumaNativeBridge.nativePointerEvent(ACT_MOVE, lastGx, lastGy);
                         return true;
@@ -971,6 +1004,8 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
         if (uiHandler != null && statusPoller != null) {
             uiHandler.removeCallbacks(statusPoller);
         }
+        ZumaNativeBridge.nativeCompleteSaveFileDialog("");
+        ZumaNativeBridge.nativeSetActivityHost(null);
         if (isFinishing() && !quitting) {
             quitAppCompletely();
         }
@@ -2143,27 +2178,149 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                 .show();
     }
 
+    private static String sanitizeExportFilename(String suggestedName, String defExt) {
+        String name = (suggestedName != null) ? suggestedName.trim() : "";
+        int sl = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (sl >= 0) name = name.substring(sl + 1);
+        name = name.replaceAll("[^A-Za-z0-9._-]", "_");
+        while (name.startsWith(".")) name = name.substring(1);
+        if (name.isEmpty()) name = "trophy_card.jpg";
+        if ("jpg".equalsIgnoreCase(defExt) || "jpeg".equalsIgnoreCase(defExt)) {
+            String low = name.toLowerCase(Locale.US);
+            if (!low.endsWith(".jpg") && !low.endsWith(".jpeg")) name = name + ".jpg";
+        }
+        return name;
+    }
+
+    @SuppressWarnings("unused")
+    public void onNativeRequestSaveFile(final String suggestedName, final String title, final String defExt) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                String safeName = sanitizeExportFilename(suggestedName, defExt);
+                File expDir = new File(getCacheDir(), "export");
+                if (!expDir.exists()) expDir.mkdirs();
+                File stageFile = new File(expDir, safeName);
+                pendingSaveStagePath = stageFile.getAbsolutePath();
+                pendingSaveExportUri = null;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    String low = safeName.toLowerCase(Locale.US);
+                    String mime = ("jpg".equalsIgnoreCase(defExt) || "jpeg".equalsIgnoreCase(defExt)
+                            || low.endsWith(".jpg") || low.endsWith(".jpeg")) ? "image/jpeg" : "*/*";
+                    intent.setType(mime);
+                    intent.putExtra(Intent.EXTRA_TITLE, safeName);
+                    startActivityForResult(intent, REQ_SAVE_EXPORT_DOC);
+                } catch (Exception e) {
+                    File fbDir = new File(gameDir, "userdata");
+                    if (!fbDir.exists()) fbDir.mkdirs();
+                    String fbPath = new File(fbDir, safeName).getAbsolutePath();
+                    pendingSaveStagePath = null;
+                    pendingSaveExportUri = null;
+                    ZumaNativeBridge.nativeCompleteSaveFileDialog(fbPath);
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("unused")
+    public void onNativeCommitSaveFile(final String stagedPath) {
+        final Uri targetUri = pendingSaveExportUri;
+        pendingSaveExportUri = null;
+        pendingSaveStagePath = null;
+        if (targetUri == null || stagedPath == null || stagedPath.isEmpty()) return;
+        File src = new File(stagedPath);
+        if (!src.isFile()) return;
+        long totalBytes = 0L;
+        String errMsg = null;
+        try {
+            try (FileInputStream in = new FileInputStream(src);
+                 java.io.OutputStream out = getContentResolver().openOutputStream(targetUri, "wt")) {
+                if (out == null) {
+                    errMsg = "Could not open destination URI stream";
+                } else {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        totalBytes += n;
+                    }
+                    out.flush();
+                }
+            }
+            if (errMsg == null) {
+                android.util.Log.i("ZuRunner", "Exported SAF document: " + targetUri + " (" + totalBytes + " bytes)");
+            }
+        } catch (Exception e) {
+            errMsg = e.getMessage();
+            android.util.Log.e("ZuRunner", "Failed to write SAF export: " + errMsg);
+        } finally {
+            try { src.delete(); } catch (Throwable ignored) {}
+        }
+        final long fBytes = totalBytes;
+        final String fErr = errMsg;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (fErr != null) {
+                    Toast.makeText(ZumaRunnerActivity.this, "Export failed: " + fErr, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(ZumaRunnerActivity.this, "Exported file saved (" + fBytes + " bytes)", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+    }
+
     private static String resolveTreeDocPath(String docId) {
         if (docId == null) return null;
+        String path = null;
         if (docId.startsWith("primary:")) {
-            return "/storage/emulated/0/" + docId.substring("primary:".length());
+            path = "/storage/emulated/0/" + docId.substring("primary:".length());
+        } else if ("primary".equals(docId)) {
+            path = "/storage/emulated/0";
+        } else if (docId.startsWith("home:")) {
+            path = "/storage/emulated/0/Documents/" + docId.substring("home:".length());
+        } else if ("home".equals(docId)) {
+            path = "/storage/emulated/0/Documents";
+        } else if (docId.startsWith("raw:")) {
+            path = docId.substring("raw:".length());
+        } else {
+            int colon = docId.indexOf(':');
+            if (colon > 0) {
+                String vol = docId.substring(0, colon);
+                String rel = docId.substring(colon + 1);
+                File cand = new File("/storage/" + vol + "/" + rel);
+                if (cand.exists()) path = cand.getAbsolutePath();
+            }
         }
-        if ("primary".equals(docId)) {
-            return "/storage/emulated/0";
+        while (path != null && path.length() > 1 && path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
         }
-        int colon = docId.indexOf(':');
-        if (colon > 0) {
-            String vol = docId.substring(0, colon);
-            String rel = docId.substring(colon + 1);
-            File cand = new File("/storage/" + vol + "/" + rel);
-            if (cand.exists()) return cand.getAbsolutePath();
-        }
-        return null;
+        return path;
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAVE_EXPORT_DOC) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                pendingSaveExportUri = data.getData();
+                String sp = pendingSaveStagePath;
+                if (sp == null || sp.isEmpty()) {
+                    File expDir = new File(getCacheDir(), "export");
+                    if (!expDir.exists()) expDir.mkdirs();
+                    sp = new File(expDir, "trophy_card.jpg").getAbsolutePath();
+                    pendingSaveStagePath = sp;
+                }
+                ZumaNativeBridge.nativeCompleteSaveFileDialog(sp);
+            } else {
+                pendingSaveExportUri = null;
+                pendingSaveStagePath = null;
+                ZumaNativeBridge.nativeCompleteSaveFileDialog("");
+            }
+            return;
+        }
         if (requestCode == REQ_PICK_GAME_DIR && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri != null) {
@@ -3328,11 +3485,33 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
                 || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
                 || keyCode == KeyEvent.KEYCODE_DEL
+                || keyCode == KeyEvent.KEYCODE_FORWARD_DEL
                 || keyCode == KeyEvent.KEYCODE_TAB
                 || keyCode == KeyEvent.KEYCODE_SHIFT_LEFT
                 || keyCode == KeyEvent.KEYCODE_SHIFT_RIGHT
+                || keyCode == KeyEvent.KEYCODE_CTRL_LEFT
+                || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+                || keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_PAGE_UP
+                || keyCode == KeyEvent.KEYCODE_PAGE_DOWN
+                || keyCode == KeyEvent.KEYCODE_MOVE_HOME
+                || keyCode == KeyEvent.KEYCODE_MOVE_END
                 || (keyCode >= KeyEvent.KEYCODE_0 && keyCode <= KeyEvent.KEYCODE_9)
                 || (keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z);
+    }
+
+    private static boolean isRepeatableGameKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_UP
+                || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                || keyCode == KeyEvent.KEYCODE_PAGE_UP
+                || keyCode == KeyEvent.KEYCODE_PAGE_DOWN
+                || keyCode == KeyEvent.KEYCODE_DEL
+                || keyCode == KeyEvent.KEYCODE_FORWARD_DEL;
     }
 
     @Override
@@ -3370,10 +3549,17 @@ public class ZumaRunnerActivity extends Activity implements SurfaceHolder.Callba
             return true;
         }
         if (checkerCompleted && isForwardedGameKey(keyCode)) {
-            if (event == null || event.getRepeatCount() == 0) {
+            if (event == null || event.getRepeatCount() == 0 || isRepeatableGameKey(keyCode)) {
                 ZumaNativeBridge.nativeKeyEvent(keyCode, true);
             }
             return true;
+        }
+        if (checkerCompleted && event != null && !event.isCtrlPressed() && !event.isAltPressed()) {
+            int uc = event.getUnicodeChar();
+            if (uc >= 0x20 && uc <= 0x7E) {
+                ZumaNativeBridge.nativeCharEvent(uc);
+                return true;
+            }
         }
         return super.onKeyDown(keyCode, event);
     }

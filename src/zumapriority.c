@@ -313,7 +313,6 @@ static void __cdecl ClearExtDrawer(ZPR_BallDrawerExt *drawer) {
     if (!drawer) return;
     memset(drawer->ball_counts, 0, sizeof(drawer->ball_counts));
     memset(drawer->shadow_counts, 0, sizeof(drawer->shadow_counts));
-    ClearExtSparkles();
 }
 
 static void __cdecl AddExtSparkle(float x, float y, float vx, float vy, int prio, int life, int delay, int color) {
@@ -470,9 +469,9 @@ static inline void DrawSingleShadow(void *ball, void *g) {
 
 static void draw_layer_balls_internal(void *graphics, void *sparklemgr, int pri) {
     if (!graphics || pri < 0 || pri > ZPR_PRI_MAX) return;
-    if (pri >= 5) {
+    if (pri >= 6) {
         DrawExtSparkles(graphics, pri);
-    } else if (sparklemgr && s_fnCurveDrawBallLayer) {
+    } else if (pri < 5 && sparklemgr && s_fnCurveDrawBallLayer) {
         s_fnCurveDrawBallLayer(sparklemgr, graphics, pri);
     }
     for (uint32_t i = 0; i < g_ext_drawer.shadow_counts[pri]; i++) {
@@ -623,7 +622,7 @@ __attribute__((naked)) static void Hook_SparkleAdd(void) {
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "movl 0x18(%%ebp), %%eax\n\t"
-        "cmpl $5, %%eax\n\t"
+        "cmpl $6, %%eax\n\t"
         "jl 1f\n\t"
         "pushl %%ecx\n\t"
         "pushl 0x24(%%ebp)\n\t"
@@ -662,7 +661,7 @@ __attribute__((naked)) static void Hook_SparkleAdd_VC80(void) {
         "pushl %%ebp\n\t"
         "movl %%esp, %%ebp\n\t"
         "movl 0x18(%%ebp), %%eax\n\t"
-        "cmpl $5, %%eax\n\t"
+        "cmpl $6, %%eax\n\t"
         "jl 1f\n\t"
         "pushl %%ecx\n\t"
         "pushl 0x24(%%ebp)\n\t"
@@ -711,7 +710,7 @@ __attribute__((naked)) static void Hook_CurveMgrDrawHolesReal(void) {
         "movl 0x08(%%esp), %%eax\n\t"
         "testl %%eax, %%eax\n\t"
         "jl 1f\n\t"
-        "cmpl $5, %%eax\n\t"
+        "cmpl $6, %%eax\n\t"
         "jge 2f\n\t"
         "pushl %%ecx\n\t"
         "pushl %%eax\n\t"
@@ -1587,6 +1586,7 @@ static void check_log_state(void *level)
 
 void ZPR_API ZPR_OnLoadBegin(void *holemgr)
 {
+    ClearExtSparkles();
     if (s_state5_revealed_hm == holemgr) s_state5_revealed_hm = NULL;
     s_level_log_count = 0;
     s_logged_state_s1 = 0;
@@ -1614,6 +1614,7 @@ void ZPR_API ZPR_OnLoadBegin(void *holemgr)
 
 void ZPR_API ZPR_OnHoleMgrDestroy(void *holemgr)
 {
+    ClearExtSparkles();
     if (s_state5_revealed_hm == holemgr) s_state5_revealed_hm = NULL;
     Set *s = find_set(holemgr, 0);
     if (s) {

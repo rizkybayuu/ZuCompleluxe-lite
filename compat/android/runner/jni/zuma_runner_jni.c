@@ -48,6 +48,131 @@ static volatile int g_emu_exited = 0;
 static volatile int g_emu_exit_clean = 0;
 static pthread_mutex_t g_shutdown_mtx = PTHREAD_MUTEX_INITIALIZER;
 
+static JavaVM         *g_jvm = NULL;
+static jobject         g_activity_ref = NULL;
+static pthread_mutex_t g_save_dlg_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_save_dlg_cond = PTHREAD_COND_INITIALIZER;
+static int             g_save_dlg_waiting = 0;
+static int             g_save_dlg_done = 0;
+static char            g_save_dlg_result[1024] = {0};
+
+static JNIEnv *runner_get_env(int *out_attached) {
+    if (out_attached) *out_attached = 0;
+    if (!g_jvm) return NULL;
+    JNIEnv *env = NULL;
+    jint rc = (*g_jvm)->GetEnv(g_jvm, (void **)&env, JNI_VERSION_1_6);
+    if (rc == JNI_EDETACHED) {
+        if ((*g_jvm)->AttachCurrentThread(g_jvm, &env, NULL) == 0) {
+            if (out_attached) *out_attached = 1;
+            return env;
+        }
+        return NULL;
+    }
+    return (rc == JNI_OK) ? env : NULL;
+}
+
+static int on_android_save_file_dialog(const char *suggested_name, const char *title,
+                                       const char *def_ext, char *out_path, size_t out_cap,
+                                       void *ud) {
+    (void)ud;
+    if (!out_path || out_cap == 0) return 0;
+    out_path[0] = '\0';
+
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    jobject act = g_activity_ref;
+    if (!act || !g_jvm || g_emu_stop) {
+        pthread_mutex_unlock(&g_save_dlg_mtx);
+        return 0;
+    }
+    g_save_dlg_done = 0;
+    g_save_dlg_waiting = 1;
+    g_save_dlg_result[0] = '\0';
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+
+    int attached = 0;
+    JNIEnv *env = runner_get_env(&attached);
+    if (!env) {
+        pthread_mutex_lock(&g_save_dlg_mtx);
+        g_save_dlg_waiting = 0;
+        pthread_mutex_unlock(&g_save_dlg_mtx);
+        return 0;
+    }
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID mid = cls ? (*env)->GetMethodID(env, cls, "onNativeRequestSaveFile",
+                                              "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V") : NULL;
+    if (!mid) {
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        if (cls) (*env)->DeleteLocalRef(env, cls);
+        if (attached) (*g_jvm)->DetachCurrentThread(g_jvm);
+        pthread_mutex_lock(&g_save_dlg_mtx);
+        g_save_dlg_waiting = 0;
+        pthread_mutex_unlock(&g_save_dlg_mtx);
+        return 0;
+    }
+    jstring js = (*env)->NewStringUTF(env, suggested_name ? suggested_name : "trophy_card.jpg");
+    jstring jt = (*env)->NewStringUTF(env, title ? title : "Save File");
+    jstring je = (*env)->NewStringUTF(env, def_ext ? def_ext : "");
+    (*env)->CallVoidMethod(env, act, mid, js, jt, je);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        (*env)->DeleteLocalRef(env, js);
+        (*env)->DeleteLocalRef(env, jt);
+        (*env)->DeleteLocalRef(env, je);
+        (*env)->DeleteLocalRef(env, cls);
+        if (attached) (*g_jvm)->DetachCurrentThread(g_jvm);
+        pthread_mutex_lock(&g_save_dlg_mtx);
+        g_save_dlg_waiting = 0;
+        pthread_mutex_unlock(&g_save_dlg_mtx);
+        return 0;
+    }
+    (*env)->DeleteLocalRef(env, js);
+    (*env)->DeleteLocalRef(env, jt);
+    (*env)->DeleteLocalRef(env, je);
+    (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*g_jvm)->DetachCurrentThread(g_jvm);
+
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    while (!g_save_dlg_done && !g_emu_stop) {
+        pthread_cond_wait(&g_save_dlg_cond, &g_save_dlg_mtx);
+    }
+    g_save_dlg_waiting = 0;
+    int ok = (g_save_dlg_result[0] != '\0' && !g_emu_stop) ? 1 : 0;
+    if (ok) snprintf(out_path, out_cap, "%s", g_save_dlg_result);
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+    return ok;
+}
+
+static void on_android_save_file_committed(const char *staged_path, void *ud) {
+    (void)ud;
+    if (!staged_path || !staged_path[0]) return;
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    jobject act = g_activity_ref;
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+    if (!act || !g_jvm) return;
+
+    int attached = 0;
+    JNIEnv *env = runner_get_env(&attached);
+    if (!env) return;
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID mid = cls ? (*env)->GetMethodID(env, cls, "onNativeCommitSaveFile", "(Ljava/lang/String;)V") : NULL;
+    if (mid) {
+        jstring jp = (*env)->NewStringUTF(env, staged_path);
+        (*env)->CallVoidMethod(env, act, mid, jp);
+        (*env)->DeleteLocalRef(env, jp);
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (cls) (*env)->DeleteLocalRef(env, cls);
+    if (attached) (*g_jvm)->DetachCurrentThread(g_jvm);
+}
+
+static void cancel_pending_save_dialog(void) {
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    g_save_dlg_result[0] = '\0';
+    g_save_dlg_done = 1;
+    pthread_cond_broadcast(&g_save_dlg_cond);
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+}
+
 static pthread_mutex_t g_gl_mtx = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow  *g_window = NULL;
 static pthread_t       g_render_thread;
@@ -449,6 +574,39 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeSetAotCacheDir(
     if (cd) (*env)->ReleaseStringUTFChars(env, j_cache_dir, cd);
 }
 
+JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeSetActivityHost(
+    JNIEnv *env, jclass cls, jobject activity) {
+    (void)cls;
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    (*env)->GetJavaVM(env, &g_jvm);
+    if (g_activity_ref) {
+        (*env)->DeleteGlobalRef(env, g_activity_ref);
+        g_activity_ref = NULL;
+    }
+    if (activity) {
+        g_activity_ref = (*env)->NewGlobalRef(env, activity);
+    }
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+}
+
+JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeCompleteSaveFileDialog(
+    JNIEnv *env, jclass cls, jstring j_path) {
+    (void)cls;
+    const char *p = j_path ? (*env)->GetStringUTFChars(env, j_path, NULL) : NULL;
+    pthread_mutex_lock(&g_save_dlg_mtx);
+    if (p && p[0]) {
+        snprintf(g_save_dlg_result, sizeof(g_save_dlg_result), "%s", p);
+    } else {
+        g_save_dlg_result[0] = '\0';
+    }
+    g_save_dlg_done = 1;
+    pthread_cond_broadcast(&g_save_dlg_cond);
+    pthread_mutex_unlock(&g_save_dlg_mtx);
+    if (p) (*env)->ReleaseStringUTFChars(env, j_path, p);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeInit(
     JNIEnv *env, jclass cls, jstring j_game_dir, jstring j_native_lib_dir,
@@ -521,6 +679,12 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeInit(
             NULL
         };
         zc_native_runner_set_audio_callbacks(&g_runner, &acb);
+        ZcNativeSaveDialogCallbacks scb = {
+            on_android_save_file_dialog,
+            on_android_save_file_committed,
+            NULL
+        };
+        zc_native_runner_set_save_dialog_callbacks(&g_runner, &scb);
         __atomic_store_n(&g_runner_ready, 1, __ATOMIC_RELEASE);
         snprintf(g_status_msg, sizeof(g_status_msg), "Loading Zuma Deluxe...");
     } else {
@@ -635,6 +799,18 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativePointerEvent(
 }
 
 JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeMouseWheel(
+    JNIEnv *env, jclass cls, jfloat x, jfloat y, jint wheelDelta) {
+    (void)env; (void)cls;
+    if (!__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) return;
+    if (wheelDelta == 0) return;
+    if (wheelDelta > 32767) wheelDelta = 32767;
+    if (wheelDelta < -32768) wheelDelta = -32768;
+    uint32_t wp = ((uint32_t)(uint16_t)(int16_t)wheelDelta) << 16;
+    zc_native_runner_push_mouse(&g_runner, (int32_t)x, (int32_t)y, 0x020Au /* WM_MOUSEWHEEL */, wp);
+}
+
+JNIEXPORT void JNICALL
 Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeKeyEvent(
     JNIEnv *env, jclass cls, jint keyCode, jboolean down) {
     (void)env; (void)cls;
@@ -646,6 +822,16 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeKeyEvent(
     else if (keyCode == 67) vk = 0x08u;                    /* DEL (Backspace) */
     else if (keyCode == 61) vk = 0x09u;                    /* TAB */
     else if (keyCode == 59 || keyCode == 60) vk = 0x10u;   /* SHIFT_LEFT / SHIFT_RIGHT */
+    else if (keyCode == 113 || keyCode == 114) vk = 0x11u; /* CTRL_LEFT / CTRL_RIGHT */
+    else if (keyCode == 19) vk = 0x26u;                    /* DPAD_UP -> VK_UP */
+    else if (keyCode == 20) vk = 0x28u;                    /* DPAD_DOWN -> VK_DOWN */
+    else if (keyCode == 21) vk = 0x25u;                    /* DPAD_LEFT -> VK_LEFT */
+    else if (keyCode == 22) vk = 0x27u;                    /* DPAD_RIGHT -> VK_RIGHT */
+    else if (keyCode == 92) vk = 0x21u;                    /* PAGE_UP -> VK_PRIOR */
+    else if (keyCode == 93) vk = 0x22u;                    /* PAGE_DOWN -> VK_NEXT */
+    else if (keyCode == 122) vk = 0x24u;                   /* MOVE_HOME -> VK_HOME */
+    else if (keyCode == 123) vk = 0x23u;                   /* MOVE_END -> VK_END */
+    else if (keyCode == 112) vk = 0x2Eu;                   /* FORWARD_DEL -> VK_DELETE */
     else if (keyCode >= 7 && keyCode <= 16) vk = 0x30u + (uint32_t)(keyCode - 7);   /* 0-9 */
     else if (keyCode >= 29 && keyCode <= 54) vk = 0x41u + (uint32_t)(keyCode - 29); /* A-Z */
     if (vk) zc_native_runner_push_key(&g_runner, vk, down ? 1 : 0);
@@ -778,6 +964,7 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeRequestStop(
     (void)env; (void)cls;
     g_emu_stop = 1;
     g_render_stop = 1;
+    cancel_pending_save_dialog();
     __atomic_store_n(&g_bg_pause_pending, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_app_background, 0, __ATOMIC_RELEASE);
     if (__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) {
@@ -793,6 +980,7 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeShutdown(
 
     g_emu_stop = 1;
     g_render_stop = 1;
+    cancel_pending_save_dialog();
     __atomic_store_n(&g_bg_pause_pending, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_app_background, 0, __ATOMIC_RELEASE);
     zc_audio_set_app_paused(0);

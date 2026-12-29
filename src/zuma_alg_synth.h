@@ -98,6 +98,25 @@ static inline ZasImageLibImg *zas_call_orig_or_webp(ZasGetImageFn orig_fn, const
     return img;
 }
 
+/* Loads base-resolution donor assets strictly from images/ (bypassing imagescustomres/
+ * redirection in zumareshandler.dll and zumawebploader.dll) for 640x480-calibrated synth. */
+static inline ZasImageLibImg *zas_call_orig_or_webp_base(ZasGetImageFn orig_fn, const char *stem, int look_for_alpha)
+{
+    typedef void (__cdecl *ZasVoidFn)(void);
+    HMODULE hZrh = GetModuleHandleA("zumareshandler.dll");
+    HMODULE hZwl = GetModuleHandleA("zumawebploader.dll");
+    ZasVoidFn fnZrhPush = hZrh ? (ZasVoidFn)(uintptr_t)GetProcAddress(hZrh, "ZRH_PushBypassImagesRedirect") : NULL;
+    ZasVoidFn fnZrhPop  = hZrh ? (ZasVoidFn)(uintptr_t)GetProcAddress(hZrh, "ZRH_PopBypassImagesRedirect")  : NULL;
+    ZasVoidFn fnZwlPush = hZwl ? (ZasVoidFn)(uintptr_t)GetProcAddress(hZwl, "ZWL_PushBypassCustomres")      : NULL;
+    ZasVoidFn fnZwlPop  = hZwl ? (ZasVoidFn)(uintptr_t)GetProcAddress(hZwl, "ZWL_PopBypassCustomres")       : NULL;
+    if (fnZrhPush) fnZrhPush();
+    if (fnZwlPush) fnZwlPush();
+    ZasImageLibImg *img = zas_call_orig_or_webp(orig_fn, stem, look_for_alpha);
+    if (fnZwlPop) fnZwlPop();
+    if (fnZrhPop) fnZrhPop();
+    return img;
+}
+
 /* Normalizes e.g. "imagescustomres\\baBallOrange.gif" -> "baballorange" */
 static inline void zas_normalize_stem(const char *raw, char *out, size_t cap)
 {

@@ -42,9 +42,19 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
+#include "../macos/zc_macos_bridge.h"
 #define TAG "ZuMacOSRunner"
 #else
 #define TAG "ZuLinuxRunner"
+#endif
+
+#if defined(__APPLE__)
+static int macos_save_file_dialog(const char *suggested_name, const char *title,
+                                  const char *def_ext, char *out_path, size_t out_cap, void *ud) {
+    (void)ud;
+    const char *home = getenv("HOME");
+    return (zc_macos_save_file(home, suggested_name, title, def_ext, out_path, out_cap) == 1) ? 1 : 0;
+}
 #endif
 
 static ZcNativeRunner   g_runner;
@@ -1463,6 +1473,10 @@ int main(int argc, char **argv) {
         NULL
     };
     zc_native_runner_set_audio_callbacks(&g_runner, &acb);
+#if defined(__APPLE__)
+    ZcNativeSaveDialogCallbacks scb = { macos_save_file_dialog, NULL, NULL };
+    zc_native_runner_set_save_dialog_callbacks(&g_runner, &scb);
+#endif
     zc_native_runner_set_initial_fullscreen(&g_runner, start_fullscreen);
     __atomic_store_n(&g_runner_ready, 1, __ATOMIC_RELEASE);
 

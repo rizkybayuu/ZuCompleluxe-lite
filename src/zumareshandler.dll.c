@@ -7381,6 +7381,33 @@ typedef HANDLE (WINAPI *fCreateFileA)(
     HANDLE hTemplateFile
 );
 static fCreateFileA g_real_CreateFileA = NULL;
+static DWORD g_tls_bypass_redirect = TLS_OUT_OF_INDEXES;
+
+__declspec(dllexport) void __cdecl ZRH_PushBypassImagesRedirect(void)
+{
+    if (g_tls_bypass_redirect == TLS_OUT_OF_INDEXES) {
+        DWORD slot = TlsAlloc();
+        if (slot != TLS_OUT_OF_INDEXES) {
+            if (InterlockedCompareExchange((volatile LONG *)&g_tls_bypass_redirect, (LONG)slot, (LONG)TLS_OUT_OF_INDEXES) != (LONG)TLS_OUT_OF_INDEXES) {
+                TlsFree(slot);
+            }
+        }
+    }
+    if (g_tls_bypass_redirect != TLS_OUT_OF_INDEXES) {
+        uintptr_t depth = (uintptr_t)TlsGetValue(g_tls_bypass_redirect);
+        TlsSetValue(g_tls_bypass_redirect, (LPVOID)(depth + 1u));
+    }
+}
+
+__declspec(dllexport) void __cdecl ZRH_PopBypassImagesRedirect(void)
+{
+    if (g_tls_bypass_redirect != TLS_OUT_OF_INDEXES) {
+        uintptr_t depth = (uintptr_t)TlsGetValue(g_tls_bypass_redirect);
+        if (depth > 0u) {
+            TlsSetValue(g_tls_bypass_redirect, (LPVOID)(depth - 1u));
+        }
+    }
+}
 
 static int IsKeyAsset(const char *name) {
     if (!name) return 0;
@@ -7512,7 +7539,8 @@ static HANDLE WINAPI hk_CreateFileA(
     DWORD dwFlagsAndAttributes,
     HANDLE hTemplateFile
 ) {
-    if (lpFileName && g_real_CreateFileA) {
+    int bypass = (g_tls_bypass_redirect != TLS_OUT_OF_INDEXES && TlsGetValue(g_tls_bypass_redirect) != NULL);
+    if (lpFileName && g_real_CreateFileA && !bypass) {
         char redirected[MAX_PATH];
         const char *p = NULL;
         const char *rel_name = NULL;
@@ -7744,6 +7772,9 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
     (void)h; (void)r;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(h);
+        if (g_tls_bypass_redirect == TLS_OUT_OF_INDEXES) {
+            g_tls_bypass_redirect = TlsAlloc();
+        }
         AddVectoredExceptionHandler(1, ZRES_VehHandler);
         if (!LoadTable()) return TRUE;
         ResolveTargetFromPE();
@@ -7765,6 +7796,10 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         P->slot = &ZRES_Api;
     } else if (reason == DLL_PROCESS_DETACH) {
         if (P) P->slot = 0;
+        if (r == NULL && g_tls_bypass_redirect != TLS_OUT_OF_INDEXES) {
+            TlsFree(g_tls_bypass_redirect);
+            g_tls_bypass_redirect = TLS_OUT_OF_INDEXES;
+        }
     }
     return TRUE;
 }

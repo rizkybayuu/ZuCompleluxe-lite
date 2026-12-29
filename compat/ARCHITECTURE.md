@@ -15,7 +15,7 @@
    - **Windows**: `XP SP3` (`NT 5.1`, PE Subsystem `5.1`, `-static`, pre-SSE2 fallback) -> `Windows 11` (`x64` WoW64 / `ARM64` Prism).
    - **Linux**: `x86_64 glibc >= 2.31` (CI Ubuntu 24.04 `glibc 2.39`, OpenGL 2.1 / GLES 2.0) -> latest rolling/LTS distros (Void `glibc 2.41`, SteamOS, etc.).
    - **Android**: `Android 8.0 Oreo` (`API 26`, `arm64-v8a` + `x86_64`) -> `Android 16+` (`targetSdk 34`, `16 KB` ELF page-aligned).
-   - **macOS**: Intel `x86_64` `10.14 Mojave` (live-verified `10.14.6` & `14.8.9`) / Apple Silicon `arm64` `11.0 Big Sur` -> `macOS 15 Sequoia / 26 Tahoe` (Cocoa/SDL2/OpenGL 2.1 + `.zcaot` `MAP_JIT`).
+   - **macOS**: Intel `x86_64` `10.9 Mavericks` (live-verified `10.14.6` & `14.8.9`) / Apple Silicon `arm64` `11.0 Big Sur` -> `macOS 15 Sequoia / 26 Tahoe` (Cocoa/SDL2/OpenGL 2.1 + `.zcaot` `MAP_JIT`).
    - **iOS / iPadOS**: `13.0` (`arm64`) -> `18 / 26` latest (UIKit/GLES 2.0/CoreAudio `AudioQueue`, stock Zero-JIT W^X interpreter + optional `CS_DEBUGGED` `.zcaot`).
 
 3. **Native Runtime (`compat/native_runtime/`)**:

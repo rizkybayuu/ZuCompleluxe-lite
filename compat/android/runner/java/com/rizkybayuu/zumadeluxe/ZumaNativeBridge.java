@@ -20,6 +20,7 @@ public final class ZumaNativeBridge {
     public static native void nativeSetDisplayRefreshRate(float hz);
     public static native void nativePointerEvent(int action, float x, float y);
     public static native void nativePointerEventEx(int action, float x, float y, int buttonMask);
+    public static native void nativeMouseWheel(float x, float y, int wheelDelta);
     public static native void nativeKeyEvent(int keyCode, boolean down);
     public static native void nativeCharEvent(int ch);
     public static native void nativeSetAppActive(boolean active);
@@ -38,6 +39,8 @@ public final class ZumaNativeBridge {
     public static native void nativeRequestStop();
     public static native void nativeShutdown();
     public static native String nativePollOpenUrl();
+    public static native void nativeSetActivityHost(Object activity);
+    public static native void nativeCompleteSaveFileDialog(String stagedPath);
     public static native void nativeSetHwPointerActive(boolean active);
     public static native int nativeGetCursorGen();
     public static native int nativeGetCursorState(int[] metaOut, int[] pixelsOut);

@@ -1817,10 +1817,36 @@ static int should_activate(void)
 
 static void *find_fillrect_ptr(void)
 {
-    const int vc80 = zuma_abi_is_vc80();
+    if (!zuma_abi_is_vc80()) {
+        return zhu_find_first_pattern(
+            "55 8B EC 83 EC 20 56 8B F1 8B 46 2C 85 C0 74 44",
+            "Graphics::FillRect", zea_log);
+    }
+    uint8_t *base = (uint8_t *)GetModuleHandleA(NULL);
+    if (base) {
+        IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)base;
+        if (dos->e_magic == IMAGE_DOS_SIGNATURE) {
+            IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+            IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
+                if (memcmp(sec[i].Name, ".zdata", 6) == 0) {
+                    const uint8_t *zd = base + sec[i].VirtualAddress;
+                    DWORD zsz = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+                    for (DWORD off = 0; off + 0x50u <= zsz; off += 4) {
+                        uint32_t m = 0;
+                        memcpy(&m, zd + off, 4);
+                        if (m == 0x53455A52u) { /* 'ZRES' ZTable */
+                            void *fr = NULL;
+                            memcpy(&fr, zd + off + 0x10u, sizeof(void *));
+                            if (fr) return fr;
+                        }
+                    }
+                }
+            }
+        }
+    }
     return zhu_find_first_pattern(
-        vc80 ? "8B 44 24 04 8B 54 24 08 56 8B F1 8B 4E 04"
-             : "55 8B EC 83 EC 20 56 8B F1 8B 46 2C 85 C0 74 44",
+        "8B 44 24 04 8B 54 24 08 56 8B F1 8B 4E 04",
         "Graphics::FillRect", zea_log);
 }
 
@@ -1876,7 +1902,7 @@ static void resolve_and_install_hooks(void)
     if (vc80) {
         g_fnStrAssign = (ZeaStrAssignFn)(uintptr_t)zhu_find_first_pattern(
             "53 55 56 8B F1 8B 4E 18 83 F9 10 8D 5E 04 72 04",
-            "std::string::assign (VC80)", zea_log);
+            "std::string::assign (VC80)", NULL);
         if (!g_fnStrAssign) {
             g_fnStrAssign = (ZeaStrAssignFn)(uintptr_t)zhu_find_first_pattern(
                 "55 8B EC 53 56 8B F1 8B 4E 18 83 F9 10 57 8D 5E 04 72 04",
@@ -1968,14 +1994,19 @@ static void resolve_and_install_hooks(void)
     /* 3. HighScoreMgr::GetHighScores & AddHighScore */
     uint8_t *pGetHS = NULL, *pAddHS = NULL;
     if (have_pe) {
+        uint32_t hs_off = 0x610u + zuma_abi_app_bias();
+        uint8_t hs_b0 = (uint8_t)(hs_off & 0xFFu);
+        uint8_t hs_b1 = (uint8_t)((hs_off >> 8) & 0xFFu);
         const uint8_t *refs[8];
         int nref = find_str_push_refs(&pe, "adventure", refs, 8);
         for (int r = 0; r < nref; r++) {
             const uint8_t *ph = refs[r];
-            /* Pattern A: AdventureScreen::Ctor loads [reg + 0x610 + ab] then E8 GetHighScores */
+            /* Pattern A: AdventureScreen::Ctor loads [reg + hs_off] early (< +0x50) then E8 GetHighScores */
             if (!pGetHS) {
-                for (size_t i = 5; i < 0x60 && ph + i + 12 <= pe.text_p + pe.text_s; i++) {
-                    if (ph[i] == 0x8B && ph[i + 2] == 0x10 && ph[i + 3] == 0x06) {
+                for (size_t i = 5; i < 0x50 && ph + i + 12 <= pe.text_p + pe.text_s; i++) {
+                    if (ph[i] == 0x8B && (ph[i + 1] & 0xC0) == 0x80 &&
+                        ph[i + 2] == hs_b0 && ph[i + 3] == hs_b1 && ph[i + 4] == 0x00 && ph[i + 5] == 0x00 &&
+                        !(ph[i + 6] == 0x6A && ph[i + 7] == 0x01)) {
                         for (size_t j = 6; j < 20 && ph + i + j + 5 <= pe.text_p + pe.text_s; j++) {
                             if (ph[i + j] == 0xE8) {
                                 pGetHS = (uint8_t *)follow_rel32_call(ph + i + j);
@@ -1986,18 +2017,23 @@ static void resolve_and_install_hooks(void)
                     }
                 }
             }
-            /* Pattern B: Board::AddHighScore loads [reg + 0x610 + ab], push 1, ..., E8 AddHighScore */
+            /* Pattern B: Board::AddHighScore loads [reg + hs_off] later (>= +0x50 or push 1) then E8 AddHighScore */
             if (!pAddHS) {
-                for (size_t i = 5; i < 0xB0 && ph + i + 18 <= pe.text_p + pe.text_s; i++) {
-                    if (ph[i] == 0x8B && ph[i + 2] == 0x10 && ph[i + 3] == 0x06 &&
-                        ph[i + 6] == 0x6A && ph[i + 7] == 0x01) {
-                        for (size_t j = 8; j < 24 && ph + i + j + 5 <= pe.text_p + pe.text_s; j++) {
+                for (size_t i = 5; i < 0xC0 && ph + i + 18 <= pe.text_p + pe.text_s; i++) {
+                    if (ph[i] == 0x8B && (ph[i + 1] & 0xC0) == 0x80 &&
+                        ph[i + 2] == hs_b0 && ph[i + 3] == hs_b1 && ph[i + 4] == 0x00 && ph[i + 5] == 0x00) {
+                        int looks_like_add = (i >= 0x50) || (ph[i + 6] == 0x6A && ph[i + 7] == 0x01);
+                        if (!looks_like_add) continue;
+                        for (size_t j = 6; j < 24 && ph + i + j + 5 <= pe.text_p + pe.text_s; j++) {
                             if (ph[i + j] == 0xE8) {
-                                pAddHS = (uint8_t *)follow_rel32_call(ph + i + j);
-                                break;
+                                uint8_t *cand = (uint8_t *)follow_rel32_call(ph + i + j);
+                                if (cand && cand != pGetHS) {
+                                    pAddHS = cand;
+                                    break;
+                                }
                             }
                         }
-                        break;
+                        if (pAddHS) break;
                     }
                 }
             }

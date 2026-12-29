@@ -64,7 +64,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.9.1"
+#define ZUCOMPLELUXE_VERSION "v0.9.2"
 #endif
 
 #ifndef TARGET_W
@@ -2192,11 +2192,49 @@ static void ZDC_ApplyEngineHotfixes(void) {
     }
 }
 
+typedef uint8_t (__cdecl *ZdcJpegStartDecompFn)(void *cinfo);
+static ZHU_Hook s_hk_vc70_jpeg_start_decomp;
+
+static uint8_t __cdecl hk_vc70_jpeg_start_decompress(void *cinfo)
+{
+    ZdcJpegStartDecompFn orig = (ZdcJpegStartDecompFn)(uintptr_t)s_hk_vc70_jpeg_start_decomp.trampoline;
+    if (cinfo && !IsBadWritePtr(cinfo, 0x30u)) {
+        uint32_t *u = (uint32_t *)cinfo;
+        /* VC70 libjpeg 6b jpeg_decompress_struct (x86):
+         *   +0x14 (u[5])  = global_state (202 == DSTATE_READY)
+         *   +0x28 (u[10]) = jpeg_color_space (1 == JCS_GRAYSCALE)
+         *   +0x2C (u[11]) = out_color_space  (1 == JCS_GRAYSCALE, 2 == JCS_RGB)
+         * Stock VC70 ImageLib::GetJPEGImage reads 3 bytes/px unconditionally,
+         * causing 3x horizontal alpha squish + heap OOB reads / 0xC0000005 crashes
+         * on 1-channel grayscale JPEGs. Forcing JCS_RGB activates libjpeg's
+         * built-in gray_rgb_convert (3 bytes/px). */
+        if (u[5] == 202u && u[10] == 1u && u[11] == 1u) {
+            u[11] = 2u; /* JCS_RGB */
+        }
+    }
+    return orig ? orig(cinfo) : 0;
+}
+
+static void ZDC_InstallJpegGrayscaleFix(void)
+{
+    if (zuma_abi_is_vc80()) return;
+    if (s_hk_vc70_jpeg_start_decomp.installed) return;
+    void *p_fn = zhu_find_unique_pattern(
+        "55 8B EC 56 8B 75 08 81 7E 14 CA 00 00 00 75 ?? 56 E8",
+        "jpeg_start_decompress(VC70)", zdc_log_f);
+    if (p_fn) {
+        zhu_install_trampoline(&s_hk_vc70_jpeg_start_decomp, p_fn, 5,
+            (void *)(uintptr_t)hk_vc70_jpeg_start_decompress,
+            "jpeg_start_decompress(VC70)", zdc_log_f);
+    }
+}
+
 /* Exported main entry point called by Zuma's module loader (.zldr) */
 __declspec(dllexport) int __cdecl ZDC_RunChecker(void) {
     zuma_install_portable_registry_hook("ZDC", zdc_log_f);
     zuma_install_res_merger_hook("ZDC", zdc_log_f);
     ZDC_ApplyEngineHotfixes();
+    ZDC_InstallJpegGrayscaleFix();
 
     if (getenv("ZUMA_NO_CHECKER") || strstr(GetCommandLineA(), "--no-checker") || strstr(GetCommandLineA(), "-fast")) {
         CheckModules();
