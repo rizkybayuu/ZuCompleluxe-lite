@@ -98,7 +98,7 @@ static void *ios_patch_worker(void *arg) {
     if (zc_android_patch_game(&opts, &res)) {
         zc_patcher_app_sync_target_conf();
         zc_patcher_app_set_folder(dir_path);
-        zc_patcher_app_record_patched_version("v0.9");
+        zc_patcher_app_record_patched_version("v0.9.1");
         zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     } else {
         zc_patcher_app_set_status(3, res.message[0] ? res.message : "Patch failed");
