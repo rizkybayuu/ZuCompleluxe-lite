@@ -264,6 +264,10 @@ struct ZcWin32Native {
     pthread_mutex_t fb_mtx;
     pthread_cond_t  fb_cond;
     uint32_t       *fb_rgba;
+    uint32_t       *fb_back;
+    uint32_t        fb_cap_pixels;
+    uint32_t        fb_back_cap_pixels;
+    int             fb_keep_bgra;
     uint32_t        fb_w;
     uint32_t        fb_h;
     uint64_t        frames_presented;
@@ -401,6 +405,9 @@ int  zc_win32_native_copy_framebuffer(ZcWin32Native *shim, uint32_t *out_rgba, u
 int  zc_win32_native_wait_copy_framebuffer(ZcWin32Native *shim, uint32_t *out_rgba, uint32_t max_pixels,
                                            uint64_t last_frame_id, uint32_t timeout_ms,
                                            uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
+int  zc_win32_native_wait_swap_framebuffer(ZcWin32Native *shim, uint32_t **io_buf, uint32_t *io_cap_pixels,
+                                           uint64_t last_frame_id, uint32_t timeout_ms,
+                                           uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
 int  zc_win32_native_wait_frame(ZcWin32Native *shim, uint64_t last_frame_id, uint32_t timeout_ms,
                                 uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
 
@@ -423,7 +430,7 @@ int      zc_win32_native_read_and_close_file_handle(ZcWin32Native *shim, uint32_
 void     zc_win32_native_dump_summary(const ZcWin32Native *shim);
 void     zc_win32_native_record_crash(ZcWin32Native *shim, ZcCpu *cpu,
                                       const char *title, const char *summary, const char *details);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__)
 int      zc_win32_native_try_worker_fault(int sig, uintptr_t addr, int si_code);
 #endif
 

@@ -184,7 +184,7 @@ jobs:
           FG_COUNT=$(find "$APP/Contents/Resources/assets/full-game" -type f | wc -l | tr -d ' ')
           PO_COUNT=$(find "$APP/Contents/Resources/assets/patch-only" -type f | wc -l | tr -d ' ')
           echo "Bundled counts: DLL=$DLL_COUNT FG=$FG_COUNT PO=$PO_COUNT"
-          test "$DLL_COUNT" -eq 19
+          test "$DLL_COUNT" -eq 20
           test "$FG_COUNT" -eq 176
           test "$PO_COUNT" -eq 72
           codesign --verify --deep --strict "$APP"
@@ -228,7 +228,7 @@ jobs:
           FG_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/full-game/[^/]' || true)
           PO_COUNT=$(unzip -Z1 "$IPA" | grep -c '^Payload/ZuCompleluxe-lite\.app/assets/patch-only/[^/]' || true)
           echo "Bundled IPA counts: DLL=$DLL_COUNT FG=$FG_COUNT PO=$PO_COUNT"
-          test "$DLL_COUNT" -eq 19
+          test "$DLL_COUNT" -eq 20
           test "$FG_COUNT" -ge 176
           test "$PO_COUNT" -ge 72
           unzip -l "$IPA" | head -n 30

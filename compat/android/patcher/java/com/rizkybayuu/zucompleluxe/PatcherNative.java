@@ -22,6 +22,7 @@ public final class PatcherNative {
     public static native void nativeRenderFrame(float dtSec);
 
     public static native void nativeOnTouch(int action, float x, float y);
+    public static native void nativeOnRightClick(float x, float y);
     public static native void nativeOnScroll(float x, float y, float dx, float dy);
     public static native boolean nativeOnBackPressed();
 

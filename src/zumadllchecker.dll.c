@@ -64,7 +64,7 @@ static void zdc_log_f(const char *fmt, ...)
 #endif
 
 #ifndef ZUCOMPLELUXE_VERSION
-#define ZUCOMPLELUXE_VERSION "v0.9.2"
+#define ZUCOMPLELUXE_VERSION "v0.9.3"
 #endif
 
 #ifndef TARGET_W
@@ -115,14 +115,15 @@ static ModuleDep g_modules[] = {
     { "zumacolorramp.dll",   "zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine",  false, false, false, true,  {0}, {0}, false },
     { "zumaachievement.dll", "zumaachievement.dll", "Achievements, Trophies & Rewards Engine", false, false, false, true,  {0}, {0}, false },
     { "zumaextraadv.dll",    "zumaextraadv.dll",    "Extra Adventure Progression Engine",      false, false, false, true,  {0}, {0}, false },
-    /* Category 3: Resolution & Display Driver Modules (21..22) */
+    { "zumapopup.dll",       "zumapopup.dll",       "Loading Screen Tips Popup Engine",        false, false, false, true,  {0}, {0}, false },
+    /* Category 3: Resolution & Display Driver Modules (22..23) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true,  {0}, {0}, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true,  {0}, {0}, false }
 };
 
 #define MODULE_COUNT           ((int)(sizeof(g_modules) / sizeof(g_modules[0])))
-#define GAMEPLAY_MODULE_COUNT  21
-#define RES_MODULE_START       21
+#define GAMEPLAY_MODULE_COUNT  22
+#define RES_MODULE_START       22
 #define RES_MODULE_COUNT       2
 
 typedef struct {
@@ -468,9 +469,10 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     142, /* 17: zumacustompath.dll */
     143, /* 18: zumacolorramp.dll  */
     144, /* 19: zumaachievement.dll*/
-     -1, /* 20: zumaextraadv.dll   */
-      7, /* 21: zumadisplay.dll    */
-      8  /* 22: zumareshandler.dll */
+    145, /* 20: zumaextraadv.dll   */
+    146, /* 21: zumapopup.dll      */
+      7, /* 22: zumadisplay.dll    */
+      8  /* 23: zumareshandler.dll */
 };
 
 static void LoadCheckerConfigFromInf(void) {

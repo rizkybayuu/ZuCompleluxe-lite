@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_BUILD_DIR="$SCRIPT_DIR/build"
-VERSION="v0.9.2"
+VERSION="v0.9.3"
 
 mkdir -p "$REPO_BUILD_DIR"
 WORK_PROBE="$REPO_BUILD_DIR/.exec_probe_$$"
@@ -92,7 +92,7 @@ stage_runtime_assets() {
         "zumatestingkit.dll" "zumadisplay.dll" "zumareshandler.dll"
         "zumapriority.dll" "zumablends.dll" "zumapathattr.dll"
         "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
-        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll" "zumaextraadv.dll" "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll"
+        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll" "zumaextraadv.dll" "zumapopup.dll" "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll"
         "zumatransition.dll" "zumaextracurve.dll" "zumaextracolor.dll"
     )
     local DLL_LIST_LITE=(
@@ -100,7 +100,7 @@ stage_runtime_assets() {
         "zumatestingkit.dll" "zumadisplay.dll" "zumareshandler.dll"
         "zumapriority.dll" "zumablends.dll" "zumapathattr.dll"
         "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
-        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll" "zumaextraadv.dll" "zumaextracurve.dll" "zumaextracolor.dll"
+        "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll" "zumaextraadv.dll" "zumapopup.dll" "zumaextracurve.dll" "zumaextracolor.dll"
     )
 
     local -a WANTED=()

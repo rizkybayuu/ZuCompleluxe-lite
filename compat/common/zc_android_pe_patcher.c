@@ -989,7 +989,7 @@ static const char *const k_legacy_rm_xmls[4] = {
     "properties/transitions.xml"
 };
 
-static const char *const k_sidecar_dlls[23] = {
+static const char *const k_sidecar_dlls[24] = {
     "zumadllchecker.dll", "zumacustommap.dll", "zumacplxcredit.dll",
     "zumatestingkit.dll", "zumadisplay.dll", "zumareshandler.dll",
     "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
@@ -997,6 +997,7 @@ static const char *const k_sidecar_dlls[23] = {
     "zumaextraskin.dll", "zumacustompath.dll", "zumacolorramp.dll",
     "zumaachievement.dll",
     "zumaextraadv.dll",
+    "zumapopup.dll",
     "zumawebploader.dll", "zumawebpplayer.dll", "zumaoverlay.dll",
     "zumatransition.dll", "zumaextracurve.dll", "zumaextracolor.dll"
 };
@@ -1879,7 +1880,8 @@ bool zc_android_patch_game(const zc_android_patch_opts_t *opts, zc_android_patch
         { "zumacustompath.dll",  false, 142 },
         { "zumacolorramp.dll",   false, 143 },
         { "zumaachievement.dll", false, 144 },
-        { "zumaextraadv.dll", false, -1 },
+        { "zumaextraadv.dll", false, 145 },
+        { "zumapopup.dll",    false, 146 },
         { "zumawebploader.dll",  true,  10  },
         { "zumawebpplayer.dll",  true,  11  },
         { "zumaoverlay.dll",     true,  130 },

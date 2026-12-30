@@ -775,14 +775,14 @@ static void *patch_worker_main(void *arg) {
         if (ok) {
 #if defined(__APPLE__)
             zc_patcher_app_set_folder(dir_path);
-            zc_patcher_app_record_patched_version("v0.9.2");
+            zc_patcher_app_record_patched_version("v0.9.3");
 #else
             char icon_path[1152], appimg_exec[1280] = {0};
             snprintf(icon_path, sizeof(icon_path), "%s/zuma_icon.png", dir_path);
             zc_linux_resolve_game_appimage(dir_path, app_name, appimg_exec, sizeof(appimg_exec));
             install_user_desktop_shortcut(dir_path, app_name, appimg_exec, appimg_exec, icon_path);
             zc_patcher_app_set_folder(dir_path);
-            zc_patcher_app_record_patched_version("v0.9.2");
+            zc_patcher_app_record_patched_version("v0.9.3");
 #endif
             zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
             play_alert_sound(false);
@@ -939,7 +939,7 @@ static void *patch_worker_main(void *arg) {
 #endif
 
     zc_patcher_app_set_folder(dir_path);
-    zc_patcher_app_record_patched_version("v0.9.2");
+    zc_patcher_app_record_patched_version("v0.9.3");
     zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     play_alert_sound(false);
     zc_patcher_app_set_busy(false, NULL);
@@ -2340,9 +2340,9 @@ int main(int argc, char **argv) {
     zc_patcher_app_set_system_dark(detect_system_dark_hint() != 0);
 #if defined(__APPLE__)
     zc_macos_updater_set_conf_dir(cfg_dir);
-    zc_macos_updater_init(user_state_dir, is_lite, "v0.9.2");
+    zc_macos_updater_init(user_state_dir, is_lite, "v0.9.3");
     zc_macos_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
-    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9.2")) {
+    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9.3")) {
         cb_start_patch();
     }
     if (zc_patcher_app_get_auto_update_mode() > 0) {
@@ -2350,9 +2350,9 @@ int main(int argc, char **argv) {
     }
 #else
     zc_linux_updater_set_conf_dir(cfg_dir);
-    zc_linux_updater_init(user_state_dir, is_lite, "v0.9.2");
+    zc_linux_updater_init(user_state_dir, is_lite, "v0.9.3");
     zc_linux_updater_set_host_cbs(cb_open_url, cb_copy_text, cb_exit_app);
-    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9.2")) {
+    if (g_game_pid <= 0 && zc_patcher_app_consume_auto_repatch(cli_auto_repatch, "v0.9.3")) {
         cb_start_patch();
     }
     if (zc_patcher_app_get_auto_update_mode() > 0) {

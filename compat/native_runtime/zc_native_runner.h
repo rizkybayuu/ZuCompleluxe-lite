@@ -47,6 +47,9 @@ int  zc_native_runner_copy_frame(ZcNativeRunner *runner, uint32_t *out_rgba, uin
 int  zc_native_runner_wait_copy_frame(ZcNativeRunner *runner, uint32_t *out_rgba, uint32_t max_pixels,
                                       uint64_t last_frame_id, uint32_t timeout_ms,
                                       uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
+int  zc_native_runner_wait_swap_frame(ZcNativeRunner *runner, uint32_t **io_buf, uint32_t *io_cap_pixels,
+                                      uint64_t last_frame_id, uint32_t timeout_ms,
+                                      uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id);
 
 int      zc_native_runner_poll_open_url(ZcNativeRunner *runner, char *out_url, size_t out_cap);
 void     zc_native_runner_set_initial_fullscreen(ZcNativeRunner *runner, int is_fs);

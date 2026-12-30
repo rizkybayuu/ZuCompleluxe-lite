@@ -25,7 +25,7 @@ extern "C" {
 #define ZC_GITLAB_API_FULL_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe/releases?per_page=1"
 #define ZC_GITLAB_API_LITE_URL  "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuCompleluxe-lite/releases?per_page=1"
 
-#define ZC_APP_VERSION_STR "v0.9.2"
+#define ZC_APP_VERSION_STR "v0.9.3"
 
 typedef enum {
     ZC_PROVIDER_GITHUB = 0,

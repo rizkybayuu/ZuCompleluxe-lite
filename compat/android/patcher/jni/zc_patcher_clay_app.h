@@ -164,6 +164,7 @@ void zc_patcher_app_get_patch_params(
 /* Touch / pointer input in physical surface pixels */
 void zc_patcher_app_on_touch(int action, float px_x, float px_y); /* action: 0=down, 1=up, 2=move, 3=cancel */
 void zc_patcher_app_on_mouse_move(float px_x, float px_y);
+void zc_patcher_app_on_right_click(float px_x, float px_y);
 int  zc_patcher_app_get_cursor_type(void); /* 0=arrow, 1=hand, 2=ibeam */
 void zc_patcher_app_on_scroll(float px_x, float px_y, float dx, float dy);
 bool zc_patcher_app_on_back_pressed(void);

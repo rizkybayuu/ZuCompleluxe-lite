@@ -66,6 +66,7 @@ typedef struct {
 } ZcSfxVoice;
 
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_aq_mtx = PTHREAD_MUTEX_INITIALIZER;
 static AudioQueueRef g_aq = NULL;
 static AudioQueueBufferRef g_aq_bufs[ZC_AUDIO_NUM_BUFS] = {0};
 static int g_aq_running = 0;
@@ -196,10 +197,7 @@ static void aq_callback(void *ud, AudioQueueRef q, AudioQueueBufferRef buf) {
     AudioQueueEnqueueBuffer(q, buf, 0, NULL);
 }
 
-int zc_audio_engine_init(const char *native_lib_dir) {
-    ensure_openmpt_ios(native_lib_dir);
-    if (g_aq_running) return 0;
-
+static int create_audio_queue_locked(void) {
     AudioStreamBasicDescription fmt;
     memset(&fmt, 0, sizeof(fmt));
     fmt.mSampleRate = ZC_AUDIO_SAMPLE_RATE;
@@ -214,28 +212,55 @@ int zc_audio_engine_init(const char *native_lib_dir) {
     OSStatus st = AudioQueueNewOutput(&fmt, aq_callback, NULL, NULL, NULL, 0, &g_aq);
     if (st != noErr || !g_aq) {
         ZC_LOGE(TAG, "AudioQueueNewOutput failed: %d", (int)st);
+        g_aq = NULL;
         return -1;
     }
     g_aq_running = 1;
     UInt32 byte_sz = ZC_AUDIO_BUF_FRAMES * 2u * sizeof(int16_t);
     for (int i = 0; i < ZC_AUDIO_NUM_BUFS; ++i) {
+        g_aq_bufs[i] = NULL;
         if (AudioQueueAllocateBuffer(g_aq, byte_sz, &g_aq_bufs[i]) == noErr) {
             memset(g_aq_bufs[i]->mAudioData, 0, byte_sz);
             g_aq_bufs[i]->mAudioDataByteSize = byte_sz;
             AudioQueueEnqueueBuffer(g_aq, g_aq_bufs[i], 0, NULL);
         }
     }
-    AudioQueueStart(g_aq, NULL);
+    return 0;
+}
+
+int zc_audio_engine_init(const char *native_lib_dir) {
+    ensure_openmpt_ios(native_lib_dir);
+    pthread_mutex_lock(&g_aq_mtx);
+    if (g_aq_running && g_aq) {
+        pthread_mutex_unlock(&g_aq_mtx);
+        return 0;
+    }
+    zc_ios_audio_configure_session();
+    if (create_audio_queue_locked() != 0) {
+        pthread_mutex_unlock(&g_aq_mtx);
+        return -1;
+    }
+    if (!g_app_paused) {
+        AudioQueueStart(g_aq, NULL);
+    }
+    pthread_mutex_unlock(&g_aq_mtx);
     ZC_LOGI(TAG, "CoreAudio AudioQueue initialized (%d Hz stereo)", ZC_AUDIO_SAMPLE_RATE);
     return 0;
 }
 
 void zc_audio_engine_shutdown(void) {
+    pthread_mutex_lock(&g_aq_mtx);
     if (g_aq_running && g_aq) {
+        AudioQueueRef q = g_aq;
         g_aq_running = 0;
-        AudioQueueStop(g_aq, true);
-        AudioQueueDispose(g_aq, true);
         g_aq = NULL;
+        pthread_mutex_unlock(&g_aq_mtx);
+        AudioQueueStop(q, true);
+        AudioQueueDispose(q, true);
+    } else {
+        g_aq_running = 0;
+        g_aq = NULL;
+        pthread_mutex_unlock(&g_aq_mtx);
     }
     pthread_mutex_lock(&g_mtx);
     for (int i = 0; i < ZC_MAX_MUSIC_SLOTS; ++i) {
@@ -384,7 +409,61 @@ void zc_audio_music_set_global_pause(int paused) {
 }
 
 void zc_audio_set_app_paused(int paused) {
-    g_app_paused = paused ? 1 : 0;
+    int p = paused ? 1 : 0;
+    g_app_paused = p;
+    pthread_mutex_lock(&g_aq_mtx);
+    if (g_aq_running && g_aq) {
+        if (p) {
+            AudioQueuePause(g_aq);
+        } else {
+            zc_ios_audio_configure_session();
+            AudioQueueStart(g_aq, NULL);
+        }
+    }
+    pthread_mutex_unlock(&g_aq_mtx);
+}
+
+void zc_audio_ios_handle_interruption(int began) {
+    pthread_mutex_lock(&g_aq_mtx);
+    if (g_aq_running && g_aq) {
+        if (began) {
+            AudioQueuePause(g_aq);
+        } else if (!g_app_paused) {
+            zc_ios_audio_configure_session();
+            AudioQueueStart(g_aq, NULL);
+        }
+    }
+    pthread_mutex_unlock(&g_aq_mtx);
+}
+
+void zc_audio_ios_ensure_running(void) {
+    pthread_mutex_lock(&g_aq_mtx);
+    if (g_aq_running && g_aq && !g_app_paused) {
+        AudioQueueStart(g_aq, NULL);
+    }
+    pthread_mutex_unlock(&g_aq_mtx);
+}
+
+void zc_audio_ios_reset_queue(void) {
+    AudioQueueRef old_q = NULL;
+    pthread_mutex_lock(&g_aq_mtx);
+    if (!g_aq_running && !g_aq) {
+        pthread_mutex_unlock(&g_aq_mtx);
+        return;
+    }
+    old_q = g_aq;
+    g_aq_running = 0;
+    g_aq = NULL;
+    pthread_mutex_unlock(&g_aq_mtx);
+    if (old_q) {
+        AudioQueueStop(old_q, true);
+        AudioQueueDispose(old_q, true);
+    }
+    pthread_mutex_lock(&g_aq_mtx);
+    if (create_audio_queue_locked() == 0 && !g_app_paused) {
+        AudioQueueStart(g_aq, NULL);
+    }
+    pthread_mutex_unlock(&g_aq_mtx);
 }
 
 int zc_audio_sfx_alloc_buf(void) {

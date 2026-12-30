@@ -375,6 +375,10 @@ const zc_comp_meta_t g_comp_metas[ZC_COMP_COUNT] = {
       "Dynamic Color Ramp-Up & Balance Engine - Gradually ramps active ball colors from 4..12 with Zuma Bar progress, scales repeat/single pairs, and balances high-stage pacing in RAM across Full & Patch-Only modes." },
     { "zumaachievement.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
       "Achievements, Trophies & Rewards Engine - Adds Main Menu Trophies pedestal, 85-achievement modal, toggleable rewards, pure-retail procedural assets, and compact cursor-adaptive ghost toast notifications." },
+    { "zumaextraadv.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Extra Adventure Progression Engine - Enables multiple StageProgression modes with isolated saves, progress, and high scores." },
+    { "zumapopup.dll", "modules/", 0, ZC_COMP_TYPE_OPTIONAL, false, -1,
+      "Loading Screen Tips Popup Engine - Displays pure-retail Aztec tip cards and top-right ? TIPS toggle during LoadingScreen." },
 };
 
 #define ZC_COMP_CAT_COUNT 4

@@ -1133,7 +1133,35 @@ void zc_clay_gles_render_commands(Clay_RenderCommandArray cmds) {
 void zc_clay_gles_end_frame(void) {
 #ifdef __ANDROID__
     if (s_gl.display != EGL_NO_DISPLAY && s_gl.surface != EGL_NO_SURFACE) {
-        eglSwapBuffers(s_gl.display, s_gl.surface);
+        if (!eglSwapBuffers(s_gl.display, s_gl.surface)) {
+            EGLint err = eglGetError();
+            if ((err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW) && s_gl.window != NULL) {
+                LOGE("eglSwapBuffers failed (0x%x); recreating EGL surface", err);
+                eglMakeCurrent(s_gl.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                eglDestroySurface(s_gl.display, s_gl.surface);
+                s_gl.surface = eglCreateWindowSurface(s_gl.display, s_gl.config,
+                                                      (EGLNativeWindowType)(uintptr_t)s_gl.window, NULL);
+                if (s_gl.surface != EGL_NO_SURFACE &&
+                    eglMakeCurrent(s_gl.display, s_gl.surface, s_gl.surface, s_gl.context)) {
+                    eglQuerySurface(s_gl.display, s_gl.surface, EGL_WIDTH,  &s_gl.fb_w);
+                    eglQuerySurface(s_gl.display, s_gl.surface, EGL_HEIGHT, &s_gl.fb_h);
+                    update_logical_dims();
+                }
+            } else if (err == EGL_CONTEXT_LOST && s_gl.window != NULL) {
+                ANativeWindow *w = s_gl.window;
+                float d = s_gl.density;
+                LOGE("eglSwapBuffers EGL_CONTEXT_LOST; reinitializing GLES2");
+                pthread_mutex_lock(&s_gl_lock);
+                if (s_gl.app_icon_rgba) s_gl.app_icon_dirty = true;
+                s_gl.app_icon_tex = 0;
+                pthread_mutex_unlock(&s_gl_lock);
+                if (zc_clay_gles_init(w)) {
+                    s_gl.density = d;
+                    s_gl.pending_density = d;
+                    update_logical_dims();
+                }
+            }
+        }
     }
 #elif defined(__APPLE__) && TARGET_OS_IOS
     if (s_gl.ios_present_cb) {

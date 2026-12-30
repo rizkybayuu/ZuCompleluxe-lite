@@ -17,17 +17,21 @@
 #include "zc_ios_audio.h"
 
 #include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define ZC_IOS_BOOKMARK_KEY @"ZcSavedZumaFolderBookmark"
 #define ZC_IOS_MAX_FRAME_PIXELS (1920u * 1080u)
 
 static __weak ZcIosGLView *g_active_view = nil;
 static volatile int g_in_game_mode = 0;
+static volatile int g_ios_app_background = 0;
 static volatile int g_emu_stop = 0;
 static volatile int g_emu_running = 0;
 static ZcNativeRunner g_runner;
@@ -141,7 +145,7 @@ static void *ios_patch_worker(void *arg) {
     if (zc_android_patch_game(&opts, &res)) {
         zc_patcher_app_sync_target_conf();
         zc_patcher_app_set_folder(dir_path);
-        zc_patcher_app_record_patched_version("v0.9.2");
+        zc_patcher_app_record_patched_version("v0.9.3");
         zc_patcher_app_set_status(1, "Ready - ZuCompleluxe patch is active");
     } else {
         zc_patcher_app_set_status(3, res.message[0] ? res.message : "Patch failed");
@@ -163,6 +167,83 @@ static void *ios_restore_worker(void *arg) {
     }
     zc_patcher_app_set_busy(false, NULL);
     return NULL;
+}
+
+/* Pure-POSIX synchronous fault capture (no private Darwin register structs) */
+static _Thread_local sigjmp_buf g_ios_emu_fault_jmp;
+static _Thread_local volatile sig_atomic_t g_ios_emu_fault_armed = 0;
+static _Thread_local volatile sig_atomic_t g_ios_emu_fault_sig = 0;
+static _Thread_local volatile uintptr_t g_ios_emu_fault_addr = 0;
+static _Thread_local volatile int g_ios_emu_fault_si_code = 0;
+static struct sigaction g_ios_prev_sa[4];
+static const int g_ios_fault_sigs[4] = { SIGSEGV, SIGBUS, SIGFPE, SIGILL };
+static pthread_once_t g_ios_sig_once = PTHREAD_ONCE_INIT;
+
+static void ios_emu_fault_sigaction(int sig, siginfo_t *si, void *ucontext) {
+    uintptr_t faddr = si ? (uintptr_t)si->si_addr : 0u;
+    int fcode = si ? si->si_code : 0;
+    if (g_ios_emu_fault_armed) {
+        g_ios_emu_fault_armed = 0;
+        g_ios_emu_fault_sig = sig;
+        g_ios_emu_fault_addr = faddr;
+        g_ios_emu_fault_si_code = fcode;
+        siglongjmp(g_ios_emu_fault_jmp, 1);
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (g_ios_fault_sigs[i] == sig) {
+            if ((g_ios_prev_sa[i].sa_flags & SA_SIGINFO) && g_ios_prev_sa[i].sa_sigaction) {
+                g_ios_prev_sa[i].sa_sigaction(sig, si, ucontext);
+                return;
+            }
+            if (g_ios_prev_sa[i].sa_handler != SIG_DFL && g_ios_prev_sa[i].sa_handler != SIG_IGN) {
+                g_ios_prev_sa[i].sa_handler(sig);
+                return;
+            }
+            break;
+        }
+    }
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, NULL);
+    raise(sig);
+}
+
+static void ios_install_emu_fault_handlers_once(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = ios_emu_fault_sigaction;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    for (int i = 0; i < 4; ++i) {
+        sigaction(g_ios_fault_sigs[i], &sa, &g_ios_prev_sa[i]);
+    }
+}
+
+static void ios_present_crash_alert(NSString *title, NSString *body) {
+    NSString *safeTitle = (title && title.length > 0) ? title : @"Zuma Deluxe - Fatal Error";
+    NSString *safeBody = (body && body.length > 0) ? body : @"An unexpected fatal error occurred.";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *v = g_active_view;
+        UIViewController *root = v.window.rootViewController;
+        while (root.presentedViewController) {
+            root = root.presentedViewController;
+        }
+        if (!root) return;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:safeTitle
+                                                                       message:safeBody
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Copy Crash Log"
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(__unused UIAlertAction *action) {
+            UIPasteboard.generalPasteboard.string = safeBody;
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Close"
+                                                  style:UIAlertActionStyleCancel
+                                                handler:nil]];
+        [root presentViewController:alert animated:YES completion:nil];
+    });
 }
 
 static void *ios_emu_main(void *arg) {
@@ -219,9 +300,87 @@ static void *ios_emu_main(void *arg) {
         return NULL;
     }
 
+    pthread_once(&g_ios_sig_once, ios_install_emu_fault_handlers_once);
+    stack_t ios_ss, ios_oss;
+    memset(&ios_ss, 0, sizeof(ios_ss));
+    memset(&ios_oss, 0, sizeof(ios_oss));
+    void *ios_alt_mem = calloc(1, 65536u);
+    int ios_alt_ok = 0;
+    if (ios_alt_mem) {
+        ios_ss.ss_sp = ios_alt_mem;
+        ios_ss.ss_size = 65536u;
+        ios_ss.ss_flags = 0;
+        if (sigaltstack(&ios_ss, &ios_oss) == 0) {
+            ios_alt_ok = 1;
+        }
+    }
+
     while (!g_emu_stop) {
-        int sr = zc_native_runner_step(&g_runner, 250000ULL);
+        if (__atomic_load_n(&g_ios_app_background, __ATOMIC_ACQUIRE) && g_runner.shim.frames_presented > 0ULL) {
+            usleep(30000u);
+            continue;
+        }
+        int sr = 0;
+        if (sigsetjmp(g_ios_emu_fault_jmp, 1) == 0) {
+            g_ios_emu_fault_armed = 1;
+            sr = zc_native_runner_step(&g_runner, 250000ULL);
+            g_ios_emu_fault_armed = 0;
+        } else {
+            g_ios_emu_fault_armed = 0;
+            int fsig = (int)g_ios_emu_fault_sig;
+            uintptr_t faddr = g_ios_emu_fault_addr;
+            int fcode = (int)g_ios_emu_fault_si_code;
+            const char *ftitle = "Fatal Native Fault";
+            if (fsig == SIGSEGV)      ftitle = "Access Violation (SIGSEGV) (0xC0000005)";
+            else if (fsig == SIGBUS)  ftitle = "Bus Error (SIGBUS)";
+            else if (fsig == SIGFPE)  ftitle = "Arithmetic Exception (SIGFPE)";
+            else if (fsig == SIGILL)  ftitle = "Illegal Instruction (SIGILL)";
+            char fsummary[256];
+            char fdetails[512];
+            uintptr_t arena_base = (uintptr_t)g_runner.shim.arena.base;
+            if (arena_base && faddr >= arena_base && faddr < arena_base + (uintptr_t)ZC_ARENA_SIZE) {
+                uint32_t guest_va = (uint32_t)(faddr - arena_base);
+                snprintf(fsummary, sizeof(fsummary),
+                         "%s accessing unmapped/protected guest VA 0x%08X (EIP=0x%08X).",
+                         ftitle, guest_va, g_runner.shim.main_cpu.eip);
+                snprintf(fdetails, sizeof(fdetails),
+                         "iOS signal=%d (si_code=%d) host_addr=0x%llX -> guest VA 0x%08X (last guest EIP=0x%08X).",
+                         fsig, fcode, (unsigned long long)faddr, guest_va, g_runner.shim.main_cpu.eip);
+            } else {
+                snprintf(fsummary, sizeof(fsummary),
+                         "%s at host address 0x%llX (last guest EIP=0x%08X).",
+                         ftitle, (unsigned long long)faddr, g_runner.shim.main_cpu.eip);
+                snprintf(fdetails, sizeof(fdetails),
+                         "iOS signal=%d (si_code=%d) host_addr=0x%llX (last guest EIP=0x%08X).",
+                         fsig, fcode, (unsigned long long)faddr, g_runner.shim.main_cpu.eip);
+            }
+            snprintf(g_runner.shim.stats.last_halt_reason,
+                     sizeof(g_runner.shim.stats.last_halt_reason),
+                     "%s", fsummary);
+            g_runner.shim.stats.exit_code = (fsig == SIGSEGV) ? 0xC0000005u : (uint32_t)(128 + fsig);
+            zc_win32_native_record_crash(&g_runner.shim, &g_runner.shim.main_cpu, ftitle, fsummary, fdetails);
+            break;
+        }
         if (sr != 0) break;
+    }
+
+    NSString *crashTitle = nil;
+    NSString *crashBody = nil;
+    if (g_runner.shim.crash_pending) {
+        crashTitle = [NSString stringWithUTF8String:(g_runner.shim.crash_title[0] ? g_runner.shim.crash_title : "Fatal Error")];
+        crashBody = [NSString stringWithUTF8String:(g_runner.shim.crash_text[0] ? g_runner.shim.crash_text : "An unexpected error occurred.")];
+    }
+
+    if (ios_alt_ok) {
+        stack_t dis;
+        memset(&dis, 0, sizeof(dis));
+        dis.ss_flags = SS_DISABLE;
+        sigaltstack(&dis, NULL);
+    }
+    free(ios_alt_mem);
+
+    if (crashBody) {
+        ios_present_crash_alert(crashTitle, crashBody);
     }
 
     pthread_mutex_lock(&g_runner_mtx);
@@ -291,15 +450,54 @@ static void cb_ios_text_edit(int target_id, const char *title, const char *initi
 @property (nonatomic, weak) UIViewController *hostVC;
 @property (nonatomic, strong) UIButton *exitBtn;
 @property (nonatomic, strong) UIButton *swapBtn;
-@property (nonatomic, assign) BOOL oneFingerDown;
+@property (nonatomic, assign) BOOL gestureActive;
+@property (nonatomic, assign) NSInteger maxPointers;
+@property (nonatomic, assign) BOOL singleMoved;
+@property (nonatomic, assign) BOOL multiDragged;
+@property (nonatomic, assign) BOOL longPressFired;
+@property (nonatomic, assign) BOOL touchDragging;
 @property (nonatomic, assign) BOOL twoFingerActive;
 @property (nonatomic, assign) BOOL twoFingerMoved;
+@property (nonatomic, assign) NSTimeInterval gestureStartSec;
+@property (nonatomic, assign) NSTimeInterval lastSingleTapUpSec;
+@property (nonatomic, assign) CGPoint lastSingleTapPt;
+@property (nonatomic, assign) CGPoint singleAnchorPt;
+@property (nonatomic, assign) CGPoint multiAnchorPt;
 @property (nonatomic, assign) float twoFingerStartY;
 @property (nonatomic, assign) float twoFingerLastY;
 @property (nonatomic, assign) float twoFingerScrollAccum;
-@property (nonatomic, assign) int32_t twoFingerGx;
-@property (nonatomic, assign) int32_t twoFingerGy;
+@property (nonatomic, assign) float twoFingerMidLx;
+@property (nonatomic, assign) float twoFingerMidLy;
+@property (nonatomic, assign) int32_t lastGx;
+@property (nonatomic, assign) int32_t lastGy;
+@property (nonatomic, assign) int32_t multiGx;
+@property (nonatomic, assign) int32_t multiGy;
+@property (nonatomic, assign) uint32_t pendingClickUpMsg;
+@property (nonatomic, assign) int32_t pendingClickUpGx;
+@property (nonatomic, assign) int32_t pendingClickUpGy;
+@property (nonatomic, assign) uint64_t pendingClickUpGen;
+@property (nonatomic, strong) NSTimer *longPressTimer;
+@property (nonatomic, strong) NSTimer *multiLongPressTimer;
+@property (nonatomic, assign) uint32_t lastLayoutFrameW;
+@property (nonatomic, assign) uint32_t lastLayoutFrameH;
 @end
+
+static const NSTimeInterval kIosLongPressSec     = 0.42;
+static const NSTimeInterval kIosMultiTapMaxSec   = 0.45;
+static const NSTimeInterval kIosTapDragWindowSec = 0.32;
+static const NSTimeInterval kIosTapMaxDurSec     = 0.28;
+static const NSTimeInterval kIosClickHoldSec     = 0.05;
+static const CGFloat        kIosSingleSlopPt     = 14.0;
+static const CGFloat        kIosMultiSlopPt      = 18.0;
+static const CGFloat        kIosTapDragSlopPt    = 36.0;
+
+static void ios_trigger_haptic(BOOL medium) {
+    if (@available(iOS 10.0, *)) {
+        UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc]
+            initWithStyle:(medium ? UIImpactFeedbackStyleMedium : UIImpactFeedbackStyleLight)];
+        [gen impactOccurred];
+    }
+}
 
 static const char *kQuadVert =
     "attribute vec2 aPos;\nattribute vec2 aUv;\nvarying vec2 vUv;\n"
@@ -432,7 +630,123 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &_fbW);
     glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &_fbH);
     zc_clay_gles_resize(_fbW, _fbH, (float)self.contentScaleFactor);
-    _swapBtn.frame = CGRectMake(self.bounds.size.width - 78, self.bounds.size.height - 82, 56, 56);
+    [self layoutGameOverlayButtons];
+}
+
+- (void)dealloc {
+    [self cancelLongPressTimers];
+    [self flushPendingClickUp];
+}
+
+- (void)cancelLongPressTimers {
+    if (_longPressTimer) {
+        [_longPressTimer invalidate];
+        _longPressTimer = nil;
+    }
+    if (_multiLongPressTimer) {
+        [_multiLongPressTimer invalidate];
+        _multiLongPressTimer = nil;
+    }
+}
+
+- (void)flushPendingClickUp {
+    if (_pendingClickUpMsg != 0) {
+        uint32_t msg = _pendingClickUpMsg;
+        int32_t gx = _pendingClickUpGx;
+        int32_t gy = _pendingClickUpGy;
+        _pendingClickUpMsg = 0;
+        _pendingClickUpGen++;
+        zc_native_runner_push_mouse(&g_runner, gx, gy, msg, 0u);
+    }
+}
+
+- (void)fireGameMouseClickDown:(uint32_t)downMsg downFlags:(uint32_t)downFlags upMsg:(uint32_t)upMsg x:(int32_t)gx y:(int32_t)gy {
+    [self flushPendingClickUp];
+    zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
+    zc_native_runner_push_mouse(&g_runner, gx, gy, downMsg, downFlags);
+    _pendingClickUpMsg = upMsg;
+    _pendingClickUpGx = gx;
+    _pendingClickUpGy = gy;
+    uint64_t gen = ++_pendingClickUpGen;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kIosClickHoldSec * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) ss = weakSelf;
+        if (!ss || ss->_pendingClickUpGen != gen || ss->_pendingClickUpMsg == 0) return;
+        uint32_t um = ss->_pendingClickUpMsg;
+        int32_t ux = ss->_pendingClickUpGx;
+        int32_t uy = ss->_pendingClickUpGy;
+        ss->_pendingClickUpMsg = 0;
+        if (g_in_game_mode) {
+            zc_native_runner_push_mouse(&g_runner, ux, uy, um, 0u);
+        }
+    });
+}
+
+- (void)releaseTouchDragIfActive {
+    if (_touchDragging) {
+        _touchDragging = NO;
+        zc_native_runner_push_mouse(&g_runner, _lastGx, _lastGy, 0x0202u /* WM_LBUTTONUP */, 0u);
+    }
+}
+
+- (void)layoutGameOverlayButtons {
+    CGFloat bw = self.bounds.size.width;
+    CGFloat bh = self.bounds.size.height;
+    if (bw <= 0.0 || bh <= 0.0) return;
+    CGFloat gw = (CGFloat)(g_frame_w > 0 ? g_frame_w : 640u);
+    CGFloat gh = (CGFloat)(g_frame_h > 0 ? g_frame_h : 480u);
+    CGFloat ga = gw / gh;
+    CGFloat sa = bw / bh;
+    CGFloat rw = (sa > ga) ? (bh * ga) : bw;
+    CGFloat ox = (bw - rw) * 0.5;
+    if (ox >= 72.0) {
+        _exitBtn.frame = CGRectMake(8.0, 10.0, 58.0, 28.0);
+    } else {
+        _exitBtn.frame = CGRectMake(bw - 64.0, bh - 34.0, 56.0, 26.0);
+    }
+    _swapBtn.frame = CGRectMake(bw - 68.0, bh - 98.0, 54.0, 54.0);
+    _lastLayoutFrameW = g_frame_w;
+    _lastLayoutFrameH = g_frame_h;
+}
+
+- (void)onGameSingleLongPress:(NSTimer *)timer {
+    (void)timer;
+    _longPressTimer = nil;
+    if (!g_in_game_mode || !_gestureActive || _maxPointers != 1 || _singleMoved || _longPressFired || _touchDragging) {
+        return;
+    }
+    _longPressFired = YES;
+    _lastSingleTapUpSec = 0.0;
+    ios_trigger_haptic(YES);
+    [self fireGameMouseClickDown:0x0204u /* WM_RBUTTONDOWN */ downFlags:2u upMsg:0x0205u /* WM_RBUTTONUP */ x:_lastGx y:_lastGy];
+}
+
+- (void)onGameMultiLongPress:(NSTimer *)timer {
+    (void)timer;
+    _multiLongPressTimer = nil;
+    if (!g_in_game_mode || !_gestureActive || _maxPointers != 2 || _multiDragged || _longPressFired) {
+        return;
+    }
+    _longPressFired = YES;
+    _lastSingleTapUpSec = 0.0;
+    ios_trigger_haptic(YES);
+    [self fireGameMouseClickDown:0x0207u /* WM_MBUTTONDOWN */ downFlags:0x0010u upMsg:0x0208u /* WM_MBUTTONUP */ x:_multiGx y:_multiGy];
+}
+
+- (void)onUiSingleLongPress:(NSTimer *)timer {
+    (void)timer;
+    _longPressTimer = nil;
+    if (g_in_game_mode || !_gestureActive || _singleMoved || _longPressFired) {
+        return;
+    }
+    _longPressFired = YES;
+    float sc = (float)self.contentScaleFactor;
+    float px = (float)_singleAnchorPt.x * sc;
+    float py = (float)_singleAnchorPt.y * sc;
+    ios_trigger_haptic(YES);
+    zc_patcher_app_on_touch(3, px, py);
+    zc_patcher_app_on_right_click(px, py);
 }
 
 - (void)onTapExitGame {
@@ -478,12 +792,22 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
 }
 
 - (void)handleAppDidEnterBackground {
+    [self cancelLongPressTimers];
+    if (g_in_game_mode) {
+        [self releaseTouchDragIfActive];
+    }
+    __atomic_store_n(&g_ios_app_background, 1, __ATOMIC_RELEASE);
     zc_audio_set_app_paused(1);
     if (g_in_game_mode) zc_native_runner_request_gameplay_pause(&g_runner);
     [self stopDisplayLoop];
+    if (self.glCtx) {
+        [EAGLContext setCurrentContext:self.glCtx];
+        glFinish();
+    }
 }
 
 - (void)handleAppWillEnterForeground {
+    __atomic_store_n(&g_ios_app_background, 0, __ATOMIC_RELEASE);
     zc_audio_set_app_paused(0);
     [self startDisplayLoop];
 }
@@ -496,6 +820,9 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
         g_frame_w = nw;
         g_frame_h = nh;
         g_frame_id = nid;
+        if (_lastLayoutFrameW != nw || _lastLayoutFrameH != nh) {
+            [self layoutGameOverlayButtons];
+        }
         glBindTexture(GL_TEXTURE_2D, _gameTex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -535,7 +862,7 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
 
     BOOL inGame = (g_in_game_mode != 0);
     _exitBtn.hidden = !inGame;
-    _swapBtn.hidden = !inGame;
+    _swapBtn.hidden = !(inGame && zc_native_runner_is_in_gameplay(&g_runner));
 
     if (inGame) {
         [self renderGameFrame];
@@ -577,127 +904,249 @@ static GLuint compile_gl_shader(GLenum type, const char *src) {
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CGPoint mid; NSInteger activeCount = 0;
+    [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+    NSTimeInterval now = CACurrentMediaTime();
     if (g_in_game_mode) {
-        CGPoint mid; NSInteger activeCount = 0;
-        [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
-        if (activeCount >= 2) {
-            if (_oneFingerDown) {
-                zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0202u /* WM_LBUTTONUP */, 0u);
-                _oneFingerDown = NO;
-            }
-            int32_t gx, gy;
-            [self mapTouchPoint:mid toGuestX:&gx y:&gy];
-            _twoFingerActive = YES;
+        if (activeCount == 1) {
+            [self cancelLongPressTimers];
+            [self releaseTouchDragIfActive];
+            UITouch *t = [touches anyObject];
+            CGPoint pt = [t locationInView:self];
+            int32_t gx = 0, gy = 0;
+            [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+            _gestureActive = YES;
+            _maxPointers = 1;
+            _singleMoved = NO;
+            _multiDragged = NO;
+            _longPressFired = NO;
+            _twoFingerActive = NO;
             _twoFingerMoved = NO;
-            _twoFingerStartY = (float)mid.y;
-            _twoFingerLastY = (float)mid.y;
-            _twoFingerScrollAccum = 0.0f;
-            _twoFingerGx = gx;
-            _twoFingerGy = gy;
+            _gestureStartSec = now;
+            _singleAnchorPt = pt;
+            _lastGx = gx;
+            _lastGy = gy;
+            _multiGx = gx;
+            _multiGy = gy;
+
+            CGFloat tdx = pt.x - _lastSingleTapPt.x;
+            CGFloat tdy = pt.y - _lastSingleTapPt.y;
+            if (_lastSingleTapUpSec > 0.0
+                && (now - _lastSingleTapUpSec <= kIosTapDragWindowSec)
+                && (tdx * tdx + tdy * tdy <= kIosTapDragSlopPt * kIosTapDragSlopPt)) {
+                [self flushPendingClickUp];
+                _touchDragging = YES;
+                _lastSingleTapUpSec = 0.0;
+                zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
+                zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0201u /* WM_LBUTTONDOWN */, 1u);
+                return;
+            }
+            zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
+            _longPressTimer = [NSTimer scheduledTimerWithTimeInterval:kIosLongPressSec
+                                                               target:self
+                                                             selector:@selector(onGameSingleLongPress:)
+                                                             userInfo:nil
+                                                              repeats:NO];
             return;
         }
-        UITouch *t = [touches anyObject];
-        CGPoint pt = [t locationInView:self];
-        int32_t gx, gy;
-        [self mapTouchPoint:pt toGuestX:&gx y:&gy];
-        _oneFingerDown = YES;
-        _twoFingerGx = gx;
-        _twoFingerGy = gy;
-        zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
-        zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0201u /* WM_LBUTTONDOWN */, 1u);
+        if (!_gestureActive) return;
+        [self cancelLongPressTimers];
+        [self releaseTouchDragIfActive];
+        if (activeCount > _maxPointers) _maxPointers = activeCount;
+        _lastSingleTapUpSec = 0.0;
+        _twoFingerActive = YES;
+        _multiAnchorPt = mid;
+        _twoFingerStartY = (float)mid.y;
+        _twoFingerLastY = (float)mid.y;
+        _twoFingerScrollAccum = 0.0f;
+        int32_t gx = 0, gy = 0;
+        [self mapTouchPoint:mid toGuestX:&gx y:&gy];
+        _multiGx = gx;
+        _multiGy = gy;
+        if (_maxPointers == 2 && !_multiDragged && !_longPressFired) {
+            _multiLongPressTimer = [NSTimer scheduledTimerWithTimeInterval:kIosLongPressSec
+                                                                    target:self
+                                                                  selector:@selector(onGameMultiLongPress:)
+                                                                  userInfo:nil
+                                                                   repeats:NO];
+        }
     } else {
+        if (activeCount >= 2) {
+            [self cancelLongPressTimers];
+            return;
+        }
+        [self cancelLongPressTimers];
         UITouch *t = [touches anyObject];
         CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
+        _gestureActive = YES;
+        _singleMoved = NO;
+        _longPressFired = NO;
+        _singleAnchorPt = pt;
         zc_patcher_app_on_touch(0, (float)pt.x * sc, (float)pt.y * sc);
+        _longPressTimer = [NSTimer scheduledTimerWithTimeInterval:kIosLongPressSec
+                                                           target:self
+                                                         selector:@selector(onUiSingleLongPress:)
+                                                         userInfo:nil
+                                                          repeats:NO];
     }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (g_in_game_mode) {
-        if (_twoFingerActive) {
-            CGPoint mid; NSInteger activeCount = 0;
-            [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
-            if (activeCount >= 2) {
-                float dy = (float)mid.y - _twoFingerLastY;
-                _twoFingerLastY = (float)mid.y;
-                if (fabsf((float)mid.y - _twoFingerStartY) > 16.0f) {
-                    _twoFingerMoved = YES;
-                }
-                if (_twoFingerMoved && dy != 0.0f) {
-                    _twoFingerScrollAccum += dy * (120.0f / 24.0f);
-                    int32_t wheelDelta = (int32_t)_twoFingerScrollAccum;
-                    if (abs(wheelDelta) >= 8) {
-                        _twoFingerScrollAccum -= (float)wheelDelta;
-                        if (wheelDelta > 32767) wheelDelta = 32767;
-                        if (wheelDelta < -32768) wheelDelta = -32768;
-                        uint32_t wp = ((uint32_t)(uint16_t)(int16_t)wheelDelta) << 16;
-                        zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x020Au /* WM_MOUSEWHEEL */, wp);
-                    }
-                }
-            }
+        if (!_gestureActive) return;
+        CGPoint mid; NSInteger activeCount = 0;
+        [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+        if (activeCount > _maxPointers) _maxPointers = activeCount;
+        if (_touchDragging && activeCount == 1 && _maxPointers == 1) {
+            UITouch *t = [touches anyObject];
+            CGPoint pt = [t locationInView:self];
+            int32_t gx = 0, gy = 0;
+            [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+            _lastGx = gx;
+            _lastGy = gy;
+            zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 1u);
             return;
         }
-        UITouch *t = [touches anyObject];
-        CGPoint pt = [t locationInView:self];
-        int32_t gx, gy;
-        [self mapTouchPoint:pt toGuestX:&gx y:&gy];
-        _twoFingerGx = gx;
-        _twoFingerGy = gy;
-        zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 1u);
+        if (_maxPointers == 1) {
+            CGFloat dx = mid.x - _singleAnchorPt.x;
+            CGFloat dy = mid.y - _singleAnchorPt.y;
+            if (dx * dx + dy * dy > kIosSingleSlopPt * kIosSingleSlopPt) {
+                _singleMoved = YES;
+                [self cancelLongPressTimers];
+            }
+        } else {
+            CGFloat dx = mid.x - _multiAnchorPt.x;
+            CGFloat dy = mid.y - _multiAnchorPt.y;
+            if (dx * dx + dy * dy > kIosMultiSlopPt * kIosMultiSlopPt) {
+                _multiDragged = YES;
+                [self cancelLongPressTimers];
+            }
+        }
+        int32_t gx = 0, gy = 0;
+        [self mapTouchPoint:mid toGuestX:&gx y:&gy];
+        _lastGx = gx;
+        _lastGy = gy;
+        if (activeCount >= 2) {
+            _multiGx = gx;
+            _multiGy = gy;
+        }
+        if (activeCount == 2 && _maxPointers == 2) {
+            float dy = (float)mid.y - _twoFingerLastY;
+            _twoFingerLastY = (float)mid.y;
+            if (_multiDragged && dy != 0.0f) {
+                _twoFingerScrollAccum += dy * (120.0f / 24.0f);
+                int32_t wheelDelta = (int32_t)_twoFingerScrollAccum;
+                if (abs(wheelDelta) >= 8) {
+                    _twoFingerScrollAccum -= (float)wheelDelta;
+                    if (wheelDelta > 32767) wheelDelta = 32767;
+                    if (wheelDelta < -32768) wheelDelta = -32768;
+                    uint32_t wp = ((uint32_t)(uint16_t)(int16_t)wheelDelta) << 16;
+                    zc_native_runner_push_mouse(&g_runner, _multiGx, _multiGy, 0x020Au /* WM_MOUSEWHEEL */, wp);
+                }
+                return;
+            }
+        }
+        zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0200u /* WM_MOUSEMOVE */, 0u);
     } else {
         UITouch *t = [touches anyObject];
         CGPoint pt = [t locationInView:self];
+        CGFloat adx = pt.x - _singleAnchorPt.x;
+        CGFloat ady = pt.y - _singleAnchorPt.y;
+        if (adx * adx + ady * ady > kIosSingleSlopPt * kIosSingleSlopPt) {
+            _singleMoved = YES;
+            [self cancelLongPressTimers];
+        }
+        if (_longPressFired) return;
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(2, (float)pt.x * sc, (float)pt.y * sc);
     }
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    CGPoint mid; NSInteger activeCount = 0;
+    [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
+    NSTimeInterval now = CACurrentMediaTime();
     if (g_in_game_mode) {
-        CGPoint mid; NSInteger activeCount = 0;
-        [self computeActiveTouchesMidpoint:event outPoint:&mid outCount:&activeCount];
-        if (_twoFingerActive) {
-            if (activeCount == 0) {
-                if (!_twoFingerMoved) {
-                    zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0204u /* WM_RBUTTONDOWN */, 2u);
-                    zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0205u /* WM_RBUTTONUP */, 0u);
-                }
-                _twoFingerActive = NO;
-                _twoFingerMoved = NO;
-            }
-            return;
-        }
-        if (_oneFingerDown) {
+        [self cancelLongPressTimers];
+        if (activeCount > 0) return;
+        if (!_gestureActive) return;
+        if (_touchDragging) {
             UITouch *t = [touches anyObject];
             CGPoint pt = [t locationInView:self];
-            int32_t gx, gy;
+            int32_t gx = 0, gy = 0;
             [self mapTouchPoint:pt toGuestX:&gx y:&gy];
             zc_native_runner_push_mouse(&g_runner, gx, gy, 0x0202u /* WM_LBUTTONUP */, 0u);
-            _oneFingerDown = NO;
+            _touchDragging = NO;
+            _lastSingleTapUpSec = 0.0;
+        } else if (!_longPressFired) {
+            if (_maxPointers == 1) {
+                UITouch *t = [touches anyObject];
+                CGPoint pt = [t locationInView:self];
+                int32_t gx = 0, gy = 0;
+                [self mapTouchPoint:pt toGuestX:&gx y:&gy];
+                _lastGx = gx;
+                _lastGy = gy;
+                [self fireGameMouseClickDown:0x0201u /* WM_LBUTTONDOWN */ downFlags:1u upMsg:0x0202u /* WM_LBUTTONUP */ x:gx y:gy];
+                if (!_singleMoved && (now - _gestureStartSec <= kIosTapMaxDurSec)) {
+                    _lastSingleTapUpSec = now;
+                    _lastSingleTapPt = pt;
+                } else {
+                    _lastSingleTapUpSec = 0.0;
+                }
+            } else {
+                _lastSingleTapUpSec = 0.0;
+                if (_maxPointers == 2 && !_multiDragged && (now - _gestureStartSec <= kIosMultiTapMaxSec)) {
+                    ios_trigger_haptic(NO);
+                    [self fireGameMouseClickDown:0x0204u /* WM_RBUTTONDOWN */ downFlags:2u upMsg:0x0205u /* WM_RBUTTONUP */ x:_multiGx y:_multiGy];
+                } else if (_maxPointers >= 3 && !_multiDragged && (now - _gestureStartSec <= kIosMultiTapMaxSec)) {
+                    ios_trigger_haptic(YES);
+                    [self fireGameMouseClickDown:0x0207u /* WM_MBUTTONDOWN */ downFlags:0x0010u upMsg:0x0208u /* WM_MBUTTONUP */ x:_multiGx y:_multiGy];
+                }
+            }
+        } else {
+            _lastSingleTapUpSec = 0.0;
         }
+        _gestureActive = NO;
+        _maxPointers = 0;
+        _singleMoved = NO;
+        _multiDragged = NO;
+        _longPressFired = NO;
+        _twoFingerActive = NO;
+        _twoFingerMoved = NO;
     } else {
+        [self cancelLongPressTimers];
         UITouch *t = [touches anyObject];
         CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
-        zc_patcher_app_on_touch(1, (float)pt.x * sc, (float)pt.y * sc);
+        if (!_longPressFired && _gestureActive) {
+            zc_patcher_app_on_touch(1, (float)pt.x * sc, (float)pt.y * sc);
+        }
+        _gestureActive = NO;
+        _singleMoved = NO;
+        _longPressFired = NO;
     }
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    [self cancelLongPressTimers];
     if (g_in_game_mode) {
-        if (_oneFingerDown) {
-            zc_native_runner_push_mouse(&g_runner, _twoFingerGx, _twoFingerGy, 0x0202u /* WM_LBUTTONUP */, 0u);
-            _oneFingerDown = NO;
-        }
-        _twoFingerActive = NO;
-        _twoFingerMoved = NO;
+        [self releaseTouchDragIfActive];
+        _lastSingleTapUpSec = 0.0;
     } else {
         UITouch *t = [touches anyObject];
         CGPoint pt = [t locationInView:self];
         float sc = (float)self.contentScaleFactor;
         zc_patcher_app_on_touch(3, (float)pt.x * sc, (float)pt.y * sc);
     }
+    _gestureActive = NO;
+    _maxPointers = 0;
+    _singleMoved = NO;
+    _multiDragged = NO;
+    _longPressFired = NO;
+    _twoFingerActive = NO;
+    _twoFingerMoved = NO;
 }
 
 @end

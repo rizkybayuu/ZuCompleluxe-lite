@@ -375,4 +375,18 @@
         <Grid x="30" w="562" columns="2" colGap="18" topPad="16" bottomPad="16" rowGap="14" itemH="62" iconSize="40" frameSize="44" textOffsetX="52" />
         <Shelf x="28" w="564" maxPerRow="6" tileW="87" tileH="78" tileGap="8" headerH="18" sectionGap="10" topPad="8" bottomPad="10" iconSize="40" frameSize="44" detailBarH="52" />
     </RewardsScreen>
+    <!-- ===================================================================== -->
+    <!-- 21. Loading Screen Tips Popup Layout (zumapopup.dll)                  -->
+    <!-- ===================================================================== -->
+    <LoadingPopup space="1200x675" visible="true" random="true" delayMs="1500" durationMs="7000" pauseOnHover="true">
+        <Panel x="249" y="322" w="702" h="150" frameScale="0.67" />
+        <Header titleX="36" titleY="20" statusRightPad="32" dividerDy="4" visible="true" />
+        <Medallion size="40" offsetX="30" visible="true" />
+        <Body lineGap="20" textOffsetX="12" />
+        <PrevButton w="47" h="43" trimV="5" offsetX="20" bottomPad="24" hitSlop="8" visible="true" />
+        <NextButton w="47" h="43" trimV="5" gap="-3" hitSlop="8" visible="true" />
+        <CloseButton w="47" h="43" trimV="5" rightPad="23" bottomPad="24" hitSlop="8" visible="true" />
+        <TimerBar h="6" gap="16" visible="true" />
+        <TipsPill x="1080" y="18" w="96" h="43" trimV="5" hitSlop="8" visible="true" />
+    </LoadingPopup>
 </Layout>

@@ -680,8 +680,129 @@ __attribute__((naked)) static void Hook_CurvePostCopy_VC80(void) {
     );
 }
 
+static ZHU_Hook s_hk_wp_calc_perp;
+static ZHU_Hook s_hk_wp_calc_avg_rot;
+static ZHU_Hook s_hk_wp_get_perp;
+static ZHU_Hook s_hk_wp_get_rot;
+static volatile LONG s_wp_guard_logged = 0;
+
+typedef void  (THISCALL *ZpaCalcPerpFn)(void *self, int idx);
+typedef void  (THISCALL *ZpaCalcAvgRotFn)(void *self, int idx);
+typedef void *(THISCALL *ZpaGetPerpFn)(void *self, float *out_vec3, float dist);
+typedef float (THISCALL *ZpaGetRotFn)(void *self, int idx);
+
+static inline int zpa_wp_bounds(const void *wpm, ZumaWayPoint **out_begin) {
+    static const void *s_cached_wpm[2] = { NULL, NULL };
+    if (!wpm || (uintptr_t)wpm < 0x10000u) {
+        if (out_begin) *out_begin = NULL;
+        return 0;
+    }
+    if (wpm != s_cached_wpm[0] && wpm != s_cached_wpm[1]) {
+        if (IsBadReadPtr(wpm, 0x10u)) {
+            if (out_begin) *out_begin = NULL;
+            return 0;
+        }
+        s_cached_wpm[1] = s_cached_wpm[0];
+        s_cached_wpm[0] = wpm;
+    }
+    uint8_t *beg = *(uint8_t *const *)((const uint8_t *)wpm + 0x08u);
+    uint8_t *end = *(uint8_t *const *)((const uint8_t *)wpm + 0x0Cu);
+    if (out_begin) *out_begin = (ZumaWayPoint *)beg;
+    if (!beg || !end || end <= beg) return 0;
+    return (int)((size_t)(end - beg) / sizeof(ZumaWayPoint));
+}
+
+static void THISCALL hk_WayPointMgr_CalcPerp(void *self, int idx) {
+    ZumaWayPoint *wp = NULL;
+    int count = zpa_wp_bounds(self, &wp);
+    if (!wp || count <= 0 || idx < 0 || idx >= count) {
+        if (InterlockedCompareExchange(&s_wp_guard_logged, 1, 0) == 0) {
+            LogF("[ZPA] Guarded WayPointMgr::CalcPerp empty/OOB (idx=%d count=%d)", idx, count);
+        }
+        return;
+    }
+    if (wp[idx].have_perpendicular != 0u) return;
+    if (count == 1 && idx == 0) {
+        wp[0].perp_x = 0.0f;
+        wp[0].perp_y = 1.0f;
+        wp[0].perp_z = 0.0f;
+        wp[0].rotation = 0.0f;
+        wp[0].have_perpendicular = 1u;
+        return;
+    }
+    ZpaCalcPerpFn orig = (ZpaCalcPerpFn)(uintptr_t)s_hk_wp_calc_perp.trampoline;
+    if (orig) orig(self, idx);
+}
+
+static void THISCALL hk_WayPointMgr_CalcAvgRotation(void *self, int idx) {
+    ZumaWayPoint *wp = NULL;
+    int count = zpa_wp_bounds(self, &wp);
+    if (!wp || count <= 0 || idx < 0 || idx >= count) return;
+    if (wp[idx].have_avg_rotation != 0u) return;
+    ZpaCalcAvgRotFn orig = (ZpaCalcAvgRotFn)(uintptr_t)s_hk_wp_calc_avg_rot.trampoline;
+    if (orig) orig(self, idx);
+}
+
+static void *THISCALL hk_WayPointMgr_GetPerp(void *self, float *out_vec3, float dist) {
+    ZumaWayPoint *wp = NULL;
+    int count = zpa_wp_bounds(self, &wp);
+    if (!wp || count <= 0) {
+        if (out_vec3) {
+            out_vec3[0] = 0.0f;
+            out_vec3[1] = 1.0f;
+            out_vec3[2] = 0.0f;
+        }
+        return out_vec3;
+    }
+    ZpaGetPerpFn orig = (ZpaGetPerpFn)(uintptr_t)s_hk_wp_get_perp.trampoline;
+    return orig ? orig(self, out_vec3, dist) : out_vec3;
+}
+
+static float THISCALL hk_WayPointMgr_GetRotation(void *self, int idx) {
+    ZumaWayPoint *wp = NULL;
+    int count = zpa_wp_bounds(self, &wp);
+    if (!wp || count <= 0) return 0.0f;
+    ZpaGetRotFn orig = (ZpaGetRotFn)(uintptr_t)s_hk_wp_get_rot.trampoline;
+    return orig ? orig(self, idx) : 0.0f;
+}
+
+static void InstallWayPointEmptyGuards(int vc80) {
+    if (vc80) return;
+    void *p_calc_perp = zhu_find_unique_pattern(
+        "55 8B EC 83 EC 18 8B 51 08 56 57 8B 7D 08 8D 04 FF 8D 34 82 8A 46 08",
+        "WayPointMgr::CalcPerp", LogF);
+    void *p_calc_avg = zhu_find_unique_pattern(
+        "55 8B EC 83 EC 08 53 56 8B 75 08 57 8B F9 8B 4F 08 8D 04 F6 8D 1C 81 8A 43 09",
+        "WayPointMgr::CalcAvgRotation", LogF);
+    void *p_get_perp = zhu_find_unique_pattern(
+        "55 8B EC D9 45 0C 53 56 57 8B F1 E8 ?? ?? ?? ?? 8B F8 85 FF 7D 02 33 FF 8B 46 08",
+        "WayPointMgr::GetPerp", LogF);
+    void *p_get_rot = zhu_find_unique_pattern(
+        "55 8B EC 56 8B 75 08 85 F6 57 7D 02 33 F6 8B 41 08 85 C0 75 04 33 D2 EB 16",
+        "WayPointMgr::GetRotation", LogF);
+    if (p_calc_perp) {
+        zhu_install_trampoline(&s_hk_wp_calc_perp, p_calc_perp, 6,
+                               (void *)(uintptr_t)hk_WayPointMgr_CalcPerp, "WayPointMgr::CalcPerp", LogF);
+    }
+    if (p_calc_avg) {
+        zhu_install_trampoline(&s_hk_wp_calc_avg_rot, p_calc_avg, 6,
+                               (void *)(uintptr_t)hk_WayPointMgr_CalcAvgRotation, "WayPointMgr::CalcAvgRotation", LogF);
+    }
+    if (p_get_perp) {
+        zhu_install_trampoline(&s_hk_wp_get_perp, p_get_perp, 6,
+                               (void *)(uintptr_t)hk_WayPointMgr_GetPerp, "WayPointMgr::GetPerp", LogF);
+    }
+    if (p_get_rot) {
+        zhu_install_trampoline(&s_hk_wp_get_rot, p_get_rot, 7,
+                               (void *)(uintptr_t)hk_WayPointMgr_GetRotation, "WayPointMgr::GetRotation", LogF);
+    }
+    LogF("[ZPA] WayPointMgr empty/OOB guards active: CalcPerp=%p CalcAvgRot=%p GetPerp=%p GetRot=%p",
+         p_calc_perp, p_calc_avg, p_get_perp, p_get_rot);
+}
+
 static void InstallPathAttrHooks(void) {
     int vc80 = zuma_abi_is_vc80();
+    InstallWayPointEmptyGuards(vc80);
     unsigned char *pTypo = NULL;
     unsigned char *pLoadEnd = NULL;
     unsigned char *pPostCopy = NULL;
@@ -848,6 +969,10 @@ static void UninstallPathAttrHooks(void) {
         memcpy(s_pBallRoll, s_orig_ball_roll, 8);
         VirtualProtect(s_pBallRoll, 8, old, &old);
     }
+    zhu_uninstall_trampoline(&s_hk_wp_get_rot);
+    zhu_uninstall_trampoline(&s_hk_wp_get_perp);
+    zhu_uninstall_trampoline(&s_hk_wp_calc_avg_rot);
+    zhu_uninstall_trampoline(&s_hk_wp_calc_perp);
     FreeAllCurveArcTables();
     s_hooks_installed = false;
 }

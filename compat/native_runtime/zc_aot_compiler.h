@@ -34,6 +34,14 @@ int zc_aot_compile_pe_to_elf(const char *exe_path,
                              char *err_buf,
                              size_t err_cap);
 
+int zc_aot_compile_pe_to_elf_at_base(const char *exe_path,
+                                     uint32_t target_arch,
+                                     uint32_t target_image_base,
+                                     const char *out_elf_path,
+                                     ZcAotCompileStats *out_stats,
+                                     char *err_buf,
+                                     size_t err_cap);
+
 /**
  * Compile patched PE directly into a standalone `.zcaot` bundle file
  * (header + module hash + block index + raw machine code) loaded via
@@ -45,6 +53,14 @@ int zc_aot_compile_pe_to_bundle(const char *exe_path,
                                 ZcAotCompileStats *out_stats,
                                 char *err_buf,
                                 size_t err_cap);
+
+int zc_aot_compile_pe_to_bundle_at_base(const char *exe_path,
+                                        uint32_t target_arch,
+                                        uint32_t target_image_base,
+                                        const char *out_bundle_path,
+                                        ZcAotCompileStats *out_stats,
+                                        char *err_buf,
+                                        size_t err_cap);
 
 #ifdef __cplusplus
 }

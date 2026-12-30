@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rizkybayuu.zucompleluxe"
-    android:versionCode="90200"
-    android:versionName="0.9.2">
+    android:versionCode="90300"
+    android:versionName="0.9.3">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -20,7 +20,14 @@
         android:requestLegacyExternalStorage="true"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
+        android:appCategory="game"
+        android:isGame="true"
+        android:allowAudioPlaybackCapture="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
 
         <activity
             android:name="com.rizkybayuu.zucompleluxe.PatcherActivity"
@@ -37,8 +44,7 @@
             android:name="com.rizkybayuu.zumadeluxe.ZumaRunnerActivity"
             android:process=":runner"
             android:exported="false"
-            android:taskAffinity="com.rizkybayuu.zucompleluxe.game"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:screenOrientation="unspecified"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustNothing|stateHidden"

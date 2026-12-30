@@ -12,11 +12,15 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #define LOG_TAG "ZuRunner"
@@ -39,6 +43,12 @@ static uint64_t monotonic_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static uint64_t monotonic_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
 static char g_game_dir[1024] = {0};
@@ -301,12 +311,191 @@ static int on_sfx_is_playing(int voice_id, void *ud) {
     return zc_audio_sfx_is_playing(voice_id);
 }
 
+/* ========================================================================= */
+/* Synchronous Native Fault Capture (ART sigchain-safe) + ADPF Hinting       */
+/* ========================================================================= */
+
+static _Thread_local sigjmp_buf g_emu_fault_jmp;
+static _Thread_local volatile sig_atomic_t g_emu_fault_armed = 0;
+static _Thread_local volatile sig_atomic_t g_emu_fault_sig = 0;
+static _Thread_local volatile uintptr_t g_emu_fault_addr = 0;
+static _Thread_local volatile int g_emu_fault_si_code = 0;
+static _Thread_local volatile uint64_t g_emu_fault_host_pc = 0;
+static _Thread_local volatile int g_emu_fault_has_aot_regs = 0;
+static _Thread_local volatile uint32_t g_emu_fault_aot_va = 0;
+static _Thread_local volatile uint32_t g_emu_fault_aot_gpr[8] = {0};
+
+static struct sigaction g_prev_emu_sa[4];
+static const int g_emu_fault_sigs[4] = { SIGSEGV, SIGBUS, SIGFPE, SIGILL };
+static pthread_once_t g_emu_sig_once = PTHREAD_ONCE_INIT;
+
+static void emu_fault_sigaction(int sig, siginfo_t *si, void *ucontext) {
+    uintptr_t faddr = si ? (uintptr_t)si->si_addr : 0u;
+    int fcode = si ? si->si_code : 0;
+    if (g_emu_fault_armed) {
+        g_emu_fault_armed = 0;
+        g_emu_fault_sig = sig;
+        g_emu_fault_addr = faddr;
+        g_emu_fault_si_code = fcode;
+        g_emu_fault_host_pc = 0;
+        g_emu_fault_has_aot_regs = 0;
+        g_emu_fault_aot_va = 0;
+#if defined(__aarch64__)
+        if (ucontext) {
+            const ucontext_t *uc = (const ucontext_t *)ucontext;
+            g_emu_fault_host_pc = (uint64_t)uc->uc_mcontext.pc;
+            /* Check if fault happened directly inside ARM64 AOT code (X19=ZcCpu*, X20=arena.base) */
+            if (uc->uc_mcontext.regs[19] == (uint64_t)(uintptr_t)&g_runner.shim.main_cpu &&
+                uc->uc_mcontext.regs[20] == (uint64_t)(uintptr_t)g_runner.shim.arena.base) {
+                g_emu_fault_has_aot_regs = 1;
+                g_emu_fault_aot_va = (uint32_t)uc->uc_mcontext.regs[0];
+                for (int ri = 0; ri < 8; ++ri) {
+                    g_emu_fault_aot_gpr[ri] = (uint32_t)uc->uc_mcontext.regs[21 + ri];
+                }
+            }
+        }
+#elif defined(__x86_64__)
+        if (ucontext) {
+            const ucontext_t *uc = (const ucontext_t *)ucontext;
+            g_emu_fault_host_pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+        }
+#endif
+        siglongjmp(g_emu_fault_jmp, 1);
+    }
+    if (zc_win32_native_try_worker_fault(sig, faddr, fcode)) {
+        return;
+    }
+    /* Chain to previous handler (preserves Android ART libsigchain for Java threads!) */
+    for (int i = 0; i < 4; ++i) {
+        if (g_emu_fault_sigs[i] == sig) {
+            if ((g_prev_emu_sa[i].sa_flags & SA_SIGINFO) && g_prev_emu_sa[i].sa_sigaction) {
+                g_prev_emu_sa[i].sa_sigaction(sig, si, ucontext);
+                return;
+            }
+            if (g_prev_emu_sa[i].sa_handler != SIG_DFL && g_prev_emu_sa[i].sa_handler != SIG_IGN) {
+                g_prev_emu_sa[i].sa_handler(sig);
+                return;
+            }
+            break;
+        }
+    }
+    struct sigaction dfl;
+    memset(&dfl, 0, sizeof(dfl));
+    dfl.sa_handler = SIG_DFL;
+    sigemptyset(&dfl.sa_mask);
+    sigaction(sig, &dfl, NULL);
+    raise(sig);
+}
+
+static void install_emu_fault_handlers_once(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = emu_fault_sigaction;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    for (int i = 0; i < 4; ++i) {
+        sigaction(g_emu_fault_sigs[i], &sa, &g_prev_emu_sa[i]);
+    }
+}
+
+static const char *find_guest_module_for_va(const ZcWin32Native *s, uint32_t va, uint32_t *out_rva) {
+    if (out_rva) *out_rva = 0u;
+    if (va >= 0x00400000u && va < 0x00600000u) {
+        if (out_rva) *out_rva = va - 0x00400000u;
+        return "Zuma.exe";
+    }
+    if (s) {
+        for (uint32_t i = 0; i < s->loaded_dll_count; ++i) {
+            uint32_t base = s->loaded_dlls[i].image_base;
+            uint32_t sz   = s->loaded_dlls[i].image_size;
+            if (base && sz && va >= base && va < base + sz) {
+                if (out_rva) *out_rva = va - base;
+                return s->loaded_dlls[i].module_name;
+            }
+        }
+    }
+    return "unknown";
+}
+
+typedef void *(*FnAPerfGetManager)(void);
+typedef void *(*FnAPerfCreateSession)(void *, const int32_t *, size_t, int64_t);
+typedef int   (*FnAPerfReportWork)(void *, int64_t);
+typedef void  (*FnAPerfCloseSession)(void *);
+
+typedef struct {
+    void               *lib;
+    void               *session;
+    FnAPerfReportWork   report_work;
+    FnAPerfCloseSession close_session;
+} ZcAdpfHandle;
+
+static void adpf_init_for_current_thread(ZcAdpfHandle *h, int64_t target_ns) {
+    memset(h, 0, sizeof(*h));
+    void *lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return;
+    FnAPerfGetManager    fn_get    = (FnAPerfGetManager)dlsym(lib, "APerformanceHint_getManager");
+    FnAPerfCreateSession fn_create = (FnAPerfCreateSession)dlsym(lib, "APerformanceHint_createSession");
+    FnAPerfReportWork    fn_report = (FnAPerfReportWork)dlsym(lib, "APerformanceHint_reportActualWorkDuration");
+    FnAPerfCloseSession  fn_close  = (FnAPerfCloseSession)dlsym(lib, "APerformanceHint_closeSession");
+    if (!fn_get || !fn_create || !fn_report || !fn_close) {
+        dlclose(lib);
+        return;
+    }
+    void *mgr = fn_get();
+    if (!mgr) {
+        dlclose(lib);
+        return;
+    }
+    int32_t tid = (int32_t)syscall(SYS_gettid);
+    void *sess = fn_create(mgr, &tid, 1u, target_ns);
+    if (!sess) {
+        dlclose(lib);
+        return;
+    }
+    h->lib = lib;
+    h->session = sess;
+    h->report_work = fn_report;
+    h->close_session = fn_close;
+    ZC_LOGI(LOG_TAG, "ADPF PerformanceHintSession active (tid=%d, target=%.2f ms)",
+            tid, (double)target_ns / 1e6);
+}
+
+static void adpf_shutdown(ZcAdpfHandle *h) {
+    if (!h) return;
+    if (h->session && h->close_session) h->close_session(h->session);
+    if (h->lib) dlclose(h->lib);
+    memset(h, 0, sizeof(*h));
+}
+
 static void *emu_thread_main(void *arg) {
     (void)arg;
+    pthread_once(&g_emu_sig_once, install_emu_fault_handlers_once);
+
+    stack_t ss, oss;
+    memset(&ss, 0, sizeof(ss));
+    memset(&oss, 0, sizeof(oss));
+    void *alt_mem = calloc(1, 65536u);
+    int altstack_ok = 0;
+    if (alt_mem) {
+        ss.ss_sp = alt_mem;
+        ss.ss_size = 65536u;
+        ss.ss_flags = 0;
+        if (sigaltstack(&ss, &oss) == 0) {
+            altstack_ok = 1;
+        }
+    }
+
+    ZcAdpfHandle adpf;
+    adpf_init_for_current_thread(&adpf, 16666667LL);
+    uint64_t adpf_accum_ns = 0ULL;
+
     while (!g_emu_stop) {
         int rc = 0;
         int should_sleep = 0;
+        uint64_t frames_before = 0;
         uint64_t frames = 0;
+        uint64_t step_t0 = 0;
+        uint64_t step_t1 = 0;
         pthread_mutex_lock(&g_runner_mtx);
         if (__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) {
             uint64_t step_insns = 4000000ULL;
@@ -349,10 +538,93 @@ static void *emu_thread_main(void *arg) {
                 }
             }
             if (!should_sleep) {
+                frames_before = g_runner.shim.frames_presented;
+                step_t0 = monotonic_ns();
+                if (sigsetjmp(g_emu_fault_jmp, 1) == 0) {
+                    g_emu_fault_armed = 1;
+                    rc = zc_native_runner_step(&g_runner, step_insns);
+                    g_emu_fault_armed = 0;
+                } else {
+                    g_emu_fault_armed = 0;
+                    int fsig = (int)g_emu_fault_sig;
+                    uintptr_t faddr = g_emu_fault_addr;
+                    int fcode = (int)g_emu_fault_si_code;
+                    uint64_t host_pc = g_emu_fault_host_pc;
+
+                    ZcCpu *cpu = &g_runner.shim.main_cpu;
+                    if (g_emu_fault_has_aot_regs) {
+                        cpu->eax = g_emu_fault_aot_gpr[0];
+                        cpu->ecx = g_emu_fault_aot_gpr[1];
+                        cpu->edx = g_emu_fault_aot_gpr[2];
+                        cpu->ebx = g_emu_fault_aot_gpr[3];
+                        cpu->esp = g_emu_fault_aot_gpr[4];
+                        cpu->ebp = g_emu_fault_aot_gpr[5];
+                        cpu->esi = g_emu_fault_aot_gpr[6];
+                        cpu->edi = g_emu_fault_aot_gpr[7];
+                        if (g_emu_fault_aot_va >= 0x00400000u && g_emu_fault_aot_va < 0x7EFF0000u) {
+                            cpu->eip = g_emu_fault_aot_va;
+                        }
+                    }
+
+                    const char *ftitle = "Fatal Native Fault";
+                    if (fsig == SIGSEGV)      ftitle = "Access Violation (SIGSEGV) (0xC0000005)";
+                    else if (fsig == SIGBUS)  ftitle = "Bus Error (SIGBUS)";
+                    else if (fsig == SIGFPE)  ftitle = "Arithmetic Exception (SIGFPE)";
+                    else if (fsig == SIGILL)  ftitle = "Illegal Instruction (SIGILL)";
+
+                    uint32_t mod_rva = 0u;
+                    const char *mod_name = find_guest_module_for_va(&g_runner.shim, cpu->eip, &mod_rva);
+
+                    char fsummary[256];
+                    char fdetails[512];
+                    uintptr_t arena_base = (uintptr_t)g_runner.shim.arena.base;
+                    if (arena_base && faddr >= arena_base && faddr < arena_base + (uintptr_t)ZC_ARENA_SIZE) {
+                        uint32_t guest_va = (uint32_t)(faddr - arena_base);
+                        snprintf(fsummary, sizeof(fsummary),
+                                 "%s accessing unmapped/protected guest VA 0x%08X in %s+0x%X (EIP=0x%08X).",
+                                 ftitle, guest_va, mod_name, mod_rva, cpu->eip);
+                        snprintf(fdetails, sizeof(fdetails),
+                                 "Signal=%d (si_code=%d) host_pc=0x%llX host_addr=0x%llX -> guest VA 0x%08X | Module=%s+0x%X EIP=0x%08X%s.",
+                                 fsig, fcode, (unsigned long long)host_pc, (unsigned long long)faddr,
+                                 guest_va, mod_name, mod_rva, cpu->eip,
+                                 g_emu_fault_has_aot_regs ? " (live AOT regs captured)" : "");
+                    } else {
+                        snprintf(fsummary, sizeof(fsummary),
+                                 "%s at host address 0x%llX in %s+0x%X (EIP=0x%08X).",
+                                 ftitle, (unsigned long long)faddr, mod_name, mod_rva, cpu->eip);
+                        snprintf(fdetails, sizeof(fdetails),
+                                 "Signal=%d (si_code=%d) host_pc=0x%llX host_addr=0x%llX | Module=%s+0x%X EIP=0x%08X.",
+                                 fsig, fcode, (unsigned long long)host_pc, (unsigned long long)faddr,
+                                 mod_name, mod_rva, cpu->eip);
+                    }
+
+                    snprintf(g_runner.shim.stats.last_halt_reason,
+                             sizeof(g_runner.shim.stats.last_halt_reason),
+                             "%s", fsummary);
+                    g_runner.shim.stats.exit_code =
+                        (fsig == SIGSEGV) ? 0xC0000005u : (uint32_t)(128 + fsig);
+                    zc_win32_native_record_crash(&g_runner.shim, cpu, ftitle, fsummary, fdetails);
+                    g_emu_exit_clean = 0;
+                    g_emu_exited = 1;
+                    snprintf(g_status_msg, sizeof(g_status_msg),
+                             "Crash captured: %s", fsummary);
+                    rc = -99;
+                }
+                step_t1 = monotonic_ns();
                 frames = g_runner.shim.frames_presented;
-                rc = zc_native_runner_step(&g_runner, step_insns);
-                frames = g_runner.shim.frames_presented;
-                if (rc != 0) {
+                if (rc == 0 && adpf.session && adpf.report_work && frames > 0ULL) {
+                    uint64_t dt = (step_t1 > step_t0) ? (step_t1 - step_t0) : 0ULL;
+                    adpf_accum_ns += dt;
+                    if (frames > frames_before) {
+                        uint64_t df = frames - frames_before;
+                        int64_t per_frame = (int64_t)(adpf_accum_ns / df);
+                        if (per_frame < 1000000LL) per_frame = 1000000LL;
+                        if (per_frame > 100000000LL) per_frame = 100000000LL;
+                        adpf.report_work(adpf.session, per_frame);
+                        adpf_accum_ns = 0ULL;
+                    }
+                }
+                if (rc != 0 && rc != -99) {
                     const char *halt_msg = g_runner.shim.stats.last_halt_reason[0]
                         ? g_runner.shim.stats.last_halt_reason
                         : "Execution halted";
@@ -366,12 +638,12 @@ static void *emu_thread_main(void *arg) {
                     snprintf(g_status_msg, sizeof(g_status_msg),
                              "Zuma.exe stopped (rc=%d, code=%u): %s",
                              rc, g_runner.shim.stats.exit_code, halt_msg);
-                } else if (frames == 0) {
+                } else if (rc == 0 && frames == 0) {
                     snprintf(g_status_msg, sizeof(g_status_msg),
                              "Loading Zuma Deluxe... (%u DLLs | %llu API calls)",
                              g_runner.shim.loaded_dll_count,
                              (unsigned long long)g_runner.shim.stats.total_api_calls);
-                } else {
+                } else if (rc == 0) {
                     snprintf(g_status_msg, sizeof(g_status_msg),
                              "Running %ux%u | Frames=%llu | DLLs=%u | WebP=%llu",
                              g_runner.shim.fb_w, g_runner.shim.fb_h,
@@ -379,6 +651,8 @@ static void *emu_thread_main(void *arg) {
                              g_runner.shim.loaded_dll_count,
                              (unsigned long long)g_runner.shim.webp_hijack_calls);
                 }
+            } else {
+                adpf_accum_ns = 0ULL;
             }
         }
         pthread_mutex_unlock(&g_runner_mtx);
@@ -390,6 +664,15 @@ static void *emu_thread_main(void *arg) {
             usleep(30000u);
         }
     }
+
+    adpf_shutdown(&adpf);
+    if (altstack_ok) {
+        stack_t dis;
+        memset(&dis, 0, sizeof(dis));
+        dis.ss_flags = SS_DISABLE;
+        sigaltstack(&dis, NULL);
+    }
+    free(alt_mem);
     return NULL;
 }
 
@@ -426,16 +709,11 @@ static void *render_thread_main(void *arg) {
     pthread_mutex_unlock(&g_gl_mtx);
     if (!win) return NULL;
 
-    typedef int (*FnSetFrameRate)(ANativeWindow *, float, int8_t);
-    FnSetFrameRate pSetFrameRate = (FnSetFrameRate)dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
-    if (pSetFrameRate) {
-        float req_hz = g_display_refresh_hz;
-        if (req_hz < 30.0f) req_hz = 60.0f;
-        pSetFrameRate(win, req_hz, 0 /* ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT */);
-    }
-
     EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    eglInitialize(dpy, NULL, NULL);
+    if (dpy == EGL_NO_DISPLAY || !eglInitialize(dpy, NULL, NULL)) {
+        ZC_LOGE(LOG_TAG, "eglInitialize failed: 0x%x", eglGetError());
+        return NULL;
+    }
 
     static const EGLint cfg_attrs[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
@@ -445,13 +723,15 @@ static void *render_thread_main(void *arg) {
     };
     EGLConfig cfg = NULL;
     EGLint ncfg = 0;
-    eglChooseConfig(dpy, cfg_attrs, &cfg, 1, &ncfg);
+    if (!eglChooseConfig(dpy, cfg_attrs, &cfg, 1, &ncfg) || ncfg < 1 || !cfg) {
+        ZC_LOGE(LOG_TAG, "eglChooseConfig failed: 0x%x", eglGetError());
+        eglTerminate(dpy);
+        return NULL;
+    }
 
     static const EGLint ctx_attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-    EGLContext ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
-    EGLSurface surf = eglCreateWindowSurface(dpy, cfg, (EGLNativeWindowType)(uintptr_t)win, NULL);
-    eglMakeCurrent(dpy, surf, surf, ctx);
-    eglSwapInterval(dpy, 1);
+    EGLContext ctx = EGL_NO_CONTEXT;
+    EGLSurface surf = EGL_NO_SURFACE;
 
     static const char *kVS =
         "attribute vec2 aPos;\n"
@@ -462,36 +742,79 @@ static void *render_thread_main(void *arg) {
         "precision mediump float;\n"
         "varying vec2 vUv;\n"
         "uniform sampler2D uTex;\n"
-        "void main() { gl_FragColor = texture2D(uTex, vUv); }\n";
+        "void main() { gl_FragColor = vec4(texture2D(uTex, vUv).bgr, 1.0); }\n";
 
-    GLuint prog = link_program(kVS, kFS);
-    GLint aPos = glGetAttribLocation(prog, "aPos");
-    GLint aUv = glGetAttribLocation(prog, "aUv");
-    GLint uTex = glGetUniformLocation(prog, "uTex");
-
+    GLuint prog = 0;
+    GLint aPos = -1, aUv = -1, uTex = -1;
     GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    const uint32_t max_pixels = 2048u * 2048u;
-    uint32_t *frame_buf = (uint32_t *)calloc(max_pixels, sizeof(uint32_t));
     uint32_t tex_w = 0, tex_h = 0;
+    int need_gl_objects = 1;
+
+    uint32_t *frame_buf = NULL;
+    uint32_t frame_buf_cap = 0u;
     uint64_t last_fid = (uint64_t)-1;
     int prev_sw = -1, prev_sh = -1;
     int presented_once = 0;
-    float prev_req_hz = g_display_refresh_hz;
+    uint64_t last_present_ms = 0;
 
     while (!g_render_stop) {
-        if (pSetFrameRate && g_display_refresh_hz != prev_req_hz) {
-            prev_req_hz = g_display_refresh_hz;
-            if (prev_req_hz >= 30.0f) {
-                pSetFrameRate(win, prev_req_hz, 0);
+        if (ctx == EGL_NO_CONTEXT || surf == EGL_NO_SURFACE) {
+            pthread_mutex_lock(&g_gl_mtx);
+            win = g_window;
+            pthread_mutex_unlock(&g_gl_mtx);
+            if (!win) {
+                usleep(16000u);
+                continue;
             }
+            if (ctx == EGL_NO_CONTEXT) {
+                ctx = eglCreateContext(dpy, cfg, EGL_NO_CONTEXT, ctx_attrs);
+                if (ctx == EGL_NO_CONTEXT) {
+                    ZC_LOGE(LOG_TAG, "eglCreateContext failed: 0x%x", eglGetError());
+                    usleep(16000u);
+                    continue;
+                }
+                need_gl_objects = 1;
+            }
+            if (surf == EGL_NO_SURFACE) {
+                surf = eglCreateWindowSurface(dpy, cfg, (EGLNativeWindowType)(uintptr_t)win, NULL);
+                if (surf == EGL_NO_SURFACE) {
+                    ZC_LOGE(LOG_TAG, "eglCreateWindowSurface failed: 0x%x", eglGetError());
+                    usleep(16000u);
+                    continue;
+                }
+            }
+            if (!eglMakeCurrent(dpy, surf, surf, ctx)) {
+                ZC_LOGE(LOG_TAG, "eglMakeCurrent failed: 0x%x", eglGetError());
+                eglDestroySurface(dpy, surf);
+                surf = EGL_NO_SURFACE;
+                usleep(16000u);
+                continue;
+            }
+            eglSwapInterval(dpy, 1);
+            prev_sw = -1;
+            prev_sh = -1;
+            presented_once = 0;
         }
+
+        if (need_gl_objects) {
+            if (tex) { glDeleteTextures(1, &tex); tex = 0; }
+            if (prog) { glDeleteProgram(prog); prog = 0; }
+            prog = link_program(kVS, kFS);
+            aPos = glGetAttribLocation(prog, "aPos");
+            aUv = glGetAttribLocation(prog, "aUv");
+            uTex = glGetUniformLocation(prog, "uTex");
+            glGenTextures(1, &tex);
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            tex_w = 0;
+            tex_h = 0;
+            last_fid = (uint64_t)-1;
+            need_gl_objects = 0;
+        }
+
         int sw = g_surf_w > 0 ? g_surf_w : 1;
         int sh = g_surf_h > 0 ? g_surf_h : 1;
         int surf_resized = (sw != prev_sw || sh != prev_sh);
@@ -499,10 +822,10 @@ static void *render_thread_main(void *arg) {
         uint32_t fw = 640, fh = 480;
         uint64_t fid = last_fid;
         int copy_rc = 0;
-        if (frame_buf && __atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) {
-            copy_rc = zc_native_runner_wait_copy_frame(&g_runner, frame_buf, max_pixels,
+        if (__atomic_load_n(&g_runner_ready, __ATOMIC_ACQUIRE)) {
+            copy_rc = zc_native_runner_wait_swap_frame(&g_runner, &frame_buf, &frame_buf_cap,
                                                        last_fid, 16u, &fw, &fh, &fid);
-            if (copy_rc == 1) {
+            if (copy_rc == 1 && frame_buf) {
                 glBindTexture(GL_TEXTURE_2D, tex);
                 if (fw != tex_w || fh != tex_h) {
                     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)fw, (GLsizei)fh,
@@ -519,7 +842,10 @@ static void *render_thread_main(void *arg) {
             usleep(16000u);
         }
 
-        if (copy_rc == 1 || surf_resized || !presented_once) {
+        uint64_t now_ms = monotonic_ms();
+        int keepalive_due = (tex_w > 0 && !__atomic_load_n(&g_app_background, __ATOMIC_ACQUIRE) &&
+                             (now_ms >= last_present_ms + 66ULL));
+        if (copy_rc == 1 || surf_resized || !presented_once || keepalive_due) {
             prev_sw = sw;
             prev_sh = sh;
             glViewport(0, 0, sw, sh);
@@ -550,17 +876,48 @@ static void *render_thread_main(void *arg) {
                 glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             }
 
-            eglSwapBuffers(dpy, surf);
-            presented_once = 1;
+            if (!eglSwapBuffers(dpy, surf)) {
+                EGLint err = eglGetError();
+                if (err == EGL_BAD_SURFACE || err == EGL_BAD_NATIVE_WINDOW || err == EGL_CONTEXT_LOST) {
+                    ZC_LOGE(LOG_TAG, "eglSwapBuffers failed (0x%x); recreating EGL surface/context", err);
+                    eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                    if (surf != EGL_NO_SURFACE) {
+                        eglDestroySurface(dpy, surf);
+                        surf = EGL_NO_SURFACE;
+                    }
+                    if (err == EGL_CONTEXT_LOST) {
+                        if (ctx != EGL_NO_CONTEXT) {
+                            eglDestroyContext(dpy, ctx);
+                            ctx = EGL_NO_CONTEXT;
+                        }
+                        tex = 0;
+                        prog = 0;
+                        tex_w = 0;
+                        tex_h = 0;
+                        need_gl_objects = 1;
+                    }
+                    prev_sw = -1;
+                    prev_sh = -1;
+                    presented_once = 0;
+                    usleep(16000u);
+                    continue;
+                }
+            } else {
+                presented_once = 1;
+                last_present_ms = now_ms;
+            }
         }
     }
 
     free(frame_buf);
-    glDeleteTextures(1, &tex);
-    glDeleteProgram(prog);
+    if (ctx != EGL_NO_CONTEXT && surf != EGL_NO_SURFACE) {
+        eglMakeCurrent(dpy, surf, surf, ctx);
+        if (tex) glDeleteTextures(1, &tex);
+        if (prog) glDeleteProgram(prog);
+    }
     eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    eglDestroySurface(dpy, surf);
-    eglDestroyContext(dpy, ctx);
+    if (surf != EGL_NO_SURFACE) eglDestroySurface(dpy, surf);
+    if (ctx != EGL_NO_CONTEXT) eglDestroyContext(dpy, ctx);
     eglTerminate(dpy);
     return NULL;
 }
@@ -651,6 +1008,7 @@ Java_com_rizkybayuu_zumadeluxe_ZumaNativeBridge_nativeInit(
     g_emu_exit_clean = 0;
     g_emu_exited = (rc == 0) ? 0 : 1;
     if (rc == 0) {
+        g_runner.shim.fb_keep_bgra = 1;
         zc_audio_engine_init(g_native_lib_dir);
         ZcNativeAudioCallbacks acb = {
             on_music_load_file,

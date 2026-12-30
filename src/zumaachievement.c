@@ -1253,8 +1253,18 @@ static volatile LONG g_synth_used_count = 0;
 typedef void (*ZacPreloadStepCb)(void *app, int delta);
 
 typedef struct {
-    uint32_t *argb;
-    int w, h;
+    uint32_t off;
+    uint16_t bx, by;
+    uint8_t  r, g, b, lum, a_hi;
+    uint8_t  star_flag;
+    uint16_t star_phase;
+} ZacAnimPx;
+
+typedef struct {
+    uint32_t  *argb;
+    ZacAnimPx *active_px;
+    int        active_count;
+    int        w, h;
 } ZacPrismBase;
 static ZacPrismBase g_prism_base[4];
 static DWORD g_prism_last_ms = 0;
@@ -3191,6 +3201,10 @@ static uint32_t vfx_lerp_rgb(uint32_t c0, uint32_t c1, float t)
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
+static int                 g_pri_vfx_dirty   = 0;
+static void               *g_last_sync_board = NULL;
+static int                 g_last_sync_bstate = -1;
+
 static void clear_path_trail_pools(void)
 {
     memset(g_path_trails, 0, sizeof(g_path_trails));
@@ -3200,31 +3214,35 @@ static void clear_path_trail_pools(void)
     g_intro_batch_seq = 0;
     g_end_batch_ms = 0;
     g_end_batch_seq = 0;
+    g_pri_vfx_dirty = 0;
+    g_last_sync_board = NULL;
+    g_last_sync_bstate = -1;
 }
 
 static void clear_path_trail_kind(int trail_kind)
 {
+    if (!g_pri_vfx_dirty) return;
     if (trail_kind == 0) {
         for (int i = 0; i < ZAC_MAX_PATH_TRAILS; ++i) {
-            if (g_path_trails[i].kind == 0) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
+            if (g_path_trails[i].active && g_path_trails[i].kind == 0) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_SPARKS; ++i) {
-            if (g_pri_sparks[i].kind == 0) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
+            if (g_pri_sparks[i].active && g_pri_sparks[i].kind == 0) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_RINGS; ++i) {
-            if (g_pri_rings[i].kind == 0) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
+            if (g_pri_rings[i].active && g_pri_rings[i].kind == 0) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
         }
         g_intro_batch_ms = 0;
         g_intro_batch_seq = 0;
     } else if (trail_kind == 1) {
         for (int i = 0; i < ZAC_MAX_PATH_TRAILS; ++i) {
-            if (g_path_trails[i].kind == 1) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
+            if (g_path_trails[i].active && g_path_trails[i].kind == 1) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_SPARKS; ++i) {
-            if (g_pri_sparks[i].kind == 1) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
+            if (g_pri_sparks[i].active && g_pri_sparks[i].kind == 1) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_RINGS; ++i) {
-            if (g_pri_rings[i].kind == 1 || g_pri_rings[i].kind == 2) {
+            if (g_pri_rings[i].active && (g_pri_rings[i].kind == 1 || g_pri_rings[i].kind == 2)) {
                 memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
             }
         }
@@ -3232,23 +3250,42 @@ static void clear_path_trail_kind(int trail_kind)
         g_end_batch_seq = 0;
     } else if (trail_kind == 2) {
         for (int i = 0; i < ZAC_MAX_PATH_TRAILS; ++i) {
-            if (g_path_trails[i].kind == 2) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
+            if (g_path_trails[i].active && g_path_trails[i].kind == 2) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_SPARKS; ++i) {
-            if (g_pri_sparks[i].kind == 2) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
+            if (g_pri_sparks[i].active && g_pri_sparks[i].kind == 2) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_RINGS; ++i) {
-            if (g_pri_rings[i].kind == 3) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
+            if (g_pri_rings[i].active && g_pri_rings[i].kind == 3) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
         }
     }
+    int any = 0;
+    for (int i = 0; i < ZAC_MAX_PATH_TRAILS && !any; ++i) if (g_path_trails[i].active) any = 1;
+    for (int i = 0; i < ZAC_MAX_PRI_SPARKS  && !any; ++i) if (g_pri_sparks[i].active)  any = 1;
+    for (int i = 0; i < ZAC_MAX_PRI_RINGS   && !any; ++i) if (g_pri_rings[i].active)   any = 1;
+    g_pri_vfx_dirty = any;
 }
 
 static void sync_path_trails_with_board_state(void)
 {
-    if (!g_cur_board) return;
+    if (!g_cur_board) {
+        g_last_sync_board = NULL;
+        g_last_sync_bstate = -1;
+        return;
+    }
     uint32_t wb = zuma_abi_widget_bias();
-    if (IsBadReadPtr(g_cur_board, 0xD0u + wb)) return;
+    if (g_cur_board != g_last_sync_board) {
+        if (IsBadReadPtr(g_cur_board, 0xD0u + wb)) {
+            g_last_sync_board = NULL;
+            return;
+        }
+        g_last_sync_board = g_cur_board;
+        g_last_sync_bstate = -1;
+    }
     int bstate = *(const int *)((const uint8_t *)g_cur_board + 0xC8u + wb);
+    if (!g_pri_vfx_dirty && bstate == g_last_sync_bstate) return;
+    g_last_sync_bstate = bstate;
+    if (!g_pri_vfx_dirty) return;
     /* 4 = LEVEL_BEGIN (Intro), 1 = PLAYING, 2 = LOSING (Skull Defeat), 3 = WINNING (Victory Tally) */
     if (bstate != 4) clear_path_trail_kind(0);
     if (bstate != 3) clear_path_trail_kind(1);
@@ -3310,13 +3347,13 @@ static void clear_vfx_pools(int preserve_fresh_intro)
         clear_path_trail_pools();
     } else {
         for (int i = 0; i < ZAC_MAX_PATH_TRAILS; ++i) {
-            if (g_path_trails[i].kind != 0) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
+            if (g_path_trails[i].active && g_path_trails[i].kind != 0) memset(&g_path_trails[i], 0, sizeof(g_path_trails[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_SPARKS; ++i) {
-            if (g_pri_sparks[i].kind != 0) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
+            if (g_pri_sparks[i].active && g_pri_sparks[i].kind != 0) memset(&g_pri_sparks[i], 0, sizeof(g_pri_sparks[i]));
         }
         for (int i = 0; i < ZAC_MAX_PRI_RINGS; ++i) {
-            if (g_pri_rings[i].kind != 0) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
+            if (g_pri_rings[i].active && g_pri_rings[i].kind != 0) memset(&g_pri_rings[i], 0, sizeof(g_pri_rings[i]));
         }
         g_end_batch_ms = 0;
         g_end_batch_seq = 0;
@@ -3348,6 +3385,7 @@ static void add_pri_spark(uint8_t kind, uint8_t prio, float x, float y, float vx
     sp->rgb = rgb;
     sp->age_ticks = 0;
     sp->life_ticks = (life_ticks > 0) ? life_ticks : 30;
+    g_pri_vfx_dirty = 1;
 }
 
 static void add_pri_ring(uint8_t kind, uint8_t prio, float x, float y, float r_start, float r_end,
@@ -3364,6 +3402,7 @@ static void add_pri_ring(uint8_t kind, uint8_t prio, float x, float y, float r_s
     rn->rgb2 = rgb2;
     rn->age_ticks = 0;
     rn->life_ticks = (life_ticks > 0) ? life_ticks : 36;
+    g_pri_vfx_dirty = 1;
 }
 
 static int sample_curve_to_emitter(void *cm, int kind, int start_wp, int end_wp,
@@ -3396,6 +3435,7 @@ static int sample_curve_to_emitter(void *cm, int kind, int start_wp, int end_wp,
     em->start_tick = start_delay;
     em->total_ticks = total_ticks;
     em->cur_tick = 0;
+    g_pri_vfx_dirty = 1;
 
     int span = end_wp - start_wp;
     int step = (kind == 1) ? 10 : 11;
@@ -4220,9 +4260,9 @@ static void __cdecl zac_on_sparkle_draw(void *g, int prio)
         uint32_t c1 = (em->kind == 0) ? k_intro_c1[em->curve_idx % 6] : ((em->kind == 2) ? 0xFF5C28u : 0xFFE868u);
         uint32_t c2 = (em->kind == 0) ? k_intro_c2[em->curve_idx % 6] : ((em->kind == 2) ? 0xFFE468u : 0x3EF8B8u);
 
-        /* 64 sub-steps x 0.25 segments = 16.0 segments silky continuous ribbon */
-        for (int s = 64; s >= 0; --s) {
-            float sf = h_fidx - (float)s * 0.25f;
+        /* 32 sub-steps x 0.50 segments = 16.0 segments smooth continuous ribbon */
+        for (int s = 32; s >= 0; --s) {
+            float sf = h_fidx - (float)s * 0.50f;
             if (sf < 0.0f) continue;
             int i0 = (int)sf;
             if (i0 >= em->num_pts - 1) i0 = em->num_pts - 2;
@@ -4242,10 +4282,10 @@ static void __cdecl zac_on_sparkle_draw(void *g, int prio)
 
             float px = p0->x + (p1->x - p0->x) * ft;
             float py = p0->y + (p1->y - p0->y) * ft;
-            float f = (float)s / 64.0f;
+            float f = (float)s / 32.0f;
             float inv = 1.0f - f;
-            float outer_r = 2.2f + 6.8f * powf(inv, 1.5f);
-            float core_r  = 1.4f + 3.2f * inv * inv;
+            float outer_r = 2.6f + 7.6f * powf(inv, 1.5f);
+            float core_r  = 1.6f + 3.6f * inv * inv;
             int outer_a = (int)((16.0f + 135.0f * inv * inv) * head_fade);
             int core_a  = (int)((24.0f + 195.0f * inv * inv) * head_fade);
             uint32_t col = vfx_lerp_rgb(c1, c2, f);
@@ -6788,7 +6828,7 @@ static void draw_accuracy_laser(void *g, void *gun, void *board, int master_alph
 
     DWORD t = GetTickCount();
     int pulse_off = (int)((t / 28u) % 24u);
-    double step = 3.0;
+    double step = 6.0;
     for (double d = 0.0; d <= dist; d += step) {
         int px = (int)(ox + ux * d + 0.5);
         int py = (int)(oy + uy * d + 0.5);
@@ -6796,15 +6836,15 @@ static void draw_accuracy_laser(void *g, void *gun, void *board, int master_alph
         int ma = (int)((double)master_alpha * fade);
         if (ma < 20) ma = 20;
         /* Outer cyan-gold bloom */
-        fill_rgba(g, px - 3, py - 3, 7, 7, 0x20C8FFu, (ma * 65) / 255);
+        fill_rgba(g, px - 4, py - 4, 9, 9, 0x20C8FFu, (ma * 58) / 255);
         /* Inner radiant golden beam */
-        fill_rgba(g, px - 1, py - 1, 3, 3, 0xFFD848u, (ma * 195) / 255);
+        fill_rgba(g, px - 2, py - 2, 5, 5, 0xFFD848u, (ma * 185) / 255);
         /* Crisp white core */
-        fill_rgba(g, px, py, 1, 1, 0xFFFFFFu, ma);
+        fill_rgba(g, px - 1, py - 1, 3, 3, 0xFFFFFFu, (ma * 220) / 255);
         /* Traveling energy pulse beads */
         int di = (int)d;
-        if (((di - pulse_off) % 24 + 24) % 24 < 4) {
-            fill_rgba(g, px - 2, py - 2, 5, 5, 0xFFF4B8u, ma);
+        if (((di - pulse_off) % 24 + 24) % 24 < 6) {
+            fill_rgba(g, px - 3, py - 3, 7, 7, 0xFFF4B8u, ma);
         }
     }
 
@@ -6887,11 +6927,86 @@ static void init_frog_anim_luts(void)
     }
 }
 
-/* Luma-preserving diagonal rainbow wave (~30 Hz, full 360-deg cycle every ~2.56s) */
+static void build_anim_px_table(ZacPrismBase *base, int w, int h, int x_off, int y_off,
+                                int mask_eyes, int star_slot, int min_lum)
+{
+    free(base->active_px);
+    base->active_px = NULL;
+    base->active_count = 0;
+    if (!base->argb || w <= 0 || h <= 0) return;
+
+    size_t n = (size_t)w * (size_t)h;
+    int cnt = 0;
+    for (int y = 0; y < h; ++y) {
+        size_t row = (size_t)y * (size_t)w;
+        int by = y + y_off;
+        for (int x = 0; x < w; ++x) {
+            uint32_t px = base->argb[row + (size_t)x];
+            if ((px & 0xFF000000u) == 0u) continue;
+            int bx = x + x_off;
+            if (mask_eyes && is_frog_eyeball_px(bx, by)) continue;
+            int32_t r  = (int32_t)((px >> 16) & 0xFFu);
+            int32_t gr = (int32_t)((px >> 8)  & 0xFFu);
+            int32_t b  = (int32_t)(px & 0xFFu);
+            int32_t lum = (r * 77 + gr * 150 + b * 29) >> 8;
+            if (lum < min_lum) continue;
+            cnt++;
+        }
+    }
+    if (cnt <= 0) return;
+    ZacAnimPx *tbl = (ZacAnimPx *)malloc((size_t)cnt * sizeof(ZacAnimPx));
+    if (!tbl) return;
+
+    int out = 0;
+    for (int y = 0; y < h; ++y) {
+        size_t row = (size_t)y * (size_t)w;
+        int by = y + y_off;
+        for (int x = 0; x < w; ++x) {
+            uint32_t off = (uint32_t)(row + (size_t)x);
+            uint32_t px = base->argb[off];
+            uint8_t a_hi = (uint8_t)(px >> 24);
+            if (a_hi == 0u) continue;
+            int bx = x + x_off;
+            if (mask_eyes && is_frog_eyeball_px(bx, by)) continue;
+            int32_t r  = (int32_t)((px >> 16) & 0xFFu);
+            int32_t gr = (int32_t)((px >> 8)  & 0xFFu);
+            int32_t b  = (int32_t)(px & 0xFFu);
+            int32_t lum = (r * 77 + gr * 150 + b * 29) >> 8;
+            if (lum < min_lum) continue;
+            uint8_t sf = 0u;
+            uint16_t sp = 0u;
+            if (star_slot && lum >= 28 && lum <= 190) {
+                uint32_t hs = ((uint32_t)bx * 2654435761u) ^ ((uint32_t)by * 2246822519u);
+                hs ^= hs >> 15;
+                if ((hs & 0x7Fu) == 0x5Au) {
+                    sf = (hs & 0x100u) ? 2u : 1u;
+                    sp = (uint16_t)((hs >> 16) & 255u);
+                }
+            }
+            if ((size_t)out < n) {
+                tbl[out].off = off;
+                tbl[out].bx = (uint16_t)bx;
+                tbl[out].by = (uint16_t)by;
+                tbl[out].r = (uint8_t)r;
+                tbl[out].g = (uint8_t)gr;
+                tbl[out].b = (uint8_t)b;
+                tbl[out].lum = (uint8_t)lum;
+                tbl[out].a_hi = a_hi;
+                tbl[out].star_flag = sf;
+                tbl[out].star_phase = sp;
+                out++;
+            }
+        }
+    }
+    base->active_px = tbl;
+    base->active_count = out;
+}
+
+/* Luma-preserving diagonal rainbow wave (~15 Hz, full 360-deg cycle every ~2.56s) */
 static void update_prismatic_frog_textures(void)
 {
     DWORD now = GetTickCount();
-    if (g_prism_last_ms != 0 && (now - g_prism_last_ms) < 33u) return;
+    if (g_prism_last_ms != 0 && (now - g_prism_last_ms) < 66u) return;
     g_prism_last_ms = now;
     init_frog_anim_luts();
 
@@ -6922,59 +7037,52 @@ static void update_prismatic_frog_textures(void)
             memcpy(g_prism_base[slot].argb, bits, n * sizeof(uint32_t));
             g_prism_base[slot].w = w;
             g_prism_base[slot].h = h;
+            build_anim_px_table(&g_prism_base[slot], w, h,
+                                k_slot_x_off[slot], k_slot_y_off[slot],
+                                (slot == 0 || slot == 1), 0, 34);
         }
 
-        const uint32_t *src = g_prism_base[slot].argb;
-        const int x_off = k_slot_x_off[slot];
-        const int y_off = k_slot_y_off[slot];
-        const int mask_eyes = (slot == 0 || slot == 1);
-        for (int y = 0; y < h; ++y) {
-            size_t row = (size_t)y * (size_t)w;
-            const int by = y + y_off;
-            for (int x = 0; x < w; ++x) {
-                uint32_t px = src[row + (size_t)x];
-                uint32_t a = px & 0xFF000000u;
-                if (a == 0u) { bits[row + (size_t)x] = px; continue; }
-                const int bx = x + x_off;
-                if (mask_eyes && is_frog_eyeball_px(bx, by)) { bits[row + (size_t)x] = px; continue; }
-                int32_t r  = (int32_t)((px >> 16) & 0xFFu);
-                int32_t gr = (int32_t)((px >> 8)  & 0xFFu);
-                int32_t b  = (int32_t)(px & 0xFFu);
-                int32_t lum = (r * 77 + gr * 150 + b * 29) >> 8;
-                /* Preserve dark carved outlines */
-                if (lum < 34) { bits[row + (size_t)x] = px; continue; }
+        const ZacAnimPx *ap_arr = g_prism_base[slot].active_px;
+        const int ap_cnt = g_prism_base[slot].active_count;
+        if (!ap_arr || ap_cnt <= 0) continue;
 
-                uint32_t idx = (t_off + (uint32_t)((bx + by) * 2)) & 255u;
-                int32_t pr = g_rainbow_lut[idx][0];
-                int32_t pg = g_rainbow_lut[idx][1];
-                int32_t pb = g_rainbow_lut[idx][2];
+        for (int i = 0; i < ap_cnt; ++i) {
+            const ZacAnimPx *ap = &ap_arr[i];
+            int32_t lum = (int32_t)ap->lum;
+            int32_t r = (int32_t)ap->r;
+            int32_t gr = (int32_t)ap->g;
+            int32_t b = (int32_t)ap->b;
 
-                int32_t ir = (lum * (104 + ((pr * 210) >> 8))) >> 8;
-                int32_t ig = (lum * (104 + ((pg * 210) >> 8))) >> 8;
-                int32_t ib = (lum * (104 + ((pb * 210) >> 8))) >> 8;
-                int32_t sheen = (g_sin_lut[(idx * 2u + 64u) & 255u] > 96) ? 18 : 0;
-                ir += sheen; ig += sheen; ib += sheen;
+            uint32_t idx = (t_off + (uint32_t)(((int)ap->bx + (int)ap->by) * 2)) & 255u;
+            int32_t pr = g_rainbow_lut[idx][0];
+            int32_t pg = g_rainbow_lut[idx][1];
+            int32_t pb = g_rainbow_lut[idx][2];
 
-                int32_t mix = (lum > 208) ? (196 - ((lum - 208) * 81) / 47) : 196;
-                int32_t imix = 256 - mix;
-                int32_t rr = (r  * imix + ir * mix) >> 8;
-                int32_t gg = (gr * imix + ig * mix) >> 8;
-                int32_t bb = (b  * imix + ib * mix) >> 8;
-                if (rr < 0) rr = 0; else if (rr > 255) rr = 255;
-                if (gg < 0) gg = 0; else if (gg > 255) gg = 255;
-                if (bb < 0) bb = 0; else if (bb > 255) bb = 255;
-                bits[row + (size_t)x] = a | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
-            }
+            int32_t ir = (lum * (104 + ((pr * 210) >> 8))) >> 8;
+            int32_t ig = (lum * (104 + ((pg * 210) >> 8))) >> 8;
+            int32_t ib = (lum * (104 + ((pb * 210) >> 8))) >> 8;
+            int32_t sheen = (g_sin_lut[(idx * 2u + 64u) & 255u] > 96) ? 18 : 0;
+            ir += sheen; ig += sheen; ib += sheen;
+
+            int32_t mix = (lum > 208) ? (196 - ((lum - 208) * 81) / 47) : 196;
+            int32_t imix = 256 - mix;
+            int32_t rr = (r  * imix + ir * mix) >> 8;
+            int32_t gg = (gr * imix + ig * mix) >> 8;
+            int32_t bb = (b  * imix + ib * mix) >> 8;
+            if (rr < 0) rr = 0; else if (rr > 255) rr = 255;
+            if (gg < 0) gg = 0; else if (gg > 255) gg = 255;
+            if (bb < 0) bb = 0; else if (bb > 255) bb = 255;
+            bits[ap->off] = ((uint32_t)ap->a_hi << 24) | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
         }
         zhu_img_bits_changed(img);
     }
 }
 
-/* Dual counter-drifting Cosmic aurora nebula waves + twinkling embedded stars (~30 Hz) */
+/* Dual counter-drifting Cosmic aurora nebula waves + twinkling embedded stars (~15 Hz) */
 static void update_cosmic_frog_textures(void)
 {
     DWORD now = GetTickCount();
-    if (g_cosmic_last_ms != 0 && (now - g_cosmic_last_ms) < 33u) return;
+    if (g_cosmic_last_ms != 0 && (now - g_cosmic_last_ms) < 66u) return;
     g_cosmic_last_ms = now;
     init_frog_anim_luts();
 
@@ -7007,69 +7115,60 @@ static void update_cosmic_frog_textures(void)
             memcpy(g_cosmic_base[slot].argb, bits, n * sizeof(uint32_t));
             g_cosmic_base[slot].w = w;
             g_cosmic_base[slot].h = h;
+            build_anim_px_table(&g_cosmic_base[slot], w, h,
+                                k_slot_x_off[slot], k_slot_y_off[slot],
+                                (slot == 0 || slot == 1), (slot == 0 || slot == 1), 24);
         }
 
-        const uint32_t *src = g_cosmic_base[slot].argb;
-        const int x_off = k_slot_x_off[slot];
-        const int y_off = k_slot_y_off[slot];
-        const int mask_eyes = (slot == 0 || slot == 1);
-        const int star_slot = (slot == 0 || slot == 1);
-        for (int y = 0; y < h; ++y) {
-            size_t row = (size_t)y * (size_t)w;
-            const int by = y + y_off;
-            for (int x = 0; x < w; ++x) {
-                uint32_t px = src[row + (size_t)x];
-                uint32_t a = px & 0xFF000000u;
-                if (a == 0u) { bits[row + (size_t)x] = px; continue; }
-                const int bx = x + x_off;
-                if (mask_eyes && is_frog_eyeball_px(bx, by)) { bits[row + (size_t)x] = px; continue; }
-                int32_t r  = (int32_t)((px >> 16) & 0xFFu);
-                int32_t gr = (int32_t)((px >> 8)  & 0xFFu);
-                int32_t b  = (int32_t)(px & 0xFFu);
-                int32_t lum = (r * 77 + gr * 150 + b * 29) >> 8;
-                if (lum < 24) { bits[row + (size_t)x] = px; continue; }
+        const ZacAnimPx *ap_arr = g_cosmic_base[slot].active_px;
+        const int ap_cnt = g_cosmic_base[slot].active_count;
+        if (!ap_arr || ap_cnt <= 0) continue;
 
-                int32_t w1 = g_sin_lut[((uint32_t)(bx * 2 + by * 2) + t1) & 255u];
-                int32_t w2 = g_sin_lut[((uint32_t)(bx * 3 - by * 2) - t2) & 255u];
-                uint32_t cidx = (t1 + (uint32_t)(((bx + by) * 3) >> 1) +
-                                 (uint32_t)(w1 >> 1) + (uint32_t)(w2 >> 2)) & 255u;
-                int32_t cr = g_cosmic_lut[cidx][0];
-                int32_t cg = g_cosmic_lut[cidx][1];
-                int32_t cb = g_cosmic_lut[cidx][2];
-                int32_t boost = 248 + (((w1 + w2) * 3) >> 3);
+        for (int i = 0; i < ap_cnt; ++i) {
+            const ZacAnimPx *ap = &ap_arr[i];
+            int bx = (int)ap->bx;
+            int by = (int)ap->by;
+            int32_t lum = (int32_t)ap->lum;
+            int32_t r = (int32_t)ap->r;
+            int32_t gr = (int32_t)ap->g;
+            int32_t b = (int32_t)ap->b;
 
-                int32_t nr = ((((lum + 28) * (48 + ((cr * 255) >> 8))) >> 8) * boost) >> 8;
-                int32_t ng = ((((lum + 28) * (48 + ((cg * 255) >> 8))) >> 8) * boost) >> 8;
-                int32_t nb = ((((lum + 28) * (48 + ((cb * 255) >> 8))) >> 8) * boost) >> 8;
+            int32_t w1 = g_sin_lut[((uint32_t)(bx * 2 + by * 2) + t1) & 255u];
+            int32_t w2 = g_sin_lut[((uint32_t)(bx * 3 - by * 2) - t2) & 255u];
+            uint32_t cidx = (t1 + (uint32_t)(((bx + by) * 3) >> 1) +
+                             (uint32_t)(w1 >> 1) + (uint32_t)(w2 >> 2)) & 255u;
+            int32_t cr = g_cosmic_lut[cidx][0];
+            int32_t cg = g_cosmic_lut[cidx][1];
+            int32_t cb = g_cosmic_lut[cidx][2];
+            int32_t boost = 248 + (((w1 + w2) * 3) >> 3);
 
-                int32_t rr = (r  * 52 + nr * 204) >> 8;
-                int32_t gg = (gr * 52 + ng * 204) >> 8;
-                int32_t bb = (b  * 52 + nb * 204) >> 8;
+            int32_t nr = ((((lum + 28) * (48 + ((cr * 255) >> 8))) >> 8) * boost) >> 8;
+            int32_t ng = ((((lum + 28) * (48 + ((cg * 255) >> 8))) >> 8) * boost) >> 8;
+            int32_t nb = ((((lum + 28) * (48 + ((cb * 255) >> 8))) >> 8) * boost) >> 8;
 
-                if (star_slot && lum >= 28 && lum <= 190) {
-                    uint32_t hs = ((uint32_t)bx * 2654435761u) ^ ((uint32_t)by * 2246822519u);
-                    hs ^= hs >> 15;
-                    if ((hs & 0x7Fu) == 0x5Au) {
-                        int32_t tw = g_sin_lut[(tw_base + (hs >> 16)) & 255u];
-                        if (tw > 40) {
-                            int32_t amt = (tw - 40) * 2;
-                            if (amt > 220) amt = 220;
-                            int32_t sr = (hs & 0x100u) ? 220 : 238;
-                            int32_t sg = (hs & 0x100u) ? 250 : 198;
-                            int32_t sb = 255;
-                            int32_t iamt = 256 - amt;
-                            rr = (rr * iamt + sr * amt) >> 8;
-                            gg = (gg * iamt + sg * amt) >> 8;
-                            bb = (bb * iamt + sb * amt) >> 8;
-                        }
-                    }
+            int32_t rr = (r  * 52 + nr * 204) >> 8;
+            int32_t gg = (gr * 52 + ng * 204) >> 8;
+            int32_t bb = (b  * 52 + nb * 204) >> 8;
+
+            if (ap->star_flag) {
+                int32_t tw = g_sin_lut[(tw_base + (uint32_t)ap->star_phase) & 255u];
+                if (tw > 40) {
+                    int32_t amt = (tw - 40) * 2;
+                    if (amt > 220) amt = 220;
+                    int32_t sr = (ap->star_flag == 2u) ? 220 : 238;
+                    int32_t sg = (ap->star_flag == 2u) ? 250 : 198;
+                    int32_t sb = 255;
+                    int32_t iamt = 256 - amt;
+                    rr = (rr * iamt + sr * amt) >> 8;
+                    gg = (gg * iamt + sg * amt) >> 8;
+                    bb = (bb * iamt + sb * amt) >> 8;
                 }
-
-                if (rr < 0) rr = 0; else if (rr > 255) rr = 255;
-                if (gg < 0) gg = 0; else if (gg > 255) gg = 255;
-                if (bb < 0) bb = 0; else if (bb > 255) bb = 255;
-                bits[row + (size_t)x] = a | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
+
+            if (rr < 0) rr = 0; else if (rr > 255) rr = 255;
+            if (gg < 0) gg = 0; else if (gg > 255) gg = 255;
+            if (bb < 0) bb = 0; else if (bb > 255) bb = 255;
+            bits[ap->off] = ((uint32_t)ap->a_hi << 24) | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
         }
         zhu_img_bits_changed(img);
     }
@@ -7340,7 +7439,7 @@ static void __attribute__((thiscall)) hk_Gun_DrawScaled(void *gun, void *g, floa
         void *cimg = *(void *const *)((const uint8_t *)gun + 0x4Cu);
         DWORD now = GetTickCount();
         int need_rebake = (gun != g_cached_gun_ptr) || (skin != g_cached_gun_skin) || (cimg == NULL) ||
-                          (v3d && (skin == 4 || skin == 5) && (now - g_cached_gun_ms >= 33u));
+                          (v3d && (skin == 4 || skin == 5) && (now - g_cached_gun_ms >= 66u));
         if (need_rebake) {
             g_in_gun_rebake = 1;
             g_fnGunCreateCachedImage(gun);
@@ -9555,9 +9654,15 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
         for (int s = 0; s < 4; ++s) {
             free(g_prism_base[s].argb);
             g_prism_base[s].argb = NULL;
+            free(g_prism_base[s].active_px);
+            g_prism_base[s].active_px = NULL;
+            g_prism_base[s].active_count = 0;
             g_prism_base[s].w = g_prism_base[s].h = 0;
             free(g_cosmic_base[s].argb);
             g_cosmic_base[s].argb = NULL;
+            free(g_cosmic_base[s].active_px);
+            g_cosmic_base[s].active_px = NULL;
+            g_cosmic_base[s].active_count = 0;
             g_cosmic_base[s].w = g_cosmic_base[s].h = 0;
         }
         free(g_cancun_font.cov);

@@ -458,6 +458,131 @@ static void decode_canvas_common(ZcCpu *c, const WebpSlotHooks *hk) {
     c->eip = ret;
 }
 
+static void hook_ZWP_CopyOrFlattenToDst(ZcCpu *c) {
+    uint32_t ret_eip       = zc_rd32(c->mem, c->esp + 0u);
+    uint32_t dst_va        = zc_rd32(c->mem, c->esp + 4u);
+    int32_t  dw            = (int32_t)zc_rd32(c->mem, c->esp + 8u);
+    int32_t  dh            = (int32_t)zc_rd32(c->mem, c->esp + 12u);
+    uint32_t src_va        = zc_rd32(c->mem, c->esp + 16u);
+    int32_t  sw            = (int32_t)zc_rd32(c->mem, c->esp + 20u);
+    int32_t  sh            = (int32_t)zc_rd32(c->mem, c->esp + 24u);
+    int32_t  flatten       = (int32_t)zc_rd32(c->mem, c->esp + 28u);
+    int32_t  src_has_alpha = (int32_t)zc_rd32(c->mem, c->esp + 32u);
+
+    if (dst_va && src_va && dw > 0 && dh > 0 && sw > 0 && sh > 0) {
+        uint64_t dst_bytes = (uint64_t)dw * (uint64_t)dh * 4ULL;
+        uint64_t src_bytes = (uint64_t)sw * (uint64_t)sh * 4ULL;
+        if (dst_bytes <= (1ULL << 29) && src_bytes <= (1ULL << 29) &&
+            range_ok(c, dst_va, (uint32_t)dst_bytes) &&
+            range_ok(c, src_va, (uint32_t)src_bytes)) {
+            uint32_t *dst = (uint32_t *)(c->mem + dst_va);
+            const uint32_t *src = (const uint32_t *)(c->mem + src_va);
+            int copy_w = (sw < dw) ? sw : dw;
+            int copy_h = (sh < dh) ? sh : dh;
+            if (!flatten) {
+                if (dw == sw && dh == sh) {
+                    memcpy(dst, src, (size_t)dst_bytes);
+                } else {
+                    for (int y = 0; y < copy_h; ++y) {
+                        uint32_t *drow = dst + (size_t)y * (size_t)dw;
+                        const uint32_t *srow = src + (size_t)y * (size_t)sw;
+                        memcpy(drow, srow, (size_t)copy_w * 4u);
+                        if (copy_w < dw) memset(drow + copy_w, 0, (size_t)(dw - copy_w) * 4u);
+                    }
+                    for (int y = copy_h; y < dh; ++y) {
+                        memset(dst + (size_t)y * (size_t)dw, 0, (size_t)dw * 4u);
+                    }
+                }
+            } else {
+#if defined(__aarch64__)
+                const uint32x4_t v_amask32 = vdupq_n_u32(0xFF000000u);
+                const uint8x16_t v_255 = vdupq_n_u8(255u);
+#endif
+                if (!src_has_alpha) {
+                    for (int y = 0; y < copy_h; ++y) {
+                        uint32_t *drow = dst + (size_t)y * (size_t)dw;
+                        const uint32_t *srow = src + (size_t)y * (size_t)sw;
+                        int x = 0;
+#if defined(__aarch64__)
+                        for (; x + 8 <= copy_w; x += 8) {
+                            uint32x4_t v0 = vorrq_u32(vld1q_u32(srow + x), v_amask32);
+                            uint32x4_t v1 = vorrq_u32(vld1q_u32(srow + x + 4), v_amask32);
+                            vst1q_u32(drow + x, v0);
+                            vst1q_u32(drow + x + 4, v1);
+                        }
+                        for (; x + 4 <= copy_w; x += 4) {
+                            vst1q_u32(drow + x, vorrq_u32(vld1q_u32(srow + x), v_amask32));
+                        }
+#endif
+                        for (; x < copy_w; ++x) drow[x] = srow[x] | 0xFF000000u;
+                        for (int px = copy_w; px < dw; ++px) drow[px] = 0xFF000000u;
+                    }
+                } else {
+                    for (int y = 0; y < copy_h; ++y) {
+                        uint32_t *drow = dst + (size_t)y * (size_t)dw;
+                        const uint32_t *srow = src + (size_t)y * (size_t)sw;
+                        int x = 0;
+#if defined(__aarch64__)
+                        for (; x + 16 <= copy_w; x += 16) {
+                            uint8x16x4_t spx = vld4q_u8((const uint8_t *)(srow + x));
+                            if (vminvq_u8(spx.val[3]) == 255u) {
+                                vst4q_u8((uint8_t *)(drow + x), spx);
+                                continue;
+                            }
+                            if (vmaxvq_u8(spx.val[3]) == 0u) {
+                                uint8x16x4_t blk;
+                                blk.val[0] = blk.val[1] = blk.val[2] = vdupq_n_u8(0u);
+                                blk.val[3] = v_255;
+                                vst4q_u8((uint8_t *)(drow + x), blk);
+                                continue;
+                            }
+                            uint16x8_t sa_lo = vmovl_u8(vget_low_u8(spx.val[3]));
+                            uint16x8_t sa_hi = vmovl_high_u8(spx.val[3]);
+                            uint8x8_t b_lo = webp_neon_div255_u16(vmulq_u16(vmovl_u8(vget_low_u8(spx.val[0])), sa_lo));
+                            uint8x8_t b_hi = webp_neon_div255_u16(vmulq_u16(vmovl_high_u8(spx.val[0]), sa_hi));
+                            uint8x8_t g_lo = webp_neon_div255_u16(vmulq_u16(vmovl_u8(vget_low_u8(spx.val[1])), sa_lo));
+                            uint8x8_t g_hi = webp_neon_div255_u16(vmulq_u16(vmovl_high_u8(spx.val[1]), sa_hi));
+                            uint8x8_t r_lo = webp_neon_div255_u16(vmulq_u16(vmovl_u8(vget_low_u8(spx.val[2])), sa_lo));
+                            uint8x8_t r_hi = webp_neon_div255_u16(vmulq_u16(vmovl_high_u8(spx.val[2]), sa_hi));
+                            spx.val[0] = vcombine_u8(b_lo, b_hi);
+                            spx.val[1] = vcombine_u8(g_lo, g_hi);
+                            spx.val[2] = vcombine_u8(r_lo, r_hi);
+                            spx.val[3] = v_255;
+                            vst4q_u8((uint8_t *)(drow + x), spx);
+                        }
+#endif
+                        for (; x < copy_w; ++x) {
+                            uint32_t s = srow[x];
+                            uint32_t a = s >> 24;
+                            if (a == 255u) {
+                                drow[x] = s;
+                            } else if (a == 0u) {
+                                drow[x] = 0xFF000000u;
+                            } else {
+                                uint32_t b = div255_u32((s & 0xFFu) * a);
+                                uint32_t g = div255_u32(((s >> 8) & 0xFFu) * a);
+                                uint32_t r = div255_u32(((s >> 16) & 0xFFu) * a);
+                                drow[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                            }
+                        }
+                        for (int px = copy_w; px < dw; ++px) drow[px] = 0xFF000000u;
+                    }
+                }
+                for (int y = copy_h; y < dh; ++y) {
+                    uint32_t *drow = dst + (size_t)y * (size_t)dw;
+                    for (int x = 0; x < dw; ++x) drow[x] = 0xFF000000u;
+                }
+            }
+            if (c->shim) {
+                __atomic_add_fetch(&c->shim->webp_hijack_calls, 1ULL, __ATOMIC_RELAXED);
+            }
+        }
+    }
+
+    c->esp += 4u; /* __cdecl pops return address only */
+    c->eip = ret_eip;
+}
+
 static void hook_decode_canvas_player(ZcCpu *c) {
     decode_canvas_common(c, &g_player_hooks);
 }
@@ -819,6 +944,12 @@ void zc_native_webp_on_dll_loaded(ZcWin32Native *shim, const ZcNativePeImage *im
             ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " WebP canvas compositor @ 0x%08x (%s, export)",
                     exp_canvas, img->module_name);
             found_canvas_fn = 1;
+        }
+        uint32_t exp_copy = zc_native_pe_find_export(img, "ZWP_CopyOrFlattenToDst");
+        if (exp_copy != 0u) {
+            zc_aot_register_native_hook(exp_copy, hook_ZWP_CopyOrFlattenToDst);
+            ZC_LOGI(TAG, "Injected native " ZC_ARCH_NAME " WebP copy/flatten @ 0x%08x (%s, export)",
+                    exp_copy, img->module_name);
         }
     }
 

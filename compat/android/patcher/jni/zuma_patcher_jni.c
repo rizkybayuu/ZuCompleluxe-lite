@@ -3,6 +3,7 @@
 #include "../../../common/zc_android_pe_patcher.h"
 #include "../../../common/zc_edition_caps.h"
 #include "../../../common/zc_ico_extract.h"
+#include "../../../native_runtime/zc_aot_bundle.h"
 #include "../../../native_runtime/zc_aot_compiler.h"
 #include "../../../native_runtime/zc_elf_emit.h"
 
@@ -14,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ZcPatcherJni", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "ZcPatcherJni", __VA_ARGS__)
@@ -336,6 +338,14 @@ Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeOnTouch(
 }
 
 JNIEXPORT void JNICALL
+Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeOnRightClick(
+    JNIEnv *env, jclass cls, jfloat x, jfloat y) {
+    (void)env; (void)cls;
+    zc_patcher_app_on_right_click(x, y);
+}
+
+
+JNIEXPORT void JNICALL
 Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeOnScroll(
     JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat dx, jfloat dy) {
     (void)env; (void)cls;
@@ -574,6 +584,21 @@ Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeCompileAotBundle(
     return ok;
 }
 
+static int aot_bundle_header_matches(const char *path, uint32_t expected_arch) {
+    if (!path || !path[0]) return 0;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return 0;
+    ZcAotBundleHeader hdr;
+    size_t got = fread(&hdr, 1u, sizeof(hdr), fp);
+    fclose(fp);
+    return (got == sizeof(hdr) &&
+            hdr.magic == ZC_AOT_BUNDLE_MAGIC &&
+            hdr.version == ZC_AOT_BUNDLE_VERSION &&
+            hdr.arch == expected_arch &&
+            hdr.code_size > 0u &&
+            hdr.module_count > 0u) ? 1 : 0;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeEnsureAotBundleSilent(
     JNIEnv *env, jclass cls, jstring j_exe_path, jstring j_abi, jstring j_cache_dir) {
@@ -596,20 +621,26 @@ Java_com_rizkybayuu_zucompleluxe_PatcherNative_nativeEnsureAotBundleSilent(
         }
         sha16[16] = '\0';
         char out_bundle[1200];
+        char tmp_bundle[1248];
         snprintf(out_bundle, sizeof(out_bundle), "%s/zuma_%s_%s.zcaot", cache_dir, abi, sha16);
 
-        struct stat st_buf;
-        if (stat(out_bundle, &st_buf) == 0 && st_buf.st_size > 0) {
+        if (aot_bundle_header_matches(out_bundle, arch)) {
             ok = JNI_TRUE;
         } else {
+            snprintf(tmp_bundle, sizeof(tmp_bundle), "%s.tmp.%ld", out_bundle, (long)getpid());
             ZcAotCompileStats cst = {0};
             char err[256] = {0};
-            if (zc_aot_compile_pe_to_bundle(exe_path, arch, out_bundle, &cst, err, sizeof(err)) == 0) {
-                LOGI("Silent on-demand AOT bundle ready: %s (%u blocks, %u insns, %u KB in %u ms)",
-                     out_bundle, cst.block_count, cst.insn_count,
-                     (cst.elf_bytes + 1023u) / 1024u, cst.elapsed_ms);
-                ok = JNI_TRUE;
+            if (zc_aot_compile_pe_to_bundle(exe_path, arch, tmp_bundle, &cst, err, sizeof(err)) == 0) {
+                if (rename(tmp_bundle, out_bundle) == 0) {
+                    LOGI("Silent on-demand AOT bundle ready: %s (%u blocks, %u insns, %u KB in %u ms)",
+                         out_bundle, cst.block_count, cst.insn_count,
+                         (cst.elf_bytes + 1023u) / 1024u, cst.elapsed_ms);
+                    ok = JNI_TRUE;
+                } else {
+                    unlink(tmp_bundle);
+                }
             } else {
+                unlink(tmp_bundle);
                 LOGE("Silent on-demand AOT compile failed: %s", err[0] ? err : "unknown error");
             }
         }

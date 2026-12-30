@@ -64,7 +64,7 @@ if [ ! -f "$ANDROID_JAR" ]; then
 fi
 
 BUILD_BASE="$SCRIPT_DIR/build"
-APP_VERSION="${APP_VERSION:-v0.9.2}"
+APP_VERSION="${APP_VERSION:-v0.9.3}"
 TOOLS_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/zc_tools"
 KEYSTORE="${ANDROID_RELEASE_KEYSTORE:-$HOME/.zucompleluxe-release.keystore}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-zucompleluxe}"
@@ -414,6 +414,7 @@ build_patcher_apk() {
     rm -rf "$BUILD_ROOT"
     mkdir -p "$BUILD_ROOT/res_out" "$BUILD_ROOT/res_src/values" \
              "$BUILD_ROOT/res_src/drawable" \
+             "$BUILD_ROOT/res_src/xml" \
              "$BUILD_ROOT/res_src/mipmap-anydpi-v26" \
              "$BUILD_ROOT/res_src/mipmap-xxxhdpi-v4" "$BUILD_ROOT/gen" \
              "$BUILD_ROOT/classes" "$BUILD_ROOT/dex" "$BUILD_ROOT/obj" \
@@ -429,6 +430,8 @@ build_patcher_apk() {
        "$BUILD_ROOT/res_src/drawable/ic_launcher_background.xml"
     cp "$SCRIPT_DIR/patcher/res/mipmap-anydpi-v26/ic_launcher.xml" \
        "$BUILD_ROOT/res_src/mipmap-anydpi-v26/ic_launcher.xml"
+    cp "$SCRIPT_DIR/patcher/res/xml/game_mode_config.xml" \
+       "$BUILD_ROOT/res_src/xml/game_mode_config.xml"
 
     python3 - "$ICON_PNG" "$FG_PNG" "$EXPECTED_DIMS" "$EDITION" <<'PYEOF'
 import struct, sys, zlib
@@ -447,7 +450,6 @@ print(f"Verified {ed} icons: legacy={actual}, adaptive_fg={fw}x{fh}")
 PYEOF
 
     sed -e "s/package=\"com.rizkybayuu.zucompleluxe\"/package=\"$PKG_NAME\"/" \
-        -e "s/android:taskAffinity=\"com.rizkybayuu.zucompleluxe.game\"/android:taskAffinity=\"${PKG_NAME}.game\"/" \
         "$SCRIPT_DIR/patcher/AndroidManifest.xml" > "$BUILD_ROOT/AndroidManifest.xml"
 
     cat > "$BUILD_ROOT/res_src/values/strings.xml" <<EOF
@@ -587,6 +589,8 @@ lite_dlls = {
     "zumacustompath.dll",
     "zumacolorramp.dll",
     "zumaachievement.dll",
+    "zumaextraadv.dll",
+    "zumapopup.dll",
     "zumaextracurve.dll",
     "zumaextracolor.dll",
 }
@@ -604,7 +608,7 @@ with zipfile.ZipFile(zip_path, "r") as z:
             f.write(z.read(name))
         count += 1
 
-expected = 17 if lite_flag else 21
+expected = 20 if lite_flag else 24
 assert count == expected, f"Expected {expected} modules for lite={lite_flag}, extracted {count}"
 print(f"Staged {count} sidecar DLLs in assets/modules/")
 PYEOF

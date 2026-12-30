@@ -174,17 +174,22 @@ static uint32_t x86_32_insn_len(const uint8_t *p, uint32_t avail) {
 
 static int is_common_prologue(const uint8_t *p, uint32_t avail) {
     if (avail < 2u) return 0;
-    if (p[0] == 0x55u && p[1] == 0x8Bu) return 1; /* push ebp; mov ebp, esp */
-    if (p[0] == 0x55u && p[1] == 0x89u) return 1;
+    if (p[0] == 0x55u && (p[1] == 0x8Bu || p[1] == 0x89u || p[1] == 0x57u || p[1] == 0x56u || p[1] == 0x53u)) return 1;
     if (p[0] == 0x83u && p[1] == 0xECu) return 1; /* sub esp, imm8 */
     if (p[0] == 0x81u && p[1] == 0xECu) return 1; /* sub esp, imm32 */
     if (p[0] == 0x6Au && (p[1] == 0xFFu || p[1] == 0x00u)) return 1; /* SEH prologue */
     if (p[0] == 0x64u && p[1] == 0xA1u) return 1; /* fs:[0] prologue */
     if (p[0] == 0x56u || p[0] == 0x57u || p[0] == 0x53u || p[0] == 0x51u) {
-        if (p[1] == 0x8Bu || p[1] == 0x83u || p[1] == 0x55u || p[1] == 0x56u || p[1] == 0x57u) return 1;
+        if (p[1] == 0x8Bu || p[1] == 0x83u || p[1] == 0x55u || p[1] == 0x56u ||
+            p[1] == 0x57u || p[1] == 0x53u || p[1] == 0x52u) return 1;
     }
     if (p[0] == 0xE9u || p[0] == 0xEBu || p[0] == 0xA1u || p[0] == 0xB8u) return 1;
-    if (p[0] == 0x8Bu && (p[1] == 0xFFu || p[1] == 0x44u || p[1] == 0x4Cu || p[1] == 0x54u)) return 1;
+    if (p[0] == 0x8Bu && (p[1] == 0xFFu || p[1] == 0x41u || p[1] == 0x44u || p[1] == 0x49u ||
+                          p[1] == 0x4Cu || p[1] == 0x51u || p[1] == 0x54u || p[1] == 0x59u)) return 1;
+    if (p[0] == 0x85u && (p[1] == 0xC9u || p[1] == 0xD2u || p[1] == 0xC0u)) return 1;
+    if (p[0] == 0xF6u && p[1] == 0x41u) return 1;
+    if (p[0] == 0x80u && p[1] == 0x79u) return 1;
+    if (p[0] == 0x0Fu && p[1] == 0xB6u) return 1;
     if (p[0] == 0x33u && p[1] == 0xC0u) return 1; /* xor eax, eax */
     return 0;
 }
@@ -221,6 +226,24 @@ static void wl_push(SeedWorklist *wl, uint32_t va) {
         wl->cap = ncap;
     }
     wl->items[wl->count++] = va;
+}
+
+static void wl_push_with_resume(SeedWorklist *wl,
+                                const ExecSecRange *exec_secs, uint32_t n_exec,
+                                const ZcAotImageView *view, uint32_t va) {
+    wl_push(wl, va);
+    if (!is_va_exec(exec_secs, n_exec, va)) return;
+    uint32_t off = 0u;
+    while (off < 12u && is_va_exec(exec_secs, n_exec, va + off)) {
+        uint32_t avail = view->image_end - (va + off);
+        if (avail > 15u) avail = 15u;
+        uint32_t ilen = x86_32_insn_len(zc_aot_view_ptr(view, va + off), avail);
+        if (ilen == 0u) break;
+        off += ilen;
+        if (off >= 5u && off <= 12u && is_va_exec(exec_secs, n_exec, va + off)) {
+            wl_push(wl, va + off);
+        }
+    }
 }
 
 static int write_raw_aot_bundle(const char *out_path,
@@ -261,6 +284,7 @@ static int write_raw_aot_bundle(const char *out_path,
 
 static int compile_pe_internal(const char *exe_path,
                                uint32_t target_arch,
+                               uint32_t target_image_base,
                                int write_elf,
                                const char *out_path,
                                ZcAotCompileStats *out_stats,
@@ -334,12 +358,18 @@ static int compile_pe_internal(const char *exe_path,
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Not PE32 (OptionalHeader magic mismatch)");
         return -9;
     }
-    uint32_t entry_rva  = rd32_le(opt + 16u);
-    uint32_t image_base = rd32_le(opt + 28u);
-    uint32_t image_size = rd32_le(opt + 56u);
-    uint32_t hdrs_size  = rd32_le(opt + 60u);
-    uint32_t exp_rva    = (opt_sz >= 104u) ? rd32_le(opt + 96u) : 0u;
-    uint32_t exp_sz     = (opt_sz >= 104u) ? rd32_le(opt + 100u) : 0u;
+    uint32_t entry_rva      = rd32_le(opt + 16u);
+    uint32_t preferred_base = rd32_le(opt + 28u);
+    uint32_t image_base     = preferred_base;
+    uint32_t image_size     = rd32_le(opt + 56u);
+    uint32_t hdrs_size      = rd32_le(opt + 60u);
+    uint32_t exp_rva        = (opt_sz >= 104u) ? rd32_le(opt + 96u) : 0u;
+    uint32_t exp_sz         = (opt_sz >= 104u) ? rd32_le(opt + 100u) : 0u;
+    uint32_t reloc_rva      = (opt_sz >= 144u) ? rd32_le(opt + 136u) : 0u;
+    uint32_t reloc_sz       = (opt_sz >= 144u) ? rd32_le(opt + 140u) : 0u;
+    if (target_image_base != 0u && target_image_base != preferred_base) {
+        image_base = target_image_base;
+    }
     if (image_size < 0x1000u || image_size > 128u * 1024u * 1024u || n_secs == 0u || n_secs > 64u) {
         free(raw_alloc);
         if (err_buf && err_cap) snprintf(err_buf, err_cap, "Unreasonable PE ImageSize/sections");
@@ -381,6 +411,39 @@ static int compile_pe_internal(const char *exe_path,
             exec_secs[n_exec].end_va   = image_base + end_rva;
             exec_secs[n_exec].is_zcave = (sh[0] == '.' && sh[1] == 'z') ? 1 : 0;
             n_exec++;
+        }
+    }
+
+    if (image_base != preferred_base) {
+        if (reloc_rva == 0u || reloc_sz < 8u || (uint64_t)reloc_rva + reloc_sz > image_size) {
+            free(img);
+            free(raw_alloc);
+            if (err_buf && err_cap) snprintf(err_buf, err_cap, "Relocated PE missing base relocations");
+            return -16;
+        }
+        int32_t delta = (int32_t)(image_base - preferred_base);
+        uint32_t off = 0u;
+        while (off + 8u <= reloc_sz) {
+            uint32_t page_rva = rd32_le(img + reloc_rva + off);
+            uint32_t blk_sz   = rd32_le(img + reloc_rva + off + 4u);
+            if (blk_sz < 8u || off + blk_sz > reloc_sz) break;
+            uint32_t n_ent = (blk_sz - 8u) / 2u;
+            for (uint32_t ei = 0u; ei < n_ent; ++ei) {
+                uint16_t e = rd16_le(img + reloc_rva + off + 8u + ei * 2u);
+                uint32_t rtype = (uint32_t)(e >> 12);
+                uint32_t roff  = (uint32_t)(e & 0x0FFFu);
+                if (rtype == 3u) { /* IMAGE_REL_BASED_HIGHLOW */
+                    uint32_t fix_rva = page_rva + roff;
+                    if (fix_rva + 4u <= image_size) {
+                        uint32_t v = rd32_le(img + fix_rva) + (uint32_t)delta;
+                        img[fix_rva + 0u] = (uint8_t)(v & 0xFFu);
+                        img[fix_rva + 1u] = (uint8_t)((v >> 8) & 0xFFu);
+                        img[fix_rva + 2u] = (uint8_t)((v >> 16) & 0xFFu);
+                        img[fix_rva + 3u] = (uint8_t)((v >> 24) & 0xFFu);
+                    }
+                }
+            }
+            off += blk_sz;
         }
     }
 
@@ -431,7 +494,7 @@ static int compile_pe_internal(const char *exe_path,
                     if (fn_rva != 0u) {
                         uint32_t fn_va = image_base + fn_rva;
                         if (is_va_exec(exec_secs, n_exec, fn_va)) {
-                            wl_push(&wl, fn_va);
+                            wl_push_with_resume(&wl, exec_secs, n_exec, &view, fn_va);
                         }
                     }
                 }
@@ -439,7 +502,35 @@ static int compile_pe_internal(const char *exe_path,
         }
     }
 
-    /* Seed 2: All E8 rel32 call targets & MSVC/MinGW prologues across exec sections */
+    /* Seed 1C: PE Base Relocation (.reloc) HIGHLOW targets pointing into executable code */
+    if (reloc_rva != 0u && reloc_sz >= 8u && (uint64_t)reloc_rva + reloc_sz <= image_size) {
+        uint32_t off = 0u;
+        while (off + 8u <= reloc_sz) {
+            uint32_t page_rva = rd32_le(img + reloc_rva + off);
+            uint32_t blk_sz   = rd32_le(img + reloc_rva + off + 4u);
+            if (blk_sz < 8u || off + blk_sz > reloc_sz) break;
+            uint32_t n_ent = (blk_sz - 8u) / 2u;
+            for (uint32_t ei = 0u; ei < n_ent; ++ei) {
+                uint16_t e = rd16_le(img + reloc_rva + off + 8u + ei * 2u);
+                if ((uint32_t)(e >> 12) == 3u) { /* IMAGE_REL_BASED_HIGHLOW */
+                    uint32_t fix_rva = page_rva + (uint32_t)(e & 0x0FFFu);
+                    if (fix_rva + 4u <= image_size) {
+                        uint32_t tgt_va = rd32_le(img + fix_rva);
+                        if (is_va_exec(exec_secs, n_exec, tgt_va)) {
+                            uint32_t trva = tgt_va - image_base;
+                            if (trva + 2u <= image_size &&
+                                !(img[trva] == 0x00u && img[trva + 1u] == 0x00u)) {
+                                wl_push_with_resume(&wl, exec_secs, n_exec, &view, tgt_va);
+                            }
+                        }
+                    }
+                }
+            }
+            off += blk_sz;
+        }
+    }
+
+    /* Seed 2: All E8 rel32 call targets, prologues, and post-trampoline resume sites */
     for (uint32_t i = 0u; i < n_exec; ++i) {
         uint32_t s_va = exec_secs[i].start_va;
         uint32_t e_va = exec_secs[i].end_va;
@@ -449,14 +540,40 @@ static int compile_pe_internal(const char *exe_path,
                 int32_t rel = (int32_t)rd32_le(p + 1u);
                 uint32_t tgt = (uint32_t)((int32_t)(va + 5u) + rel);
                 if (is_va_exec(exec_secs, n_exec, tgt) && is_common_prologue(zc_aot_view_ptr(&view, tgt), 4u)) {
-                    wl_push(&wl, tgt);
+                    wl_push_with_resume(&wl, exec_secs, n_exec, &view, tgt);
                     wl_push(&wl, va + 5u);
                 }
             }
             if ((p[0] == 0x55u && p[1] == 0x8Bu && p[2] == 0xECu) ||
                 (p[0] == 0x55u && p[1] == 0x89u && p[2] == 0xE5u) ||
                 (p[0] == 0x64u && p[1] == 0xA1u && p[2] == 0x00u && p[3] == 0x00u)) {
-                wl_push(&wl, va);
+                wl_push_with_resume(&wl, exec_secs, n_exec, &view, va);
+            } else if ((va & 0xFu) == 0u && p[0] == 0x55u &&
+                       (p[1] == 0x57u || p[1] == 0x56u || p[1] == 0x53u)) {
+                wl_push_with_resume(&wl, exec_secs, n_exec, &view, va);
+            }
+            /* Seed 2B: 16-byte-aligned .text immediate pointers (callbacks/static MinGW -O2 fns) */
+            if (p[0] == 0x68u || (p[0] >= 0xB8u && p[0] <= 0xBFu)) {
+                uint32_t imm_va = rd32_le(p + 1u);
+                if ((imm_va & 0xFu) == 0u && is_va_exec(exec_secs, n_exec, imm_va)) {
+                    uint32_t rem = (image_base + image_size) - imm_va;
+                    if (is_common_prologue(zc_aot_view_ptr(&view, imm_va), rem)) {
+                        wl_push_with_resume(&wl, exec_secs, n_exec, &view, imm_va);
+                    }
+                }
+            } else if (p[0] == 0xC7u && va + 6u <= e_va) {
+                uint32_t avail = e_va - va;
+                if (avail > 15u) avail = 15u;
+                uint32_t ilen = x86_32_insn_len(p, avail);
+                if (ilen >= 6u && ilen <= avail) {
+                    uint32_t imm_va = rd32_le(p + ilen - 4u);
+                    if ((imm_va & 0xFu) == 0u && is_va_exec(exec_secs, n_exec, imm_va)) {
+                        uint32_t rem = (image_base + image_size) - imm_va;
+                        if (is_common_prologue(zc_aot_view_ptr(&view, imm_va), rem)) {
+                            wl_push_with_resume(&wl, exec_secs, n_exec, &view, imm_va);
+                        }
+                    }
+                }
             }
         }
     }
@@ -467,15 +584,15 @@ static int compile_pe_internal(const char *exe_path,
         if (is_va_exec(exec_secs, n_exec, ptr_va)) {
             uint32_t rem = (image_base + image_size) - ptr_va;
             if (is_common_prologue(zc_aot_view_ptr(&view, ptr_va), rem)) {
-                wl_push(&wl, ptr_va);
+                wl_push_with_resume(&wl, exec_secs, n_exec, &view, ptr_va);
             }
         }
     }
 
     /* Code emission buffer & block table */
-    uint32_t code_cap = 8u * 1024u * 1024u;
+    uint32_t code_cap = 16u * 1024u * 1024u;
     uint8_t *code_buf = (uint8_t *)malloc(code_cap);
-    uint32_t blocks_cap = 32768u;
+    uint32_t blocks_cap = 65536u;
     ZcAotBlockEntry *blocks = (ZcAotBlockEntry *)malloc((size_t)blocks_cap * sizeof(ZcAotBlockEntry));
     if (!code_buf || !blocks) {
         free(wl.items); free(wl.queued_bits); free(img);
@@ -625,7 +742,18 @@ int zc_aot_compile_pe_to_elf(const char *exe_path,
                              ZcAotCompileStats *out_stats,
                              char *err_buf,
                              size_t err_cap) {
-    return compile_pe_internal(exe_path, target_arch, 1, out_elf_path,
+    return compile_pe_internal(exe_path, target_arch, 0u, 1, out_elf_path,
+                               out_stats, err_buf, err_cap);
+}
+
+int zc_aot_compile_pe_to_elf_at_base(const char *exe_path,
+                                     uint32_t target_arch,
+                                     uint32_t target_image_base,
+                                     const char *out_elf_path,
+                                     ZcAotCompileStats *out_stats,
+                                     char *err_buf,
+                                     size_t err_cap) {
+    return compile_pe_internal(exe_path, target_arch, target_image_base, 1, out_elf_path,
                                out_stats, err_buf, err_cap);
 }
 
@@ -635,6 +763,17 @@ int zc_aot_compile_pe_to_bundle(const char *exe_path,
                                 ZcAotCompileStats *out_stats,
                                 char *err_buf,
                                 size_t err_cap) {
-    return compile_pe_internal(exe_path, target_arch, 0, out_bundle_path,
+    return compile_pe_internal(exe_path, target_arch, 0u, 0, out_bundle_path,
+                               out_stats, err_buf, err_cap);
+}
+
+int zc_aot_compile_pe_to_bundle_at_base(const char *exe_path,
+                                        uint32_t target_arch,
+                                        uint32_t target_image_base,
+                                        const char *out_bundle_path,
+                                        ZcAotCompileStats *out_stats,
+                                        char *err_buf,
+                                        size_t err_cap) {
+    return compile_pe_internal(exe_path, target_arch, target_image_base, 0, out_bundle_path,
                                out_stats, err_buf, err_cap);
 }

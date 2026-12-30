@@ -30,7 +30,8 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
 #if !defined(__ANDROID__) && !defined(__APPLE__) && defined(__x86_64__)
     if (!img || !img->is_dll || !img->path[0]) return;
     if (!zc_aot_loader_is_active()) return;
-    if (img->image_base == 0u || img->image_base != img->preferred_base) return;
+    if (img->image_base == 0u) return;
+    int relocated = (img->image_base != img->preferred_base);
 
     const char *home = getenv("HOME");
     if (!home || !home[0]) return;
@@ -52,7 +53,11 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
     snprintf(dir_buf, sizeof(dir_buf), "%s/.cache/ZuCompleluxe/aot", home);
     mkdir(dir_buf, 0755);
 
-    snprintf(cache_so, sizeof(cache_so), "%s/dll_%s.so", dir_buf, hex16);
+    if (relocated) {
+        snprintf(cache_so, sizeof(cache_so), "%s/dll_%s_%08x.so", dir_buf, hex16, img->image_base);
+    } else {
+        snprintf(cache_so, sizeof(cache_so), "%s/dll_%s.so", dir_buf, hex16);
+    }
     if (zc_aot_loader_add_module(cache_so, img->path, img->image_base) == 0) {
         return;
     }
@@ -60,7 +65,10 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
     snprintf(tmp_so, sizeof(tmp_so), "%s.tmp.%ld", cache_so, (long)getpid());
     ZcAotCompileStats st = {0};
     char err[256] = {0};
-    if (zc_aot_compile_pe_to_elf(img->path, ZC_AOT_ARCH_X86_64, tmp_so, &st, err, sizeof(err)) == 0) {
+    int crc = relocated
+        ? zc_aot_compile_pe_to_elf_at_base(img->path, ZC_AOT_ARCH_X86_64, img->image_base, tmp_so, &st, err, sizeof(err))
+        : zc_aot_compile_pe_to_elf(img->path, ZC_AOT_ARCH_X86_64, tmp_so, &st, err, sizeof(err));
+    if (crc == 0) {
         chmod(tmp_so, 0755);
         if (rename(tmp_so, cache_so) == 0) {
             if (zc_aot_loader_add_module(cache_so, img->path, img->image_base) == 0) {
@@ -76,7 +84,8 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
 #elif (defined(__ANDROID__) || defined(__APPLE__)) && (defined(__aarch64__) || defined(__x86_64__))
     if (!img || !img->is_dll || !img->path[0]) return;
     if (!zc_aot_loader_is_active()) return;
-    if (img->image_base == 0u || img->image_base != img->preferred_base) return;
+    if (img->image_base == 0u) return;
+    int relocated = (img->image_base != img->preferred_base);
 
     char cache_dir[1024] = {0};
     zc_aot_loader_get_cache_dir(cache_dir, sizeof(cache_dir));
@@ -101,7 +110,11 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
 #endif
 
     char cache_bundle[1152], tmp_bundle[1200];
-    snprintf(cache_bundle, sizeof(cache_bundle), "%s/dll_%s_%s.zcaot", cache_dir, arch_str, hex16);
+    if (relocated) {
+        snprintf(cache_bundle, sizeof(cache_bundle), "%s/dll_%s_%s_%08x.zcaot", cache_dir, arch_str, hex16, img->image_base);
+    } else {
+        snprintf(cache_bundle, sizeof(cache_bundle), "%s/dll_%s_%s.zcaot", cache_dir, arch_str, hex16);
+    }
     if (zc_aot_loader_add_bundle(cache_bundle, img->path, img->image_base) == 0) {
         return;
     }
@@ -109,7 +122,10 @@ static void on_dll_loaded_pre_init(ZcWin32Native *shim, const ZcNativePeImage *i
     snprintf(tmp_bundle, sizeof(tmp_bundle), "%s.tmp.%ld", cache_bundle, (long)getpid());
     ZcAotCompileStats st = {0};
     char err[256] = {0};
-    if (zc_aot_compile_pe_to_bundle(img->path, arch, tmp_bundle, &st, err, sizeof(err)) == 0) {
+    int crc = relocated
+        ? zc_aot_compile_pe_to_bundle_at_base(img->path, arch, img->image_base, tmp_bundle, &st, err, sizeof(err))
+        : zc_aot_compile_pe_to_bundle(img->path, arch, tmp_bundle, &st, err, sizeof(err));
+    if (crc == 0) {
         if (rename(tmp_bundle, cache_bundle) == 0) {
             if (zc_aot_loader_add_bundle(cache_bundle, img->path, img->image_base) == 0) {
                 ZC_LOGI(TAG, "Cached sidecar AOT bundle %s -> %s (%u blocks, %u ms)",
@@ -266,6 +282,14 @@ int zc_native_runner_wait_copy_frame(ZcNativeRunner *runner, uint32_t *out_rgba,
                                      uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id) {
     if (!runner || !runner->initialized) return -1;
     return zc_win32_native_wait_copy_framebuffer(&runner->shim, out_rgba, max_pixels,
+                                                 last_frame_id, timeout_ms, out_w, out_h, out_frame_id);
+}
+
+int zc_native_runner_wait_swap_frame(ZcNativeRunner *runner, uint32_t **io_buf, uint32_t *io_cap_pixels,
+                                     uint64_t last_frame_id, uint32_t timeout_ms,
+                                     uint32_t *out_w, uint32_t *out_h, uint64_t *out_frame_id) {
+    if (!runner || !runner->initialized) return -1;
+    return zc_win32_native_wait_swap_framebuffer(&runner->shim, io_buf, io_cap_pixels,
                                                  last_frame_id, timeout_ms, out_w, out_h, out_frame_id);
 }
 

@@ -499,7 +499,7 @@ bool zc_restore_vanilla(const char *target_zuma_dir, zc_log_fn logger) {
         "zumareshandler.dll", "zumapriority.dll", "zumablends.dll", "zumapathattr.dll",
         "zumaextraoption.dll", "zumacolorblind.dll", "zumablindcolor.dll",
         "zumaerrorreport.dll", "zumaextraskin.dll", "zumacustompath.dll",
-        "zumacolorramp.dll", "zumaachievement.dll", "zumaextraadv.dll",
+        "zumacolorramp.dll", "zumaachievement.dll", "zumaextraadv.dll", "zumapopup.dll",
         "zumawebpbg.dll", "zumawebpsprite.dll", "zumapriolayer.dll",
         "zumaextrapath.dll"
     };

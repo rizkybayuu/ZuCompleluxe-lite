@@ -309,6 +309,9 @@ Every major milestone and apex achievement translates into tangible cosmetic, na
 
 ## 6. Technical Architecture for Future `zumaachievement.dll` Sidecar
 
+> [!IMPORTANT]
+> **Implemented**: `zumaachievement.dll` (`src/zumaachievement.c`, `src/zumaachievement.h`, `src/zumaachievement.def`, `src/app/zc_ach_assets.c`) is now live in Full & Lite editions (`ImageBase 0x64400000`). See [`docs/achievement_system_specification.md`](achievement_system_specification.md) for the exact implemented API, real-time CPU Cosmic/Prismatic frog rendering math, 6 procedural VFX canvases, `ZacSaveFile` v2 schema, `layout.xml` bindings, and hook table.
+
 When moving from design specification into C99 implementation (`src/zumaachievement.{c,h,def}`), the sidecar fits cleanly into ZuCompleluxe's existing modular ecosystem:
 
 1. **AOB Hook Points in `Zuma.exe` (Zero Hardcoded Addresses)**:

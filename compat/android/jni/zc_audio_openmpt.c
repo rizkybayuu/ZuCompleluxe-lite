@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "ZuAudio", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "ZuAudio", __VA_ARGS__)
@@ -80,6 +81,8 @@ static fn_ctl_set_text p_ctl_set_text = NULL;
 
 static AAudioStream   *g_stream = NULL;
 static volatile int    g_stream_needs_reopen = 0;
+static volatile int    g_audio_shutdown = 0;
+static volatile int    g_reopen_in_flight = 0;
 static pthread_mutex_t g_audio_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_stream_mtx = PTHREAD_MUTEX_INITIALIZER;
 static char            g_native_lib_dir[1024] = {0};
@@ -276,11 +279,31 @@ static aaudio_data_callback_result_t aaudio_cb(
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
+static void *aaudio_reopen_worker(void *arg) {
+    (void)arg;
+    usleep(80000u);
+    if (!__atomic_load_n(&g_audio_shutdown, __ATOMIC_ACQUIRE) &&
+        __atomic_load_n(&g_stream_needs_reopen, __ATOMIC_ACQUIRE)) {
+        zc_audio_engine_init(g_native_lib_dir);
+    }
+    __atomic_store_n(&g_reopen_in_flight, 0, __ATOMIC_RELEASE);
+    return NULL;
+}
+
 static void aaudio_err_cb(AAudioStream *stream, void *userData, aaudio_result_t error) {
     (void)stream;
     (void)userData;
-    LOGW("AAudio stream error (%d), marking for reopen", error);
-    g_stream_needs_reopen = 1;
+    LOGW("AAudio stream error (%d), scheduling reopen", error);
+    __atomic_store_n(&g_stream_needs_reopen, 1, __ATOMIC_RELEASE);
+    if (!__atomic_load_n(&g_audio_shutdown, __ATOMIC_ACQUIRE) &&
+        __atomic_exchange_n(&g_reopen_in_flight, 1, __ATOMIC_ACQ_REL) == 0) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, aaudio_reopen_worker, NULL) == 0) {
+            pthread_detach(th);
+        } else {
+            __atomic_store_n(&g_reopen_in_flight, 0, __ATOMIC_RELEASE);
+        }
+    }
 }
 
 int zc_audio_engine_init(const char *native_lib_dir) {
@@ -288,8 +311,9 @@ int zc_audio_engine_init(const char *native_lib_dir) {
         snprintf(g_native_lib_dir, sizeof(g_native_lib_dir), "%s", native_lib_dir);
     }
 
+    __atomic_store_n(&g_audio_shutdown, 0, __ATOMIC_RELEASE);
     pthread_mutex_lock(&g_stream_mtx);
-    if (g_stream && g_stream_needs_reopen) {
+    if (g_stream && __atomic_load_n(&g_stream_needs_reopen, __ATOMIC_ACQUIRE)) {
         AAudioStream *old = g_stream;
         g_stream = NULL;
         g_stream_needs_reopen = 0;
@@ -310,7 +334,21 @@ int zc_audio_engine_init(const char *native_lib_dir) {
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
     AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
-    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
+    {
+        typedef void (*fn_aaudio_set_usage)(AAudioStreamBuilder *, int32_t);
+        typedef void (*fn_aaudio_set_content_type)(AAudioStreamBuilder *, int32_t);
+        typedef void (*fn_aaudio_set_capture_policy)(AAudioStreamBuilder *, int32_t);
+        fn_aaudio_set_usage p_set_usage =
+            (fn_aaudio_set_usage)dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setUsage");
+        fn_aaudio_set_content_type p_set_ct =
+            (fn_aaudio_set_content_type)dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setContentType");
+        fn_aaudio_set_capture_policy p_set_cap =
+            (fn_aaudio_set_capture_policy)dlsym(RTLD_DEFAULT, "AAudioStreamBuilder_setAllowedCapturePolicy");
+        if (p_set_usage) p_set_usage(builder, AAUDIO_USAGE_GAME);
+        if (p_set_ct)    p_set_ct(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+        if (p_set_cap)   p_set_cap(builder, AAUDIO_ALLOW_CAPTURE_BY_ALL);
+    }
     AAudioStreamBuilder_setDataCallback(builder, aaudio_cb, NULL);
     AAudioStreamBuilder_setErrorCallback(builder, aaudio_err_cb, NULL);
 
@@ -337,6 +375,7 @@ int zc_audio_engine_init(const char *native_lib_dir) {
 }
 
 void zc_audio_engine_shutdown(void) {
+    __atomic_store_n(&g_audio_shutdown, 1, __ATOMIC_RELEASE);
     pthread_mutex_lock(&g_stream_mtx);
     AAudioStream *stream = g_stream;
     g_stream = NULL;

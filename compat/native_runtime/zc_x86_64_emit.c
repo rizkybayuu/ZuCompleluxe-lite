@@ -650,14 +650,19 @@ uint32_t zc_x86_64_compile_block(const ZcAotImageView *view, uint32_t start_va,
         const uint8_t *p = zc_aot_view_ptr(view, va);
 
         uint32_t pos = 0u;
-        int p66 = 0, p64 = 0;
-        while (pos < avail && (p[pos] == 0x66u || p[pos] == 0x64u)) {
+        int p66 = 0, p64 = 0, p_lock = 0;
+        while (pos < avail && (p[pos] == 0x66u || p[pos] == 0x64u || p[pos] == 0xF0u)) {
             if (p[pos] == 0x66u) p66 = 1;
-            else p64 = 1;
+            else if (p[pos] == 0x64u) p64 = 1;
+            else p_lock = 1;
             pos++;
         }
         if (pos >= avail) break;
         uint8_t op = p[pos++];
+        if (p_lock && (p66 || p64 || (op != 0x87u && op != 0x0Fu))) {
+            if (out_info) out_info->unhandled_va = va;
+            break;
+        }
 
         if (p64) {
             ZcModRmInfo m;
@@ -808,11 +813,22 @@ uint32_t zc_x86_64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                 em_st_mem32(&b, H_RAX, kGuestH[0]);
             }
             handled = 1;
-        } else if (op == 0x87u && zc_parse_modrm(p + pos, avail - pos, &m) && m.mod == 3u) {
+        } else if (op == 0x87u && zc_parse_modrm(p + pos, avail - pos, &m)) {
             pos += m.len;
-            em_mov_rr32(&b, H_RCX, kGuestH[m.rm]);
-            em_mov_rr32(&b, kGuestH[m.rm], kGuestH[m.reg]);
-            em_mov_rr32(&b, kGuestH[m.reg], H_RCX);
+            if (m.mod == 3u) {
+                em_mov_rr32(&b, H_RCX, kGuestH[m.rm]);
+                em_mov_rr32(&b, kGuestH[m.rm], kGuestH[m.reg]);
+                em_mov_rr32(&b, kGuestH[m.reg], H_RCX);
+            } else {
+                emit_lea_ea(&b, H_RAX, &m);
+                em_mov_rr32(&b, H_RDX, kGuestH[m.reg]);
+                em_rex_opt(&b, 0, H_RDX, H_RAX, H_R13);
+                eb(&b, 0x87u);
+                eb(&b, modrm(1, H_RDX, 4));
+                eb(&b, sib(0, H_RAX, 5));
+                eb(&b, 0x00u);
+                em_mov_rr32(&b, kGuestH[m.reg], H_RDX);
+            }
             handled = 1;
         } else if (op >= 0x91u && op <= 0x97u) {
             int r = op - 0x90u;
@@ -1063,6 +1079,17 @@ uint32_t zc_x86_64_compile_block(const ZcAotImageView *view, uint32_t start_va,
                     emit_capture_flags(&b, 1, 1, 1);
                 }
                 handled = 1;
+            } else if (m.reg == 4u || m.reg == 5u) { /* MUL / IMUL r/m32 */
+                emit_load_rm32(&b, H_RCX, &m);
+                /* mov eax, r8d (guest EAX) */
+                eb(&b, 0x44u); eb(&b, 0x89u); eb(&b, 0xC0u);
+                /* mul/imul ecx -> edx:eax */
+                eb(&b, 0xF7u); eb(&b, modrm(3, m.reg, H_RCX));
+                emit_capture_flags(&b, 1, 1, 0);
+                /* mov r8d, eax; mov r10d, edx */
+                eb(&b, 0x41u); eb(&b, 0x89u); eb(&b, 0xC0u);
+                eb(&b, 0x41u); eb(&b, 0x89u); eb(&b, 0xD2u);
+                handled = 1;
             }
         } else if (op == 0xD3u && zc_parse_modrm(p + pos, avail - pos, &m) &&
                    (m.reg == 4u || m.reg == 5u || m.reg == 6u || m.reg == 7u)) {
@@ -1237,7 +1264,35 @@ uint32_t zc_x86_64_compile_block(const ZcAotImageView *view, uint32_t start_va,
             handled = 1; term = 1;
         } else if (op == 0x0Fu && pos < avail) {
             uint8_t op2 = p[pos++];
-            if (op2 >= 0x80u && op2 <= 0x8Fu && pos + 4u <= avail) {
+            if (p_lock && op2 != 0xB1u) {
+                if (out_info) out_info->unhandled_va = va;
+                break;
+            }
+            if (op2 == 0xB1u && zc_parse_modrm(p + pos, avail - pos, &m)) {
+                pos += m.len;
+                if (m.mod == 3u) {
+                    em_mov_rr32(&b, H_RCX, kGuestH[m.rm]);
+                    em_mov_rr32(&b, H_RDX, kGuestH[m.reg]);
+                    em_mov_rr32(&b, H_RAX, kGuestH[0]);
+                    eb(&b, 0x0Fu); eb(&b, 0xB1u); eb(&b, modrm(3, H_RDX, H_RCX));
+                    em_mov_rr32(&b, kGuestH[0], H_RAX);
+                    em_mov_rr32(&b, kGuestH[m.rm], H_RCX);
+                    emit_capture_flags(&b, 1, 1, 1);
+                } else {
+                    emit_lea_ea(&b, H_RCX, &m);
+                    em_mov_rr32(&b, H_RDX, kGuestH[m.reg]);
+                    em_mov_rr32(&b, H_RAX, kGuestH[0]);
+                    if (p_lock) eb(&b, 0xF0u);
+                    em_rex_opt(&b, 0, H_RDX, H_RCX, H_R13);
+                    eb(&b, 0x0Fu); eb(&b, 0xB1u);
+                    eb(&b, modrm(1, H_RDX, 4));
+                    eb(&b, sib(0, H_RCX, 5));
+                    eb(&b, 0x00u);
+                    emit_capture_flags(&b, 1, 1, 1);
+                    em_mov_rr32(&b, kGuestH[0], H_RAX);
+                }
+                handled = 1;
+            } else if (op2 >= 0x80u && op2 <= 0x8Fu && pos + 4u <= avail) {
                 int32_t rel = (int32_t)zc_emit_rd32(p, pos); pos += 4u;
                 uint32_t fall_va = va + pos;
                 uint32_t taken_va = (uint32_t)((int32_t)fall_va + rel);

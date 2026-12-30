@@ -27,9 +27,12 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.InputType;
+import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -54,10 +57,32 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     private static final int REQ_OPEN_DOC_TREE = 1001;
     private static final int REQ_STORAGE_PERM = 1002;
 
+    private static final long LONG_PRESS_MS = 420L;
+
+    private final Handler touchHandler = new Handler(Looper.getMainLooper());
+    private boolean touchGestureActive = false;
+    private boolean touchSingleMoved = false;
+    private boolean touchLongPressFired = false;
+    private int touchMaxPtrs = 0;
+    private float touchAnchorX = 0.0f;
+    private float touchAnchorY = 0.0f;
+    private float lastTouchX = 0.0f;
+    private float lastTouchY = 0.0f;
+    private Runnable longPressRunnable = null;
+    private boolean mouseRightDown = false;
+
+    private void cancelLongPressTimers() {
+        if (longPressRunnable != null) {
+            touchHandler.removeCallbacks(longPressRunnable);
+            longPressRunnable = null;
+        }
+    }
+
     private SurfaceView surfaceView;
     private volatile boolean surfaceAlive = false;
     private Thread renderThread;
     private float screenDensity = 2.5f;
+    private Handler uiHandler;
     private File unpackedAssetsDir;
     private volatile String lastUpdateHtmlUrl = "";
     private volatile String lastUpdateTag = "";
@@ -70,6 +95,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         screenDensity = getResources().getDisplayMetrics().density;
+        uiHandler = new Handler(Looper.getMainLooper());
         unpackedAssetsDir = new File(getFilesDir(), "zc_assets");
 
         File appDir = getExternalFilesDir(null);
@@ -85,26 +111,115 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
         rootContainer.setBackgroundColor(0xFF16181C);
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
+        final float density = Math.max(1.0f, getResources().getDisplayMetrics().density);
+        final float singleSlop = Math.max(12.0f, 14.0f * density);
         surfaceView.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 int act = event.getActionMasked();
-                int nativeAct;
-                switch (act) {
-                    case MotionEvent.ACTION_DOWN:   nativeAct = 0; break;
-                    case MotionEvent.ACTION_UP:     nativeAct = 1; break;
-                    case MotionEvent.ACTION_MOVE:   nativeAct = 2; break;
-                    case MotionEvent.ACTION_CANCEL: nativeAct = 3; break;
-                    default: return true;
+                boolean isMouse = event.isFromSource(InputDevice.SOURCE_MOUSE)
+                        || event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
+                if (isMouse) {
+                    int bs = event.getButtonState();
+                    if (act == MotionEvent.ACTION_DOWN && (bs & MotionEvent.BUTTON_SECONDARY) != 0) {
+                        mouseRightDown = true;
+                        PatcherNative.nativeOnRightClick(event.getX(), event.getY());
+                        return true;
+                    }
+                    if (mouseRightDown) {
+                        if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                            mouseRightDown = false;
+                        }
+                        return true;
+                    }
                 }
-                PatcherNative.nativeOnTouch(nativeAct, event.getX(), event.getY());
-                return true;
+                switch (act) {
+                    case MotionEvent.ACTION_DOWN: {
+                        cancelLongPressTimers();
+                        final float rx = event.getX(0);
+                        final float ry = event.getY(0);
+                        touchAnchorX = rx;
+                        touchAnchorY = ry;
+                        lastTouchX = rx;
+                        lastTouchY = ry;
+                        touchGestureActive = true;
+                        touchSingleMoved = false;
+                        touchLongPressFired = false;
+                        touchMaxPtrs = 1;
+                        PatcherNative.nativeOnTouch(0, rx, ry);
+                        if (!isMouse) {
+                            longPressRunnable = new Runnable() {
+                                @Override
+                                public void run() {
+                                    longPressRunnable = null;
+                                    if (touchGestureActive && touchMaxPtrs == 1
+                                            && !touchSingleMoved && !touchLongPressFired) {
+                                        touchLongPressFired = true;
+                                        PatcherNative.nativeOnTouch(3, lastTouchX, lastTouchY);
+                                        surfaceView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                                        PatcherNative.nativeOnRightClick(lastTouchX, lastTouchY);
+                                    }
+                                }
+                            };
+                            touchHandler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_POINTER_DOWN: {
+                        cancelLongPressTimers();
+                        int pcount = event.getPointerCount();
+                        if (pcount > touchMaxPtrs) touchMaxPtrs = pcount;
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        if (!touchGestureActive) return true;
+                        float rx = event.getX(0);
+                        float ry = event.getY(0);
+                        lastTouchX = rx;
+                        lastTouchY = ry;
+                        float dx = rx - touchAnchorX;
+                        float dy = ry - touchAnchorY;
+                        if (dx * dx + dy * dy > singleSlop * singleSlop) {
+                            touchSingleMoved = true;
+                            cancelLongPressTimers();
+                        }
+                        if (!touchLongPressFired) {
+                            PatcherNative.nativeOnTouch(2, rx, ry);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        cancelLongPressTimers();
+                        if (touchGestureActive && !touchLongPressFired) {
+                            PatcherNative.nativeOnTouch(1, event.getX(0), event.getY(0));
+                        }
+                        touchGestureActive = false;
+                        touchSingleMoved = false;
+                        touchLongPressFired = false;
+                        touchMaxPtrs = 0;
+                        return true;
+                    }
+                    case MotionEvent.ACTION_CANCEL: {
+                        cancelLongPressTimers();
+                        if (touchGestureActive && !touchLongPressFired) {
+                            PatcherNative.nativeOnTouch(3, lastTouchX, lastTouchY);
+                        }
+                        touchGestureActive = false;
+                        touchSingleMoved = false;
+                        touchLongPressFired = false;
+                        touchMaxPtrs = 0;
+                        return true;
+                    }
+                    default:
+                        return true;
+                }
             }
         });
         surfaceView.setOnGenericMotionListener(new View.OnGenericMotionListener() {
             @Override
             public boolean onGenericMotion(View v, MotionEvent event) {
-                if (event.getAction() == MotionEvent.ACTION_SCROLL) {
+                int act = event.getActionMasked();
+                if (act == MotionEvent.ACTION_SCROLL) {
                     PatcherNative.nativeOnScroll(
                             event.getX(), event.getY(),
                             event.getAxisValue(MotionEvent.AXIS_HSCROLL),
@@ -147,6 +262,18 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
         }
 
         maybeTriggerAutoRepatch();
+    }
+
+    @Override
+    protected void onPause() {
+        cancelLongPressTimers();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelLongPressTimers();
+        super.onDestroy();
     }
 
     private void syncSystemDarkMode() {
@@ -634,13 +761,17 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
         return s.isEmpty() ? "Zuma Deluxe" : s;
     }
 
-    private Intent buildRunnerLaunchIntent(String gameDir, boolean fullGame, boolean isLite) {
+    private Intent buildRunnerLaunchIntent(String gameDir, boolean fullGame, boolean isLite, boolean forHomeShortcut) {
         Intent launch = new Intent(this, com.rizkybayuu.zumadeluxe.ZumaRunnerActivity.class);
         launch.setAction(Intent.ACTION_VIEW);
         launch.putExtra(com.rizkybayuu.zumadeluxe.ZumaRunnerActivity.EXTRA_GAME_DIR, gameDir != null ? gameDir : "");
         launch.putExtra(com.rizkybayuu.zumadeluxe.ZumaRunnerActivity.EXTRA_MODE, fullGame ? "full_game" : "patch_only");
         launch.putExtra(com.rizkybayuu.zumadeluxe.ZumaRunnerActivity.EXTRA_EDITION, isLite ? "lite" : "full");
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        if (forHomeShortcut) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        } else {
+            launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        }
         return launch;
     }
 
@@ -663,7 +794,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                     .setShortLabel(label)
                     .setLongLabel(label)
                     .setIcon(scIcon)
-                    .setIntent(buildRunnerLaunchIntent(gameDir, fullGame, isLite))
+                    .setIntent(buildRunnerLaunchIntent(gameDir, fullGame, isLite, true))
                     .build();
             sm.requestPinShortcut(info, null);
             PatcherNative.nativeLog("[SHORTCUT] Requested Home Screen shortcut \"" + label + "\" (Zuma.exe icon).");
@@ -755,7 +886,7 @@ public class PatcherActivity extends Activity implements SurfaceHolder.Callback 
                 boolean fullGame = PatcherNative.nativeIsFullGameMode();
                 boolean isLite = (PatcherNative.nativeIsLite() != 0);
                 try {
-                    Intent launch = buildRunnerLaunchIntent(gameDir, fullGame, isLite);
+                    Intent launch = buildRunnerLaunchIntent(gameDir, fullGame, isLite, false);
                     PatcherNative.nativeLog("[LAUNCH] Starting \"" + appName + "\"...");
                     startActivity(launch);
                 } catch (Exception e) {

@@ -219,6 +219,7 @@ static const zc_dll_import_def_t g_new_dlls[] = {
     { "zumacolorramp.dll",   false, 1, { "ZCR_IsActive" } },
     { "zumaachievement.dll", false, 1, { "ZAC_IsActive" } },
     { "zumaextraadv.dll", false, 1, { "ZEA_IsActive" } },
+    { "zumapopup.dll",    false, 1, { "ZPP_IsActive" } },
 };
 
 static bool desc_is_dll_name(const zc_pe_t *pe, uint32_t name_rva, const char *target_dll) {
@@ -298,7 +299,7 @@ bool zc_stage_imports(
         return true;
     }
 
-    const size_t zdata_reserve = 0x2000;
+    const size_t zdata_reserve = 0x3000;
     const DWORD zdata_chars = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_CNT_INITIALIZED_DATA;
 
     if (pe->nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT) {
@@ -365,9 +366,9 @@ bool zc_stage_imports(
     }
 
     size_t dll_total = sizeof(g_new_dlls) / sizeof(g_new_dlls[0]);
-    size_t active_idx[24];
+    size_t active_idx[32];
     size_t active_cnt = 0;
-    for (size_t i = 0; i < dll_total && active_cnt < 24; ++i) {
+    for (size_t i = 0; i < dll_total && active_cnt < 32; ++i) {
         if (is_lite && g_new_dlls[i].lite_excluded) continue;
         active_idx[active_cnt++] = i;
     }
@@ -380,10 +381,19 @@ bool zc_stage_imports(
     for (size_t i = 0; i < num_descs * 20; ++i) zc_asm_u8(&zb, 0);
     memcpy(zb.buf, old_descs, kept_count * 20);
 
-    uint32_t dll_name_rvas[24];
-    uint32_t hn_rvas[24][20];
-    uint32_t ilt_rvas[24];
-    uint32_t iat_rvas[24];
+    if (zb.len > 0xC00) {
+        zc_asm_free(&zb);
+        zc_st_err(err, err_sz, "Import descriptors exceeded .zdata ZEP config margin (0xC00)");
+        return false;
+    }
+    /* Preserve 0x0C00..0x18FF for ZEP_EngineConfig (0xC00), ZumaAbiHeader (0xC80),
+     * ExtraColor ZecBlock (0x1000..0x13BB), and .zres ZTable (0x1800..0x184F). */
+    while (zb.len < 0x1900) zc_asm_u8(&zb, 0);
+
+    uint32_t dll_name_rvas[32];
+    uint32_t hn_rvas[32][20];
+    uint32_t ilt_rvas[32];
+    uint32_t iat_rvas[32];
 
     for (size_t ai = 0; ai < active_cnt; ++ai) {
         const zc_dll_import_def_t *def = &g_new_dlls[active_idx[ai]];
@@ -423,9 +433,9 @@ bool zc_stage_imports(
         wr_u32_le(zb.buf + slot + 16, iat_rvas[ai]);
     }
 
-    if (zb.len > 0xC00) {
+    if (zb.len > zdata_reserve) {
         zc_asm_free(&zb);
-        zc_st_err(err, err_sz, "Import table exceeded .zdata ZEP config margin (0xC00)");
+        zc_st_err(err, err_sz, "Import table exceeded .zdata reserve (0x3000)");
         return false;
     }
     while (zb.len < zdata_reserve) zc_asm_u8(&zb, 0);
@@ -572,8 +582,8 @@ bool zc_stage_imports(
         "Zuma Deluxe (ZuCompleluxe) cannot run without this required core module.");
     uint32_t str_teleport_dll  = zc_asm_va(&zl); zc_asm_str(&zl, "modules\\zumapathattr.dll");
 
-    uint32_t loader_dll_va[24];
-    uint32_t loader_fn_va[24][20];
+    uint32_t loader_dll_va[32];
+    uint32_t loader_fn_va[32][20];
     char path_buf[128];
     for (size_t ai = 0; ai < active_cnt; ++ai) {
         const zc_dll_import_def_t *def = &g_new_dlls[active_idx[ai]];

@@ -1,0 +1,3 @@
+LIBRARY zumapopup
+EXPORTS
+    ZPP_IsActive

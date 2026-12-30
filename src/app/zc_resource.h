@@ -42,6 +42,7 @@ extern "C" {
 #define IDR_DLL_COLORRAMP   2021
 #define IDR_DLL_ACHIEVEMENT 2022
 #define IDR_DLL_EXTRAADV    2023
+#define IDR_DLL_POPUP       2024
 
 /* Configuration XMLs */
 #define IDR_XML_LAYOUT      2100

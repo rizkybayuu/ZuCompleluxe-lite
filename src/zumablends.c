@@ -1466,7 +1466,7 @@ static ZHU_Hook         s_hk_dd_dtor;
 static void *g_hw_deferred[MAX_DEFERRED_DESTROY];
 static int   g_hw_deferred_cnt = 0;
 static volatile DWORD s_hw_render_tid = 0;
-static __thread int   t_in_hw_draw = 0;
+static int            t_in_hw_draw = 0;
 
 static uint8_t s_hl_M[256][256];
 static uint8_t s_hl_A[256][256];

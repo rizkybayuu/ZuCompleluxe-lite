@@ -21,9 +21,9 @@
 #define MIN_TARGET_W          480
 #define MIN_TARGET_H          320
 #define ZDC_CLIENT_W          656
-#define MODULE_COUNT          22
-#define GAMEPLAY_MODULE_COUNT 20
-#define RES_MODULE_START      20
+#define MODULE_COUNT          24
+#define GAMEPLAY_MODULE_COUNT 22
+#define RES_MODULE_START      22
 #define RES_MODULE_COUNT      2
 
 typedef struct {
@@ -59,7 +59,9 @@ static ZcChkModule g_chk_mods[MODULE_COUNT] = {
     { "zumacustompath.dll",  "zumacustompath.dll",  "Relative Level Asset Path Engine",        false, false, false, true, false },
     { "zumacolorramp.dll",   "zumacolorramp.dll",   "Dynamic Color Ramp-Up & Balance Engine",  false, false, false, true, false },
     { "zumaachievement.dll", "zumaachievement.dll", "Achievements, Trophies & Rewards Engine", false, false, false, true, false },
-    /* Category 3: Resolution & Display Driver Modules (20..21) */
+    { "zumaextraadv.dll",    "zumaextraadv.dll",    "Extra Adventure Progression Engine",      false, false, false, true, false },
+    { "zumapopup.dll",       "zumapopup.dll",       "Loading Screen Tips Popup Engine",        false, false, false, true, false },
+    /* Category 3: Resolution & Display Driver Modules (22..23) */
     { "zumadisplay.dll",     "zumadisplay.dll",     "Display & Window Driver (F11/DD)",      false, false, false, true, false },
     { "zumareshandler.dll",  "zumareshandler.dll",  "Resolution & UI Layout Patcher",        false, false, false, true, false },
 };
@@ -86,8 +88,10 @@ static const int k_mod_to_compmask_idx[MODULE_COUNT] = {
     142, /* 17: zumacustompath.dll */
     143, /* 18: zumacolorramp.dll  */
     144, /* 19: zumaachievement.dll*/
-      7, /* 20: zumadisplay.dll    */
-      8  /* 21: zumareshandler.dll */
+    145, /* 20: zumaextraadv.dll   */
+    146, /* 21: zumapopup.dll      */
+      7, /* 22: zumadisplay.dll    */
+      8  /* 23: zumareshandler.dll */
 };
 
 typedef struct {
@@ -1014,8 +1018,8 @@ static Clay_RenderCommandArray build_checker_layout(
 ) {
     static char s_patch_buf[64];
     static char s_res_str[48];
-    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.9.2 Lite");
-    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.9.2");
+    if (is_lite) snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.9.3 Lite");
+    else         snprintf(s_patch_buf, sizeof(s_patch_buf), "ZuCompleluxe v0.9.3");
     snprintf(s_res_str, sizeof(s_res_str), "%d x %d", res->w, res->h);
 
     bool is_custom_assets = (res->has_zres && (res->w != 640 || res->h != 480));
@@ -1393,8 +1397,8 @@ int zc_linux_show_dll_checker(const char *exe_path, const char *game_dir, int is
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
     const char *title = is_lite
-        ? "ZuCompleluxe v0.9.2 Lite - Module & Dependency Checker"
-        : "ZuCompleluxe v0.9.2 - Module & Dependency Checker";
+        ? "ZuCompleluxe v0.9.3 Lite - Module & Dependency Checker"
+        : "ZuCompleluxe v0.9.3 - Module & Dependency Checker";
 
     Uint32 wflags = SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,

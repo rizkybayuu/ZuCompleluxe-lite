@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VERSION="v0.9.2"
+VERSION="v0.9.3"
 EDITION="full"
 ARCH_MODE="$(uname -m)"
 MAKE_ARCHIVE=1
@@ -34,7 +34,7 @@ if [ "$EDITION" = "lite" ]; then
         "zumadisplay.dll" "zumareshandler.dll" "zumapriority.dll" "zumablends.dll"
         "zumapathattr.dll" "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
         "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll"
-        "zumaextraadv.dll" "zumaextracurve.dll" "zumaextracolor.dll"
+        "zumaextraadv.dll" "zumapopup.dll" "zumaextracurve.dll" "zumaextracolor.dll"
     )
 else
     LITE_FLAG=OFF
@@ -46,7 +46,7 @@ else
         "zumadisplay.dll" "zumareshandler.dll" "zumapriority.dll" "zumablends.dll"
         "zumapathattr.dll" "zumaextraoption.dll" "zumacolorblind.dll" "zumaerrorreport.dll"
         "zumaextraskin.dll" "zumacustompath.dll" "zumacolorramp.dll" "zumaachievement.dll"
-        "zumaextraadv.dll" "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll" "zumatransition.dll"
+        "zumaextraadv.dll" "zumapopup.dll" "zumawebploader.dll" "zumawebpplayer.dll" "zumaoverlay.dll" "zumatransition.dll"
         "zumaextracurve.dll" "zumaextracolor.dll"
     )
 fi

@@ -120,8 +120,8 @@ int zc_macos_build_game_app(
             "    <key>CFBundleName</key><string>%s</string>\n"
             "    <key>CFBundleDisplayName</key><string>%s</string>\n"
             "    <key>CFBundlePackageType</key><string>APPL</string>\n"
-            "    <key>CFBundleShortVersionString</key><string>0.9.2</string>\n"
-            "    <key>CFBundleVersion</key><string>0.9.2</string>\n"
+            "    <key>CFBundleShortVersionString</key><string>0.9.3</string>\n"
+            "    <key>CFBundleVersion</key><string>0.9.3</string>\n"
             #if defined(__aarch64__)
             "    <key>LSMinimumSystemVersion</key><string>11.0</string>\n"
 #else

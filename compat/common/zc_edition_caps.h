@@ -31,13 +31,13 @@
 
 #if ZUCOMPLELUXE_EDITION_LITE
 #ifdef __ANDROID__
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.2 (Android Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.3 (Android Native)"
 #elif defined(__APPLE__) && TARGET_OS_IOS
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.2 (iOS Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.3 (iOS Native)"
 #elif defined(__APPLE__)
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.2 (macOS Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.3 (macOS Native)"
 #else
-#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.2 (Linux Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Lite v0.9.3 (Linux Native)"
 #endif
 #define ZC_EDITION_TAG    "LITE"
 #define ZC_MAX_CURVES     10
@@ -45,13 +45,13 @@
 #define ZC_HAS_WEBP       0
 #else
 #ifdef __ANDROID__
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.2 (Android Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.3 (Android Native)"
 #elif defined(__APPLE__) && TARGET_OS_IOS
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.2 (iOS Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.3 (iOS Native)"
 #elif defined(__APPLE__)
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.2 (macOS Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.3 (macOS Native)"
 #else
-#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.2 (Linux Native)"
+#define ZC_EDITION_NAME   "ZuCompleluxe Full v0.9.3 (Linux Native)"
 #endif
 #define ZC_EDITION_TAG    "FULL"
 #define ZC_MAX_CURVES     10
