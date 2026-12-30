@@ -7481,6 +7481,50 @@ static int zrh_file_has_native_alpha(const char *path) {
     return has_alpha;
 }
 
+static int zrh_has_customres_sibling_ext(const char *rel_name, const char *prefix, int prefix_len) {
+    if (!rel_name || !*rel_name || !zrh_is_img_ext_ci(rel_name)) return 0;
+
+    const char *sl1 = strrchr(rel_name, '\\');
+    const char *sl2 = strrchr(rel_name, '/');
+    const char *sl = (sl1 && sl2) ? (sl1 > sl2 ? sl1 : sl2) : (sl1 ? sl1 : sl2);
+    const char *dot = strrchr(rel_name, '.');
+    if (!dot || dot == rel_name || (sl && dot <= sl + 1)) return 0;
+
+    size_t stem_len = (size_t)(dot - rel_name);
+    if (stem_len >= MAX_PATH) stem_len = MAX_PATH - 1;
+    char stem[MAX_PATH];
+    memcpy(stem, rel_name, stem_len);
+    stem[stem_len] = '\0';
+
+    static const char *const k_exts[] = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tga", ".jp2" };
+    int has_webp_loader = (GetModuleHandleA("zumawebploader.dll") != NULL);
+    char cand[MAX_PATH];
+
+    for (size_t e = 0; e < sizeof(k_exts) / sizeof(k_exts[0]); e++) {
+        if (prefix && prefix_len > 0) {
+            snprintf(cand, sizeof(cand), "%.*s\\imagescustomres\\%s%s", prefix_len, prefix, stem, k_exts[e]);
+        } else {
+            snprintf(cand, sizeof(cand), "imagescustomres\\%s%s", stem, k_exts[e]);
+        }
+        DWORD attr = GetFileAttributesA(cand);
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            return 1;
+        }
+    }
+    if (has_webp_loader) {
+        if (prefix && prefix_len > 0) {
+            snprintf(cand, sizeof(cand), "%.*s\\imagescustomres\\%s.webp", prefix_len, prefix, stem);
+        } else {
+            snprintf(cand, sizeof(cand), "imagescustomres\\%s.webp", stem);
+        }
+        DWORD attr = GetFileAttributesA(cand);
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int zrh_should_suppress_legacy_mask(const char *rel_name, const char *prefix, int prefix_len) {
     if (!rel_name || !*rel_name) return 0;
     if (strchr(rel_name, '\\') || strchr(rel_name, '/')) return 0;
@@ -7506,6 +7550,7 @@ static int zrh_should_suppress_legacy_mask(const char *rel_name, const char *pre
 
     static const char *const k_dirs[2] = { "imagescustomres", "images" };
     static const char *const k_exts[2] = { ".webp", ".png" };
+    int has_webp_loader = (GetModuleHandleA("zumawebploader.dll") != NULL);
     char cand[MAX_PATH];
     for (int d = 0; d < 2; d++) {
         for (int e = 0; e < 2; e++) {
@@ -7516,11 +7561,13 @@ static int zrh_should_suppress_legacy_mask(const char *rel_name, const char *pre
             }
             DWORD attr = GetFileAttributesA(cand);
             if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
-                if (zrh_file_has_native_alpha(cand)) {
+                /* Opaque HD WebP overrides in imagescustomres/ (e.g. mmscreen.webp, loadingscreen.webp)
+                 * must still suppress legacy 640x480 images/_<stem>.gif masks when zumawebploader.dll is active. */
+                if ((d == 0 && e == 0 && has_webp_loader) || zrh_file_has_native_alpha(cand)) {
                     static int s_sup_log = 0;
                     if (s_sup_log < 32) {
                         s_sup_log++;
-                        LogF("[ZRES_ALPHA] Suppressed legacy mask '%s' (native alpha asset '%s')", rel_name, cand);
+                        LogF("[ZRES_ALPHA] Suppressed legacy mask '%s' (override asset '%s')", rel_name, cand);
                     }
                     return 1;
                 }
@@ -7573,8 +7620,14 @@ static HANDLE WINAPI hk_CreateFileA(
                                          lpSecurityAttributes, dwCreationDisposition,
                                          dwFlagsAndAttributes, hTemplateFile);
             }
+            /* Prevent vanilla images/<stem>.<ext1> (e.g. LoaderBar.gif) from shadowing an
+             * HD override imagescustomres/<stem>.<ext2> (e.g. loaderbar.jpg / mmscreen.webp). */
+            if (rel_name && zrh_has_customres_sibling_ext(rel_name, prefix, prefix_len)) {
+                SetLastError(ERROR_FILE_NOT_FOUND);
+                return INVALID_HANDLE_VALUE;
+            }
             /* If no explicit mask exists in imagescustomres/, suppress legacy _<stem>.* / <stem>_.*
-             * whenever a native-alpha PNG or WebP exists for <stem>. */
+             * whenever a native-alpha PNG/WebP (or imagescustomres/<stem>.webp) exists for <stem>. */
             if (rel_name && zrh_should_suppress_legacy_mask(rel_name, prefix, prefix_len)) {
                 SetLastError(ERROR_FILE_NOT_FOUND);
                 return INVALID_HANDLE_VALUE;

@@ -87,7 +87,32 @@ __attribute__((unused)) static void Offsets(int W, int H, int *xo, int *yo, int 
 
 static int g_IsFullscreen = 0;
 static HWND g_hGameWnd = NULL;
-static WNDPROC g_pfnOrigWndProc = NULL;
+
+typedef struct {
+    HWND hwnd;
+    WNDPROC orig;
+} ZDispSubEntry;
+
+#define ZDISP_MAX_SUB 16
+static ZDispSubEntry g_sub_tbl[ZDISP_MAX_SUB];
+
+static ZDispSubEntry *FindSubEntry(HWND h) {
+    if (!h) return NULL;
+    for (int i = 0; i < ZDISP_MAX_SUB; i++) {
+        if (g_sub_tbl[i].hwnd == h) return &g_sub_tbl[i];
+    }
+    return NULL;
+}
+
+static void RemoveSubEntry(HWND h) {
+    ZDispSubEntry *ent = FindSubEntry(h);
+    if (ent) {
+        ent->hwnd = NULL;
+        ent->orig = NULL;
+    }
+}
+
+static void SyncActiveDimensions(void);
 
 typedef BOOL (WINAPI *fClientToScreen)(HWND hWnd, LPPOINT lpPoint);
 typedef BOOL (WINAPI *fScreenToClient)(HWND hWnd, LPPOINT lpPoint);
@@ -95,6 +120,7 @@ static fClientToScreen g_real_ClientToScreen = NULL;
 static fScreenToClient g_real_ScreenToClient = NULL;
 
 static void GetFullscreenFit(int *ox, int *oy, float *out_scale, int *fit_w, int *fit_h) {
+    SyncActiveDimensions();
     int sw = GetSystemMetrics(SM_CXSCREEN);
     int sh = GetSystemMetrics(SM_CYSCREEN);
     if (sw <= 0 || sh <= 0 || g_W <= 0 || g_H <= 0) {
@@ -631,10 +657,67 @@ static void CleanupCustomCursors(void) {
     }
 }
 
+static void SyncActiveDimensions(void) {
+    if (GetModuleHandleA("zumareshandler.dll") != NULL) return;
+    void **app_ptr = GetAppPtr();
+    if (!app_ptr || !*app_ptr || IsBadReadPtr(*app_ptr, 0xD0)) return;
+    void *app = *app_ptr;
+    const int vc80 = zuma_abi_is_vc80();
+    int aw = *(int *)((char *)app + (vc80 ? 0xC0 : 0x5C));
+    int ah = *(int *)((char *)app + (vc80 ? 0xC4 : 0x60));
+    if (aw >= MIN_TARGET_W && ah >= MIN_TARGET_H && (aw != g_W || ah != g_H)) {
+        s_target_w = aw;
+        s_target_h = ah;
+        g_W = aw;
+        g_H = ah;
+        LogF("[Display] Synced active dimensions from app (no zumareshandler): %dx%d", g_W, g_H);
+    }
+}
+
+static ZHU_Hook s_hk_board_pause_vc70 = {0};
+
+typedef void (THISCALL *fBoardPause)(void *board, unsigned char pause, unsigned char modal);
+
+static void THISCALL hk_board_pause_vc70(void *board, unsigned char pause, unsigned char modal) {
+    if (!pause && board && !IsBadReadPtr(board, 0xD4)) {
+        int *p_pause = (int *)((char *)board + 0xCC);
+        int *p_modal = (int *)((char *)board + 0xD0);
+        if (modal && *p_modal <= 0) {
+            modal = 0;
+        }
+        if (*p_pause <= 0) {
+            *p_pause = 0;
+            if (*p_modal < 0) *p_modal = 0;
+            return;
+        }
+    }
+    fBoardPause orig = (fBoardPause)(uintptr_t)s_hk_board_pause_vc70.trampoline;
+    if (orig) orig(board, pause, modal);
+}
+
+static void InstallBoardPauseGuard(void) {
+    if (zuma_abi_is_vc80()) return;
+    void *pPause = zhu_find_unique_pattern(
+        "55 8B EC 8A 45 08 84 C0 56 8B F1 74 37 8B 86 CC 00 00 00 85 C0 75 17",
+        "Board::Pause(VC70)", LogF);
+    if (pPause) {
+        zhu_install_trampoline(&s_hk_board_pause_vc70, pPause, 6,
+                               (void *)(uintptr_t)hk_board_pause_vc70, "Board::Pause(VC70)", LogF);
+    }
+}
+
 static void ApplyWindowGeometry(HWND h, int is_fullscreen);
 static void ToggleFullscreen(void);
 
 static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    ZDispSubEntry *ent = FindSubEntry(hWnd);
+    WNDPROC orig = ent ? ent->orig : NULL;
+    if (uMsg == WM_NCDESTROY) {
+        RemoveSubEntry(hWnd);
+        return orig ? CallWindowProcA(orig, hWnd, uMsg, wParam, lParam)
+                    : DefWindowProcA(hWnd, uMsg, wParam, lParam);
+    }
+
     if (uMsg == WM_SYSKEYDOWN) {
         if (wParam == VK_RETURN && (HIWORD(lParam) & KF_ALTDOWN)) {
             ToggleFullscreen();
@@ -689,7 +772,30 @@ static LRESULT CALLBACK SubclassWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
             }
         }
     }
-    return CallWindowProcA(g_pfnOrigWndProc, hWnd, uMsg, wParam, lParam);
+    return orig ? CallWindowProcA(orig, hWnd, uMsg, wParam, lParam)
+                : DefWindowProcA(hWnd, uMsg, wParam, lParam);
+}
+
+static void SubclassWindowOnce(HWND h, const char *tag) {
+    if (!h || !IsWindow(h)) return;
+    if (FindSubEntry(h) != NULL) return;
+    WNDPROC old_proc = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC);
+    if (!old_proc || old_proc == SubclassWndProc) return;
+    ZDispSubEntry *slot = NULL;
+    for (int i = 0; i < ZDISP_MAX_SUB; i++) {
+        if (g_sub_tbl[i].hwnd == NULL) {
+            slot = &g_sub_tbl[i];
+            break;
+        }
+    }
+    if (!slot) {
+        LogF("[Display] WARNING: subclass table full; skipping HWND %p (%s)", h, tag ? tag : "");
+        return;
+    }
+    slot->hwnd = h;
+    slot->orig = old_proc;
+    SetWindowLongA(h, GWL_WNDPROC, (LONG)SubclassWndProc);
+    LogF("[Display] Subclassed game HWND %p (%s, orig=%p)", h, tag ? tag : "init", old_proc);
 }
 
 static void ClearFullscreenBorders(void *primary_surface) {
@@ -751,6 +857,7 @@ static void ToggleFullscreen(void) {
 
 static void ApplyWindowGeometry(HWND h, int is_fullscreen) {
     if (!h) return;
+    SyncActiveDimensions();
     static int s_in_geometry = 0;
     if (s_in_geometry) return;
     s_in_geometry = 1;
@@ -825,23 +932,13 @@ static HWND WINAPI hk_CreateWindowExA(
     if (!g_real_CreateWindowExA) return NULL;
     HWND h = g_real_CreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
     if (h) {
-        int is_main = 0;
-        if (!hWndParent && nWidth >= 320) is_main = 1;
-        if (lpWindowName && strstr(lpWindowName, "Zuma")) is_main = 1;
-        if (lpClassName && strcmp(lpClassName, "MainWindow") == 0) is_main = 1;
-
-        if (is_main) {
-            g_hGameWnd = h;
-            WNDPROC old_proc = (WNDPROC)GetWindowLongA(h, GWL_WNDPROC);
-            if (old_proc && old_proc != SubclassWndProc) {
-                g_pfnOrigWndProc = old_proc;
-                SetWindowLongA(h, GWL_WNDPROC, (LONG)SubclassWndProc);
-                static HWND s_last_subclassed_hwnd = NULL;
-                if (h != s_last_subclassed_hwnd) {
-                    s_last_subclassed_hwnd = h;
-                    LogF("[Display] Subclassed game HWND %p via CreateWindowExA hook", h);
-                }
+        int is_main_cls = (lpClassName && strcmp(lpClassName, "MainWindow") == 0);
+        int is_zuma_title = (lpWindowName && strstr(lpWindowName, "Zuma") != NULL);
+        if (is_main_cls || is_zuma_title) {
+            if (g_hGameWnd == NULL || is_main_cls) {
+                g_hGameWnd = h;
             }
+            SubclassWindowOnce(h, "CreateWindowExA");
         }
     }
     return h;
@@ -919,12 +1016,7 @@ static void InstallScreenHooks(void)
     if (!existing) existing = FindWindowA(NULL, "Zuma Deluxe");
     if (existing) {
         g_hGameWnd = existing;
-        WNDPROC old_proc = (WNDPROC)GetWindowLongA(existing, GWL_WNDPROC);
-        if (old_proc && old_proc != SubclassWndProc) {
-            g_pfnOrigWndProc = old_proc;
-            SetWindowLongA(existing, GWL_WNDPROC, (LONG)SubclassWndProc);
-            LogF("[Display] Subclassed existing HWND %p", existing);
-        }
+        SubclassWindowOnce(existing, "existing");
     }
 }
 
@@ -939,16 +1031,7 @@ __declspec(dllexport) void __cdecl ZDISP_OnDDInit(void *dd, HWND hwnd, int win, 
     }
 
     if (hwnd) {
-        WNDPROC old_proc = (WNDPROC)GetWindowLongA(hwnd, GWL_WNDPROC);
-        if (old_proc && old_proc != SubclassWndProc) {
-            g_pfnOrigWndProc = old_proc;
-            SetWindowLongA(hwnd, GWL_WNDPROC, (LONG)SubclassWndProc);
-            static int s_logged_subclass_dd = 0;
-            if (s_logged_subclass_dd < 3) {
-                s_logged_subclass_dd++;
-                LogF("[Display] Subclassed game HWND %p for fullscreen borderless", hwnd);
-            }
-        }
+        SubclassWindowOnce(hwnd, "ZDISP_OnDDInit");
     }
 
     if (dd) {
@@ -961,6 +1044,7 @@ __declspec(dllexport) void __cdecl ZDISP_OnDDInit(void *dd, HWND hwnd, int win, 
 
 __declspec(dllexport) void __cdecl ZDISP_OnDrawScreen(void *app) {
     if (!app) return;
+    SyncActiveDimensions();
     const int vc80 = zuma_abi_is_vc80();
     int app_is_win = *(unsigned char *)((char *)app + zhu_app_is_windowed_off());
     int want_fs = (app_is_win == 0);
@@ -982,6 +1066,7 @@ __declspec(dllexport) void __cdecl ZDISP_GameToScreenCoords(int gx, int gy, int 
 __declspec(dllexport) int __cdecl ZDISP_IsFullscreen(void) { return g_IsFullscreen; }
 __declspec(dllexport) void __cdecl ZDISP_ToggleFullscreen(void) { ToggleFullscreen(); }
 __declspec(dllexport) void __cdecl ZDISP_GetDimensions(int *w, int *h) {
+    SyncActiveDimensions();
     int cur_w = g_W < MIN_TARGET_W ? MIN_TARGET_W : g_W;
     int cur_h = g_H < MIN_TARGET_H ? MIN_TARGET_H : g_H;
     if (w) *w = cur_w;
@@ -1062,6 +1147,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID r)
         LogF("zumadisplay.dll loaded (Display & Window Enhancements active: %dx%d)", TARGET_W, TARGET_H);
         InstallScreenHooks();
         InstallCursorHooks();
+        InstallBoardPauseGuard();
     } else if (reason == DLL_PROCESS_DETACH) {
         CleanupCustomCursors();
     }

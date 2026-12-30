@@ -107,6 +107,8 @@ extern "C" {
 #define IDR_ASSET_ACH_FROG_PRISMATIC_TNG_A 2263
 #define IDR_ASSET_ACH_FROG_PRISMATIC_EYE   2264
 #define IDR_ASSET_ACH_FROG_PRISMATIC_EYE_A 2265
+#define IDR_ASSET_ACH_MM_TROPHIES          2266
+#define IDR_ASSET_ACH_MM_TROPHIES_A        2267
 
 typedef void (*zc_log_fn)(const char *msg);
 
