@@ -14,7 +14,7 @@ The credits system is implemented across three components:
 | **Cave B** — Per-Line Draw Hook | An assembly cave that intercepts each credit line draw call to apply custom formatting |
 | **Cave C** — Mouse Click Hook | An assembly cave that intercepts `Widget::MouseDown` to detect GitHub button clicks |
 
-The `.zcc` PE section is injected into `Zuma.exe` by `builder/patch_zccredit.py`. This section contains the trampolines for Cave B and Cave C, plus the `ZTable` descriptor pointing to `zumacplxcredit.dll`.
+The `.zcc` PE section is injected into `Zuma.exe` by `src/app/zc_pe_stages_ext.c`. This section contains the trampolines for Cave B and Cave C, plus the `ZTable` descriptor pointing to `zumacplxcredit.dll`.
 
 ---
 
@@ -84,7 +84,7 @@ This was the crash observed at address `0x00592082` in `Zuma.exe`.
 
 ### The Fix
 
-`patch_zccredit.py` generates Cave C with explicit register preservation:
+`src/app/zc_pe_stages_ext.c` generates Cave C with explicit register preservation:
 
 ```asm
 ; Cave C — patched version

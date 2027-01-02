@@ -586,9 +586,9 @@ If you are streaming and need the level banner ("LEVEL 1-1") to sit higher to av
 
 ## Automated Generation & Self-Healing Architecture
 
-ZuCompleluxe features a fully automated asset synchronization engine implemented inside `builder/patch_assets.py`. Modders and players never need to manually copy or template `layout.xml`:
+ZuCompleluxe features a fully automated asset synchronization engine implemented inside `src/app/zc_asset_patcher.c`. Modders and players never need to manually copy or template `layout.xml`:
 
-1. **Automatic Fresh Generation**: When running `build_full.bat` or `build_lite.bat` on a clean Zuma installation, the patch engine automatically constructs `properties/layout.xml` in the installation directory with all 17 configuration sections pre-populated.
+1. **Automatic Fresh Generation**: When running `ZuCompleluxe.exe` or `ZuCompleluxe-lite.exe` (or `ZuLuxer.exe`) on a clean Zuma installation, the patch engine automatically constructs `properties/layout.xml` in the installation directory with all 17 configuration sections pre-populated.
 2. **Non-Destructive Intelligent Upgrades**: If an existing `properties/layout.xml` is present, the engine inspects its contents. If older layouts are missing newly introduced sections (such as `<DevHelpScreen>`, `<Dialogs>`, or `<Menubar>`), the patch engine automatically upgrades the file to include the latest elements while safely preserving existing user adjustments.
 3. **Full Edition & Lite Edition Parity**: Both `ZuCompleluxe` (Full) and `ZuCompleluxe-lite` (Lite) share the identical layout parsing engine (`zrh_layout.c`), data structures (`zrh_layout.h`), and automated generation rules, ensuring 100% cross-edition parity.
 
@@ -600,3 +600,26 @@ ZuCompleluxe features a fully automated asset synchronization engine implemented
 1. **Missing File Fallback**: If `properties/layout.xml` is deleted or inaccessible, the engine logs a warning to `zrh_log.txt` and automatically falls back to internal default vanilla coordinates.
 2. **Missing Section / Attribute Fallback**: Any tag or attribute omitted from `layout.xml` retains its built-in default value. Modders only need to declare the specific elements they wish to customize.
 3. **PE Memory Safety**: All memory patches applied to the game executable use atomic `VirtualProtect` read-write transitions with byte-pattern verification. If a pattern signature mismatches, patching aborts cleanly without corrupting neighboring instructions.
+
+---
+
+## Loading-Screen Tips Popup (`<LoadingPopup>`, `zumapopup.dll`)
+
+Introduced in `ZuCompleluxe v0.9.3` / `ZuLuxer v0.1.3`, `<LoadingPopup>` configures the delayed 9-slice loading-screen tips popup and collapsible `? TIPS` pill inside `properties/layout.xml`:
+
+```xml
+<LoadingPopup space="1200x675" visible="true" random="true" delayMs="1500" durationMs="7000" pauseOnHover="true">
+    <Panel x="249" y="322" w="702" h="150" frameScale="0.67" />
+    <Header titleX="36" titleY="20" statusRightPad="32" dividerDy="4" visible="true" />
+    <Medallion size="40" offsetX="30" visible="true" />
+    <Body lineGap="20" textOffsetX="12" />
+    <PrevButton w="47" h="43" trimV="5" offsetX="20" bottomPad="24" hitSlop="8" visible="true" />
+    <NextButton w="47" h="43" trimV="5" gap="-3" hitSlop="8" visible="true" />
+    <CloseButton w="47" h="43" trimV="5" rightPad="23" bottomPad="24" hitSlop="8" visible="true" />
+    <TimerBar h="6" gap="16" visible="true" />
+    <TipsPill x="1080" y="18" w="96" h="43" trimV="5" hitSlop="8" visible="true" />
+</LoadingPopup>
+```
+
+- **Attributes:** `space` (`"1200x675"` in `ZuCompleluxe`, `"640x480"` in `ZuLuxer`), `visible`, `random` (randomized tip order), `delayMs` (initial display delay), `durationMs` (auto-hide timer), and `pauseOnHover`.
+- **Child Elements:** `<Panel>` (9-slice dialog frame geometry), `<Header>`, `<Medallion>`, `<Body>`, `<PrevButton>`, `<NextButton>`, `<CloseButton>`, `<TimerBar>` (gold countdown bar), and `<TipsPill>` (`? TIPS` Cancun button shown when hidden on both 4:3 and widescreen displays).

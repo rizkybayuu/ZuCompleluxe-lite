@@ -112,11 +112,11 @@ The system manages visual assets across **4 layers**:
 - Sets relative paths inside `images/`.
 - Sets spritesheet dimensions (`cols` and `rows`).
 
-### Layer 2: Asset Scalers (`builder/patch_customres_assets.py` & `builder/patch_assets.py`)
-- `builder/patch_assets.py`: Copies raw unscaled assets directly to `<zuma_dir>/images/`:
+### Layer 2: Asset Scalers (`src/app/zc_image_scaler.c` & `src/app/zc_asset_patcher.c`)
+- `src/app/zc_asset_patcher.c`: Copies raw unscaled assets directly to `<zuma_dir>/images/`:
   - `assets/media/outscreen.jpg` (160x160) $\to$ `<zuma_dir>/images/outscreen.jpg` (NOT resized).
   - Extra color balls and secret door 5 media.
-- `builder/patch_customres_assets.py`: Reads `resources.xml` and scales UI backgrounds and menu buttons via Bicubic interpolation into `<zuma_dir>/imagescustomres/`.
+- `src/app/zc_image_scaler.c`: Reads `resources.xml` and scales UI backgrounds and menu buttons via Bicubic interpolation into `<zuma_dir>/imagescustomres/`.
 
 ### Layer 3: Filesystem Redirection Hook (`src/zumareshandler.dll.c`)
 - `hk_CreateFileA` intercepts `kernel32!CreateFileA`.

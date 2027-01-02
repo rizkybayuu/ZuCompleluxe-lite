@@ -15,7 +15,7 @@ Reader is the `.dat` parser used by the Curve path loader.
   - version 1: absolute float x, y (`FUN_00429e40`), then a bool (`FUN_00429e30`) and a byte (`FUN_00429e10`).
 - Structural failure: `"File is corrupt"`.
 
-Independent cross-check: `zumaextrapath.c` states its CURV loader uses the "same format as `dat_converter.py`" and caps points at `ZEP_MAX_CURV_POINTS 1000000u`. The CURV loader body was NOT recovered (truncated output), so no finer per-field claim from the sidecar is verified. UNVERIFIED: any sidecar-side handling of version flags or tunnel bytes beyond the header comment.
+Independent cross-check: `zumaextracurve.dll.c` states its CURV loader uses the "same format as `dat_converter.py`" and caps points at `ZEP_MAX_CURV_POINTS 1000000u`. The CURV loader body was NOT recovered (truncated output), so no finer per-field claim from the sidecar is verified. UNVERIFIED: any sidecar-side handling of version flags or tunnel bytes beyond the header comment.
 
 ## 2. By-name curve loader (VERIFIED, `Zuma_All_Decompiled.c` ~23252–23379)
 
@@ -62,11 +62,11 @@ Real examples (Vanilla, lines 5, 11, 100):
 
 Note on the "2–3 curves" case: the grep of Vanilla `levels.xml` for `curve` returned 15 lines. Only one (`blackswirley`) has two curves (`curve`, `curve2`). No `curve3` appears in Vanilla. The Recompiled mod's levels.xml was not grepped.
 
-Attributes observed for curves: `curve`, `curve2` (Vanilla); `curve1`, `curve2`, `curve3`, `curvecolor`, `drawcurve`, `drawtunnels`, `destroyall` (game registrations in FUN_004220a0). Note: the sidecar `zumaextrapath.c` parses `curve4`..`curve10` on `<Graphics>`. The game itself only registers up to `curve3`. The `curve` attribute value in Vanilla is a bare name like `tiltspiral`. The `.dat` file is found by appending `.dat`.
+Attributes observed for curves: `curve`, `curve2` (Vanilla); `curve1`, `curve2`, `curve3`, `curvecolor`, `drawcurve`, `drawtunnels`, `destroyall` (game registrations in FUN_004220a0). Note: the sidecar `zumaextracurve.dll.c` parses `curve4`..`curve10` on `<Graphics>`. The game itself only registers up to `curve3`. The `curve` attribute value in Vanilla is a bare name like `tiltspiral`. The `.dat` file is found by appending `.dat`.
 
-## 5. zumaextrapath.c (VERIFIED, 275 lines)
+## 5. zumaextracurve.dll.c (VERIFIED, 275 lines)
 
-Sidecar DLL for extra paths 4..10 (`curve4`..`curve10`) for Zuma Deluxe v1.0.0.1. Stage 1: `ZEP_HOOKS_READY 0`, so it does not change game behaviour until hooks are installed. Logs to `zumaextrapath.log`; crash capture via vectored exception handler (`veh_`), same convention as `zuma_anim.c`.
+Sidecar DLL for extra paths 4..10 (`curve4`..`curve10`) for Zuma Deluxe v1.0.0.1. Stage 1: `ZEP_HOOKS_READY 0`, so it does not change game behaviour until hooks are installed. Logs to `zumatest.log`; crash capture via vectored exception handler (`veh_`), same convention as `zuma_anim.c`.
 
 Exports (VERIFIED names): `ZEP_Init`, `ZEP_LevelStart(levelId)`, `ZEP_LevelEnd`, `ZEP_ExtraCount`.
 - `ZEP_LevelStart`: calls `ZEP_LevelEnd`, matches `g_levels[i].id` with `_stricmp`, and for `k` = 4..10 with non-empty `curve[k]` calls `try_load_`, counting successes.

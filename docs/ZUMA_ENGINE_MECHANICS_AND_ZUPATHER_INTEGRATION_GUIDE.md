@@ -1,7 +1,7 @@
 # Zuma Engine Mechanics & ZuPather Integration Master Specification
 
 > **Target Audience**: AI Coding Assistants, Engine Reverse Engineers, and Developers working on **ZuPather** (`ZuPather - Zuma Deluxe Path Maker`).
-> **Authority**: Sourced directly from decompiled vanilla `Zuma.exe` (PopCap Games v1.0.0.1) and the **ZuCompleluxe** native runtime hooks (`zumareshandler.dll`, `zumapriolayer.dll`, `zumawebpsprite.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`).
+> **Authority**: Sourced directly from decompiled vanilla `Zuma.exe` (PopCap Games v1.0.0.1) and the **ZuCompleluxe** native runtime hooks (`zumareshandler.dll`, `zumapriority.dll`, `zumablends.dll`, `zumawebploader.dll`, `zumawebpplayer.dll`, `zumaoverlay.dll`, `zumaextracurve.dll`, `zumaextracolor.dll`).
 > **Goal**: Provide the complete engineering context, mathematical formulas, memory layout conventions, and UI implementation requirements so that ZuPather seamlessly mirrors Zuma Deluxe and ZuCompleluxe runtime behavior.
 
 ---
@@ -27,8 +27,8 @@ flowchart LR
     subgraph Runtime_Engine["ZuCompleluxe (PopCap Engine + Sidecars)"]
         EXE["Zuma.exe (PopCap SexyAppFramework Direct3D 7)"]
         ZRES["zumareshandler.dll (Resolution & UI Hooks)"]
-        ZPL["zumapriolayer.dll (33 Blend Modes & Pri Layer)"]
-        ZSP["zumawebpsprite.dll (WebP Animated Sprites)"]
+        ZPL["zumapriority.dll & zumablends.dll (Pri 0..20 & 33 Blends)"]
+        ZSP["zumawebploader.dll, zumawebpplayer.dll & zumaoverlay.dll"]
     end
 
     LE --> XML_Layout
@@ -64,21 +64,33 @@ Vanilla *Zuma Deluxe* was built for a fixed **640x480** (4:3) resolution. In **Z
 - The playable board coordinates (curve paths, frog pad `(gx, gy)`, coin points) remain defined in `640x480` logical space.
 - In widescreen mode:
   - An offset matrix is calculated:
-    $$\text{Scale } S = \frac{\text{TARGET\_H}}{480.0}$$
-    $$\text{Content Width } W_c = 640.0 \times S$$
-    $$\text{Offset } X_{\text{off}} = \frac{\text{TARGET\_W} - W_c}{2}$$
-    $$\text{Offset } Y_{\text{off}} = 0$$
-  - At `1200x675`: $S = 675 / 480 = 1.40625$, $W_c = 900\text{px}$, $X_{\text{off}} = (1200 - 900)/2 = 150\text{px}$.
+    ```text
+    Scale S = TARGET_H / 480.0
+    ```
+    ```text
+    Content Width W_c = 640.0 * S
+    ```
+    ```text
+    Offset X_off = (TARGET_W - W_c) / 2
+    ```
+    ```text
+    Offset Y_off = 0
+    ```
+  - At `1200x675`: `S = 675 / 480 = 1.40625`, `W_c = 900px`, `X_off = (1200 - 900)/2 = 150px`.
 
 #### B. Menus, Dialogs, and Screens (`MainMenu`, `AdventureScreen`, `GauntletScreen`, etc.)
 - All UI screens in PopCap framework are derived from `Widget`.
-- In widescreen, menu screens are placed inside a **pillarboxed widget container** sized at $900 \times 675$ and positioned at screen offset $(X_{\text{off}}, 0) = (150, 0)$.
+- In widescreen, menu screens are placed inside a **pillarboxed widget container** sized at `900 * 675` and positioned at screen offset `(X_off, 0) = (150, 0)`.
 - Within the screen's `Draw(Graphics* g)` function:
-  - Coordinate $(0, 0)$ is **local to the widget** (which translates to screen coordinate $(150, 0)$).
+  - Coordinate `(0, 0)` is **local to the widget** (which translates to screen coordinate `(150, 0)`).
   - Every coordinate from `properties/layout.xml` is scaled using:
-    $$\text{PARENT\_LOCAL\_X}(v) = \text{round}(v \times S)$$
-    $$\text{PARENT\_LOCAL\_Y}(v) = \text{round}(v \times S)$$
-  - Example: A button defined at `x="434"` in canonical 4:3 is placed at local $X = \text{round}(434 \times 1.40625) = 610\text{px}$ inside the widget, rendering on screen at $150 + 610 = 760\text{px}$.
+    ```text
+    PARENT_LOCAL_X(v) = round(v * S)
+    ```
+    ```text
+    PARENT_LOCAL_Y(v) = round(v * S)
+    ```
+  - Example: A button defined at `x="434"` in canonical 4:3 is placed at local `X = round(434 * 1.40625) = 610px` inside the widget, rendering on screen at `150 + 610 = 760px`.
 
 ### 2.2 PopCap Sprite Blitting Laws
 > [!IMPORTANT]
@@ -87,13 +99,15 @@ Vanilla *Zuma Deluxe* was built for a fixed **640x480** (4:3) resolution. In **Z
 > - If an asset exists in `imagescustomres/` (e.g., `mmscreen.jpg`, `advstage.gif`), `Zuma.exe` loads the pre-upscaled file directly.
 > - If an asset only exists in `images/` (e.g., `smallfrogonpad.gif`, `hole.gif`, `coin.gif`), it is drawn at its native pixel dimensions (e.g. `75x75`, `82x81`, `30x30`).
 > - In ZuPather, the canvas destination rectangle for a sprite cel must always use:
->   $$\text{dst\_w} = \text{round}\left(\frac{\text{img.width}}{\text{cols}} \times vscale\right), \quad \text{dst\_h} = \text{round}\left(\frac{\text{img.height}}{\text{rows}} \times vscale\right)$$
+>   ```text
+>   dst_w = round(img.width / cols * vscale), dst_h = round(img.height / rows * vscale)
+>   ```
 
 ### 2.3 PopCap Text & Font Engine
 - PopCap uses bitmap fonts (`ImageFont`) parsed from `.txt` descriptor files and associated sprite sheets in `fonts/`.
 - `Graphics::DrawString(str, x, y)`:
-  - $x$ represents the **left edge** of the string.
-  - $y$ represents the **top bounding edge** of the string (the baseline is at $y + \text{Font::GetAscent()}$).
+  - `x` represents the **left edge** of the string.
+  - `y` represents the **top bounding edge** of the string (the baseline is at `y + Font::GetAscent()`).
 - `Widget::WriteWordWrappedText(g, rect, str, lineSpacing, justification)`:
   - Intercepted at virtual table offset `0x88` (34th entry).
   - Automatically wraps text when the accumulated character width exceeds `rect.mWidth`.
@@ -145,10 +159,10 @@ A critical discovery in `Zuma.exe` reverse-engineering is the high-score renderi
 
 ---
 
-## 4. Sprite Layer 33 Blend Modes Engine (`zumapriolayer.dll`)
+## 4. Sprite Layer 33 Blend Modes Engine (`zumapriority.dll` & `zumablends.dll`)
 
 ### 4.1 The Technical Architecture
-Direct3D 7 fixed-function rendering cannot perform non-linear blending (like Overlay, Color Dodge, or Soft Light) without severe alpha haloing. In **ZuCompleluxe v0.6**, `modules/zumapriolayer.dll` intercepts sprite drawing calls, executes a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`), and computes pixel math directly on 32-bit ARGB framebuffer pixels.
+Direct3D 7 fixed-function rendering cannot perform non-linear blending (like Overlay, Color Dodge, or Soft Light) without severe alpha haloing. In **ZuCompleluxe** (`v0.7+`, replacing legacy monolithic `v0.6` `zumapriolayer`), `modules/zumapriority.dll` and `modules/zumablends.dll` intercepts sprite drawing calls, executes a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`), and computes pixel math directly on 32-bit ARGB framebuffer pixels.
 
 ### 4.2 Supported Blend Modes Reference Table
 ZuCompleluxe supports all **33 Serif Affinity / Photoshop** blend modes:
@@ -156,11 +170,11 @@ ZuCompleluxe supports all **33 Serif Affinity / Photoshop** blend modes:
 | Category | Supported Modes (`blend="..."`) | Mathematical Core Equation |
 | :--- | :--- | :--- |
 | **Normal** | `normal`, `dissolve` | Standard W3C source-over alpha blending. |
-| **Darken** | `darken`, `multiply`, `colorburn`, `linearburn`, `darkercolor` | $\text{Multiply}: f(a,b) = \frac{a \times b}{255}$<br>$\text{Color Burn}: f(a,b) = 255 - \left(\frac{(255 - b) \times 255}{a}\right)$ |
-| **Lighten** | `lighten`, `screen`, `colordodge`, `lineardodge`, `lightercolor` | $\text{Screen}: f(a,b) = a + b - \frac{a \times b}{255}$<br>$\text{Color Dodge}: f(a,b) = \frac{b \times 255}{255 - a}$ |
-| **Contrast** | `overlay`, `softlight`, `hardlight`, `vividlight`, `linearlight`, `pinlight`, `hardmix` | $\text{Overlay}: \begin{cases} \frac{2 \times a \times b}{255} & b < 128 \\ 255 - \frac{2 \times (255-a)(255-b)}{255} & \text{otherwise} \end{cases}$ |
-| **Inversion** | `difference`, `exclusion`, `subtract`, `divide` | $\text{Difference}: f(a,b) = |b - a|$<br>$\text{Divide}: f(a,b) = \frac{b \times 255}{a}$ |
-| **Component** | `hue`, `saturation`, `color`, `luminosity` | RGB $\leftrightarrow$ HSL color space conversion and transfer. |
+| **Darken** | `darken`, `multiply`, `colorburn`, `linearburn`, `darkercolor` | `Multiply: f(a,b) = (a * b) / 255`<br>`Color Burn: f(a,b) = 255 - (((255 - b) * 255) / a)` |
+| **Lighten** | `lighten`, `screen`, `colordodge`, `lineardodge`, `lightercolor` | `Screen: f(a,b) = a + b - (a * b) / 255`<br>`Color Dodge: f(a,b) = (b * 255) / (255 - a)` |
+| **Contrast** | `overlay`, `softlight`, `hardlight`, `vividlight`, `linearlight`, `pinlight`, `hardmix` | `Overlay: (2 * a * b) / 255 (if b < 128); 255 - (2 * (255-a)(255-b)) / 255 (if otherwise)` |
+| **Inversion** | `difference`, `exclusion`, `subtract`, `divide` | `Difference: f(a,b) = abs(b - a)`<br>`Divide: f(a,b) = (b * 255) / a` |
+| **Component** | `hue`, `saturation`, `color`, `luminosity` | RGB `<->` HSL color space conversion and transfer. |
 | **Special** | `average`, `negation`, `reflect`, `glow`, `freeze`, `heat` | Extended non-linear artistic blending. |
 
 ### 4.3 Cardinal Modder Rule
@@ -183,7 +197,7 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
 ### Task 1: "Layout" Button in Top Toolbar (`zupather_ui.c`)
 - **Visual Location**: Place the "Layout" button (`g_btn_manage_layout`) immediately to the left of the "Map" button (`g_btn_manage_maps`).
 - **Geometry**: Height `26px`, dynamically calculated width matching font metrics (padding `16px`).
-- **Action**: Clicking "Layout" calls `show_layout_editor_dialog(g_hwnd_main)` from [`src/layout_editor.h`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/src/layout_editor.h).
+- **Action**: Clicking "Layout" calls `show_layout_editor_dialog(g_hwnd_main)` from `src/layout_editor.h`.
 - **Keyboard Shortcut**: Register `Ctrl+L` or `Ctrl+Shift+L` to invoke the Layout Editor dialog.
 - **Visual Style**: Clean owner-drawn button matching the dark Aztec theme with active/hover feedback.
 
@@ -193,10 +207,10 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
   ```xml
   <Sprite id="layer_aurora" x="0" y="0" pri="10" blend="screen" />
   ```
-- **Real-Time Canvas Blitter (`canvas_render.c`)**: Implement a 32-bit software blending routine in ZuPather's canvas engine matching the equations in [`ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/docs/ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md), so the preview canvas displays the true in-game visual look in real time.
+- **Real-Time Canvas Blitter (`canvas_render.c`)**: Implement a 32-bit software blending routine in ZuPather's canvas engine matching the equations in `ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md`, so the preview canvas displays the true in-game visual look in real time.
 
 ### Task 3: 100% Visual Parity in Layout Editor (`src/layout_editor.c`)
-- Support all **17 sections** and **120 elements** listed in [`ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/docs/ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md).
+- Support all **17 sections** and **120 elements** listed in `ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`.
 - **Multi-Resolution Preview**: Allow toggling preview between Canonical `640x480` (4:3) and Widescreen `1200x675` (HD Mode).
 - **Asset Loading Resolution Rule**: Always check `imagescustomres/<file>` first. If missing, fall back to `images/<file>` at **1:1 unscaled pixel dimensions**.
 - **Lossless XML Preservation**: When saving back to `properties/layout.xml`, preserve existing XML formatting, comments, and structure.
@@ -207,7 +221,7 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
 
 1. **Local Only (User Rule 4)**: All code modifications, builds, and testing must strictly remain **100% local**. Never perform `git push`, tag updates, or release uploads without explicit user instructions.
 2. **Build Toolchain**:
-   - Compilation: Execute `build_windows.bat` in `../ZuPather - Zuma Deluxe Path Maker` (relative to the workspace root).
+   - Compilation: Execute `build_windows.bat` in the repository root (`ZuPather - Zuma Deluxe Path Maker`).
    - Executable Target: `ZuPather.exe`.
 3. **Cross-Check with ZuCompleluxe**:
    - When modifying `layout_editor.c`, always verify that generated XML loads cleanly in `Zuma Compleluxe` without throwing XML syntax errors or misaligning UI widgets.

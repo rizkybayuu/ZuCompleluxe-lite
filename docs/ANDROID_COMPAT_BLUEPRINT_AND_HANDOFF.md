@@ -1,5 +1,10 @@
 # ZuCompleluxe Android Native Compatibility Blueprint & PC Handoff Guide
 
+> [!NOTE]
+> **Current Shipped Status (`main` -- `ZuCompleluxe v0.9.3` / `ZuLuxer v0.1.3`):**  
+> Android now ships as a **Unified Single-APK** (`arm64-v8a` + `x86_64`, `API 26..36+`, `16 KB` aligned, `0` nested APKs, `0 REQUEST_INSTALL_PACKAGES`) using **`ZC_AOT_BUNDLE_VERSION = 7`**, conflict-free sidecar `ImageBase` addresses (`24` Full / `20` Lite / `18` ZuLuxer), `DDImage` blitter acceleration, ARM64 NEON `pal8` paths, GLES `.bgr` shader swizzle + double-buffered swap, Android ADPF `APerformanceHintManager` (API 33+), Game Mode, `AAUDIO_ALLOW_CAPTURE_BY_ALL`, and synchronous `libsigchain`-safe crash capture (`crash.txt` + `showErrorReportDialog`). Sections below preserve the historical `v0.7.4`/`v0.8` bringup blueprint with updated links and terminology.
+
+
 > **Branch:** `v0.8-android`  
 > **Base Commit:** `v0.7.4` (`9d6eaa6`, leaving `main` and Windows `src/` 100% untouched)  
 > **Status:** Multi-ABI (`arm64-v8a` + `x86_64`) **Ahead-of-Time (AOT) ELF Binary Translator** implemented, Termux dependencies eliminated, and end-to-end verified in VML on **Android 15 (API 35)** and **Android 10 (API 29)**.
@@ -11,7 +16,7 @@
 This document provides complete technical context for continuing the **ZuCompleluxe** Android port and shared cross-platform compatibility layer (`compat/`) on a PC workstation.
 
 - **Git isolation guarantees:**
-  - All cross-platform and Android work lives strictly inside [`compat/`](file:///storage/emulated/0/Git/ZuCompleluxe/compat), plus root documentation/ignore updates (`.gitignore`, `README.md`, `CHANGELOG.md`, and this handoff file under `docs/`).
+  - All cross-platform and Android work lives strictly inside [`compat/`](../compat), plus root documentation/ignore updates (`.gitignore`, `README.md`, `CHANGELOG.md`, and this handoff file under `docs/`).
   - The Windows codebase (`src/`, `CMakeLists.txt`, `build_*.bat`, `res/`, `builder/`) was **never modified** and `main` stays untouched at `v0.7.4` (`9d6eaa6`).
   - All binary build artifacts (`*.apk`, `*.zip`, `*.so`, `*.o`, `*.a`, `*.dex`, `*.keystore`, `compat/android/build/`) are excluded via `compat/.gitignore` and `.gitignore`.
 
@@ -24,8 +29,8 @@ This document provides complete technical context for continuing the **ZuComplel
 Instead, it mirrors the Windows patching workflow natively on Android (`arm64-v8a`):
 
 1. **No PopCap IP inside APKs:** Neither the Patcher APKs (`ZuCompleluxe.apk` / `ZuCompleluxe-lite.apk`) nor `runner_template.apk` distribute PopCap executables, images, audio, or hardcoded retail addresses.
-2. **Real `Zuma.exe` + 17 Sidecar DLL Execution:** The Patcher APK patches the user's legally owned `Zuma.exe` on-device and deploys the C sidecar DLLs (`17` in Full, `13` in Lite: unlocks `zumaextracolor.dll` & `zumaextrapath.dll` while omitting WebP/overlay/transition modules). The Runner APK then loads the user's patched `Zuma.exe` and `modules/*.dll` into a flat 2 GB virtual arena, resolves hooks dynamically at runtime, and executes via native AOT ELF64 (`libzuma_aot.so`, `0 runtime JIT / 0 RWX`) + x86-32 interpreter fallback (`libzumarunner.so`).
-3. **100% Authentic Visual & Gameplay Parity:** DirectDraw stays in 32-bit/16-bit system memory (`mIs3D=0`), preserving `ZuCompleluxe`'s rotated/scaled bilinear pipeline, **33 Affinity blend modes** (`zumablends.dll`), layered compositing (`zumapriority.dll`), animated WebP backgrounds/transitions, 12-ball color pipeline (`zumaextracolor.dll`), and multi-path curves (`zumaextrapath.dll`), accelerated directly via ARM64/NEON, `libwebpdecoder`, `libjpeg`, `libpng16`, and `libopenmpt` + AAudio.
+2. **Real `Zuma.exe` + Modular Sidecar DLL Execution (Historical `v0.8` bringup note):** The Patcher APK patches the user's legally owned `Zuma.exe` on-device and deploys the C sidecar DLLs (`24` in Full, `20` in Lite, `18` in ZuLuxer; originally `17`/`13` during `v0.8` bringup: unlocks `zumaextracolor.dll` & `zumaextracurve.dll` while omitting WebP/overlay/transition modules). The Runner APK then loads the user's patched `Zuma.exe` and `modules/*.dll` into a flat 2 GB virtual arena, resolves hooks dynamically at runtime, and executes via native AOT ELF64 (`libzuma_aot.so`, `0 runtime JIT / 0 RWX`) + x86-32 interpreter fallback (`libzumarunner.so`).
+3. **100% Authentic Visual & Gameplay Parity:** DirectDraw stays in 32-bit/16-bit system memory (`mIs3D=0`), preserving `ZuCompleluxe`'s rotated/scaled bilinear pipeline, **33 Affinity blend modes** (`zumablends.dll`), layered compositing (`zumapriority.dll`), animated WebP backgrounds/transitions, 12-ball color pipeline (`zumaextracolor.dll`), and multi-path curves (`zumaextracurve.dll`), accelerated directly via ARM64/NEON, `libwebpdecoder`, `libjpeg`, `libpng16`, and `libopenmpt` + AAudio.
 
 ---
 

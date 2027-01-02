@@ -22,11 +22,11 @@ If a thumbnail does not exist when a level is registered or previewed, the engin
 
 ## 2. Root Cause Analysis: Missing Skull Holes
 
-When sidecar DLLs like `zumaextrapath.dll` were introduced to support unlimited dynamic paths (e.g. 8+ curves per map), custom and regenerated thumbnails appeared completely empty—displaying only the background tracks without any skull holes or covers.
+When sidecar DLLs like `zumaextracurve.dll` were introduced to support unlimited dynamic paths (e.g. 8+ curves per map), custom and regenerated thumbnails appeared completely empty—displaying only the background tracks without any skull holes or covers.
 
 ### Why Holes Disappeared
-1. In `HoleMgr::Draw` (`0x00407250`), `zumaextrapath.dll` installed a detour hook (Cave M at `0x0040727C -> 0x005902C0`).
-2. When custom layered hole priority checking is enabled (`va_ptr_checkholeprio != 0`), Cave M jumps straight to `0x004072F7`, bypassing the native hole drawing loop entirely. This was done so `zumaextrapath.dll` could perform layered drawing inside `Board::Draw`.
+1. In `HoleMgr::Draw` (`0x00407250`), `zumaextracurve.dll` installed a detour hook (Cave M at `0x0040727C -> 0x005902C0`).
+2. When custom layered hole priority checking is enabled (`va_ptr_checkholeprio != 0`), Cave M jumps straight to `0x004072F7`, bypassing the native hole drawing loop entirely. This was done so `zumaextracurve.dll` could perform layered drawing inside `Board::Draw`.
 3. However, `CreateCachedThumbnail` only calls `HoleMgr::Draw` and **never** calls `Board::Draw`. As a result, the hole drawing loop was skipped, leaving thumbnails completely devoid of skull holes.
 
 ---
